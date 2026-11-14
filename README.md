@@ -71,35 +71,12 @@ dotnet test .\WebEditor.Tests\WebEditor.Tests.csproj
 
 ## Reusing `WebEditor` in another Blazor project
 
-1. Copy these assets/components (or package them in an RCL):
-   - `Components/WebEditor.razor`
-   - `Services/StorageServiceClient.cs`, `Services/StorageServiceOptions.cs`, and `Services/ArticleServiceOptions.cs`
-   - `wwwroot/js/editor.js`
-   - `wwwroot/css/editor.css`
-   - Register `StorageServiceClient` and its options as in `Program.cs`, even if uploads are disabled.
-2. Include static files in your app layout (`App.razor`/host page):
-
-```html
-<link rel="stylesheet" href="css/editor.css" />
-<script src="js/editor.js"></script>
-```
-
-3. Use the component:
-
-```razor
-<WebEditor
-    @bind-Value="DocumentJson"
-    ShowToolbar="true"
-    ShowBuiltInOutputs="false"
-    ShowComponentTitle="false"
-    OnDocumentChanged="HandleDocumentChanged" />
-```
-
-The component defaults to a hosted-URL prompt for images above the inline limit. The Add Article page enables `EnableStorageUploads`; another host opting in must also register the storage client and options, configure matching tenants and a folder, and provide the `storage/images/{id}` download route.
+The component's integration requirements, parameters, callbacks, image behavior and host configuration are documented in the [WebEditor component specification](WebEditor/Docs/webeditor-component-spec.md). The component currently targets .NET 10 Blazor Interactive Server and is not published as a standalone package.
 
 ## Document JSON specification
 
-- Local spec: `WebEditor/Docs/document-json-spec.md`
+- Component usage: `WebEditor/Docs/webeditor-component-spec.md`
+- Document format: `WebEditor/Docs/document-json-spec.md`
 - Confluence: https://imageblue.atlassian.net/wiki/spaces/IMAGEBLUE/pages/239173633/Document+JSON+Specification
 
 ## Solution structure
