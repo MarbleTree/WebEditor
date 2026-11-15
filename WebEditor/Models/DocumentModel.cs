@@ -61,6 +61,12 @@ public sealed class DocumentBlock
     public int? ImageWidthPercent { get; set; }
 
     public string? ImageDisplay { get; set; }
+
+    public bool? ShowLineNumbers { get; set; }
+
+    public int? CodeWidth { get; set; }
+
+    public int? CodeHeight { get; set; }
 }
 
 public sealed class DocumentRun

@@ -18,6 +18,9 @@
         this.activeImageElement = null;
         this.imageMenuTrigger = null;
         this.imageMenuPanel = null;
+        this.activeCodeBlockElement = null;
+        this.codeMenuTrigger = null;
+        this.codeMenuPanel = null;
         this.hasShownDotNetSyncLimitWarning = false;
         this.pendingImageUploads = 0;
         this.inlineImageMaxBytes = this.getInlineImageMaxBytes();
@@ -90,6 +93,8 @@
             this.positionImageMenuTrigger();
             this.positionImageContextMenu();
             this.positionVisibleSubmenus(this.imageMenuPanel);
+            this.positionCodeMenuTrigger();
+            this.positionCodeContextMenu();
         };
 
         this.handleImageMenuDocumentMouseDown = event => {
@@ -116,6 +121,30 @@
             this.imageMenuTrigger?.focus();
         };
 
+        this.handleCodeMenuDocumentMouseDown = event => {
+            if (!this.codeMenuPanel || this.codeMenuPanel.hidden) {
+                return;
+            }
+
+            const target = event.target;
+
+            if (this.codeMenuPanel.contains(target)
+                || (this.codeMenuTrigger && this.codeMenuTrigger.contains(target))) {
+                return;
+            }
+
+            this.hideCodeContextMenu();
+        };
+
+        this.handleCodeMenuDocumentKeyDown = event => {
+            if (event.key !== "Escape") {
+                return;
+            }
+
+            this.hideCodeContextMenu();
+            this.codeMenuTrigger?.focus();
+        };
+
         this.editorElement =
             this.rootElement.querySelector("[data-role='editor']");
 
@@ -133,6 +162,7 @@
         this.initializeEvents();
         this.initializeCellContextMenu();
         this.initializeImageContextMenu();
+        this.initializeCodeContextMenu();
 
         this.updateOutputs();
     }
@@ -146,6 +176,8 @@
         this.hideCellMenuTrigger();
         this.hideImageContextMenu();
         this.hideImageMenuTrigger();
+        this.hideCodeContextMenu();
+        this.hideCodeMenuTrigger();
     }
 
 
@@ -239,6 +271,67 @@
                     break;
             }
         });
+    }
+
+
+    normalizeCodeBlocks() {
+
+        if (!this.editorElement) {
+            return;
+        }
+
+        this.editorElement.querySelectorAll("pre").forEach(element => {
+            element.classList.add("we-code-block");
+
+            if (element.dataset.lineNumbers !== "true" && element.dataset.lineNumbers !== "false") {
+                element.dataset.lineNumbers = "false";
+            }
+
+            if (!element.style.minHeight) {
+                element.style.minHeight = "84px";
+            }
+
+            this.updateCodeBlockLineNumbers(element);
+        });
+    }
+
+
+    updateCodeBlockLineNumbers(codeBlock) {
+
+        if (!codeBlock) {
+            return;
+        }
+
+        if (codeBlock.dataset.lineNumbers !== "true") {
+            codeBlock.setAttribute("data-line-number-text", "");
+            return;
+        }
+
+        const normalizedText = this.getCodeBlockTextContent(codeBlock);
+        const lineCount = Math.max(1, normalizedText.split("\n").length);
+        const lineNumbers = Array.from({ length: lineCount }, (_, index) => String(index + 1)).join("\n");
+
+        codeBlock.setAttribute("data-line-number-text", lineNumbers);
+    }
+
+
+    getCodeBlockTextContent(codeBlock) {
+
+        if (!codeBlock) {
+            return "";
+        }
+
+        const source = typeof codeBlock.innerText === "string" && codeBlock.innerText.length > 0
+            ? codeBlock.innerText
+            : (codeBlock.textContent || "");
+
+        let normalized = source.replace(/\r\n?/g, "\n");
+
+        if (normalized.endsWith("\n")) {
+            normalized = normalized.slice(0, -1);
+        }
+
+        return normalized;
     }
 
 
@@ -508,6 +601,42 @@
                     return { row, column };
                 }
             }
+        }
+
+        return null;
+    }
+
+
+    getActiveCodeBlockElement() {
+
+        const selection = window.getSelection();
+
+        if (!selection || selection.rangeCount === 0) {
+            return null;
+        }
+
+        const range = selection.getRangeAt(0);
+
+        return this.findClosestCodeBlock(range.startContainer)
+            || this.findClosestCodeBlock(range.endContainer)
+            || this.findClosestCodeBlock(selection.anchorNode);
+    }
+
+
+    findClosestCodeBlock(node) {
+
+        let current = node;
+
+        while (current) {
+            if (current.nodeType === Node.ELEMENT_NODE) {
+                const isCodeBlock = current.tagName.toUpperCase() === "PRE";
+
+                if (isCodeBlock) {
+                    return this.editorElement?.contains(current) ? current : null;
+                }
+            }
+
+            current = current.parentNode;
         }
 
         return null;
@@ -1552,6 +1681,74 @@
     }
 
 
+    initializeCodeContextMenu() {
+
+        if (!this.rootElement) {
+            return;
+        }
+
+        const trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.className = "code-context-trigger";
+        trigger.title = "Code block options";
+        trigger.setAttribute("aria-label", "Code block options");
+        trigger.textContent = "⋯";
+        trigger.hidden = true;
+
+        const menu = document.createElement("div");
+        menu.className = "code-context-menu cell-context-menu";
+        menu.hidden = true;
+
+        const lineNumbersButton = document.createElement("button");
+        lineNumbersButton.type = "button";
+        lineNumbersButton.className = "cell-context-item";
+        lineNumbersButton.dataset.action = "toggle-code-line-numbers";
+        lineNumbersButton.textContent = "Show line numbers";
+        menu.appendChild(lineNumbersButton);
+
+        const resetSizeButton = document.createElement("button");
+        resetSizeButton.type = "button";
+        resetSizeButton.className = "cell-context-item";
+        resetSizeButton.dataset.action = "reset-code-size";
+        resetSizeButton.textContent = "Reset size";
+        menu.appendChild(resetSizeButton);
+
+        this.rootElement.appendChild(trigger);
+        this.rootElement.appendChild(menu);
+
+        this.codeMenuTrigger = trigger;
+        this.codeMenuPanel = menu;
+
+        trigger.addEventListener("mousedown", event => {
+            event.preventDefault();
+            event.stopPropagation();
+        });
+
+        trigger.addEventListener("click", event => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.toggleCodeContextMenu();
+        });
+
+        menu.addEventListener("mousedown", event => {
+            event.preventDefault();
+            event.stopPropagation();
+        });
+
+        menu.addEventListener("click", event => {
+            const button = event.target?.closest("button");
+
+            if (!button || !menu.contains(button)) {
+                return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+            this.executeCodeMenuAction(button.dataset.action || "");
+        });
+    }
+
+
     executeImageMenuAction(action) {
 
         if (!this.activeImageElement) {
@@ -1600,6 +1797,36 @@
     }
 
 
+    executeCodeMenuAction(action) {
+
+        const codeBlock = this.activeCodeBlockElement;
+
+        if (!codeBlock) {
+            this.hideCodeContextMenu();
+            return;
+        }
+
+        switch (action) {
+            case "toggle-code-line-numbers": {
+                const showLineNumbers = codeBlock.dataset.lineNumbers === "true";
+                codeBlock.dataset.lineNumbers = showLineNumbers ? "false" : "true";
+                this.updateCodeBlockLineNumbers(codeBlock);
+                break;
+            }
+            case "reset-code-size":
+                codeBlock.style.width = "";
+                codeBlock.style.minHeight = "";
+                break;
+            default:
+                return;
+        }
+
+        this.syncCodeMenuState();
+        this.positionCodeMenuTrigger();
+        this.updateOutputs();
+    }
+
+
     showImageContextMenu() {
 
         const image = this.getActiveImageElement() || this.activeImageElement;
@@ -1620,6 +1847,28 @@
     }
 
 
+    showCodeContextMenu() {
+
+        const codeBlock = this.getActiveCodeBlockElement() || this.activeCodeBlockElement;
+
+        if (!codeBlock) {
+            return;
+        }
+
+        this.setActiveCodeBlock(codeBlock);
+        this.hideCellContextMenu();
+        this.hideImageContextMenu();
+        this.syncCodeMenuState();
+        this.positionCodeContextMenu();
+        this.codeMenuPanel.hidden = false;
+
+        document.addEventListener("mousedown", this.handleCodeMenuDocumentMouseDown, true);
+        document.addEventListener("keydown", this.handleCodeMenuDocumentKeyDown, true);
+        window.addEventListener("resize", this.handleCellMenuViewportChange);
+        window.addEventListener("scroll", this.handleCellMenuViewportChange, true);
+    }
+
+
     toggleImageContextMenu() {
 
         if (!this.imageMenuPanel || !this.imageMenuTrigger || !this.activeImageElement) {
@@ -1632,6 +1881,21 @@
         }
 
         this.showImageContextMenu();
+    }
+
+
+    toggleCodeContextMenu() {
+
+        if (!this.codeMenuPanel || !this.codeMenuTrigger || !this.activeCodeBlockElement) {
+            return;
+        }
+
+        if (!this.codeMenuPanel.hidden) {
+            this.hideCodeContextMenu();
+            return;
+        }
+
+        this.showCodeContextMenu();
     }
 
 
@@ -1650,6 +1914,20 @@
     }
 
 
+    hideCodeContextMenu() {
+
+        if (!this.codeMenuPanel || this.codeMenuPanel.hidden) {
+            return;
+        }
+
+        this.codeMenuPanel.hidden = true;
+        document.removeEventListener("mousedown", this.handleCodeMenuDocumentMouseDown, true);
+        document.removeEventListener("keydown", this.handleCodeMenuDocumentKeyDown, true);
+        window.removeEventListener("resize", this.handleCellMenuViewportChange);
+        window.removeEventListener("scroll", this.handleCellMenuViewportChange, true);
+    }
+
+
     hideImageMenuTrigger() {
 
         if (!this.imageMenuTrigger) {
@@ -1658,6 +1936,17 @@
 
         this.imageMenuTrigger.hidden = true;
         this.hideImageContextMenu();
+    }
+
+
+    hideCodeMenuTrigger() {
+
+        if (!this.codeMenuTrigger) {
+            return;
+        }
+
+        this.codeMenuTrigger.hidden = true;
+        this.hideCodeContextMenu();
     }
 
 
@@ -1682,6 +1971,30 @@
         this.imageMenuTrigger.style.left = `${left}px`;
         this.imageMenuTrigger.style.top = `${top}px`;
         this.imageMenuTrigger.hidden = false;
+    }
+
+
+    positionCodeMenuTrigger() {
+
+        if (!this.codeMenuTrigger || !this.activeCodeBlockElement || !this.editorElement) {
+            this.hideCodeMenuTrigger();
+            return;
+        }
+
+        if (!this.editorElement.contains(this.activeCodeBlockElement)) {
+            this.hideCodeMenuTrigger();
+            return;
+        }
+
+        const codeRect = this.activeCodeBlockElement.getBoundingClientRect();
+        const triggerWidth = 18;
+
+        const left = Math.round(codeRect.right - triggerWidth - 2);
+        const top = Math.round(codeRect.top + 2);
+
+        this.codeMenuTrigger.style.left = `${left}px`;
+        this.codeMenuTrigger.style.top = `${top}px`;
+        this.codeMenuTrigger.hidden = false;
     }
 
 
@@ -1715,6 +2028,53 @@
     }
 
 
+    positionCodeContextMenu() {
+
+        if (!this.codeMenuPanel || !this.codeMenuTrigger) {
+            return;
+        }
+
+        const triggerRect = this.codeMenuTrigger.getBoundingClientRect();
+        const menuWidth = 220;
+        const margin = 8;
+
+        let left = triggerRect.right + 6;
+        let top = triggerRect.top;
+
+        if (left + menuWidth > window.innerWidth - margin) {
+            left = triggerRect.left - menuWidth - 6;
+        }
+
+        if (left < margin) {
+            left = margin;
+        }
+
+        if (top > window.innerHeight - 180) {
+            top = Math.max(margin, window.innerHeight - 180);
+        }
+
+        this.codeMenuPanel.style.left = `${Math.round(left)}px`;
+        this.codeMenuPanel.style.top = `${Math.round(top)}px`;
+    }
+
+
+    syncCodeMenuState() {
+
+        if (!this.codeMenuPanel || !this.activeCodeBlockElement) {
+            return;
+        }
+
+        const toggleButton = this.codeMenuPanel.querySelector("button[data-action='toggle-code-line-numbers']");
+
+        if (!toggleButton) {
+            return;
+        }
+
+        const showLineNumbers = this.activeCodeBlockElement.dataset.lineNumbers === "true";
+        toggleButton.textContent = showLineNumbers ? "Hide line numbers" : "Show line numbers";
+    }
+
+
     setActiveImageElement(image) {
 
         if (this.activeImageElement === image) {
@@ -1739,11 +2099,55 @@
 
         this.activeImageElement = image;
         this.activeImageElement.classList.add("is-active-image");
+        this.setActiveCodeBlock(null);
 
         this.positionImageMenuTrigger();
 
         if (!this.imageMenuPanel?.hidden) {
             this.positionImageContextMenu();
+        }
+    }
+
+
+    setActiveCodeBlock(codeBlock) {
+
+        if (this.activeCodeBlockElement === codeBlock) {
+            this.positionCodeMenuTrigger();
+
+            if (!this.codeMenuPanel?.hidden) {
+                this.syncCodeMenuState();
+                this.positionCodeContextMenu();
+            }
+
+            return;
+        }
+
+        if (this.activeCodeBlockElement) {
+            this.activeCodeBlockElement.classList.remove("is-active-code-block");
+        }
+
+        if (!codeBlock || !this.editorElement || !this.editorElement.contains(codeBlock)) {
+            this.activeCodeBlockElement = null;
+            this.hideCodeMenuTrigger();
+            return;
+        }
+
+        this.activeCodeBlockElement = codeBlock;
+        this.activeCodeBlockElement.classList.add("we-code-block");
+
+        if (this.activeCodeBlockElement.dataset.lineNumbers !== "true"
+            && this.activeCodeBlockElement.dataset.lineNumbers !== "false") {
+            this.activeCodeBlockElement.dataset.lineNumbers = "false";
+        }
+
+        this.updateCodeBlockLineNumbers(this.activeCodeBlockElement);
+        this.activeCodeBlockElement.classList.add("is-active-code-block");
+
+        this.positionCodeMenuTrigger();
+
+        if (!this.codeMenuPanel?.hidden) {
+            this.syncCodeMenuState();
+            this.positionCodeContextMenu();
         }
     }
 
@@ -2090,6 +2494,7 @@
             "input",
             () => {
                 this.rememberSelection();
+                this.normalizeCodeBlocks();
                 this.updateOutputs();
             }
         );
@@ -2128,10 +2533,22 @@
 
     handleEditorClick(event) {
 
+        const codeBlock = event.target?.closest("pre");
+
+        if (codeBlock && this.editorElement?.contains(codeBlock)) {
+            this.setActiveCodeBlock(codeBlock);
+            this.setActiveImageElement(null);
+            this.setActiveTableCell(null);
+            this.clearSelectedTableCells();
+            this.selectionAnchorCell = null;
+            return;
+        }
+
         const image = event.target?.closest("img");
 
         if (image && this.editorElement?.contains(image)) {
             this.setActiveImageElement(image);
+            this.setActiveCodeBlock(null);
             this.setActiveTableCell(null);
             this.clearSelectedTableCells();
             this.selectionAnchorCell = null;
@@ -2139,6 +2556,7 @@
         }
 
         this.setActiveImageElement(null);
+        this.setActiveCodeBlock(null);
 
         const cell = event.target?.closest("td,th");
 
@@ -2221,6 +2639,7 @@
 
         this.hideCellContextMenu();
         this.hideImageContextMenu();
+        this.hideCodeContextMenu();
 
         const resizeIntent = this.getResizeIntent(event);
 
@@ -2354,6 +2773,7 @@
         this.activeTableCell = cell;
         if (cell) {
             this.setActiveImageElement(null);
+            this.setActiveCodeBlock(null);
         }
         this.positionCellMenuTrigger();
 
@@ -2375,6 +2795,39 @@
 
         if (!targetElement || !this.editorElement.contains(targetElement)) {
             return null;
+        }
+
+        const codeBlock = targetElement.closest("pre");
+
+        if (codeBlock && !codeBlock.classList.contains("we-code-block")) {
+            codeBlock.classList.add("we-code-block");
+        }
+
+        if (codeBlock && this.editorElement.contains(codeBlock)) {
+            const threshold = 8;
+            const codeRect = codeBlock.getBoundingClientRect();
+            const nearCodeRight = Math.abs(event.clientX - codeRect.right) <= threshold;
+            const nearCodeBottom = Math.abs(event.clientY - codeRect.bottom) <= threshold;
+            const withinCodeY = event.clientY >= codeRect.top - threshold && event.clientY <= codeRect.bottom + threshold;
+            const withinCodeX = event.clientX >= codeRect.left - threshold && event.clientX <= codeRect.right + threshold;
+
+            if (nearCodeRight && withinCodeY) {
+                return {
+                    type: "code-width",
+                    codeBlock,
+                    startX: event.clientX,
+                    startWidth: codeRect.width
+                };
+            }
+
+            if (nearCodeBottom && withinCodeX) {
+                return {
+                    type: "code-height",
+                    codeBlock,
+                    startY: event.clientY,
+                    startHeight: codeRect.height
+                };
+            }
         }
 
         const table = targetElement.closest("table");
@@ -2470,12 +2923,12 @@
 
         this.editorElement.classList.remove("we-resize-col", "we-resize-row");
 
-        if (type === "column-width" || type === "table-width") {
+        if (type === "column-width" || type === "table-width" || type === "code-width") {
             this.editorElement.classList.add("we-resize-col");
             return;
         }
 
-        if (type === "row-height") {
+        if (type === "row-height" || type === "code-height") {
             this.editorElement.classList.add("we-resize-row");
         }
     }
@@ -2486,8 +2939,10 @@
         switch (type) {
             case "column-width":
             case "table-width":
+            case "code-width":
                 return "ew-resize";
             case "row-height":
+            case "code-height":
                 return "ns-resize";
             default:
                 return "";
@@ -2498,6 +2953,14 @@
     startResize(intent) {
 
         this.activeResize = intent;
+
+        if (intent.type === "code-width") {
+            intent.codeBlock.style.width = `${Math.round(intent.startWidth)}px`;
+        }
+
+        if (intent.type === "code-height") {
+            intent.codeBlock.style.minHeight = `${Math.round(intent.startHeight)}px`;
+        }
 
         if (intent.type === "column-width" || intent.type === "table-width") {
             intent.table.style.width = `${Math.round(intent.startTableWidth ?? intent.startWidth)}px`;
@@ -2525,8 +2988,30 @@
         const minColumnWidth = 48;
         const minTableWidth = 160;
         const minRowHeight = 28;
+        const minCodeWidth = 220;
+        const minCodeHeight = 72;
 
         switch (this.activeResize.type) {
+            case "code-width": {
+                const deltaX = event.clientX - this.activeResize.startX;
+                const nextWidth = Math.max(minCodeWidth, this.activeResize.startWidth + deltaX);
+                this.activeResize.codeBlock.style.width = `${Math.round(nextWidth)}px`;
+                this.positionCodeMenuTrigger();
+                if (!this.codeMenuPanel?.hidden) {
+                    this.positionCodeContextMenu();
+                }
+                break;
+            }
+            case "code-height": {
+                const deltaY = event.clientY - this.activeResize.startY;
+                const nextHeight = Math.max(minCodeHeight, this.activeResize.startHeight + deltaY);
+                this.activeResize.codeBlock.style.minHeight = `${Math.round(nextHeight)}px`;
+                this.positionCodeMenuTrigger();
+                if (!this.codeMenuPanel?.hidden) {
+                    this.positionCodeContextMenu();
+                }
+                break;
+            }
             case "table-width": {
                 const deltaX = event.clientX - this.activeResize.startX;
                 const nextWidth = Math.max(minTableWidth, this.activeResize.startWidth + deltaX);
@@ -2664,6 +3149,12 @@
         }
 
         document.execCommand("formatBlock", false, block);
+
+        const normalizedBlock = (block || "").trim().toUpperCase();
+
+        if (normalizedBlock === "PRE" || normalizedBlock === "CODE") {
+            this.normalizeCodeBlocks();
+        }
 
         this.editorElement?.focus();
 
@@ -3092,6 +3583,7 @@
         if (!selection || selection.rangeCount === 0) {
             this.setActiveTableCell(null);
             this.setActiveImageElement(null);
+            this.setActiveCodeBlock(null);
             this.clearSelectedTableCells();
             return;
         }
@@ -3099,6 +3591,7 @@
         if (!this.isInsideEditor(selection.anchorNode)) {
             this.setActiveTableCell(null);
             this.setActiveImageElement(null);
+            this.setActiveCodeBlock(null);
             this.clearSelectedTableCells();
             return;
         }
@@ -3106,9 +3599,20 @@
         this.savedRange = selection.getRangeAt(0).cloneRange();
         const currentCell = this.getSelectedTableCell();
         const currentImage = this.getActiveImageElement();
+        const currentCodeBlock = this.getActiveCodeBlockElement();
 
         if (currentImage) {
             this.setActiveImageElement(currentImage);
+            this.setActiveTableCell(null);
+            this.setActiveCodeBlock(null);
+            this.clearSelectedTableCells();
+            this.selectionAnchorCell = null;
+            return;
+        }
+
+        if (currentCodeBlock) {
+            this.setActiveCodeBlock(currentCodeBlock);
+            this.setActiveImageElement(null);
             this.setActiveTableCell(null);
             this.clearSelectedTableCells();
             this.selectionAnchorCell = null;
@@ -3116,6 +3620,7 @@
         }
 
         this.setActiveImageElement(null);
+        this.setActiveCodeBlock(null);
         this.setActiveTableCell(currentCell);
 
         if (currentCell && !selection.isCollapsed) {
@@ -3328,6 +3833,8 @@
             return;
         }
 
+        this.normalizeCodeBlocks();
+
         if (this.htmlOutputElement) {
             this.htmlOutputElement.value =
                 this.editorElement.innerHTML;
@@ -3481,6 +3988,23 @@
             };
         }
 
+        if (tag === "PRE" || tag === "CODE") {
+            const codeWidth = this.getPixelStyleValue(element.style.width);
+            const codeHeight = this.getPixelStyleValue(element.style.minHeight)
+                ?? this.getPixelStyleValue(element.style.height);
+            const codeText = this.getCodeBlockTextContent(element);
+
+            return {
+                id: this.nextBlockId(),
+                type: "code",
+                align: this.getAlignment(element),
+                showLineNumbers: element.dataset.lineNumbers === "true",
+                codeWidth,
+                codeHeight,
+                content: [{ text: codeText }]
+            };
+        }
+
         if (tag === "UL" || tag === "OL") {
             const items =
                 Array.from(element.children)
@@ -3567,6 +4091,7 @@
             || tag === "H3"
             || tag === "P"
             || tag === "BLOCKQUOTE"
+            || tag === "PRE"
             || tag === "UL"
             || tag === "OL"
             || tag === "TABLE"

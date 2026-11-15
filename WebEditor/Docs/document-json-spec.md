@@ -30,7 +30,7 @@ This document describes the **current** JSON format produced by `wwwroot/js/edit
 Each block has:
 
 - `id` (`string`): generated as `b1`, `b2`, ...
-- `type` (`string`): one of `heading`, `paragraph`, `blockquote`, `list`, `table`, `attachment`
+- `type` (`string`): one of `heading`, `paragraph`, `blockquote`, `code`, `list`, `table`, `attachment`
 - `align` (`string|null`, optional): text alignment when present. Supported values: `left`, `center`, `right`, `justify`.
 
 Additional fields depend on block `type`.
@@ -151,7 +151,27 @@ Additional fields depend on block `type`.
   - `backgroundColor` (`string`, optional): CSS color used for cell background.
   - `verticalAlign` (`string`, optional): one of `middle` or `bottom` (`top` is treated as default).
 
-### 2.6 Attachment block
+### 2.6 Code block
+
+```json
+{
+  "id": "b6",
+  "type": "code",
+	"showLineNumbers": true,
+  "codeWidth": 760,
+  "codeHeight": 220,
+  "content": [
+	{ "text": "const value = 1;\nconsole.log(value);" }
+  ]
+}
+```
+
+- `content` (`array<run>`): serialized code text runs. New lines are represented by `"\n"` within run text.
+- `showLineNumbers` (`boolean`, optional): whether the code block line-number gutter is shown.
+- `codeWidth` (`number`, optional): explicit code block width in px when resized horizontally.
+- `codeHeight` (`number`, optional): explicit minimum code block height in px when resized vertically.
+
+### 2.7 Attachment block
 
 ```json
 {
@@ -216,6 +236,7 @@ Run shape:
 - `BLOCKQUOTE` -> `blockquote`
 - `UL/OL` -> `list`
 - `TABLE` -> `table`
+- `PRE` / `CODE` -> `code`
 - `IMG` -> `attachment`
 - Block `align` comes from element `style.textAlign` (when set).
 - Plain text nodes (non-empty) at root -> `paragraph`

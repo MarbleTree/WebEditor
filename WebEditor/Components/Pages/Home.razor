@@ -193,6 +193,7 @@ else
             "heading" => RenderHeading(block, alignAttribute),
             "paragraph" => $"<p{alignAttribute}>{RenderRuns(block.Content)}</p>",
             "blockquote" => $"<blockquote{alignAttribute}>{RenderRuns(block.Content)}</blockquote>",
+            "code" => RenderCodeBlock(block),
             "list" => RenderList(block, alignAttribute),
             "table" => RenderTable(block),
             "attachment" => RenderAttachment(block),
@@ -391,6 +392,75 @@ else
         }
 
         return $"<img style=\"{string.Join(';', styles)};\" src=\"{src}\" alt=\"{alt}\" />";
+    }
+
+    private static string RenderCodeBlock(DocumentBlock block)
+    {
+        var codeBuilder = new StringBuilder();
+
+        foreach (var run in block.Content ?? [])
+        {
+            codeBuilder.Append(run.Text);
+        }
+
+        var codeText = codeBuilder.ToString();
+        var encodedCode = WebUtility.HtmlEncode(codeText);
+        var showLineNumbers = block.ShowLineNumbers == true;
+        var lineNumberText = showLineNumbers ? BuildCodeBlockLineNumberText(codeText) : string.Empty;
+
+        var styles = new List<string>();
+        var align = block.Align?.Trim().ToLowerInvariant();
+
+        if (align is "left" or "center" or "right" or "justify")
+        {
+            styles.Add($"text-align:{align}");
+        }
+
+        if (block.CodeWidth is > 0)
+        {
+            styles.Add($"width:{block.CodeWidth.Value}px");
+        }
+
+        if (block.CodeHeight is > 0)
+        {
+            styles.Add($"min-height:{block.CodeHeight.Value}px");
+        }
+
+        var styleAttribute = styles.Count > 0
+            ? $" style=\"{string.Join(';', styles)};\""
+            : string.Empty;
+        var lineNumbersAttribute = showLineNumbers ? " data-line-numbers=\"true\"" : " data-line-numbers=\"false\"";
+        var lineNumberTextAttribute = !string.IsNullOrEmpty(lineNumberText)
+            ? $" data-line-number-text=\"{WebUtility.HtmlEncode(lineNumberText)}\""
+            : string.Empty;
+
+        return $"<pre class=\"we-code-block\"{styleAttribute}{lineNumbersAttribute}{lineNumberTextAttribute}><code>{encodedCode}</code></pre>";
+    }
+
+    private static string BuildCodeBlockLineNumberText(string codeText)
+    {
+        var normalized = codeText.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\r", "\n", StringComparison.Ordinal);
+
+        if (normalized.EndsWith("\n", StringComparison.Ordinal))
+        {
+            normalized = normalized[..^1];
+        }
+
+        var lineCount = Math.Max(1, normalized.Split('\n').Length);
+        var builder = new StringBuilder();
+
+        for (var line = 1; line <= lineCount; line += 1)
+        {
+            if (line > 1)
+            {
+                builder.Append('\n');
+            }
+
+            builder.Append(line);
+        }
+
+        return builder.ToString();
     }
 
     private static string BuildAlignmentAttribute(string? align)
