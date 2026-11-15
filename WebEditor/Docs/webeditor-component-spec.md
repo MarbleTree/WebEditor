@@ -11,7 +11,7 @@ The component is currently part of the WebEditor app rather than a standalone Ra
 ## Features
 
 - Undo and redo; bold, italic, underline; clear formatting.
-- Bulleted and numbered lists; H1, H2 and H3 headings; code blocks with resize support and optional line numbers from a code context menu; left, center, right and justified alignment.
+- Bulleted and numbered lists; H1, H2 and H3 headings; code blocks with resize support plus code-context options for line numbers, block alignment (left/center/right), and content alignment (left/center/right); left, center, right and justified alignment.
 - Insert, edit and remove links.
 - Insert tables up to 8 rows by 8 columns; add/remove rows and columns; merge/split cells; resize rows, columns and tables; configure header rows and cell presentation from the table context menu.
 - Insert images from a URL or file. Small files can be embedded as data URLs; larger files can be uploaded to StorageService or replaced with a hosted image URL. Image display options and removal are available from the toolbar/context menu.

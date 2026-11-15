@@ -67,6 +67,8 @@ public sealed class DocumentBlock
     public int? CodeWidth { get; set; }
 
     public int? CodeHeight { get; set; }
+
+    public string? BlockAlign { get; set; }
 }
 
 public sealed class DocumentRun

@@ -291,6 +291,8 @@
                 element.style.minHeight = "84px";
             }
 
+            this.setCodeBlockAlignment(element, this.getCodeBlockAlignment(element));
+
             this.updateCodeBlockLineNumbers(element);
         });
     }
@@ -332,6 +334,56 @@
         }
 
         return normalized;
+    }
+
+
+    getCodeBlockAlignment(codeBlock) {
+
+        if (!codeBlock) {
+            return "left";
+        }
+
+        const dataAlign = (codeBlock.dataset.blockAlign || "").trim().toLowerCase();
+
+        if (dataAlign === "left" || dataAlign === "center" || dataAlign === "right") {
+            return dataAlign;
+        }
+
+        const marginLeft = (codeBlock.style.marginLeft || "").trim().toLowerCase();
+        const marginRight = (codeBlock.style.marginRight || "").trim().toLowerCase();
+
+        if (marginLeft === "auto" && (marginRight === "0" || marginRight === "0px")) {
+            return "right";
+        }
+
+        if (marginLeft === "auto" && marginRight === "auto") {
+            return "center";
+        }
+
+        return "left";
+    }
+
+
+    setCodeBlockAlignment(codeBlock, alignment) {
+
+        if (!codeBlock) {
+            return;
+        }
+
+        const normalized = alignment === "center" || alignment === "right" ? alignment : "left";
+
+        if (normalized === "center") {
+            codeBlock.style.marginLeft = "auto";
+            codeBlock.style.marginRight = "auto";
+        } else if (normalized === "right") {
+            codeBlock.style.marginLeft = "auto";
+            codeBlock.style.marginRight = "0";
+        } else {
+            codeBlock.style.marginLeft = "0";
+            codeBlock.style.marginRight = "auto";
+        }
+
+        codeBlock.dataset.blockAlign = normalized;
     }
 
 
@@ -1706,6 +1758,66 @@
         lineNumbersButton.textContent = "Show line numbers";
         menu.appendChild(lineNumbersButton);
 
+        const alignButton = document.createElement("button");
+        alignButton.type = "button";
+        alignButton.className = "cell-context-item has-submenu";
+        alignButton.dataset.action = "show-code-align";
+        alignButton.innerHTML = "<span>Align</span><span class=\"submenu-chevron\">›</span>";
+        menu.appendChild(alignButton);
+
+        const alignPanel = document.createElement("div");
+        alignPanel.className = "cell-context-submenu grouped-actions code-align-submenu";
+        alignPanel.dataset.group = "code-align";
+        alignPanel.hidden = true;
+
+        const blockAlignLabel = document.createElement("div");
+        blockAlignLabel.className = "code-align-label";
+        blockAlignLabel.textContent = "Block align";
+        alignPanel.appendChild(blockAlignLabel);
+
+        const blockAlignRow = document.createElement("div");
+        blockAlignRow.className = "code-align-options";
+
+        [
+            { action: "code-block-align-left", label: "Left" },
+            { action: "code-block-align-center", label: "Center" },
+            { action: "code-block-align-right", label: "Right" }
+        ].forEach(item => {
+            const option = document.createElement("button");
+            option.type = "button";
+            option.className = "cell-context-align";
+            option.dataset.action = item.action;
+            option.textContent = item.label;
+            blockAlignRow.appendChild(option);
+        });
+
+        alignPanel.appendChild(blockAlignRow);
+
+        const contentAlignLabel = document.createElement("div");
+        contentAlignLabel.className = "code-align-label";
+        contentAlignLabel.textContent = "Content align";
+        alignPanel.appendChild(contentAlignLabel);
+
+        const contentAlignRow = document.createElement("div");
+        contentAlignRow.className = "code-align-options";
+
+        [
+            { action: "code-content-align-left", label: "Left" },
+            { action: "code-content-align-center", label: "Center" },
+            { action: "code-content-align-right", label: "Right" }
+        ].forEach(item => {
+            const option = document.createElement("button");
+            option.type = "button";
+            option.className = "cell-context-align";
+            option.dataset.action = item.action;
+            option.textContent = item.label;
+            contentAlignRow.appendChild(option);
+        });
+
+        alignPanel.appendChild(contentAlignRow);
+
+        menu.appendChild(alignPanel);
+
         const resetSizeButton = document.createElement("button");
         resetSizeButton.type = "button";
         resetSizeButton.className = "cell-context-item";
@@ -1744,6 +1856,24 @@
 
             event.preventDefault();
             event.stopPropagation();
+            const action = button.dataset.action || "";
+
+            if (action === "show-code-align") {
+                const panel = menu.querySelector(".cell-context-submenu[data-group='code-align']");
+
+                if (!panel) {
+                    return;
+                }
+
+                const shouldShow = panel.hidden;
+                this.hideSubmenus(menu);
+                if (shouldShow) {
+                    this.positionCellSubmenu(panel, button);
+                    this.syncCodeMenuState();
+                }
+                return;
+            }
+
             this.executeCodeMenuAction(button.dataset.action || "");
         });
     }
@@ -1813,6 +1943,24 @@
                 this.updateCodeBlockLineNumbers(codeBlock);
                 break;
             }
+            case "code-block-align-left":
+                this.setCodeBlockAlignment(codeBlock, "left");
+                break;
+            case "code-block-align-center":
+                this.setCodeBlockAlignment(codeBlock, "center");
+                break;
+            case "code-block-align-right":
+                this.setCodeBlockAlignment(codeBlock, "right");
+                break;
+            case "code-content-align-left":
+                codeBlock.style.textAlign = "left";
+                break;
+            case "code-content-align-center":
+                codeBlock.style.textAlign = "center";
+                break;
+            case "code-content-align-right":
+                codeBlock.style.textAlign = "right";
+                break;
             case "reset-code-size":
                 codeBlock.style.width = "";
                 codeBlock.style.minHeight = "";
@@ -1858,6 +2006,7 @@
         this.setActiveCodeBlock(codeBlock);
         this.hideCellContextMenu();
         this.hideImageContextMenu();
+        this.hideSubmenus(this.codeMenuPanel);
         this.syncCodeMenuState();
         this.positionCodeContextMenu();
         this.codeMenuPanel.hidden = false;
@@ -1920,6 +2069,7 @@
             return;
         }
 
+        this.hideSubmenus(this.codeMenuPanel);
         this.codeMenuPanel.hidden = true;
         document.removeEventListener("mousedown", this.handleCodeMenuDocumentMouseDown, true);
         document.removeEventListener("keydown", this.handleCodeMenuDocumentKeyDown, true);
@@ -2072,6 +2222,46 @@
 
         const showLineNumbers = this.activeCodeBlockElement.dataset.lineNumbers === "true";
         toggleButton.textContent = showLineNumbers ? "Hide line numbers" : "Show line numbers";
+
+        const blockAlignment = this.getCodeBlockAlignment(this.activeCodeBlockElement);
+        const contentAlignment = (this.activeCodeBlockElement.style.textAlign || "left").trim().toLowerCase();
+        const normalizedContentAlignment = contentAlignment === "center" || contentAlignment === "right"
+            ? contentAlignment
+            : "left";
+
+        const blockAlignActions = [
+            "code-block-align-left",
+            "code-block-align-center",
+            "code-block-align-right"
+        ];
+
+        const contentAlignActions = [
+            "code-content-align-left",
+            "code-content-align-center",
+            "code-content-align-right"
+        ];
+
+        blockAlignActions.forEach(action => {
+            const button = this.codeMenuPanel.querySelector(`button[data-action='${action}']`);
+
+            if (!button) {
+                return;
+            }
+
+            const isSelected = action === `code-block-align-${blockAlignment}`;
+            button.classList.toggle("is-selected", isSelected);
+        });
+
+        contentAlignActions.forEach(action => {
+            const button = this.codeMenuPanel.querySelector(`button[data-action='${action}']`);
+
+            if (!button) {
+                return;
+            }
+
+            const isSelected = action === `code-content-align-${normalizedContentAlignment}`;
+            button.classList.toggle("is-selected", isSelected);
+        });
     }
 
 
@@ -2140,6 +2330,9 @@
             this.activeCodeBlockElement.dataset.lineNumbers = "false";
         }
 
+        this.setCodeBlockAlignment(
+            this.activeCodeBlockElement,
+            this.getCodeBlockAlignment(this.activeCodeBlockElement));
         this.updateCodeBlockLineNumbers(this.activeCodeBlockElement);
         this.activeCodeBlockElement.classList.add("is-active-code-block");
 
@@ -3998,6 +4191,7 @@
                 id: this.nextBlockId(),
                 type: "code",
                 align: this.getAlignment(element),
+                blockAlign: this.getCodeBlockAlignment(element),
                 showLineNumbers: element.dataset.lineNumbers === "true",
                 codeWidth,
                 codeHeight,

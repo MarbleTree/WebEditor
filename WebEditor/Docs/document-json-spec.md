@@ -157,6 +157,7 @@ Additional fields depend on block `type`.
 {
   "id": "b6",
   "type": "code",
+  "blockAlign": "center",
 	"showLineNumbers": true,
   "codeWidth": 760,
   "codeHeight": 220,
@@ -167,6 +168,7 @@ Additional fields depend on block `type`.
 ```
 
 - `content` (`array<run>`): serialized code text runs. New lines are represented by `"\n"` within run text.
+- `blockAlign` (`string`, optional): code block container alignment (`left`, `center`, `right`).
 - `showLineNumbers` (`boolean`, optional): whether the code block line-number gutter is shown.
 - `codeWidth` (`number`, optional): explicit code block width in px when resized horizontally.
 - `codeHeight` (`number`, optional): explicit minimum code block height in px when resized vertically.

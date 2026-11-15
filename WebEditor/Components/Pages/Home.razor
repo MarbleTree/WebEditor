@@ -410,10 +410,27 @@ else
 
         var styles = new List<string>();
         var align = block.Align?.Trim().ToLowerInvariant();
+        var blockAlign = block.BlockAlign?.Trim().ToLowerInvariant();
 
         if (align is "left" or "center" or "right" or "justify")
         {
             styles.Add($"text-align:{align}");
+        }
+
+        if (blockAlign == "center")
+        {
+            styles.Add("margin-left:auto");
+            styles.Add("margin-right:auto");
+        }
+        else if (blockAlign == "right")
+        {
+            styles.Add("margin-left:auto");
+            styles.Add("margin-right:0");
+        }
+        else if (blockAlign == "left")
+        {
+            styles.Add("margin-left:0");
+            styles.Add("margin-right:auto");
         }
 
         if (block.CodeWidth is > 0)

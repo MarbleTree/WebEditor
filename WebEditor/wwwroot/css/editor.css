@@ -336,6 +336,26 @@
     width: 220px;
 }
 
+.code-align-submenu {
+    min-width: 248px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.code-align-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #4b5563;
+    padding: 0 2px;
+}
+
+.code-align-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
 .image-context-menu {
     position: fixed;
     z-index: 25;
