@@ -206,25 +206,78 @@ else
     private static string RenderBlock(DocumentBlock block)
     {
         var blockType = block.Type?.ToLowerInvariant();
-        var alignAttribute = BuildAlignmentAttribute(block.Align);
+        var contentStyleAttribute = BuildAlignmentAttribute(block.Align);
+        var blockStyleAttribute = BuildBlockStyleAttribute(block);
 
         return blockType switch
         {
-            "heading" => RenderHeading(block, alignAttribute),
-            "paragraph" => $"<p{alignAttribute}>{RenderRuns(block.Content)}</p>",
-            "blockquote" => $"<blockquote{alignAttribute}>{RenderRuns(block.Content)}</blockquote>",
+            "heading" => RenderHeading(block, contentStyleAttribute, blockStyleAttribute),
+            "paragraph" => $"<p{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</p>",
+            "blockquote" => $"<blockquote{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</blockquote>",
             "code" => RenderCodeBlock(block),
-            "list" => RenderList(block, alignAttribute),
+            "list" => RenderList(block, contentStyleAttribute),
             "table" => RenderTable(block),
             "attachment" => RenderAttachment(block),
-            _ => $"<p{alignAttribute}>{RenderRuns(block.Content)}</p>"
+            _ => $"<p{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</p>"
         };
     }
 
-    private static string RenderHeading(DocumentBlock block, string alignAttribute)
+    private static string RenderHeading(DocumentBlock block, string contentStyleAttribute, string blockStyleAttribute)
     {
         var level = block.Level is >= 1 and <= 6 ? block.Level.Value : 1;
-        return $"<h{level}{alignAttribute}>{RenderRuns(block.Content)}</h{level}>";
+        return $"<h{level}{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</h{level}>";
+    }
+
+    private static string BuildBlockStyleAttribute(DocumentBlock block)
+    {
+        var styleParts = new List<string>();
+
+        if (block.BlockWidth is > 0)
+        {
+            styleParts.Add($"width:{block.BlockWidth.Value}px");
+        }
+
+        var blockAlign = block.BlockAlign?.Trim().ToLowerInvariant();
+
+        if (blockAlign == "center")
+        {
+            styleParts.Add("margin-left:auto");
+            styleParts.Add("margin-right:auto");
+        }
+        else if (blockAlign == "right")
+        {
+            styleParts.Add("margin-left:auto");
+            styleParts.Add("margin-right:0");
+        }
+        else if (blockAlign == "left")
+        {
+            styleParts.Add("margin-left:0");
+            styleParts.Add("margin-right:auto");
+        }
+
+        return styleParts.Count > 0
+            ? $" style=\"{string.Join(';', styleParts)};\""
+            : string.Empty;
+    }
+
+    private static string MergeStyleAttributes(string first, string second)
+    {
+        if (string.IsNullOrEmpty(first))
+        {
+            return second;
+        }
+
+        if (string.IsNullOrEmpty(second))
+        {
+            return first;
+        }
+
+        var firstValue = first.Replace(" style=\"", string.Empty, StringComparison.Ordinal)
+            .TrimEnd('"', '>');
+        var secondValue = second.Replace(" style=\"", string.Empty, StringComparison.Ordinal)
+            .TrimEnd('"', '>');
+
+        return $" style=\"{firstValue.TrimEnd(';')};{secondValue}\"";
     }
 
     private static string RenderList(DocumentBlock block, string alignAttribute)

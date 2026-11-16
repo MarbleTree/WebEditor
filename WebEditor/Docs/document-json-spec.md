@@ -45,11 +45,15 @@ Additional fields depend on block `type`.
   "id": "b1",
   "type": "heading",
   "level": 1,
+	"blockAlign": "center",
+  "blockWidth": 620,
   "content": [ /* runs */ ]
 }
 ```
 
 - `level` (`number`): produced from HTML tag (`H1`/`H2`/`H3` currently).
+- `blockAlign` (`string`, optional): heading block alignment (`left`, `center`, `right`).
+- `blockWidth` (`number`, optional): heading block width in px when resized.
 - `content` (`array<run>`)
 
 ### 2.2 Paragraph block
@@ -59,11 +63,15 @@ Additional fields depend on block `type`.
   "id": "b2",
   "type": "paragraph",
   "align": "center",
+	"blockAlign": "left",
+  "blockWidth": 640,
   "content": [ /* runs */ ]
 }
 ```
 
 - `content` (`array<run>`)
+- `blockAlign` (`string`, optional): paragraph block alignment (`left`, `center`, `right`).
+- `blockWidth` (`number`, optional): paragraph block width in px when resized.
 
 ### 2.3 Blockquote block
 
@@ -71,11 +79,15 @@ Additional fields depend on block `type`.
 {
   "id": "b3",
   "type": "blockquote",
+	"blockAlign": "right",
+  "blockWidth": 520,
   "content": [ /* runs */ ]
 }
 ```
 
 - `content` (`array<run>`)
+- `blockAlign` (`string`, optional): blockquote alignment (`left`, `center`, `right`).
+- `blockWidth` (`number`, optional): blockquote width in px when resized.
 
 ### 2.4 List block
 

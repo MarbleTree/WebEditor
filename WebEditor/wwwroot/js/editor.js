@@ -21,6 +21,8 @@
         this.activeCodeBlockElement = null;
         this.codeMenuTrigger = null;
         this.codeMenuPanel = null;
+        this.activeTextBlockElement = null;
+        this.textBlockResizeTrigger = null;
         this.documentWidthTrigger = null;
         this.documentWidthMenu = null;
         this.documentPixelWidth = null;
@@ -93,14 +95,7 @@
         };
 
         this.handleCellMenuViewportChange = () => {
-            this.positionCellMenuTrigger();
-            this.positionCellContextMenu();
-            this.positionVisibleSubmenus(this.cellMenuPanel);
-            this.positionImageMenuTrigger();
-            this.positionImageContextMenu();
-            this.positionVisibleSubmenus(this.imageMenuPanel);
-            this.positionCodeMenuTrigger();
-            this.positionCodeContextMenu();
+            this.positionAllBlockContextOverlays();
         };
 
         this.handleImageMenuDocumentMouseDown = event => {
@@ -179,6 +174,10 @@
             this.renderDocumentRuler();
         };
 
+        this.handleTextBlockViewportChange = () => {
+            this.positionTextBlockResizeTrigger();
+        };
+
         this.editorElement =
             this.rootElement.querySelector("[data-role='editor']");
 
@@ -201,6 +200,7 @@
         this.initializeCellContextMenu();
         this.initializeImageContextMenu();
         this.initializeCodeContextMenu();
+        this.initializeTextBlockResizeHandle();
 
         this.updateOutputs();
     }
@@ -210,14 +210,37 @@
 
         this.hideTableSizePicker();
         this.finishActiveResize();
-        this.hideCellContextMenu();
+        this.hideAllBlockContextMenus();
         this.hideCellMenuTrigger();
-        this.hideImageContextMenu();
         this.hideImageMenuTrigger();
-        this.hideCodeContextMenu();
         this.hideCodeMenuTrigger();
+        this.hideTextBlockResizeTrigger();
         this.hideDocumentWidthMenu();
         window.removeEventListener("resize", this.handleDocumentRulerResize);
+        window.removeEventListener("resize", this.handleTextBlockViewportChange);
+        window.removeEventListener("scroll", this.handleTextBlockViewportChange, true);
+    }
+
+
+    hideAllBlockContextMenus() {
+
+        this.hideCellContextMenu();
+        this.hideImageContextMenu();
+        this.hideCodeContextMenu();
+    }
+
+
+    positionAllBlockContextOverlays() {
+
+        this.positionCellMenuTrigger();
+        this.positionCellContextMenu();
+        this.positionVisibleSubmenus(this.cellMenuPanel);
+        this.positionImageMenuTrigger();
+        this.positionImageContextMenu();
+        this.positionVisibleSubmenus(this.imageMenuPanel);
+        this.positionCodeMenuTrigger();
+        this.positionCodeContextMenu();
+        this.positionTextBlockResizeTrigger();
     }
 
 
@@ -266,11 +289,28 @@
             const block = button.dataset.block;
 
             if (block) {
+                if ((block || "").trim().toUpperCase() === "PRE") {
+                    this.insertCodeBlockAfterCurrentBlock();
+                    return;
+                }
+
                 this.formatBlock(block);
                 return;
             }
 
             switch (action) {
+                case "block-align-left":
+                    this.setSelectedTextBlockAlignment("left");
+                    break;
+                case "block-align-center":
+                    this.setSelectedTextBlockAlignment("center");
+                    break;
+                case "block-align-right":
+                    this.setSelectedTextBlockAlignment("right");
+                    break;
+                case "block-width-reset":
+                    this.resetSelectedTextBlockWidth();
+                    break;
                 case "create-link":
                     this.createLink();
                     break;
@@ -739,6 +779,171 @@
     }
 
 
+    isResizableTextBlock(element) {
+
+        if (!element || element.nodeType !== Node.ELEMENT_NODE) {
+            return false;
+        }
+
+        const tag = element.tagName.toUpperCase();
+
+        if ((tag !== "P" && tag !== "H1" && tag !== "H2" && tag !== "H3" && tag !== "BLOCKQUOTE")
+            || element.closest("table")) {
+            return false;
+        }
+
+        if (tag === "P") {
+            if (element.querySelector("img,table,pre,code")) {
+                return false;
+            }
+
+            const text = (element.textContent || "").replace(/\u00a0/g, " ").trim();
+            return text.length > 0;
+        }
+
+        return true;
+    }
+
+
+    initializeTextBlockResizeHandle() {
+
+        if (!this.rootElement) {
+            return;
+        }
+
+        const trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.className = "text-block-resize-trigger";
+        trigger.title = "Resize block width";
+        trigger.setAttribute("aria-label", "Resize block width");
+        trigger.textContent = "↔";
+        trigger.hidden = true;
+
+        this.rootElement.appendChild(trigger);
+        this.textBlockResizeTrigger = trigger;
+
+        trigger.addEventListener("mousedown", event => {
+            if (!this.activeTextBlockElement) {
+                return;
+            }
+
+            event.preventDefault();
+            event.stopPropagation();
+
+            const blockRect = this.activeTextBlockElement.getBoundingClientRect();
+
+            this.startResize({
+                type: "text-block-width",
+                block: this.activeTextBlockElement,
+                startX: event.clientX,
+                startWidth: blockRect.width
+            });
+        });
+    }
+
+
+    getSelectedTextBlockElement() {
+
+        if (!this.editorElement) {
+            return null;
+        }
+
+        const selection = window.getSelection();
+
+        if (!selection || selection.rangeCount === 0) {
+            return null;
+        }
+
+        const anchorNode = selection.anchorNode;
+        const anchorElement = anchorNode?.nodeType === Node.ELEMENT_NODE
+            ? anchorNode
+            : anchorNode?.parentElement;
+
+        const block = anchorElement?.closest("p,h1,h2,h3,blockquote");
+
+        return block && this.editorElement.contains(block)
+            ? block
+            : null;
+    }
+
+
+    setTextBlockAlignment(block, alignment) {
+
+        if (!block || !this.isResizableTextBlock(block)) {
+            return;
+        }
+
+        const normalized = alignment === "center" || alignment === "right" ? alignment : "left";
+
+        if (normalized === "center") {
+            block.style.marginLeft = "auto";
+            block.style.marginRight = "auto";
+        } else if (normalized === "right") {
+            block.style.marginLeft = "auto";
+            block.style.marginRight = "0";
+        } else {
+            block.style.marginLeft = "0";
+            block.style.marginRight = "auto";
+        }
+
+        block.dataset.blockAlign = normalized;
+    }
+
+
+    setSelectedTextBlockAlignment(alignment) {
+
+        const block = this.getSelectedTextBlockElement();
+
+        if (!block) {
+            return;
+        }
+
+        this.setTextBlockAlignment(block, alignment);
+        this.updateOutputs();
+    }
+
+
+    resetSelectedTextBlockWidth() {
+
+        const block = this.getSelectedTextBlockElement();
+
+        if (!block) {
+            return;
+        }
+
+        block.style.width = "";
+        this.setTextBlockAlignment(block, "left");
+        this.updateOutputs();
+    }
+
+
+    getTextBlockAlignment(block) {
+
+        if (!block || !this.isResizableTextBlock(block)) {
+            return "left";
+        }
+
+        const dataAlign = (block.dataset.blockAlign || "").trim().toLowerCase();
+
+        if (dataAlign === "left" || dataAlign === "center" || dataAlign === "right") {
+            return dataAlign;
+        }
+
+        const marginLeft = (block.style.marginLeft || "").trim().toLowerCase();
+        const marginRight = (block.style.marginRight || "").trim().toLowerCase();
+
+        if (marginLeft === "auto" && (marginRight === "0" || marginRight === "0px")) {
+            return "right";
+        }
+
+        if (marginLeft === "auto" && marginRight === "auto") {
+            return "center";
+        }
+
+        return "left";
+    }
+
+
     initializeTableSizePicker(toolbar) {
 
         const insertButton = toolbar.querySelector("[data-action='insert-table']");
@@ -1162,6 +1367,8 @@
 
     insertImage() {
 
+        this.setActiveTextBlock(null);
+
         const imageUrlInput = prompt("Enter image URL. Leave empty to upload an image file:", "");
 
         if (imageUrlInput === null) {
@@ -1247,48 +1454,44 @@
             return;
         }
 
+        this.setActiveTextBlock(null);
+
+        const imageParagraph = this.createImageBlock(src, altText, attachmentId);
+        const trailingParagraph = this.createTrailingParagraphBlock();
+
+        this.insertBlockByType("image", {
+            primaryNode: imageParagraph,
+            trailingNode: trailingParagraph,
+            focusNode: trailingParagraph
+        });
+
+        this.updateOutputs();
+    }
+
+
+    createImageBlock(src, altText, attachmentId = null) {
+
         const image = document.createElement("img");
         image.src = src;
         image.alt = altText || "image";
+
         if (attachmentId) {
             image.setAttribute("data-attachment-id", attachmentId);
         }
+
         this.setImageDisplayOption(image, "medium");
 
         const paragraph = document.createElement("p");
         paragraph.appendChild(image);
+        return paragraph;
+    }
+
+
+    createTrailingParagraphBlock() {
 
         const trailingParagraph = document.createElement("p");
         trailingParagraph.appendChild(document.createElement("br"));
-
-        const selection = window.getSelection();
-
-        if (!selection) {
-            return;
-        }
-
-        this.restoreSelection();
-
-        let range = null;
-
-        if (selection.rangeCount > 0 && this.isInsideEditor(selection.anchorNode)) {
-            range = selection.getRangeAt(0);
-        } else {
-            range = this.createEditorEndRange();
-            selection.removeAllRanges();
-            selection.addRange(range);
-        }
-
-        range.deleteContents();
-
-        const fragment = document.createDocumentFragment();
-        fragment.appendChild(paragraph);
-        fragment.appendChild(trailingParagraph);
-
-        range.insertNode(fragment);
-
-        this.focusNode(trailingParagraph);
-        this.updateOutputs();
+        return trailingParagraph;
     }
 
 
@@ -2642,6 +2845,7 @@
         this.activeImageElement = image;
         this.activeImageElement.classList.add("is-active-image");
         this.setActiveCodeBlock(null);
+        this.setActiveTextBlock(null);
 
         this.positionImageMenuTrigger();
 
@@ -2676,6 +2880,7 @@
 
         this.activeCodeBlockElement = codeBlock;
         this.activeCodeBlockElement.classList.add("we-code-block");
+        this.setActiveTextBlock(null);
 
         if (this.activeCodeBlockElement.dataset.lineNumbers !== "true"
             && this.activeCodeBlockElement.dataset.lineNumbers !== "false") {
@@ -2694,6 +2899,63 @@
             this.syncCodeMenuState();
             this.positionCodeContextMenu();
         }
+    }
+
+
+    setActiveTextBlock(block) {
+
+        if (this.activeTextBlockElement === block) {
+            this.positionTextBlockResizeTrigger();
+            return;
+        }
+
+        if (!block || !this.editorElement || !this.editorElement.contains(block) || !this.isResizableTextBlock(block)) {
+            this.activeTextBlockElement = null;
+            window.removeEventListener("resize", this.handleTextBlockViewportChange);
+            window.removeEventListener("scroll", this.handleTextBlockViewportChange, true);
+            this.hideTextBlockResizeTrigger();
+            return;
+        }
+
+        this.activeTextBlockElement = block;
+        window.addEventListener("resize", this.handleTextBlockViewportChange);
+        window.addEventListener("scroll", this.handleTextBlockViewportChange, true);
+        this.positionTextBlockResizeTrigger();
+    }
+
+
+    hideTextBlockResizeTrigger() {
+
+        if (!this.textBlockResizeTrigger) {
+            return;
+        }
+
+        this.textBlockResizeTrigger.hidden = true;
+    }
+
+
+    positionTextBlockResizeTrigger() {
+
+        if (!this.textBlockResizeTrigger || !this.activeTextBlockElement || !this.editorElement) {
+            this.hideTextBlockResizeTrigger();
+            return;
+        }
+
+        if (!this.editorElement.contains(this.activeTextBlockElement) || !this.isResizableTextBlock(this.activeTextBlockElement)) {
+            this.hideTextBlockResizeTrigger();
+            return;
+        }
+
+        const blockRect = this.activeTextBlockElement.getBoundingClientRect();
+        const triggerWidth = 16;
+        const triggerHeight = 16;
+
+        const left = Math.round(blockRect.right - Math.floor(triggerWidth / 2));
+        const top = Math.round(blockRect.top + Math.max(0, (blockRect.height - triggerHeight) / 2));
+
+        this.textBlockResizeTrigger.style.left = `${left}px`;
+        this.textBlockResizeTrigger.style.top = `${top}px`;
+        this.textBlockResizeTrigger.hidden = false;
     }
 
 
@@ -3084,6 +3346,7 @@
             this.setActiveCodeBlock(codeBlock);
             this.setActiveImageElement(null);
             this.setActiveTableCell(null);
+            this.setActiveTextBlock(null);
             this.clearSelectedTableCells();
             this.selectionAnchorCell = null;
             return;
@@ -3095,6 +3358,7 @@
             this.setActiveImageElement(image);
             this.setActiveCodeBlock(null);
             this.setActiveTableCell(null);
+            this.setActiveTextBlock(null);
             this.clearSelectedTableCells();
             this.selectionAnchorCell = null;
             return;
@@ -3102,6 +3366,14 @@
 
         this.setActiveImageElement(null);
         this.setActiveCodeBlock(null);
+
+        const textBlock = event.target?.closest("p,h1,h2,h3,blockquote");
+
+        if (textBlock && this.editorElement?.contains(textBlock) && this.isResizableTextBlock(textBlock)) {
+            this.setActiveTextBlock(textBlock);
+        } else {
+            this.setActiveTextBlock(null);
+        }
 
         const cell = event.target?.closest("td,th");
 
@@ -3112,6 +3384,7 @@
         }
 
         this.setActiveTableCell(cell);
+        this.setActiveTextBlock(null);
 
         if (event.shiftKey && this.selectionAnchorCell && this.selectionAnchorCell.closest("table") === cell.closest("table")) {
             this.selectTableCellRange(this.selectionAnchorCell, cell);
@@ -3185,6 +3458,18 @@
         this.hideCellContextMenu();
         this.hideImageContextMenu();
         this.hideCodeContextMenu();
+
+        const image = event.target?.closest("img");
+
+        if (image && this.editorElement?.contains(image)) {
+            this.setActiveImageElement(image);
+            this.setActiveCodeBlock(null);
+            this.setActiveTableCell(null);
+            this.setActiveTextBlock(null);
+            this.clearSelectedTableCells();
+            this.selectionAnchorCell = null;
+            return;
+        }
 
         const resizeIntent = this.getResizeIntent(event);
 
@@ -3375,6 +3660,27 @@
             }
         }
 
+        const textBlock = targetElement.closest("p,h1,h2,h3,blockquote");
+
+        if (textBlock
+            && this.editorElement.contains(textBlock)
+            && this.isResizableTextBlock(textBlock)
+            && !textBlock.closest("table")) {
+            const threshold = 8;
+            const blockRect = textBlock.getBoundingClientRect();
+            const nearBlockRight = Math.abs(event.clientX - blockRect.right) <= threshold;
+            const withinBlockY = event.clientY >= blockRect.top - threshold && event.clientY <= blockRect.bottom + threshold;
+
+            if (nearBlockRight && withinBlockY) {
+                return {
+                    type: "text-block-width",
+                    block: textBlock,
+                    startX: event.clientX,
+                    startWidth: blockRect.width
+                };
+            }
+        }
+
         const table = targetElement.closest("table");
 
         if (!table || !this.editorElement.contains(table)) {
@@ -3468,7 +3774,7 @@
 
         this.editorElement.classList.remove("we-resize-col", "we-resize-row");
 
-        if (type === "column-width" || type === "table-width" || type === "code-width") {
+        if (type === "column-width" || type === "table-width" || type === "code-width" || type === "text-block-width") {
             this.editorElement.classList.add("we-resize-col");
             return;
         }
@@ -3485,6 +3791,7 @@
             case "column-width":
             case "table-width":
             case "code-width":
+            case "text-block-width":
                 return "ew-resize";
             case "row-height":
             case "code-height":
@@ -3519,6 +3826,11 @@
             this.setRowHeight(intent.table, intent.rowIndex, intent.startRowHeight);
         }
 
+        if (intent.type === "text-block-width") {
+            intent.block.style.width = `${Math.round(intent.startWidth)}px`;
+            this.setTextBlockAlignment(intent.block, this.getTextBlockAlignment(intent.block));
+        }
+
         document.addEventListener("mousemove", this.handleResizeDocumentMouseMove, true);
         document.addEventListener("mouseup", this.handleResizeDocumentMouseUp, true);
     }
@@ -3535,6 +3847,7 @@
         const minRowHeight = 28;
         const minCodeWidth = 220;
         const minCodeHeight = 72;
+        const minTextBlockWidth = 180;
 
         switch (this.activeResize.type) {
             case "code-width": {
@@ -3555,6 +3868,14 @@
                 if (!this.codeMenuPanel?.hidden) {
                     this.positionCodeContextMenu();
                 }
+                break;
+            }
+            case "text-block-width": {
+                const deltaX = event.clientX - this.activeResize.startX;
+                const nextWidth = Math.max(minTextBlockWidth, this.activeResize.startWidth + deltaX);
+                this.activeResize.block.style.width = `${Math.round(nextWidth)}px`;
+                this.setTextBlockAlignment(this.activeResize.block, this.getTextBlockAlignment(this.activeResize.block));
+                this.positionTextBlockResizeTrigger();
                 break;
             }
             case "table-width": {
@@ -3599,6 +3920,8 @@
             this.setEditorResizeCursor(null);
             this.editorElement.focus();
         }
+
+        this.positionTextBlockResizeTrigger();
 
         this.updateOutputs();
     }
@@ -3968,36 +4291,126 @@
         table.appendChild(body);
         this.applyTableVisualStyle(table);
 
-        const trailingParagraph = document.createElement("p");
-        trailingParagraph.appendChild(document.createElement("br"));
+        const trailingParagraph = this.createTrailingParagraphBlock();
 
-        const selection = window.getSelection();
+        this.insertBlockByType("table", {
+            primaryNode: table,
+            trailingNode: trailingParagraph
+        });
 
-        if (!selection) {
-            return null;
+        return table;
+    }
+
+
+    insertCodeBlockAfterCurrentBlock() {
+
+        if (!this.editorElement) {
+            return;
+        }
+
+        const codeBlock = document.createElement("pre");
+        codeBlock.className = "we-code-block";
+        codeBlock.dataset.lineNumbers = "false";
+        codeBlock.dataset.blockAlign = "left";
+        codeBlock.style.minHeight = "84px";
+
+        const code = document.createElement("code");
+        code.appendChild(document.createElement("br"));
+        codeBlock.appendChild(code);
+
+        const trailingParagraph = this.createTrailingParagraphBlock();
+
+        this.insertBlockByType("code", {
+            primaryNode: codeBlock,
+            trailingNode: trailingParagraph,
+            activate: () => this.setActiveCodeBlock(codeBlock),
+            focusNode: codeBlock
+        });
+
+        this.updateOutputs();
+    }
+
+
+    insertBlockByType(blockType, options) {
+
+        const primaryNode = options?.primaryNode || null;
+
+        if (!primaryNode) {
+            return;
+        }
+
+        const nodes = [primaryNode];
+
+        if (options?.trailingNode) {
+            nodes.push(options.trailingNode);
+        }
+
+        this.insertBlockNodesAfterCurrentBlock(nodes);
+
+        if (typeof options?.activate === "function") {
+            options.activate();
+        }
+
+        if (options?.focusNode) {
+            this.focusNode(options.focusNode);
+        }
+
+        this.rootElement.dataset.lastInsertedBlockType = blockType || "unknown";
+    }
+
+
+    insertBlockNodesAfterCurrentBlock(nodes) {
+
+        if (!this.editorElement || !nodes || nodes.length === 0) {
+            return;
         }
 
         this.restoreSelection();
 
-        let range = null;
+        const selection = window.getSelection();
+        const anchorNode = selection && selection.rangeCount > 0 && this.isInsideEditor(selection.anchorNode)
+            ? selection.anchorNode
+            : (this.savedRange && this.isInsideEditor(this.savedRange.startContainer)
+                ? this.savedRange.startContainer
+                : null);
 
-        if (selection.rangeCount > 0 && this.isInsideEditor(selection.anchorNode)) {
-            range = selection.getRangeAt(0);
-        } else {
-            range = this.createEditorEndRange();
-            selection.removeAllRanges();
-            selection.addRange(range);
+        const anchorBlock = this.getEditorRootBlock(anchorNode);
+        const fragment = document.createDocumentFragment();
+
+        nodes.forEach(node => {
+            if (node) {
+                fragment.appendChild(node);
+            }
+        });
+
+        if (anchorBlock && anchorBlock.parentNode === this.editorElement) {
+            this.editorElement.insertBefore(fragment, anchorBlock.nextSibling);
+            return;
         }
 
-        range.deleteContents();
+        this.editorElement.appendChild(fragment);
+    }
 
-        const fragment = document.createDocumentFragment();
-        fragment.appendChild(table);
-        fragment.appendChild(trailingParagraph);
 
-        range.insertNode(fragment);
+    getEditorRootBlock(node) {
 
-        return table;
+        if (!node || !this.editorElement) {
+            return null;
+        }
+
+        let current = node.nodeType === Node.ELEMENT_NODE
+            ? node
+            : node.parentElement;
+
+        while (current && current !== this.editorElement) {
+            if (current.parentNode === this.editorElement) {
+                return current;
+            }
+
+            current = current.parentNode;
+        }
+
+        return null;
     }
 
 
@@ -4503,29 +4916,38 @@
         const tag = element.tagName.toUpperCase();
 
         if (tag === "H1" || tag === "H2" || tag === "H3") {
+            const blockWidth = this.getPixelStyleValue(element.style.width);
             return {
                 id: this.nextBlockId(),
                 type: "heading",
                 level: Number.parseInt(tag.substring(1), 10),
                 align: this.getAlignment(element),
+                blockAlign: this.getTextBlockAlignment(element),
+                blockWidth,
                 content: this.getRunsFromElement(element)
             };
         }
 
         if (tag === "P") {
+            const blockWidth = this.getPixelStyleValue(element.style.width);
             return {
                 id: this.nextBlockId(),
                 type: "paragraph",
                 align: this.getAlignment(element),
+                blockAlign: this.getTextBlockAlignment(element),
+                blockWidth,
                 content: this.getRunsFromElement(element)
             };
         }
 
         if (tag === "BLOCKQUOTE") {
+            const blockWidth = this.getPixelStyleValue(element.style.width);
             return {
                 id: this.nextBlockId(),
                 type: "blockquote",
                 align: this.getAlignment(element),
+                blockAlign: this.getTextBlockAlignment(element),
+                blockWidth,
                 content: this.getRunsFromElement(element)
             };
         }
@@ -4616,6 +5038,8 @@
             id: this.nextBlockId(),
             type: "paragraph",
             align: this.getAlignment(element),
+            blockAlign: this.getTextBlockAlignment(element),
+            blockWidth: this.getPixelStyleValue(element.style.width),
             content: this.getRunsFromElement(element)
         };
     }
