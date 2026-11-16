@@ -16,6 +16,10 @@ public sealed class DocumentMeta
     public string Title { get; set; } = "Untitled";
 
     public string Language { get; set; } = "en-US";
+
+    public int? DocumentWidthPercent { get; set; }
+
+    public int? DocumentWidthPx { get; set; }
 }
 
 public sealed class DocumentBlock

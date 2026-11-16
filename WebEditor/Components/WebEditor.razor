@@ -63,7 +63,33 @@
         </div>
     }
 
-    <div data-role="editor" class="editor" contenteditable="true"></div>
+    <div class="editor-surface">
+        <div class="editor-layout-bar">
+            <div class="editor-ruler" data-role="document-ruler" aria-hidden="true">
+                <div class="editor-ruler-scale" data-role="document-ruler-scale"></div>
+                <span class="editor-ruler-dpi">75 DPI</span>
+            </div>
+
+            <button type="button"
+                    class="document-width-trigger"
+                    data-action="toggle-document-width-menu"
+                    title="Document width"
+                    aria-label="Document width"
+                    aria-expanded="false"
+                    aria-haspopup="menu">
+                ⋯
+            </button>
+
+            <div class="editor-layout-menu" data-role="document-width-menu" role="menu" hidden>
+                <button type="button" class="editor-layout-option" data-action="set-document-width" data-value="60" role="menuitemradio" aria-checked="false">60%</button>
+                <button type="button" class="editor-layout-option" data-action="set-document-width" data-value="80" role="menuitemradio" aria-checked="false">80%</button>
+                <button type="button" class="editor-layout-option" data-action="set-document-width" data-value="100" role="menuitemradio" aria-checked="false">100%</button>
+                <button type="button" class="editor-layout-option" data-action="set-document-width" data-value="px">Pixel…</button>
+            </div>
+        </div>
+
+        <div data-role="editor" class="editor" contenteditable="true"></div>
+    </div>
 
     @if (ShowBuiltInOutputs)
     {

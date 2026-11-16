@@ -10,7 +10,8 @@ This document describes the **current** JSON format produced by `wwwroot/js/edit
   "version": 1,
   "meta": {
 	"title": "Article title",
-	"language": "en-US"
+	"language": "en-US",
+	"documentWidthPercent": 100
   },
   "blocks": []
 }
@@ -23,6 +24,8 @@ This document describes the **current** JSON format produced by `wwwroot/js/edit
 - `meta` (`object`)
   - `title` (`string`): taken from first `<h1>` text in editor, fallback `"Untitled"`.
   - `language` (`string`): browser `navigator.language`, fallback `"en-US"`.
+  - `documentWidthPercent` (`number`, optional): document content width as a percentage of the editor/preview box (`60`, `80`, or `100`).
+  - `documentWidthPx` (`number`, optional): explicit document content width in pixels when the Pixel width option is used.
 - `blocks` (`array`): ordered content blocks.
 
 ## 2. Block model

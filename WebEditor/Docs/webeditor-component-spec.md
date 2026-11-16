@@ -11,6 +11,7 @@ The component is currently part of the WebEditor app rather than a standalone Ra
 ## Features
 
 - Undo and redo; bold, italic, underline; clear formatting.
+- Document-width control above the editing surface with explicit `60%`, `80%`, and `100%` presets plus an optional custom pixel width. The width bar includes a 75-DPI ruler and keeps the width menu trigger on the right side. The selected width is serialized in `meta.documentWidthPercent` or `meta.documentWidthPx` and is used by preview rendering.
 - Bulleted and numbered lists; H1, H2 and H3 headings; code blocks with resize support plus code-context options for line numbers, block alignment (left/center/right), and content alignment (left/center/right); left, center, right and justified alignment.
 - Insert, edit and remove links.
 - Insert tables up to 8 rows by 8 columns; add/remove rows and columns; merge/split cells; resize rows, columns and tables; configure header rows and cell presentation from the table context menu.

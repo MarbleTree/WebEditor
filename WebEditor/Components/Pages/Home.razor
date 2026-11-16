@@ -67,7 +67,7 @@ else
 
         <div class="html-preview">
             <h2>HTML Preview</h2>
-            <div class="editor">@((MarkupString)_selectedArticlePreviewHtml)</div>
+            <div class="editor" style="@_selectedArticlePreviewStyle">@((MarkupString)_selectedArticlePreviewHtml)</div>
         </div>
     }
 }
@@ -79,6 +79,7 @@ else
     private long? _selectedArticleId;
     private string _selectedArticleJson = string.Empty;
     private string _selectedArticlePreviewHtml = string.Empty;
+    private string _selectedArticlePreviewStyle = string.Empty;
     private bool _isLoadingDetails;
     private string _detailError = string.Empty;
 
@@ -112,13 +113,16 @@ else
             var article = await ArticleService.GetArticleAsync(articleId);
             _selectedArticle = article;
             _selectedArticleJson = PrettyPrintJson(article.Content);
-            _selectedArticlePreviewHtml = ConvertContentToHtml(article.Content);
+            var preview = ConvertContentToHtml(article.Content);
+            _selectedArticlePreviewHtml = preview.Html;
+            _selectedArticlePreviewStyle = preview.Style;
         }
         catch (HttpRequestException ex)
         {
             _selectedArticle = null;
             _selectedArticleJson = string.Empty;
             _selectedArticlePreviewHtml = string.Empty;
+            _selectedArticlePreviewStyle = string.Empty;
             _detailError = ex.Message;
         }
         finally
@@ -150,11 +154,11 @@ else
         }
     }
 
-    private static string ConvertContentToHtml(string? content)
+    private static (string Html, string Style) ConvertContentToHtml(string? content)
     {
         if (string.IsNullOrWhiteSpace(content))
         {
-            return string.Empty;
+            return (string.Empty, string.Empty);
         }
 
         try
@@ -162,10 +166,11 @@ else
             var model = JsonSerializer.Deserialize<DocumentModel>(
                 content,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var previewStyle = BuildDocumentPreviewStyle(model?.Meta);
 
             if (model?.Blocks is null || model.Blocks.Count == 0)
             {
-                return "<p>No content.</p>";
+                return ("<p>No content.</p>", previewStyle);
             }
 
             var builder = new StringBuilder();
@@ -175,12 +180,27 @@ else
                 builder.Append(RenderBlock(block));
             }
 
-            return builder.ToString();
+            return (builder.ToString(), previewStyle);
         }
         catch (JsonException)
         {
-            return $"<pre>{WebUtility.HtmlEncode(content)}</pre>";
+            return ($"<pre>{WebUtility.HtmlEncode(content)}</pre>", string.Empty);
         }
+    }
+
+    private static string BuildDocumentPreviewStyle(DocumentMeta? meta)
+    {
+        if (meta?.DocumentWidthPx is > 0)
+        {
+            return $"--we-document-content-width:{meta.DocumentWidthPx.Value}px;";
+        }
+
+        if (meta?.DocumentWidthPercent is > 0 and <= 100)
+        {
+            return $"--we-document-content-width:{meta.DocumentWidthPercent.Value}%;";
+        }
+
+        return "--we-document-content-width:100%;";
     }
 
     private static string RenderBlock(DocumentBlock block)

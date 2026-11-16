@@ -1,8 +1,156 @@
 ﻿.editor-container {
-    max-width: 1000px;
+    width: 100%;
+    max-width: none;
     margin: 40px auto;
     font-family: Arial, Helvetica, sans-serif;
 }
+
+
+.editor-surface {
+    position: relative;
+    --we-document-content-width: 100%;
+    --we-document-side-gutter: max(calc((100% - var(--we-document-content-width, 100%)) / 2), 0px);
+}
+
+.editor-layout-bar {
+    position: absolute;
+    top: 8px;
+    left: calc(20px + var(--we-document-side-gutter, 0px));
+    right: calc(20px + var(--we-document-side-gutter, 0px));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    z-index: 5;
+    pointer-events: none;
+}
+
+.editor-ruler {
+    position: relative;
+    height: 28px;
+    border: 1px solid #d4dbe5;
+    border-radius: 6px;
+    background: #ffffff;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.editor-ruler-scale {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: #ffffff;
+    box-shadow: inset 0 -1px 0 #e5eaf2;
+}
+
+    .editor-ruler-scale .editor-ruler-tick {
+        position: absolute;
+        bottom: 0;
+        width: 1px;
+        background: #a8b1c0;
+    }
+
+    .editor-ruler-scale .editor-ruler-tick.major {
+        height: 14px;
+        background: #6b7280;
+    }
+
+    .editor-ruler-scale .editor-ruler-tick.medium {
+        height: 10px;
+    }
+
+    .editor-ruler-scale .editor-ruler-tick.minor {
+        height: 7px;
+    }
+
+    .editor-ruler-scale .editor-ruler-label {
+        position: absolute;
+        top: 2px;
+        transform: translateX(2px);
+        font-size: 10px;
+        font-weight: 600;
+        color: #6b7280;
+        line-height: 1;
+        user-select: none;
+    }
+
+.editor-ruler-dpi {
+    position: absolute;
+    right: 8px;
+    top: 5px;
+    font-size: 10px;
+    color: #9ca3af;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    user-select: none;
+}
+
+
+.document-width-trigger {
+    width: 22px;
+    height: 22px;
+    border: 1px solid #93c5fd;
+    border-radius: 4px;
+    padding: 0;
+    background: #ffffff;
+    color: #2563eb;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+    pointer-events: auto;
+}
+
+    .document-width-trigger:hover {
+        background: #eff6ff;
+        border-color: #60a5fa;
+    }
+
+.editor-layout-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px;
+    border: 1px solid #d0d7de;
+    border-radius: 8px;
+    background: #ffffff;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+    pointer-events: auto;
+}
+
+    .editor-layout-menu[hidden] {
+        display: none;
+    }
+
+.editor-layout-option {
+    min-width: 68px;
+    height: 30px;
+    border: 1px solid #c9ced6;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #1f2937;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+    .editor-layout-option:hover {
+        background: #eef2ff;
+        border-color: #a8b1c0;
+    }
+
+    .editor-layout-option.is-selected {
+        border-color: #2563eb;
+        background: #eff6ff;
+        color: #1d4ed8;
+    }
 
 .toolbar {
     display: flex;
@@ -396,14 +544,27 @@
 }
 
 .editor {
+    width: 100%;
+    box-sizing: border-box;
+    margin-left: auto;
+    margin-right: auto;
     min-height: 400px;
     padding: 20px;
+    padding-top: 44px;
+    padding-left: calc(20px + var(--we-document-side-gutter));
+    padding-right: calc(20px + var(--we-document-side-gutter));
     border: 1px solid #ccc;
     border-top: none;
-    background: white;
+    background: linear-gradient(#ffffff, #ffffff) content-box, #f4f7fb;
+    background-clip: content-box, border-box;
     outline: none;
     line-height: 1.6;
 }
+
+    .editor :is(p, h1, h2, h3, blockquote, li, td, th) {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
 
     .editor.we-resize-col,
     .editor.we-resize-col * {
@@ -515,6 +676,15 @@
 .html-preview {
     margin-top: 30px;
 }
+
+    .html-preview .editor {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        border-top: 1px solid #cfd6df;
+        border-radius: 6px;
+        background: linear-gradient(#ffffff, #ffffff) content-box, #f4f7fb;
+        background-clip: content-box, border-box;
+    }
 
     .html-preview h2 {
         font-size: 18px;

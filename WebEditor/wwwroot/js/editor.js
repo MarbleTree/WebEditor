@@ -21,6 +21,12 @@
         this.activeCodeBlockElement = null;
         this.codeMenuTrigger = null;
         this.codeMenuPanel = null;
+        this.documentWidthTrigger = null;
+        this.documentWidthMenu = null;
+        this.documentPixelWidth = null;
+        this.documentRulerElement = null;
+        this.documentRulerScaleElement = null;
+        this.documentRulerDpi = 75;
         this.hasShownDotNetSyncLimitWarning = false;
         this.pendingImageUploads = 0;
         this.inlineImageMaxBytes = this.getInlineImageMaxBytes();
@@ -145,8 +151,39 @@
             this.codeMenuTrigger?.focus();
         };
 
+        this.handleDocumentWidthMenuDocumentMouseDown = event => {
+            if (!this.documentWidthMenu || this.documentWidthMenu.hidden) {
+                return;
+            }
+
+            const target = event.target;
+
+            if (this.documentWidthMenu.contains(target)
+                || (this.documentWidthTrigger && this.documentWidthTrigger.contains(target))) {
+                return;
+            }
+
+            this.hideDocumentWidthMenu();
+        };
+
+        this.handleDocumentWidthMenuDocumentKeyDown = event => {
+            if (event.key !== "Escape") {
+                return;
+            }
+
+            this.hideDocumentWidthMenu();
+            this.documentWidthTrigger?.focus();
+        };
+
+        this.handleDocumentRulerResize = () => {
+            this.renderDocumentRuler();
+        };
+
         this.editorElement =
             this.rootElement.querySelector("[data-role='editor']");
+
+        this.editorSurfaceElement =
+            this.rootElement.querySelector(".editor-surface");
 
         this.htmlOutputElement =
             this.rootElement.querySelector("[data-role='html-output']");
@@ -158,6 +195,7 @@
             this.editorElement.innerHTML = initialHtml;
         }
 
+        this.initializeDocumentWidthMenu();
         this.initializeToolbar();
         this.initializeEvents();
         this.initializeCellContextMenu();
@@ -178,6 +216,8 @@
         this.hideImageMenuTrigger();
         this.hideCodeContextMenu();
         this.hideCodeMenuTrigger();
+        this.hideDocumentWidthMenu();
+        window.removeEventListener("resize", this.handleDocumentRulerResize);
     }
 
 
@@ -271,6 +311,318 @@
                     break;
             }
         });
+    }
+
+
+    initializeDocumentWidthMenu() {
+
+        this.documentWidthTrigger = this.rootElement?.querySelector("[data-action='toggle-document-width-menu']");
+        this.documentWidthMenu = this.rootElement?.querySelector("[data-role='document-width-menu']");
+        this.documentRulerElement = this.rootElement?.querySelector("[data-role='document-ruler']");
+        this.documentRulerScaleElement = this.rootElement?.querySelector("[data-role='document-ruler-scale']");
+
+        if (!this.documentWidthTrigger || !this.documentWidthMenu) {
+            return;
+        }
+
+        this.documentWidthTrigger.addEventListener("mousedown", event => {
+            event.preventDefault();
+        });
+
+        this.documentWidthTrigger.addEventListener("click", event => {
+            event.preventDefault();
+            this.toggleDocumentWidthMenu();
+        });
+
+        this.documentWidthMenu.addEventListener("mousedown", event => {
+            event.preventDefault();
+        });
+
+        this.documentWidthMenu.addEventListener("click", event => {
+            const button = event.target?.closest("button[data-action='set-document-width']");
+
+            if (!button || !this.documentWidthMenu.contains(button)) {
+                return;
+            }
+
+            event.preventDefault();
+            const widthMode = button.dataset.value;
+
+            if (widthMode === "px") {
+                this.promptAndSetDocumentPixelWidth();
+                this.hideDocumentWidthMenu();
+                return;
+            }
+
+            this.setDocumentWidthMode(widthMode);
+            this.hideDocumentWidthMenu();
+        });
+
+        this.setDocumentWidthMode("100");
+        window.addEventListener("resize", this.handleDocumentRulerResize);
+        this.renderDocumentRuler();
+    }
+
+
+    normalizeDocumentWidthMode(mode) {
+
+        if (mode === "60" || mode === "80" || mode === "100" || mode === "px") {
+            return mode;
+        }
+
+        if (mode === "narrow") {
+            return "60";
+        }
+
+        if (mode === "wide") {
+            return "80";
+        }
+
+        if (mode === "max") {
+            return "100";
+        }
+
+        return "100";
+    }
+
+
+    setDocumentWidthMode(mode, pixelWidth = null) {
+
+        const normalizedMode = this.normalizeDocumentWidthMode(mode);
+
+        if (!this.editorElement) {
+            return;
+        }
+
+        if (normalizedMode === "px") {
+            const hasPixelWidth = Number.isFinite(pixelWidth) && pixelWidth > 0;
+
+            if (!hasPixelWidth) {
+                return;
+            }
+
+            const roundedWidth = Math.round(pixelWidth);
+            this.documentPixelWidth = roundedWidth;
+            this.editorSurfaceElement?.style.setProperty("--we-document-content-width", `${roundedWidth}px`);
+            this.rootElement.style.setProperty("--we-document-content-width", `${roundedWidth}px`);
+            this.editorElement.style.setProperty("--we-document-content-width", `${roundedWidth}px`);
+            this.rootElement.dataset.documentWidthMode = "px";
+        } else {
+            this.documentPixelWidth = null;
+            const widthPercent = normalizedMode === "60"
+                ? 60
+                : (normalizedMode === "80" ? 80 : 100);
+            this.editorSurfaceElement?.style.setProperty("--we-document-content-width", `${widthPercent}%`);
+            this.rootElement.style.setProperty("--we-document-content-width", `${widthPercent}%`);
+            this.editorElement.style.setProperty("--we-document-content-width", `${widthPercent}%`);
+            this.rootElement.dataset.documentWidthMode = normalizedMode;
+        }
+
+        this.documentWidthMenu?.querySelectorAll("button[data-action='set-document-width']").forEach(button => {
+            const isSelected = button.dataset.value === normalizedMode;
+            button.classList.toggle("is-selected", isSelected);
+            if (button.getAttribute("role") === "menuitemradio") {
+                button.setAttribute("aria-checked", isSelected ? "true" : "false");
+            }
+        });
+
+        this.syncDocumentWidthTriggerLabel();
+        this.renderDocumentRuler();
+    }
+
+
+    getDocumentWidthDisplayText() {
+
+        const mode = this.normalizeDocumentWidthMode(this.rootElement?.dataset.documentWidthMode || "100");
+
+        if (mode === "px" && Number.isFinite(this.documentPixelWidth) && this.documentPixelWidth > 0) {
+            return `${Math.round(this.documentPixelWidth)}px`;
+        }
+
+        return `${mode}%`;
+    }
+
+
+    syncDocumentWidthTriggerLabel() {
+
+        if (!this.documentWidthTrigger) {
+            return;
+        }
+
+        const displayText = this.getDocumentWidthDisplayText();
+        const label = `Document width: ${displayText}`;
+
+        this.documentWidthTrigger.title = label;
+        this.documentWidthTrigger.setAttribute("aria-label", label);
+    }
+
+
+    getCurrentDocumentWidthPixels() {
+
+        if (!this.documentRulerScaleElement) {
+            return 0;
+        }
+
+        return Math.max(0, Math.round(this.documentRulerScaleElement.clientWidth));
+    }
+
+
+    renderDocumentRuler() {
+
+        if (!this.documentRulerScaleElement) {
+            return;
+        }
+
+        const widthPx = this.getCurrentDocumentWidthPixels();
+
+        if (widthPx <= 0) {
+            this.documentRulerScaleElement.replaceChildren();
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        const quarterInchPx = this.documentRulerDpi / 4;
+        const quarterCount = Math.floor(widthPx / quarterInchPx);
+
+        for (let index = 0; index <= quarterCount; index += 1) {
+            const positionPx = index * quarterInchPx;
+            const leftPercent = Math.min(100, (positionPx / widthPx) * 100);
+
+            const tick = document.createElement("span");
+            tick.className = "editor-ruler-tick";
+            tick.style.left = `${leftPercent}%`;
+
+            const mod = index % 4;
+
+            if (mod === 0) {
+                tick.classList.add("major");
+            } else if (mod === 2) {
+                tick.classList.add("medium");
+            } else {
+                tick.classList.add("minor");
+            }
+
+            fragment.appendChild(tick);
+
+            if (mod === 0) {
+                const label = document.createElement("span");
+                label.className = "editor-ruler-label";
+                label.style.left = `${leftPercent}%`;
+                label.textContent = String(Math.round(index / 4));
+                fragment.appendChild(label);
+            }
+        }
+
+        this.documentRulerScaleElement.replaceChildren(fragment);
+    }
+
+
+    getDocumentWidthMeta() {
+
+        const mode = this.normalizeDocumentWidthMode(this.rootElement?.dataset.documentWidthMode || "100");
+
+        if (mode === "px" && Number.isFinite(this.documentPixelWidth) && this.documentPixelWidth > 0) {
+            return {
+                documentWidthPx: Math.round(this.documentPixelWidth)
+            };
+        }
+
+        const percent = mode === "60"
+            ? 60
+            : (mode === "80" ? 80 : 100);
+
+        return {
+            documentWidthPercent: percent
+        };
+    }
+
+
+    getDocumentMeta() {
+
+        const widthMeta = this.getDocumentWidthMeta();
+        const meta = {
+            title: this.getDocumentTitle(),
+            language: navigator.language || "en-US"
+        };
+
+        if (Number.isFinite(widthMeta.documentWidthPx) && widthMeta.documentWidthPx > 0) {
+            meta.documentWidthPx = Math.round(widthMeta.documentWidthPx);
+        }
+
+        if (Number.isFinite(widthMeta.documentWidthPercent) && widthMeta.documentWidthPercent > 0) {
+            meta.documentWidthPercent = Math.round(widthMeta.documentWidthPercent);
+        }
+
+        return meta;
+    }
+
+
+    parseDocumentPixelWidth(value) {
+
+        const parsedValue = Number.parseInt((value || "").trim(), 10);
+
+        if (!Number.isFinite(parsedValue)) {
+            return null;
+        }
+
+        if (parsedValue < 240 || parsedValue > 4000) {
+            return null;
+        }
+
+        return parsedValue;
+    }
+
+
+    promptAndSetDocumentPixelWidth() {
+
+        const currentWidth = this.documentPixelWidth || 960;
+        const input = window.prompt("Document width in pixels (240 - 4000)", String(currentWidth));
+
+        if (input === null) {
+            return;
+        }
+
+        const parsedWidth = this.parseDocumentPixelWidth(input);
+
+        if (!parsedWidth) {
+            window.alert("Please enter a pixel width between 240 and 4000.");
+            return;
+        }
+
+        this.setDocumentWidthMode("px", parsedWidth);
+    }
+
+
+    toggleDocumentWidthMenu() {
+
+        if (!this.documentWidthMenu || !this.documentWidthTrigger) {
+            return;
+        }
+
+        if (!this.documentWidthMenu.hidden) {
+            this.hideDocumentWidthMenu();
+            return;
+        }
+
+        this.documentWidthMenu.hidden = false;
+        this.documentWidthTrigger.setAttribute("aria-expanded", "true");
+
+        document.addEventListener("mousedown", this.handleDocumentWidthMenuDocumentMouseDown, true);
+        document.addEventListener("keydown", this.handleDocumentWidthMenuDocumentKeyDown, true);
+    }
+
+
+    hideDocumentWidthMenu() {
+
+        if (!this.documentWidthMenu || this.documentWidthMenu.hidden) {
+            return;
+        }
+
+        this.documentWidthMenu.hidden = true;
+        this.documentWidthTrigger?.setAttribute("aria-expanded", "false");
+
+        document.removeEventListener("mousedown", this.handleDocumentWidthMenuDocumentMouseDown, true);
+        document.removeEventListener("keydown", this.handleDocumentWidthMenuDocumentKeyDown, true);
     }
 
 
@@ -4064,10 +4416,7 @@
         return {
             schema: "we-content",
             version: 1,
-            meta: {
-                title: this.getDocumentTitle(),
-                language: navigator.language || "en-US"
-            },
+            meta: this.getDocumentMeta(),
             blocks: this.getBlocks()
         };
     }

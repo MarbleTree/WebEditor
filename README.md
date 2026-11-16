@@ -5,6 +5,7 @@ WebEditor is a .NET 10 Blazor Server app for writing rich content, generating **
 ## Features
 
 - Rich text editor with:
+  - Document width control (60% / 80% / 100% + custom pixel width), saved in document metadata and applied in preview, with a 75-DPI top ruler
   - Undo / Redo
   - Bold / Italic / Underline
   - Bullet / Numbered lists
