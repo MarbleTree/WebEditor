@@ -8,5 +8,7 @@ public interface IArticleService
 
     Task<ArticleModel> GetArticleAsync(long id, CancellationToken cancellationToken = default);
 
+    Task DeleteArticleAsync(long id, CancellationToken cancellationToken = default);
+
     Task<ArticleModel> CreateArticleAsync(ArticleCreateModel article, CancellationToken cancellationToken = default);
 }

@@ -80,6 +80,8 @@ Additional fields depend on block `type`.
   "id": "b3",
   "type": "blockquote",
 	"blockAlign": "right",
+	"quoteStyle": "accent",
+	"quoteCitation": "Ada Lovelace",
   "blockWidth": 520,
   "content": [ /* runs */ ]
 }
@@ -88,6 +90,8 @@ Additional fields depend on block `type`.
 - `content` (`array<run>`)
 - `blockAlign` (`string`, optional): blockquote alignment (`left`, `center`, `right`).
 - `blockWidth` (`number`, optional): blockquote width in px when resized.
+- `quoteStyle` (`string`, optional): visual quote preset (`classic`, `soft`, `accent`).
+- `quoteCitation` (`string`, optional): citation/source text rendered as a quote footer row.
 
 ### 2.4 List block
 

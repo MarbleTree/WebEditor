@@ -12,6 +12,7 @@ WebEditor is a .NET 10 Blazor Server app for writing rich content, generating **
   - Bullet / Numbered lists
   - Table insert (up to 8x8) + row/column add/remove
   - Headings (H1/H2/H3)
+	- Quote block insertion with quote context menu style presets (Classic / Soft / Accent) and citation row
   - Text alignment (left/center/right/justify)
   - Link insert / edit / remove
   - Clear formatting
@@ -22,7 +23,7 @@ WebEditor is a .NET 10 Blazor Server app for writing rich content, generating **
   - `@bind-Value` for document JSON
   - `ShowToolbar`, `ShowBuiltInOutputs`, `ShowComponentTitle` options
 - Article workflow:
-  - **Home**: list articles from ArticleService and click row to inspect content
+	- **Home**: select articles from the list, inspect content, and delete the selected article
   - **Add Article**: create and save article content to ArticleService
 
 ## Prerequisites

@@ -29,6 +29,7 @@ else
     <table class="table">
         <thead>
             <tr>
+                <th></th>
                 <th>Article #</th>
                 <th>Title</th>
                 <th>Author</th>
@@ -40,6 +41,9 @@ else
             @foreach (var article in _articles)
             {
                 <tr class="@GetRowClass(article)" @onclick="() => SelectArticleAsync(article.Id)" style="cursor: pointer;">
+                    <td>
+                        <input type="radio" name="selectedArticle" checked="@(_selectedArticleId == article.Id)" />
+                    </td>
                     <td>@article.Id</td>
                     <td>@article.Title</td>
                     <td>@(article.Author?.ToString() ?? "-")</td>
@@ -49,6 +53,17 @@ else
             }
         </tbody>
     </table>
+
+    <div class="mb-3">
+        <button class="btn btn-danger" @onclick="DeleteSelectedArticleAsync" disabled="@(_selectedArticleId is null || _isDeleting)">
+            @(_isDeleting ? "Deleting..." : "Delete Selected")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_deleteError))
+    {
+        <p><strong>Error:</strong> @_deleteError</p>
+    }
 
     @if (_isLoadingDetails)
     {
@@ -81,7 +96,9 @@ else
     private string _selectedArticlePreviewHtml = string.Empty;
     private string _selectedArticlePreviewStyle = string.Empty;
     private bool _isLoadingDetails;
+    private bool _isDeleting;
     private string _detailError = string.Empty;
+    private string _deleteError = string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
@@ -107,6 +124,7 @@ else
         _selectedArticleId = articleId;
         _isLoadingDetails = true;
         _detailError = string.Empty;
+        _deleteError = string.Empty;
 
         try
         {
@@ -119,16 +137,57 @@ else
         }
         catch (HttpRequestException ex)
         {
-            _selectedArticle = null;
-            _selectedArticleJson = string.Empty;
-            _selectedArticlePreviewHtml = string.Empty;
-            _selectedArticlePreviewStyle = string.Empty;
+            ClearSelectedArticleDetails();
             _detailError = ex.Message;
         }
         finally
         {
             _isLoadingDetails = false;
         }
+    }
+
+    private async Task DeleteSelectedArticleAsync()
+    {
+        if (_selectedArticleId is null || _articles is null)
+        {
+            return;
+        }
+
+        var articleId = _selectedArticleId.Value;
+        _isDeleting = true;
+        _deleteError = string.Empty;
+
+        try
+        {
+            await ArticleService.DeleteArticleAsync(articleId);
+            _articles.RemoveAll(article => article.Id == articleId);
+
+            if (_articles.Count == 0)
+            {
+                _selectedArticleId = null;
+                _detailError = string.Empty;
+                ClearSelectedArticleDetails();
+                return;
+            }
+
+            await SelectArticleAsync(_articles[0].Id);
+        }
+        catch (HttpRequestException ex)
+        {
+            _deleteError = ex.Message;
+        }
+        finally
+        {
+            _isDeleting = false;
+        }
+    }
+
+    private void ClearSelectedArticleDetails()
+    {
+        _selectedArticle = null;
+        _selectedArticleJson = string.Empty;
+        _selectedArticlePreviewHtml = string.Empty;
+        _selectedArticlePreviewStyle = string.Empty;
     }
 
     private string GetRowClass(ArticleModel article)
@@ -213,13 +272,28 @@ else
         {
             "heading" => RenderHeading(block, contentStyleAttribute, blockStyleAttribute),
             "paragraph" => $"<p{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</p>",
-            "blockquote" => $"<blockquote{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</blockquote>",
+            "blockquote" => RenderBlockquote(block, contentStyleAttribute, blockStyleAttribute),
             "code" => RenderCodeBlock(block),
             "list" => RenderList(block, contentStyleAttribute),
             "table" => RenderTable(block),
             "attachment" => RenderAttachment(block),
             _ => $"<p{MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute)}>{RenderRuns(block.Content)}</p>"
         };
+    }
+
+    private static string RenderBlockquote(DocumentBlock block, string contentStyleAttribute, string blockStyleAttribute)
+    {
+        var quoteStyleAttribute = BuildQuoteStyleAttribute(block);
+        var merged = MergeStyleAttributes(MergeStyleAttributes(contentStyleAttribute, blockStyleAttribute), quoteStyleAttribute);
+        var citation = block.QuoteCitation?.Trim();
+
+        if (!string.IsNullOrWhiteSpace(citation))
+        {
+            var encodedCitation = WebUtility.HtmlEncode(citation);
+            return $"<blockquote{merged}>{RenderRuns(block.Content)}<footer style=\"margin-top:8px;font-size:0.9em;color:#6b7280;\">— {encodedCitation}</footer></blockquote>";
+        }
+
+        return $"<blockquote{merged}>{RenderRuns(block.Content)}</blockquote>";
     }
 
     private static string RenderHeading(DocumentBlock block, string contentStyleAttribute, string blockStyleAttribute)
@@ -253,6 +327,28 @@ else
         {
             styleParts.Add("margin-left:0");
             styleParts.Add("margin-right:auto");
+        }
+
+        return styleParts.Count > 0
+            ? $" style=\"{string.Join(';', styleParts)};\""
+            : string.Empty;
+    }
+
+    private static string BuildQuoteStyleAttribute(DocumentBlock block)
+    {
+        var quoteStyle = block.QuoteStyle?.Trim().ToLowerInvariant();
+        var styleParts = new List<string>();
+
+        if (quoteStyle == "soft")
+        {
+            styleParts.Add("background-color:#f8fafc");
+            styleParts.Add("border-left-color:#cbd5e1");
+        }
+        else if (quoteStyle == "accent")
+        {
+            styleParts.Add("background-color:#eff6ff");
+            styleParts.Add("border-left-color:#60a5fa");
+            styleParts.Add("color:#1e3a8a");
         }
 
         return styleParts.Count > 0

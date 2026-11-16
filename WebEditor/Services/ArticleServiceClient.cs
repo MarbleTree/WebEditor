@@ -44,6 +44,18 @@ public sealed class ArticleServiceClient(HttpClient httpClient) : IArticleServic
         return article ?? throw new InvalidOperationException("ArticleService returned an empty article response.");
     }
 
+    public async Task DeleteArticleAsync(long id, CancellationToken cancellationToken = default)
+    {
+        var response = await httpClient.DeleteAsync($"/api/Articles/{id}", cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            throw new HttpRequestException(
+                $"ArticleService delete failed with {(int)response.StatusCode} ({response.StatusCode}). Body: {errorBody}");
+        }
+    }
+
     public async Task<ArticleModel> CreateArticleAsync(
         ArticleCreateModel article,
         CancellationToken cancellationToken = default)

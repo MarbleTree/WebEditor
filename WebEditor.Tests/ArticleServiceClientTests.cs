@@ -94,6 +94,19 @@ public class ArticleServiceClientTests
         Assert.Equal(10, article.Id);
     }
 
+    [Fact]
+    public async Task DeleteArticleAsync_uses_id_path_and_delete_method()
+    {
+        var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:32768") };
+        var service = new ArticleServiceClient(httpClient);
+
+        await service.DeleteArticleAsync(15);
+
+        Assert.Equal(HttpMethod.Delete, handler.LastRequest?.Method);
+        Assert.Equal("/api/Articles/15", handler.LastRequest?.RequestUri?.AbsolutePath);
+    }
+
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, HttpResponseMessage> responseFactory) : HttpMessageHandler
     {

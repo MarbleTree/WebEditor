@@ -325,6 +325,12 @@
             background: #eef2ff;
         }
 
+    .cell-context-menu .cell-context-item:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+        background: transparent;
+    }
+
     .cell-context-menu .cell-context-item .submenu-chevron {
         color: #6b7280;
         font-size: 16px;
@@ -480,6 +486,32 @@
         display: none;
     }
 
+.quote-context-trigger {
+    position: fixed;
+    z-index: 24;
+    width: 18px;
+    height: 18px;
+    border: 1px solid #93c5fd;
+    border-radius: 4px;
+    padding: 0;
+    background: #ffffff;
+    color: #2563eb;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+    .quote-context-trigger:hover {
+        background: #eff6ff;
+        border-color: #60a5fa;
+    }
+
+    .quote-context-trigger[hidden] {
+        display: none;
+    }
+
 .text-block-resize-trigger {
     position: fixed;
     z-index: 24;
@@ -507,6 +539,10 @@
     }
 
 .code-context-menu {
+    width: 220px;
+}
+
+.quote-context-menu {
     width: 220px;
 }
 
@@ -630,6 +666,14 @@
         padding-left: 15px;
         border-left: 4px solid #ccc;
     }
+
+        .editor blockquote[data-quote-citation]:not([data-quote-citation=""])::after {
+            content: "— " attr(data-quote-citation);
+            display: block;
+            margin-top: 8px;
+            font-size: 0.9em;
+            color: #6b7280;
+        }
 
     .editor pre,
     .editor .we-code-block {

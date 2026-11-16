@@ -75,6 +75,10 @@ public sealed class DocumentBlock
     public string? BlockAlign { get; set; }
 
     public int? BlockWidth { get; set; }
+
+    public string? QuoteStyle { get; set; }
+
+    public string? QuoteCitation { get; set; }
 }
 
 public sealed class DocumentRun
