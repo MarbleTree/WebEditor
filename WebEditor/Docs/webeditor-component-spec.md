@@ -34,7 +34,9 @@ The host project must provide:
    ```
 
    Set the SignalR receive limit high enough for the configured `DotNetSyncMaxBytes`; the sample app uses 512 KiB with the component's 256 KiB default.
-2. The component (`Components/WebEditor.razor`) and its service dependencies: `StorageServiceClient`, `StorageServiceOptions` and `ArticleServiceOptions` under `Services/` (or compatible equivalents in the same namespaces).
+2. The component (`Components/WebEditor.razor`) and its service dependencies under `Services/` (or compatible equivalents in the same namespaces): `StorageServiceClient`, `ServiceCallGuard` (used by `StorageServiceClient`), `StorageServiceOptions` and `ArticleServiceOptions`.
+
+   The rest of the sample app is not needed by the component: `Home`/`AddArticle` pages, `ArticleServiceClient`, `DocumentHtmlRenderer`, `DocumentJson`, `HtmlSafety`, the `Models/` document types and the option validators are host-side conveniences. Reuse them only if the host wants article storage, read-only preview rendering or startup validation.
 3. The editor static assets, served at the expected paths:
    - `wwwroot/js/editor/` (the whole folder: `index.js` is the entry point and imports its sibling modules)
    - `wwwroot/css/editor.css`
@@ -90,7 +92,9 @@ Add `using Microsoft.Extensions.Options;` if it is not already in scope. Configu
 }
 ```
 
-Use real service URLs and IDs for the target environment. `BaseUrl` must be an absolute URI. For uploads, the StorageService tenant must be non-empty and match `ArticleService:TenantId`, and `AttachmentFolderId` must identify an existing folder. The host must also trust the StorageService HTTPS certificate when applicable.
+Use real service URLs and IDs for the target environment. `BaseUrl` must be an absolute URI; the options classes have no built-in defaults, so the host must supply it for the `StorageServiceClient` registration even when uploads are disabled. For uploads, the StorageService tenant must be non-empty and match `ArticleService:TenantId`, and `AttachmentFolderId` must identify an existing folder. The host must also trust the StorageService HTTPS certificate when applicable.
+
+Optional: the sample app calls `services.AddWebEditorServiceOptions(configuration)` (in `Services/ServiceOptionsExtensions.cs`) instead of the two `Configure<T>` calls to validate the settings at startup. The component does not require it, and it is stricter than the minimal uploads-disabled configuration above (it also requires the storage tenant and folder IDs), so a host that disables uploads should keep plain `Configure<T>` or write its own rules. The sample app also adds `AddStandardResilienceHandler` to its HTTP clients; the component works without it.
 
 ## Basic use
 
