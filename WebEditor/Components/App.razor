@@ -5,20 +5,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
-    <link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />
-    <link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="css/editor.css?v=20261114-02" />
-    <link rel="stylesheet" href="WebEditor.styles.css" />
+    <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["css/editor.css"]" />
+    <link rel="stylesheet" href="@Assets["WebEditor.styles.css"]" />
     <link rel="icon" type="image/png" href="favicon.png" />
+    <ImportMap />
     <HeadOutlet />
 </head>
 
 <body>
     <Routes />
     <ReconnectModal />
-    <script src="js/html-sanitizer.js?v=20261116-01"></script>
-    <script src="js/editor.js?v=20261116-01"></script>
-    <script src="_framework/blazor.web.js"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 
 </html>

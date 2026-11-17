@@ -54,7 +54,16 @@ Configure StorageService with the existing folder ID and the same tenant ID used
 }
 ```
 
-These IDs are configured for the local service; change them for other environments. The server must trust the StorageService HTTPS certificate. Images up to 50 KiB are embedded; larger JPEG, PNG, GIF, WebP and AVIF images are uploaded, up to `MaxImageBytes` (30 MiB by default). The article stores the referenced object IDs, and WebEditor proxies downloads for display. Deleting an image from the document removes its reference on the next save, but does not delete the uploaded storage object. Failed or abandoned drafts can also leave unused objects. The download route uses the configured tenant and, like the existing app, does not implement user authentication or per-article authorization; restrict access appropriately before exposing it.
+These IDs are configured for the local service; change them for other environments.
+
+Configuration is validated when the host starts, so a bad value stops the app immediately with a message naming the offending key instead of failing on the first request. There are no built-in defaults for URLs or IDs. The rules are:
+
+- `ArticleService:BaseUrl` and `StorageService:BaseUrl` are required absolute `http`/`https` URLs.
+- `ArticleService:TenantId`, `StorageService:TenantId` and `StorageService:AttachmentFolderId` are required and must not be empty GUIDs.
+- `StorageService:TenantId` must equal `ArticleService:TenantId`.
+- `StorageService:MaxImageBytes` must be greater than zero.
+
+The server must trust the StorageService HTTPS certificate. Images up to 50 KiB are embedded; larger JPEG, PNG, GIF, WebP and AVIF images are uploaded, up to `MaxImageBytes` (30 MiB by default). The article stores the referenced object IDs, and WebEditor proxies downloads for display. Deleting an image from the document removes its reference on the next save, but does not delete the uploaded storage object. Failed or abandoned drafts can also leave unused objects. The download route uses the configured tenant and, like the existing app, does not implement user authentication or per-article authorization; restrict access appropriately before exposing it.
 
 ## Run
 
@@ -86,8 +95,9 @@ The component's integration requirements, parameters, callbacks, image behavior 
 
 - `WebEditor/` - Blazor app
 - `WebEditor.Tests/` - xUnit tests
-- `WebEditor/Services/` - ArticleService client/integration
+- `WebEditor/Services/` - ArticleService/StorageService clients, options and validation, `DocumentHtmlRenderer` (preview HTML) and `HtmlSafety`
+- `WebEditor/Models/` - document model (`DocumentModel`, typed `DocumentMark`) and DTOs
 - `WebEditor/Components/` - pages/layout/editor component
-- `WebEditor/wwwroot/js/editor.js` - editor behavior and JSON generation
+- `WebEditor/wwwroot/js/editor/` - editor behavior and JSON generation as native ES modules (see [editor architecture](WebEditor/Docs/editor-architecture.md))
 
 

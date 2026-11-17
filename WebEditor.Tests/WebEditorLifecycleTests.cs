@@ -11,28 +11,45 @@ namespace WebEditor.Tests;
 
 public class WebEditorLifecycleTests
 {
+    private const string EditorModuleUrl = "http://localhost/js/editor/index.js";
+
     [Fact]
     public async Task Disposing_an_initialized_editor_runs_JS_cleanup_once()
     {
         using var context = CreateContext();
+        var module = SetupEditorModule(context);
 
         context.Render<Components.WebEditor>();
         await context.DisposeComponentsAsync();
 
-        context.JSInterop.VerifyInvoke("webEditorInterop.init", calledTimes: 1);
-        context.JSInterop.VerifyInvoke("webEditorInterop.dispose", calledTimes: 1);
+        module.VerifyInvoke("init", calledTimes: 1);
+        module.VerifyInvoke("dispose", calledTimes: 1);
     }
 
     [Fact]
     public async Task Disposing_an_editor_whose_initialization_failed_skips_JS_cleanup()
     {
         using var context = CreateContext();
-        context.JSInterop.SetupVoid("webEditorInterop.init", _ => true).SetException(new InvalidOperationException("JS interop unavailable"));
+        var module = SetupEditorModule(context);
+        module.SetupVoid("init", _ => true).SetException(new InvalidOperationException("JS interop unavailable"));
 
         Assert.ThrowsAny<Exception>(() => context.Render<Components.WebEditor>());
         await context.DisposeComponentsAsync();
 
-        context.JSInterop.VerifyNotInvoke("webEditorInterop.dispose");
+        module.VerifyNotInvoke("dispose");
+    }
+
+    [Fact]
+    public void Editor_script_is_loaded_as_an_ES_module_from_an_absolute_URL()
+    {
+        using var context = CreateContext();
+        var module = SetupEditorModule(context);
+
+        context.Render<Components.WebEditor>();
+
+        module.VerifyInvoke("init", calledTimes: 1);
+        Assert.Contains(context.JSInterop.Invocations, invocation =>
+            invocation.Identifier == "import" && Equals(invocation.Arguments[0], EditorModuleUrl));
     }
 
     [Fact]
@@ -47,7 +64,17 @@ public class WebEditorLifecycleTests
         using var response = await client.GetAsync("/add-article");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("editor-container", await response.Content.ReadAsStringAsync());
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("editor-container", html);
+        Assert.Contains("importmap", html);
+        Assert.DoesNotContain("?v=", html);
+    }
+
+    private static BunitJSModuleInterop SetupEditorModule(BunitContext context)
+    {
+        var module = context.JSInterop.SetupModule(EditorModuleUrl);
+        module.Mode = JSRuntimeMode.Loose;
+        return module;
     }
 
     private static BunitContext CreateContext()

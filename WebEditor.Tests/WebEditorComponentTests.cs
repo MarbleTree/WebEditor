@@ -29,9 +29,12 @@ public class WebEditorComponentTests
         var component = new Components.WebEditor();
         string? received = null;
 
+        // The handler is exercised without rendering the component, so the parameter is set directly.
+#pragma warning disable BL0005
         component.OnDocumentChanged = EventCallback.Factory.Create<string>(
             this,
             payload => received = payload);
+#pragma warning restore BL0005
 
         await component.HandleDocumentChanged("{\"version\":2}");
 

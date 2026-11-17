@@ -36,20 +36,26 @@ The host project must provide:
    Set the SignalR receive limit high enough for the configured `DotNetSyncMaxBytes`; the sample app uses 512 KiB with the component's 256 KiB default.
 2. The component (`Components/WebEditor.razor`) and its service dependencies: `StorageServiceClient`, `StorageServiceOptions` and `ArticleServiceOptions` under `Services/` (or compatible equivalents in the same namespaces).
 3. The editor static assets, served at the expected paths:
-   - `wwwroot/js/editor.js`
+   - `wwwroot/js/editor/` (the whole folder: `index.js` is the entry point and imports its sibling modules)
    - `wwwroot/css/editor.css`
 4. The component's DI dependencies and options registration shown below. `StorageServiceClient` and both option types are injected even when uploads are disabled, so register them in that mode too.
 5. For image uploads, a configured StorageService, matching tenant IDs, a valid attachment folder and an authorized image-download endpoint as described below.
 
-Include the assets in the host document (`Components/App.razor` or equivalent) so the stylesheet is loaded and the script is loaded before Blazor starts:
+Include the stylesheet and an import map in the host document (`Components/App.razor` or equivalent). The component loads the editor itself as an ES module through JS interop, so no `<script>` tag for the editor is needed:
 
-```html
-<link rel="stylesheet" href="css/editor.css" />
-<script src="js/editor.js"></script>
-<script src="_framework/blazor.web.js"></script>
+```razor
+<link rel="stylesheet" href="@Assets["css/editor.css"]" />
+<ImportMap />
 ```
 
-Adjust the paths if the host serves the assets under a base path. The editor script exposes `window.webEditorInterop`; it must be loaded on pages where the component is rendered.
+The host must serve its static files with `app.MapStaticAssets()` and map the components with `.WithStaticAssets()`. `Assets[...]` and `<ImportMap />` then fingerprint the files (including every module under `js/editor/`), so there are no hand-maintained `?v=` cache-busting strings and browsers can cache the modules indefinitely. A host that serves the files without static-asset fingerprinting still works, but it must set its own cache policy because the module files keep stable names.
+
+```csharp
+app.MapStaticAssets();
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode().WithStaticAssets();
+```
+
+The editor no longer exposes `window.webEditorInterop`; the component imports `js/editor/index.js` (`init`, `getDocument`, `dispose`) per instance and disposes the module reference with the component.
 
 Register the services in `Program.cs`:
 

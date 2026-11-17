@@ -1,6 +1,6 @@
 # WebEditor Document JSON Specification (Current)
 
-This document describes the **current** JSON format produced by `wwwroot/js/editor.js` (`buildDocumentModel`) and consumed by the Blazor app.
+This document describes the **current** JSON format produced by `wwwroot/js/editor/serialization.js` (`buildDocumentModel`) and consumed by the Blazor app.
 
 ## 1. Top-level structure
 
@@ -245,6 +245,8 @@ Run shape:
 ```json
 { "type": "link", "href": "https://example.com" }
 ```
+
+On the .NET side, marks deserialize to `DocumentMark` (`Type`, `Href`) through a custom converter: a bare string becomes a simple mark and an object becomes `{ type, href }`. The JSON shape above is unchanged when serialized. Unknown mark types and shapes are tolerated and ignored when rendering; link `href` values are sanitized before rendering.
 
 ### Line breaks
 

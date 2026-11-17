@@ -47,9 +47,7 @@
     {
         try
         {
-            var parsed = JsonSerializer.Deserialize<DocumentModel>(
-                documentJson,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var parsed = DocumentJson.Deserialize(documentJson);
 
             _documentTitle = parsed?.Meta?.Title ?? "Untitled";
             _blockCount = parsed?.Blocks?.Count ?? 0;
@@ -77,13 +75,14 @@
             }
 
             var json = await (_editor ?? throw new InvalidOperationException("Editor is not initialized.")).GetCurrentDocumentAsync();
-            var document = JsonSerializer.Deserialize<DocumentModel>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            var document = DocumentJson.Deserialize(json)
                 ?? throw new InvalidOperationException("Editor returned an empty document.");
             var now = DateTime.UtcNow;
             var article = new ArticleCreateModel
             {
                 TenantId = ArticleServiceOptions.Value.TenantId,
                 Title = document.Meta?.Title ?? "Untitled",
+                // No user identity is available yet (authentication is out of scope), so the tenant stands in as the author.
                 Author = ArticleServiceOptions.Value.TenantId,
                 Content = json,
                 DateCreated = now,

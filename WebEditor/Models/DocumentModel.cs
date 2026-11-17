@@ -85,7 +85,7 @@ public sealed class DocumentRun
 {
     public string Text { get; set; } = string.Empty;
 
-    public List<object>? Marks { get; set; }
+    public List<DocumentMark>? Marks { get; set; }
 }
 
 public sealed class TableCellStyle

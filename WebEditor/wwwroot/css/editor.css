@@ -784,3 +784,102 @@
 .json-output {
     height: 320px;
 }
+
+/* In-app dialogs (js/editor/dialogs.js). They are attached to <body>, outside .editor-container. */
+.we-dialog {
+    width: min(420px, calc(100vw - 32px));
+    padding: 0;
+    border: 1px solid #d0d7de;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #1f2937;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28);
+}
+
+    .we-dialog::backdrop {
+        background: rgba(15, 23, 42, 0.4);
+    }
+
+.we-dialog-form {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 18px;
+}
+
+.we-dialog-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.we-dialog-field {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.we-dialog-input {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid #c9ced6;
+    border-radius: 6px;
+    font-size: 14px;
+}
+
+    .we-dialog-input:focus {
+        border-color: #2563eb;
+        outline: 2px solid rgba(37, 99, 235, 0.25);
+    }
+
+.we-dialog-message {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.we-dialog-error {
+    margin: 0;
+    color: #b42318;
+    font-size: 12px;
+}
+
+    .we-dialog-error[hidden] {
+        display: none;
+    }
+
+.we-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.we-dialog-button {
+    min-width: 72px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid #c9ced6;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #1f2937;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+    .we-dialog-button:hover {
+        background: #eef2ff;
+    }
+
+.we-dialog-button-primary {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #ffffff;
+}
+
+    .we-dialog-button-primary:hover {
+        background: #1d4ed8;
+    }

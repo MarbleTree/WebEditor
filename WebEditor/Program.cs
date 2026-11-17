@@ -12,10 +12,7 @@ builder.Services.AddSignalR(options =>
     options.MaximumReceiveMessageSize = 512 * 1024;
 });
 
-builder.Services.Configure<ArticleServiceOptions>(
-    builder.Configuration.GetSection(ArticleServiceOptions.SectionName));
-builder.Services.Configure<StorageServiceOptions>(
-    builder.Configuration.GetSection(StorageServiceOptions.SectionName));
+builder.Services.AddWebEditorServiceOptions(builder.Configuration);
 builder.Services.AddHttpClient<StorageServiceClient>((serviceProvider, client) =>
 {
     var options = serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorageServiceOptions>>().Value;
@@ -38,11 +35,7 @@ builder.Services
             .GetRequiredService<Microsoft.Extensions.Options.IOptions<ArticleServiceOptions>>()
             .Value;
 
-        var baseUrl = string.IsNullOrWhiteSpace(options.BaseUrl)
-            ? ArticleServiceOptions.DefaultBaseUrl
-            : options.BaseUrl;
-
-        client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
+        client.BaseAddress = new Uri(options.BaseUrl, UriKind.Absolute);
     })
     .AddStandardResilienceHandler(options =>
     {
@@ -59,8 +52,8 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-app.UseStaticFiles();
 app.UseAntiforgery();
+app.MapStaticAssets();
 
 app.MapGet("/storage/images/{id:guid}", async (Guid id, StorageServiceClient storage, HttpContext context) =>
 {
@@ -98,7 +91,8 @@ app.MapGet("/storage/images/{id:guid}", async (Guid id, StorageServiceClient sto
 });
 
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+    .AddInteractiveServerRenderMode()
+    .WithStaticAssets();
 
 app.Run();
 
