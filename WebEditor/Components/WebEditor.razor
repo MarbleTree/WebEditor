@@ -118,6 +118,7 @@
 
     private ElementReference _rootElement;
     private DotNetObjectReference<WebEditor>? _dotNetRef;
+    private bool _editorInitialized;
 
     [Parameter]
     public string? ComponentTitle { get; set; } = "WebEditor";
@@ -201,6 +202,7 @@
         var initialHtml = string.IsNullOrWhiteSpace(InitialHtml) ? DefaultEditorHtml : InitialHtml;
 
         await JS.InvokeVoidAsync("webEditorInterop.init", _rootElement, _dotNetRef, initialHtml);
+        _editorInitialized = true;
     }
 
     [JSInvokable]
@@ -221,12 +223,15 @@
 
     public async ValueTask DisposeAsync()
     {
-        try
+        if (_editorInitialized)
         {
-            await JS.InvokeVoidAsync("webEditorInterop.dispose", _rootElement);
-        }
-        catch (JSDisconnectedException)
-        {
+            try
+            {
+                await JS.InvokeVoidAsync("webEditorInterop.dispose", _rootElement);
+            }
+            catch (JSDisconnectedException)
+            {
+            }
         }
 
         _dotNetRef?.Dispose();
