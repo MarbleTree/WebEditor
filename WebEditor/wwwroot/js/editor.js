@@ -217,7 +217,13 @@
             this.rootElement.querySelector("[data-role='json-output']");
 
         if (this.editorElement && initialHtml) {
-            this.editorElement.innerHTML = initialHtml;
+            const safeInitialHtml = this.sanitizeExternalHtml(initialHtml);
+
+            if (safeInitialHtml === null) {
+                this.editorElement.textContent = initialHtml;
+            } else {
+                this.editorElement.innerHTML = safeInitialHtml;
+            }
         }
 
         this.initializeDocumentWidthMenu();
@@ -3791,6 +3797,9 @@
         this.editorElement?.addEventListener("click", event => this.handleEditorClick(event));
         this.editorElement?.addEventListener("keydown", event => this.handleEditorKeyDown(event));
         this.editorElement?.addEventListener("paste", event => this.handleEditorPaste(event));
+        this.editorElement?.addEventListener("dragstart", () => { this.internalDragActive = true; });
+        this.editorElement?.addEventListener("dragend", () => { this.internalDragActive = false; });
+        this.editorElement?.addEventListener("drop", event => this.handleEditorDrop(event));
 
         this.editorElement?.addEventListener(
             "input",
@@ -3824,15 +3833,77 @@
 
         event.preventDefault();
         this.restoreSelection();
+        this.insertExternalHtml(html, event.clipboardData.getData("text/plain"));
+    }
 
-        if (document.queryCommandSupported && document.queryCommandSupported("insertHTML")) {
-            document.execCommand("insertHTML", false, html);
+
+    // Returns null when the sanitizer is unavailable so callers fail closed instead of using raw markup.
+    sanitizeExternalHtml(html) {
+
+        const sanitizer = window.WebEditorSanitizer;
+
+        return sanitizer ? sanitizer.sanitizeHtml(html) : null;
+    }
+
+
+    insertExternalHtml(html, plainText) {
+
+        const safeHtml = this.sanitizeExternalHtml(html);
+
+        if (safeHtml && document.queryCommandSupported && document.queryCommandSupported("insertHTML")) {
+            document.execCommand("insertHTML", false, safeHtml);
         } else {
-            const plainText = event.clipboardData.getData("text/plain");
             document.execCommand("insertText", false, plainText || "");
         }
 
         this.updateOutputs();
+    }
+
+
+    handleEditorDrop(event) {
+
+        const wasInternalDrag = this.internalDragActive;
+        this.internalDragActive = false;
+
+        if (wasInternalDrag || !event.dataTransfer) {
+            return;
+        }
+
+        const html = event.dataTransfer.getData("text/html");
+
+        if (!html) {
+            return;
+        }
+
+        event.preventDefault();
+        this.placeCaretAtPoint(event.clientX, event.clientY);
+        this.insertExternalHtml(html, event.dataTransfer.getData("text/plain"));
+    }
+
+
+    placeCaretAtPoint(x, y) {
+
+        let range = null;
+
+        if (document.caretPositionFromPoint) {
+            const position = document.caretPositionFromPoint(x, y);
+
+            if (position) {
+                range = document.createRange();
+                range.setStart(position.offsetNode, position.offset);
+                range.collapse(true);
+            }
+        } else if (document.caretRangeFromPoint) {
+            range = document.caretRangeFromPoint(x, y);
+        }
+
+        this.editorElement?.focus();
+
+        if (range && this.editorElement?.contains(range.startContainer)) {
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+        }
     }
 
 

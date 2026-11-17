@@ -458,9 +458,9 @@ else
                     cellStyles.Add($"border-width:{block.CellBorderWidth.Value}px");
                 }
 
-                if (!string.IsNullOrWhiteSpace(block.CellBorderColor))
+                if (HtmlSafety.SanitizeCssColor(block.CellBorderColor) is { } borderColor)
                 {
-                    cellStyles.Add($"border-color:{block.CellBorderColor}");
+                    cellStyles.Add($"border-color:{borderColor}");
                 }
 
                 if (block.CellStyles is not null
@@ -470,9 +470,9 @@ else
                 {
                     var cellStyleEntry = block.CellStyles[rowIndex][columnIndex];
 
-                    if (!string.IsNullOrWhiteSpace(cellStyleEntry?.BackgroundColor))
+                    if (HtmlSafety.SanitizeCssColor(cellStyleEntry?.BackgroundColor) is { } backgroundColor)
                     {
-                        cellStyles.Add($"background-color:{cellStyleEntry.BackgroundColor}");
+                        cellStyles.Add($"background-color:{backgroundColor}");
                     }
 
                     var verticalAlign = cellStyleEntry?.VerticalAlign?.Trim().ToLowerInvariant();
@@ -513,7 +513,7 @@ else
     {
         var imageSource = Guid.TryParse(block.AttachmentId, out var attachmentId) && attachmentId != Guid.Empty
             ? $"storage/images/{attachmentId:D}"
-            : block.Src;
+            : HtmlSafety.SanitizeImageUrl(block.Src);
         if (string.IsNullOrWhiteSpace(imageSource))
         {
             return string.Empty;
@@ -742,7 +742,12 @@ else
             return content;
         }
 
-        var href = WebUtility.HtmlEncode(hrefProperty.GetString() ?? string.Empty);
+        if (hrefProperty.ValueKind != JsonValueKind.String || HtmlSafety.SanitizeLinkUrl(hrefProperty.GetString()) is not { } safeHref)
+        {
+            return content;
+        }
+
+        var href = WebUtility.HtmlEncode(safeHref);
         return $"<a href=\"{href}\" target=\"_blank\" rel=\"noopener noreferrer\">{content}</a>";
     }
 }
