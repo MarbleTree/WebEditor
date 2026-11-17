@@ -112,7 +112,7 @@ else
                 await SelectArticleAsync(_articles[0].Id);
             }
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException)
         {
             _loadError = ex.Message;
             _articles = [];
@@ -135,7 +135,7 @@ else
             _selectedArticlePreviewHtml = preview.Html;
             _selectedArticlePreviewStyle = preview.Style;
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException)
         {
             ClearSelectedArticleDetails();
             _detailError = ex.Message;
@@ -172,7 +172,7 @@ else
 
             await SelectArticleAsync(_articles[0].Id);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException)
         {
             _deleteError = ex.Message;
         }

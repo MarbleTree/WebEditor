@@ -23,17 +23,20 @@ public sealed class StorageServiceClient(HttpClient httpClient, IOptions<Storage
             throw new InvalidOperationException("Only JPEG, PNG, GIF, WebP and AVIF images can be uploaded.");
         }
 
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(_options.TenantId.ToString("D")), "TenantId");
-        form.Add(new StringContent(_options.AttachmentFolderId.ToString("D")), "ParentId");
-        form.Add(new StringContent(fileName), "displayName");
-        var fileContent = new StreamContent(stream);
-        fileContent.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-        form.Add(fileContent, "File", fileName);
-        using var response = await httpClient.PostAsync("/api/objects", form, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        var id = await response.Content.ReadFromJsonAsync<Guid>(cancellationToken);
-        return id != Guid.Empty ? id : throw new InvalidOperationException("StorageService returned an empty image ID.");
+        return await ServiceCallGuard.ExecuteAsync("StorageService", async () =>
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(_options.TenantId.ToString("D")), "TenantId");
+            form.Add(new StringContent(_options.AttachmentFolderId.ToString("D")), "ParentId");
+            form.Add(new StringContent(fileName), "displayName");
+            var fileContent = new StreamContent(stream);
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+            form.Add(fileContent, "File", fileName);
+            using var response = await httpClient.PostAsync("/api/objects", form, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            var id = await response.Content.ReadFromJsonAsync<Guid>(cancellationToken);
+            return id != Guid.Empty ? id : throw new InvalidOperationException("StorageService returned an empty image ID.");
+        }, cancellationToken);
     }
 
     public Task<HttpResponseMessage> GetImageAsync(Guid id, CancellationToken cancellationToken = default)
@@ -43,6 +46,9 @@ public sealed class StorageServiceClient(HttpClient httpClient, IOptions<Storage
             throw new InvalidOperationException("Configure StorageService TenantId before downloading images.");
         }
 
-        return httpClient.GetAsync($"/api/objects/{id:D}/file?tenantId={_options.TenantId:D}", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        return ServiceCallGuard.ExecuteAsync(
+            "StorageService",
+            () => httpClient.GetAsync($"/api/objects/{id:D}/file?tenantId={_options.TenantId:D}", HttpCompletionOption.ResponseHeadersRead, cancellationToken),
+            cancellationToken);
     }
 }

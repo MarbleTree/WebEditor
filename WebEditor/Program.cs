@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Http.Resilience;
 using WebEditor.Components;
 using WebEditor.Services;
 
@@ -19,6 +20,15 @@ builder.Services.AddHttpClient<StorageServiceClient>((serviceProvider, client) =
 {
     var options = serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorageServiceOptions>>().Value;
     client.BaseAddress = new Uri(options.BaseUrl, UriKind.Absolute);
+    client.Timeout = TimeSpan.FromMinutes(6);
+})
+.AddStandardResilienceHandler(options =>
+{
+    // Uploads stream up to MaxImageBytes and cannot be replayed, so only safe methods are retried.
+    options.Retry.DisableForUnsafeHttpMethods();
+    options.AttemptTimeout.Timeout = TimeSpan.FromMinutes(2);
+    options.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(5);
+    options.CircuitBreaker.SamplingDuration = TimeSpan.FromMinutes(4);
 });
 
 builder.Services
@@ -33,6 +43,11 @@ builder.Services
             : options.BaseUrl;
 
         client.BaseAddress = new Uri(baseUrl, UriKind.Absolute);
+    })
+    .AddStandardResilienceHandler(options =>
+    {
+        // Creating or deleting an article must not be replayed after an ambiguous failure.
+        options.Retry.DisableForUnsafeHttpMethods();
     });
 
 var app = builder.Build();
@@ -49,7 +64,20 @@ app.UseAntiforgery();
 
 app.MapGet("/storage/images/{id:guid}", async (Guid id, StorageServiceClient storage, HttpContext context) =>
 {
-    using var response = await storage.GetImageAsync(id, context.RequestAborted);
+    HttpResponseMessage response;
+
+    try
+    {
+        response = await storage.GetImageAsync(id, context.RequestAborted);
+    }
+    catch (HttpRequestException)
+    {
+        context.Response.StatusCode = StatusCodes.Status502BadGateway;
+        return;
+    }
+
+    using var _ = response;
+
     if (!response.IsSuccessStatusCode)
     {
         context.Response.StatusCode = (int)response.StatusCode;
