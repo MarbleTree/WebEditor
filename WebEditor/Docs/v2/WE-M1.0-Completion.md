@@ -9,7 +9,7 @@ Result: **complete for WE-M1.0**; STOP requested before WE-M1.1.
 | Item | Value |
 |---|---|
 | Baseline repository revision | `fd47d43e28362b8a9b6501e58b786adc5242d8b6` (branch `master`, working tree clean) |
-| Resulting revision | WE-M1.0 commit `2c0c6eba0117d5235d3116b3dfa98c124a6eab70`, provenance/line-ending fix `f2ddcf522996c2e0461b01589c597567d6d95bd2`, CI asset-publication fix `18b14b2a39bc50e5e50e4cb0110d6af36404b3e2`, plus the final documentation commit recording the green run; all pushed to `master` |
+| Resulting revision | WE-M1.0 commit `2c0c6eba0117d5235d3116b3dfa98c124a6eab70`, provenance/line-ending fix `f2ddcf522996c2e0461b01589c597567d6d95bd2`, CI asset-publication fix `18b14b2a39bc50e5e50e4cb0110d6af36404b3e2`, CI-run record `025fac969f7474f9d1be873885c61bc5e8a9c164`, stray-folder cleanup `9203bbeaddbd79c3e784ad3181cd9eef8df5ca1c`, plus the final documentation commit recording the green runs; all pushed to `master` |
 | Upstream contract authority | `MarbleTree/DocumentPlatform` branch `main`, commit `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, fetched 2026-11-29T17:51:17Z UTC |
 | Specification authority | `Docs/Document_JSON_Specification_v2_r0.4.md` + approved amendments (`DJSON_v2_r0.4_Legacy_Compatibility_Amendment.md`, adoption decision A1-A8); governance `PROJECT_GOVERNANCE.md` Revision 1.1 (2026-11-25) |
 | Implemented profile | canonical flow profile `m1-flow`; schemaId `urn:djson:schema:v2:r0.4:profile:m1-flow` |
@@ -130,9 +130,12 @@ Local Windows verification is reported separately from CI, as required.
 | 1 — [`46303496457`](https://github.com/MarbleTree/WebEditor/actions/runs/46303496457) | `2c0c6eba0117d5235d3116b3dfa98c124a6eab70` | `engine` (job `141473503119`) | **FAILED** at step 7 of 10, "Verify upstream fixture provenance"; steps 1-6 (checkout, Node pin, `npm ci`, typecheck, build) succeeded; Vitest, Chromium install and Playwright skipped. `host` job skipped because of `needs: engine`. |
 | 2 — [`46308346786`](https://github.com/MarbleTree/WebEditor/actions/runs/46308346786) | `f2ddcf522996c2e0461b01589c597567d6d95bd2` | `engine` (job `141488777290`) **succeeded**, all 10 steps: checkout, Node pin, `npm ci`, typecheck, build, provenance verify, Vitest, Chromium install, Playwright. `host` (job `141488919303`) **FAILED** at step 6 of 6, `.NET tests`; steps 3-5 (`dotnet --version`, `dotnet restore`, `dotnet build`) succeeded. | Overall **FAILED** |
 | 3 — [`46313518699`](https://github.com/MarbleTree/WebEditor/actions/runs/46313518699) | `18b14b2a39bc50e5e50e4cb0110d6af36404b3e2` | `engine` (job `141505063318`) **succeeded**, all 10 steps green. `host` (job `141505183793`) **succeeded**, all 9 steps green: checkout, Node pin, `npm ci`, engine bundle publish, `dotnet --version`, `dotnet restore`, `dotnet build`, `.NET tests`. | **PASSED** |
+| 4 — [`46313953039`](https://github.com/MarbleTree/WebEditor/actions/runs/46313953039) | `025fac969f7474f9d1be873885c61bc5e8a9c164` | `engine` and `host` | **PASSED** (documentation-only push) |
+| 5 — [`46314091051`](https://github.com/MarbleTree/WebEditor/actions/runs/46314091051) | `9203bbeaddbd79c3e784ad3181cd9eef8df5ca1c` | `engine` and `host` | **PASSED** — last recorded run at the time of writing |
 
-Run 3 is the first fully observed green run of the workflow: the Linux CI signal matches the local Windows
-signal (`.NET tests` step green, i.e. the same 122 tests that pass on Windows).
+Runs 3-5 are green end to end (engine job 10/10 steps, host job 9/9 steps including the `.NET tests` step).
+The documentation commit that records these runs triggers one further run of the same workflow, whose result
+is not recorded here; no source, test or workflow change followed it.
 
 **Diagnosis of run 1 (fixed during WE-M1.0, see TD-18):** the fixture hashes recorded in `PROVENANCE.json`
 had been computed from Windows working copies that carry CRLF, while the committed blobs and the Linux
@@ -144,12 +147,12 @@ re-vendoring step asserted that all 54 upstream files were identical to the prev
 modulo CR bytes — **no upstream fixture content or expected outcome was changed**.
 
 **Diagnosis of run 2 (fixed during WE-M1.0, see TD-17):** the `engine` job is now fully green on Linux, so
-the provenance fix is confirmed. The remaining failure is the `.NET tests` step: two of the three interop
-tests (`EngineInteropTests.Engine_module_is_served_from_the_Blazor_static_asset_root` and
-`Engine_interop_page_renders_the_trigger_button_and_ping_placeholder`) start the Blazor host through
-`WebApplicationFactory` and require `WebEditor/wwwroot/js/engine/index.mjs` to exist. That file is a
+the provenance fix is confirmed. The remaining failure is the `.NET tests` step: `EngineInteropTests.Engine_module_is_served_from_the_Blazor_static_asset_root` starts the Blazor host through `WebApplicationFactory`
+and asserts `GET /js/engine/index.mjs` returns HTTP 200 with the compiled module. That file is a
 **generated, gitignored** artifact, and the `engine` job built it in a different container, so it was absent
-from the `host` job's checkout. The fix is structural, not a weakened assertion: the `host` job now runs
+from the `host` job's checkout. The failure was reproduced on Windows by deleting the generated file: `dotnet test`
+then reports `Failed: 1, Passed: 121`, and after `npm run build` republishes it, `Failed: 0, Passed: 122`.
+The fix is structural, not a weakened assertion: the `host` job now runs
 `npm ci` and `npm run build` before `dotnet test`, so the asset it serves is the one the committed sources
 produce. No test assertion was changed or removed.
 
