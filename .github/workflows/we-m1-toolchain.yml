@@ -1,8 +1,11 @@
 name: WE-M1 toolchain verification
 
 # WebEditor v2, milestone WE-M1.0. Verifies both toolchains on Linux.
-# The .NET job depends on the engine job because the engine build publishes the
-# ES-module bundle that the .NET interop tests assert is served by the host.
+# The .NET job depends on the engine job only as an ordering signal: each job runs
+# in its own container with its own checkout, so the gitignored bundle produced by
+# the engine job is NOT visible to the .NET job. The .NET interop tests request
+# /js/engine/index.mjs from the Blazor static asset root, so the host job publishes
+# the asset itself (npm ci + npm run build) before running dotnet test.
 # Generated bundles and node_modules are never committed.
 
 on:
@@ -58,6 +61,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Pin Node.js toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache-dependency-glob: WebEditor/EditorEngine/package-lock.json
+
+      - name: Restore Node dependencies (npm ci)
+        working-directory: WebEditor/EditorEngine
+        run: npm ci
+
+      - name: Publish the engine bundle into the Blazor asset root
+        working-directory: WebEditor/EditorEngine
+        run: npm run build
 
       - name: Report .NET toolchain version
         run: dotnet --version

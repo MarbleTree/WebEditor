@@ -118,7 +118,9 @@ Environment: Windows, `dotnet` SDK 11.0.100, target `net10.0`; Node v26.13.1; np
 Local Windows verification is reported separately from CI, as required.
 
 - Workflow file: `.github/workflows/we-m1-toolchain.yml` (Linux `ubuntu-24.04`, Node pinned to 26,
-  two jobs: `engine` then `host` with `needs: engine`).
+  two jobs: `engine` then `host` with `needs: engine`). The `host` job restores Node dependencies and
+  runs `npm run build` itself before `dotnet test`, because each job gets its own container and checkout
+  and the published bundle is gitignored (see TD-17).
 - CI results are reported in §7.1 and only from observed workflow runs.
 
 ### 7.1 Observed workflow runs
@@ -126,7 +128,8 @@ Local Windows verification is reported separately from CI, as required.
 | Run | Commit | Jobs | Result |
 |---|---|---|---|
 | 1 — [`46303496457`](https://github.com/MarbleTree/WebEditor/actions/runs/46303496457) | `2c0c6eba0117d5235d3116b3dfa98c124a6eab70` | `engine` (job `141473503119`) | **FAILED** at step 7 of 10, "Verify upstream fixture provenance"; steps 1-6 (checkout, Node pin, `npm ci`, typecheck, build) succeeded; Vitest, Chromium install and Playwright skipped. `host` job skipped because of `needs: engine`. |
-| 2 — pending after the provenance fix push | see below | | |
+| 2 — [`46308346786`](https://github.com/MarbleTree/WebEditor/actions/runs/46308346786) | `f2ddcf522996c2e0461b01589c597567d6d95bd2` | `engine` (job `141488777290`) **succeeded**, all 10 steps: checkout, Node pin, `npm ci`, typecheck, build, provenance verify, Vitest, Chromium install, Playwright. `host` (job `141488919303`) **FAILED** at step 6 of 6, `.NET tests`; steps 3-5 (`dotnet --version`, `dotnet restore`, `dotnet build`) succeeded. | Overall **FAILED** |
+| 3 — pending after the CI asset fix push | see below | | |
 
 **Diagnosis of run 1 (fixed during WE-M1.0, see TD-18):** the fixture hashes recorded in `PROVENANCE.json`
 had been computed from Windows working copies that carry CRLF, while the committed blobs and the Linux
@@ -136,6 +139,16 @@ recorded hash from the exact upstream blob bytes at the pinned commit `78975aabd
 engine sources and the vendored corpus, so the working copy is byte-identical on every platform. The
 re-vendoring step asserted that all 54 upstream files were identical to the previously vendored copies
 modulo CR bytes — **no upstream fixture content or expected outcome was changed**.
+
+**Diagnosis of run 2 (fixed during WE-M1.0, see TD-17):** the `engine` job is now fully green on Linux, so
+the provenance fix is confirmed. The remaining failure is the `.NET tests` step: two of the three interop
+tests (`EngineInteropTests.Engine_module_is_served_from_the_Blazor_static_asset_root` and
+`Engine_interop_page_renders_the_trigger_button_and_ping_placeholder`) start the Blazor host through
+`WebApplicationFactory` and require `WebEditor/wwwroot/js/engine/index.mjs` to exist. That file is a
+**generated, gitignored** artifact, and the `engine` job built it in a different container, so it was absent
+from the `host` job's checkout. The fix is structural, not a weakened assertion: the `host` job now runs
+`npm ci` and `npm run build` before `dotnet test`, so the asset it serves is the one the committed sources
+produce. No test assertion was changed or removed.
 
 ## 8. Deviations, blockers and deferred work
 
