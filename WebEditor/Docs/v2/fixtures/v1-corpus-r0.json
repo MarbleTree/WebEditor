@@ -1,0 +1,232 @@
+{
+  "fixtureSet": "we-v1-corpus",
+  "revision": "0.1",
+  "date": "2026-11-28",
+  "status": "proposed for owner approval (WE-M0 baseline capture; not yet a test corpus)",
+  "source": "Synthesised at commit 499488f9de65c04aba8a9bebae4e6628741199f9 from WebEditor/Docs/document-json-spec.md, WebEditor/Models/DocumentModel.cs and WebEditor/wwwroot/js/editor/serialization.js. No v1 JSON fixture or corpus files exist in the repository at the baseline commit (git ls-files matched only appsettings/launchSettings JSON).",
+  "dataPolicy": "Synthetic, non-sensitive values only. GUIDs are RFC 4122 example-style placeholders, not real tenant or object identifiers.",
+  "fixtures": [
+    {
+      "id": "FX-V1-001-empty-document",
+      "kind": "valid",
+      "capability": "envelope, empty content",
+      "expected": "Loads to DocumentModel with zero blocks; renderer emits no content; JS buildDocumentModel emits the same envelope.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Untitled", "language": "en-US" },
+        "blocks": []
+      }
+    },
+    {
+      "id": "FX-V1-002-marks",
+      "kind": "valid",
+      "capability": "inline marks: bold, italic, underline, link, line break",
+      "expected": "Round-trips through DocumentMark (bare string -> Type, object -> {type,href}); renderer wraps runs in <strong>/<em>/<u>/<a target=\"_blank\" rel=\"noopener noreferrer\">.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Marks", "language": "en-US" },
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "paragraph",
+            "content": [
+              { "text": "bold " , "marks": ["bold"] },
+              { "text": "italic " , "marks": ["italic"] },
+              { "text": "under " , "marks": ["underline"] },
+              { "text": "link", "marks": [{ "type": "link", "href": "https://example.com/a?b=c" }] },
+              { "text": "\n" },
+              { "text": "after break" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-003-headings",
+      "kind": "valid",
+      "capability": "heading levels, text align vs block box",
+      "expected": "level clamped to 1..6 by renderer (r0.4 allows 1..9); align maps to text alignment, blockAlign/blockWidth to the box (r0.4 moves align into format and blockAlign/blockWidth into layout).",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Headings", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "heading", "level": 1, "align": "center", "blockAlign": "center", "blockWidth": 620, "content": [{ "text": "Title" }] },
+          { "id": "b2", "type": "heading", "level": 3, "content": [{ "text": "Sub" }] },
+          { "id": "b3", "type": "heading", "level": 9, "content": [{ "text": "Beyond v1 tag range" }] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-004-lists",
+      "kind": "valid",
+      "capability": "flat list items (no nesting, no numbering id)",
+      "expected": "items is array<array<run>>; r0.4 requires list/listItem objects with ids and blocks, so this shape cannot round-trip without migration.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Lists", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "list", "ordered": false, "items": [[{ "text": "One" }], [{ "text": "Two", "marks": ["bold"] }]] },
+          { "id": "b2", "type": "list", "ordered": true, "items": [[{ "text": "First" }]] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-005-table",
+      "kind": "valid",
+      "capability": "table grid, spans, per-cell styles, px geometry",
+      "expected": "cellMeta/cellStyles are index-aligned parallel arrays with rows; px widths/heights are pixel units (MIGRATION_STRATEGY maps px -> pt at x0.75).",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Table", "language": "en-US" },
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "table",
+            "tableWidth": 640,
+            "cellPadding": 6,
+            "cellBorderWidth": 1,
+            "cellBorderColor": "rgb(204, 204, 204)",
+            "columnWidths": [220, 420],
+            "rowHeights": [42, 36],
+            "cellMeta": [[{ "isHeader": true, "colSpan": 2 }, null], [null, { "rowSpan": 2 }]],
+            "cellStyles": [[{ "backgroundColor": "#fef3c7", "verticalAlign": "middle" }, null], [null, { "verticalAlign": "bottom" }]],
+            "rows": [[[{ "text": "R1C1" }], [{ "text": "R1C2" }]], [[{ "text": "R2C1" }], [{ "text": "R2C2" }]]]
+          }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-006-code",
+      "kind": "valid",
+      "capability": "code block with newline-in-text and px box",
+      "expected": "Newlines live inside run text; r0.4 replaces raw newline text with a lineBreak inline node.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Code", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "code", "blockAlign": "center", "showLineNumbers": true, "codeWidth": 760, "codeHeight": 220, "content": [{ "text": "const value = 1;\nconsole.log(value);" }] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-007-blockquote",
+      "kind": "valid",
+      "capability": "quote presets and citation",
+      "expected": "quoteStyle classic|soft|accent matches r0.4 values; citation is a footer row (r0.4 makes the citation a trailing paragraph on export).",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Quote", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "blockquote", "blockAlign": "right", "quoteStyle": "accent", "quoteCitation": "Ada Lovelace", "blockWidth": 520, "content": [{ "text": "Analytical Engine" }] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-008-attachment-storage",
+      "kind": "valid",
+      "capability": "storage-backed image (attachmentId + host proxy path)",
+      "expected": "Renderer resolves attachmentId to storage/images/{id} rather than trusting src; r0.4 models this as resources['img1'].source.kind = storage.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Stored image", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "attachment", "attachmentId": "588fb695-8ef0-4d8f-b044-c6e01733c00b", "src": "storage/images/588fb695-8ef0-4d8f-b044-c6e01733c00b", "alt": "Diagram", "imageWidthPercent": 50, "imageDisplay": "medium" }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-009-attachment-inline",
+      "kind": "valid",
+      "capability": "inline data URL image",
+      "expected": "HtmlSafety allows data:image/(png|jpeg|gif|webp|avif); r0.4 permits data: only during v1 import and requires immediate conversion to an inline resource.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Inline image", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "attachment", "attachmentId": null, "src": "data:image/png;base64,iVBORw0KGgo=", "alt": "", "imageDisplay": "inline" }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-010-unknown-content",
+      "kind": "unknown",
+      "capability": "unknown block type, unknown block fields, unknown run mark, unknown top-level fields",
+      "expected": "v1: unknown block type falls back to paragraph (DocumentHtmlRenderer.cs:78) with no diagnostic; unknown top-level and block fields are dropped because DocumentModel has no x field; unknown marks are tolerated and ignored. r0.4 requires preservation plus opaque/report.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "vendorExtra": { "keep": "me" },
+        "meta": { "title": "Unknown", "language": "en-US", "futureField": 7 },
+        "blocks": [
+          { "id": "b1", "type": "callout", "tone": "warning", "content": [{ "text": "Unknown block", "marks": ["sparkle", { "type": "mystery", "value": 1 }] }] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-011-duplicate-ids",
+      "kind": "invalid",
+      "capability": "duplicate block ids",
+      "expected": "v1 accepts and renders both blocks; r0.4 §15.3 requires keeping the first and re-IDing later nodes with validation.duplicate-id.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Duplicate ids", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "paragraph", "content": [{ "text": "First" }] },
+          { "id": "b1", "type": "paragraph", "content": [{ "text": "Second" }] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-012-malformed-json",
+      "kind": "invalid",
+      "capability": "duplicate member names, unpaired surrogate escape, wrong types",
+      "expected": "Probe at session-state/files/scratch/json-contract-probe.cs shows System.Text.Json accepts duplicate member names and unpaired surrogate escapes; r0.4 §15.4 requires both to be rejected before schema validation.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Malformed", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "id": "b2", "type": "paragraph", "content": [{ "text": "unpaired: \ud800 end" }] }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-013-unsafe-urls",
+      "kind": "invalid",
+      "capability": "protocol-relative link, backslash link, svg data image",
+      "expected": "HtmlSafety.SchemePattern only matches scheme-prefixed values, so //evil and \\evil pass through unfiltered; r0.4 §15.1 forbids relative references starting with // or \\.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Unsafe urls", "language": "en-US" },
+        "blocks": [
+          { "id": "b1", "type": "paragraph", "content": [{ "text": "a", "marks": [{ "type": "link", "href": "//evil.example.com/x" }] }] },
+          { "id": "b2", "type": "paragraph", "content": [{ "text": "b", "marks": [{ "type": "link", "href": "\\\\evil.example.com/x" }] }] },
+          { "id": "b3", "type": "attachment", "attachmentId": null, "src": "data:image/svg+xml;base64,AAAA", "alt": "svg" }
+        ]
+      }
+    },
+    {
+      "id": "FX-V1-014-document-width",
+      "kind": "valid",
+      "capability": "document width percent vs px, 75-DPI ruler coupling",
+      "expected": "meta.documentWidthPercent and documentWidthPx drive preview CSS custom property --we-document-content-width; px units require the px -> pt migration rule and the v1 ruler needs separate investigation.",
+      "json": {
+        "schema": "we-content",
+        "version": 1,
+        "meta": { "title": "Width", "language": "en-US", "documentWidthPercent": 80, "documentWidthPx": 640 },
+        "blocks": [{ "id": "b1", "type": "paragraph", "content": [{ "text": "Width test" }] }]
+      }
+    }
+  ]
+}

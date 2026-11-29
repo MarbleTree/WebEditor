@@ -13,3 +13,9 @@ Per-keystroke interop. Not preferred because it conflicts with the proposed sepa
 
 ## Consequences and verification
 Revision conflicts and disposal must be tested. M0 must inspect existing code and record concrete evidence, alternatives, compatibility impact and owner decision before adoption. Status remains proposed until approved.
+
+## M0 evidence (WE-M0, 2026-11-28)
+- Concrete v1 evidence: v1 already matches the ADR. The interop surface is `init(root, dotNetRef, initialHtml)` (`WebEditor.razor:224`), `getDocument(root) → DocumentSnapshot{Json,Error}` (`WebEditor.razor:160`, consumed at `163-174 GetCurrentDocumentAsync`), `dispose(root)` (`244-266`), and `UploadImage(IJSStreamReference, fileName, contentType) → UploadResult{Id,Error}` (`176-201`), with `HandleDocumentChanged(string)` `[JSInvokable]` at `229`. Transport is already batched: one whole JSON document per change, not per keystroke. Sixteen `data-*` attributes wire the page to the modules (`WebEditor.razor:16`).
+- Alternatives actually available: (a) keep the current surface as the baseline; (b) extend it with explicit command/transaction transport.
+- Compatibility impact: (a) is the lowest-risk option and keeps existing tests meaningful, but whole-document sync means ADR-003's transaction granularity is invisible to the host, so host-side conflict detection stays coarse. Note the transport limits already disagree: SignalR frames are capped at 512 KiB (`Program.cs:12`) while the client guard `DotNetSyncMaxBytes` is 256 KiB (`WebEditor.razor:155`) — a 2× mismatch recorded as unverified in practice.
+- Owner decision required: approve (a) as the baseline surface, and decide whether v2 adds a transaction transport or keeps whole-document sync. Also decide whether the 256 KiB / 512 KiB mismatch is reconciled.
