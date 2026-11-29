@@ -131,11 +131,11 @@ Local Windows verification is reported separately from CI, as required.
 | 2 — [`46308346786`](https://github.com/MarbleTree/WebEditor/actions/runs/46308346786) | `f2ddcf522996c2e0461b01589c597567d6d95bd2` | `engine` (job `141488777290`) **succeeded**, all 10 steps: checkout, Node pin, `npm ci`, typecheck, build, provenance verify, Vitest, Chromium install, Playwright. `host` (job `141488919303`) **FAILED** at step 6 of 6, `.NET tests`; steps 3-5 (`dotnet --version`, `dotnet restore`, `dotnet build`) succeeded. | Overall **FAILED** |
 | 3 — [`46313518699`](https://github.com/MarbleTree/WebEditor/actions/runs/46313518699) | `18b14b2a39bc50e5e50e4cb0110d6af36404b3e2` | `engine` (job `141505063318`) **succeeded**, all 10 steps green. `host` (job `141505183793`) **succeeded**, all 9 steps green: checkout, Node pin, `npm ci`, engine bundle publish, `dotnet --version`, `dotnet restore`, `dotnet build`, `.NET tests`. | **PASSED** |
 | 4 — [`46313953039`](https://github.com/MarbleTree/WebEditor/actions/runs/46313953039) | `025fac969f7474f9d1be873885c61bc5e8a9c164` | `engine` and `host` | **PASSED** (documentation-only push) |
-| 5 — [`46314091051`](https://github.com/MarbleTree/WebEditor/actions/runs/46314091051) | `9203bbeaddbd79c3e784ad3181cd9eef8df5ca1c` | `engine` and `host` | **PASSED** — last recorded run at the time of writing |
+| 6 — [`46314506928`](https://github.com/MarbleTree/WebEditor/actions/runs/46314506928) | `7f234bb6c5d4886698adb91d3b393553e57e2b2e` | `engine` and `host` | **PASSED** — green at the revision that records runs 3-5 |
 
-Runs 3-5 are green end to end (engine job 10/10 steps, host job 9/9 steps including the `.NET tests` step).
-The documentation commit that records these runs triggers one further run of the same workflow, whose result
-is not recorded here; no source, test or workflow change followed it.
+Runs 3-6 are green end to end (engine job 10/10 steps, host job 9/9 steps including the `.NET tests` step).
+The documentation commits that record these runs each trigger a further run of the same workflow; no source,
+test or workflow change followed them.
 
 **Diagnosis of run 1 (fixed during WE-M1.0, see TD-18):** the fixture hashes recorded in `PROVENANCE.json`
 had been computed from Windows working copies that carry CRLF, while the committed blobs and the Linux
@@ -164,11 +164,18 @@ produce. No test assertion was changed or removed.
   bUnit's static render path.
 - **Deviation:** `child.wait()` is unavailable in Node 26.13.1; the launcher awaits the child `close`/`error`
   events instead.
-- **Blocker (unverified, not a code blocker):** push authentication to the HTTPS remote and the .NET SDK version
-  available on the GitHub Linux image. Both are reported from observed runs only.
+- **Resolved (was unverified):** push authentication to the HTTPS remote works, and the GitHub `ubuntu-24.04`
+  image carries a .NET SDK able to build and run the `net10.0` solution. Both are confirmed by observed runs
+  3-6, in which `dotnet restore`, `dotnet build` and the `.NET tests` step all pass on Linux.
 - **Deferred:** everything in the out-of-scope list; WE-M1.1 is prepared but **not** authorized.
 - **Retired from active planning (documented, not deleted):** the synthetic `we-v1-corpus` fixture set as a
   conformance source (TD-04) and all mandatory v1 requirements (ADR-007).
+- **Note on `.gitignore`:** `session-state/`, `node_modules/`, `WebEditor/EditorEngine/dist/`, `.vite/`, the
+  generated `WebEditor/wwwroot/js/engine/` assets and `test-results/` are ignored, and no such artifact is
+  tracked. Four `session-state/` files (`m0-build.txt`, `m0-test.txt`, `baseline-test-output.txt`,
+  `files/scratch/json-contract-probe.cs`) were already tracked at the baseline revision, so `.gitignore`
+  alone does not untrack them; they were left in place because they are WE-M0 milestone evidence and
+  untracking them would be unrelated cleanup.
 
 ## 9. Acceptance criteria — self-assessment
 
