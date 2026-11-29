@@ -1,0 +1,140 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "t1",
+          "type": "table",
+          "format": {
+            "cellPadding": {
+              "top": 2,
+              "right": 4,
+              "bottom": 2,
+              "left": 4
+            },
+            "cellSpacing": 2,
+            "direction": "ltr",
+            "tableLayout": "fixed",
+            "look": {
+              "firstRow": true,
+              "bandedRows": false
+            }
+          },
+          "columns": [
+            {
+              "width": 165
+            },
+            {
+              "width": null
+            },
+            {
+              "width": 90
+            }
+          ],
+          "rows": [
+            {
+              "id": "r1",
+              "header": true,
+              "height": 31.5,
+              "heightRule": "atLeast",
+              "cantSplit": true,
+              "cells": [
+                {
+                  "id": "c1",
+                  "colSpan": 2,
+                  "rowSpan": 1,
+                  "header": true,
+                  "background": "#fef3c7",
+                  "vAlign": "middle",
+                  "borders": {
+                    "all": {
+                      "style": "single",
+                      "width": 0.5,
+                      "color": "#000000"
+                    }
+                  },
+                  "padding": {
+                    "top": 1,
+                    "right": 2,
+                    "bottom": 1,
+                    "left": 2
+                  },
+                  "width": 200,
+                  "direction": "ltr",
+                  "noWrap": true,
+                  "blocks": [
+                    {
+                      "id": "p5",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "Title"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "r2",
+              "cells": [
+                {
+                  "id": "c2",
+                  "blocks": [
+                    {
+                      "id": "p6",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "A"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "c3",
+                  "blocks": [
+                    {
+                      "id": "p7",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "B"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "c4",
+                  "blocks": [
+                    {
+                      "id": "p8",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "C"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

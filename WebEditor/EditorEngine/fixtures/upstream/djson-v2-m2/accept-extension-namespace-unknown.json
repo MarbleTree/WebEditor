@@ -1,0 +1,21 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "x": {
+    "not a name": {
+      "xml": "<a/>"
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ]
+}

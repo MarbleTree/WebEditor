@@ -1,0 +1,19 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "meta": {
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ]
+}

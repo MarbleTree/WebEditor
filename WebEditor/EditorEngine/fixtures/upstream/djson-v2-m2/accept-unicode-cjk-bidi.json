@@ -1,0 +1,41 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "meta": {
+    "title": "\u65d6\u65c6 \u30d1\u30eb\u3061\u30c6\u3083\u3092 \ud83d\ude00",
+    "language": "ja-JP",
+    "category": "\u05d1\u3099"
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "styleId": null,
+          "content": [
+            {
+              "text": "\u7f12\u8f7a"
+            },
+            {
+              "text": "\u00e9\u00fc"
+            },
+            {
+              "text": "\u0628\u200e\u06af"
+            },
+            {
+              "text": "\u202eabc"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

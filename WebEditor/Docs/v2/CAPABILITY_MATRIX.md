@@ -2,14 +2,14 @@
 
 Revision: 1.0 | Date: 2026-11-28 | Status: proposed for owner approval
 
-All v2 entries are targets, not verified support. M0 records v1 evidence and updates this matrix. Distinguish representation/preservation from rendering and editing.
+All v2 entries are targets, not verified support. M0 records v1 evidence and updates this matrix. Distinguish representation/preservation from rendering and editing. The v1 evidence below is **historical record only**: v1 was experimental and never released, so no v1 row creates a v2 obligation (ADR-007).
 
 | Capability | Target edit milestone | Before target |
 |---|---|---|
 | Core paragraphs and marks | M1–M2 | Preserve; render only supported subset |
 | Nested lists/tables/images | M3 | Preserve; safe fallback |
 | Styles/numbering | M4 | Preserve; do not flatten |
-| Host persistence and v1 migration | M5 | Fixtures/mocks only until integration |
+| Host persistence and integration | M5 | Fixtures/mocks only until integration |
 | Sections/pagination/headers | M6 | Preserve; flow preview only if safe |
 | Review/notes/fields/frames | M7 | Preserve; block unsafe affected edits |
 | Fixed pages/positioned objects | M8 | Preserve; read-only or refuse unsupported mode |
@@ -20,7 +20,7 @@ For each feature, maintain separate columns in repository evidence for read, pre
 
 ---
 
-## v1 evidence recorded by WE-M0
+## v1 evidence recorded by WE-M0 (historical record — superseded by ADR-007)
 
 Baseline commit `499488f9de65c04aba8a9bebae4e6628741199f9`. Contract compared: DJSON v2 **draft r0.4** (2026-11-21) — not approved, so every outcome below is provisional. Fixture set: `WebEditor/Docs/v2/fixtures/v1-corpus-r0.json` revision 0.1. Evidence detail and file:line citations are in `WE-M0-Discovery.md`.
 

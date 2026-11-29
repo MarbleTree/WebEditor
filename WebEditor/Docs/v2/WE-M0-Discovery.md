@@ -209,3 +209,20 @@ WE-M0 stops here. Owner decisions needed before WE-M1 may start:
 4. Decide whether v1 validation becomes rejecting (duplicate keys, duplicate IDs, `//` URLs) or stays permissive with reporting.
 5. Decide whether WE-M1 may modify the shipping `wwwroot/js/editor` modules and `WebEditor.Tests`, or must build a parallel v2 surface.
 6. Confirm the canonical documentation tree (`Docs/` vs `WebEditor/Docs/`) and whether `session-state/` should be gitignored.
+
+## WE-M1.0 addendum (2026-11-29) — decisions recorded
+
+This discovery record is **historical evidence** and is not edited above its own date. The six review requests
+above are resolved in `milestones/WE-M1-Directive.md` revision 1.2 as findings F01-F08, and the governing
+owner decision is recorded in `adr/ADR-007-V2-Only-No-Legacy-Compatibility.md`:
+
+- Governance source: upstream `PROJECT_GOVERNANCE.md` (Revision 1.1, 2026-11-25) in DocumentPlatform; local
+  mirror `WebEditor/Docs/GOVERNANCE.md` committed at WE-M1.0.
+- Contract: approved upstream r0.4 plus approved amendments, profile `m1-flow`, upstream commit
+  `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
+- Engine strategy: replace with a new module set at `WebEditor/EditorEngine/`; parallel v2 surface; no v1 module
+  and no existing .NET test modified or deleted at WE-M1.0.
+- v1 rejecting-vs-permissive: **withdrawn** — v1 is not a product requirement; the v2 engine carries the
+  rejection requirements instead.
+- Documentation tree: `WebEditor/Docs/` is canonical; the three root `Docs/*.md` duplicates are deleted.
+- `session-state/`: added to `.gitignore`, along with Node and generated artifacts.

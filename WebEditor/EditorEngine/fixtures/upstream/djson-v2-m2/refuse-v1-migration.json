@@ -1,0 +1,14 @@
+{
+  "schema": "we-content",
+  "version": 1,
+  "blocks": [
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "text": "v1"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "x": {
+    "com.example.crm": {
+      "xml": "<a/>",
+      "json": {
+        "n": 1
+      }
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ]
+}

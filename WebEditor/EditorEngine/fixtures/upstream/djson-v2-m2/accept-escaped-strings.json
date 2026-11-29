@@ -1,0 +1,36 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "meta": {
+    "title": "a \"quoted\" title with \\ backslash and \u00e9"
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "g1",
+          "type": "group",
+          "name": "n\u00e9me \"q\" \\ b",
+          "blocks": [
+            {
+              "id": "p1",
+              "type": "paragraph",
+              "content": [
+                {
+                  "text": "quote \" back\\ slash/ \u00e9"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

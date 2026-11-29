@@ -1,0 +1,32 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "numbering": {
+    "n1": {
+      "levels": [
+        {
+          "level": 0,
+          "format": "decimal",
+          "text": "%1."
+        }
+      ]
+    }
+  },
+  "numberingInstances": {
+    "i1": {
+      "numberingId": "missing"
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ]
+}

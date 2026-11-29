@@ -1,0 +1,622 @@
+{
+  "corpus": "djson-v2-m2",
+  "spec": "djson-r0.4",
+  "profile": "m1-flow",
+  "fixtures": [
+    {
+      "id": "accept-minimal-flow",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-paragraph-runs-marks",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-nested-lists-numbering",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-styles-resources",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-table-columns-spans",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-cross-registry-same-key",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-unknown-data",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-x-carriers",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-unicode-cjk-bidi",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-absent-vs-explicit",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-escaped-strings",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-empty-collections",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-full-m1-flow",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [
+          "validation.capabilityDeferred"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-truncated-json",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "syntax",
+        "codes": [
+          "json.syntax"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "refuse-missing-colon",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "syntax",
+        "codes": [
+          "json.syntax"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "refuse-duplicate-top-level",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.duplicateMember"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-duplicate-escaped-names",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.duplicateMember"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-lone-surrogate",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "syntax",
+        "codes": [
+          "json.invalidUnicode"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-nonfinite-number",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.nonFiniteNumber"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-integer-extreme-exponent",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.limitExceeded"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-opaque-extreme-exponent",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-oversized",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.oversized"
+        ],
+        "schemaValid": true,
+        "limits": {
+          "maxEncodedBytes": 64
+        }
+      }
+    },
+    {
+      "id": "refuse-too-deep",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.tooDeep"
+        ],
+        "schemaValid": true,
+        "limits": {
+          "maxNestingDepth": 3
+        }
+      }
+    },
+    {
+      "id": "refuse-malformed-id",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.idMalformed"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "refuse-duplicate-content-id",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.duplicateId"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-dangling-style",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.dangling-reference"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-wrong-kind-style",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.styleKindMismatch"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-image-wrong-kind",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.resourceKindMismatch"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-numbering-instance-dangling",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.dangling-reference"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-numbering-instance-mismatch",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.numberingInstanceMismatch"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-empty-columns",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.tableColumnsMissing"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "refuse-span-invalid",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.spanInvalid"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "refuse-span-overlap",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.tableSpanOverlap"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-unsupported-layout",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "unsupportedCapability",
+        "codes": [
+          "json.unsupportedCapability"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "refuse-v1-migration",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "migrationRequired",
+        "codes": [
+          "json.migrationRequired"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "accept-extension-namespace-unknown",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [
+          "validation.extensionNamespaceInvalid"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-extension-carrier-empty",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.extensionNamespaceInvalid"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-extension-declaration-name",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [
+          "validation.extensionNameInvalid"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-extension-payload-multiple",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.extensionPayloadInvalid"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-unsafe-url",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.linkSchemeInvalid"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-invalid-unknown-payload",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.typeMismatch"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "accept-deferred-feature-declaration",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [
+          "json.unsupportedCapability"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-deferred-envelope-key",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "unsupportedCapability",
+        "codes": [
+          "json.unsupportedCapability"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-custom-null",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.typeMismatch"
+        ],
+        "schemaValid": false
+      }
+    },
+    {
+      "id": "accept-custom-scalar-kinds",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-deferred-block-type",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.blockTypeUnknown"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-text-newline",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.textNewline"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-unrepresentable-holder-extras",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "recoveryNeeded",
+        "codes": [
+          "json.unknownPayloadInvalid"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-int-out-of-range",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.limitExceeded"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-wire-depth-past-legacy-ceiling",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-nesting-past-wire-ceiling",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.tooDeep"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-unknown-payload-size",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "json.limitExceeded"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-diagnostic-budget",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "structural",
+        "codes": [
+          "validation.dangling-reference"
+        ],
+        "schemaValid": true,
+        "limits": {
+          "maxDiagnostics": 1
+        }
+      }
+    }
+  ]
+}

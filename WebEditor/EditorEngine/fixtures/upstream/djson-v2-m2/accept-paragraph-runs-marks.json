@@ -1,0 +1,74 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "Hello"
+            },
+            {
+              "text": "bold",
+              "marks": [
+                "bold",
+                "italic"
+              ]
+            },
+            {
+              "text": "colour",
+              "marks": [
+                {
+                  "type": "color",
+                  "value": "#c00000"
+                }
+              ]
+            },
+            {
+              "text": "link",
+              "marks": [
+                {
+                  "type": "link",
+                  "href": "https://example.com/a?b=c",
+                  "title": "t",
+                  "target": "blank"
+                }
+              ]
+            },
+            {
+              "type": "lineBreak",
+              "kind": "line",
+              "clear": "all"
+            },
+            {
+              "type": "tab"
+            },
+            {
+              "text": "end"
+            }
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "paragraph",
+          "styleId": null,
+          "content": [
+            {
+              "text": "Second"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

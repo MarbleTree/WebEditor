@@ -1,0 +1,89 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "settings": {
+    "extensions": [
+      {
+        "name": "ext:acme.crm",
+        "schema": "urn:example:crm",
+        "version": "1"
+      },
+      {
+        "name": "ext:acme.note",
+        "schema": "urn:example:note",
+        "version": "2"
+      },
+      {
+        "name": "ext:acme.file",
+        "schema": "urn:example:file",
+        "version": "3"
+      }
+    ]
+  },
+  "resources": {
+    "f1": {
+      "kind": "file",
+      "mediaType": "application/xml",
+      "name": "crm.xml",
+      "source": {
+        "kind": "inline",
+        "data": "PCE+"
+      }
+    }
+  },
+  "x": {
+    "com.example.crm": {
+      "xml": "<crm id=\"1\"/>",
+      "modelHash": "sha256:0000"
+    },
+    "com.example.note": {
+      "json": {
+        "count": 3,
+        "tags": [
+          "a",
+          "b"
+        ],
+        "nested": {
+          "ok": true
+        }
+      }
+    },
+    "com.example.file": {
+      "resourceId": "f1"
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "x": {
+            "com.example.crm": {
+              "json": {
+                "row": 7
+              }
+            }
+          },
+          "content": [
+            {
+              "text": "Carried",
+              "x": {
+                "com.example.note": {
+                  "xml": "<note/>"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

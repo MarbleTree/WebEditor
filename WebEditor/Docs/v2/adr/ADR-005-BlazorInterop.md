@@ -19,3 +19,11 @@ Revision conflicts and disposal must be tested. M0 must inspect existing code an
 - Alternatives actually available: (a) keep the current surface as the baseline; (b) extend it with explicit command/transaction transport.
 - Compatibility impact: (a) is the lowest-risk option and keeps existing tests meaningful, but whole-document sync means ADR-003's transaction granularity is invisible to the host, so host-side conflict detection stays coarse. Note the transport limits already disagree: SignalR frames are capped at 512 KiB (`Program.cs:12`) while the client guard `DotNetSyncMaxBytes` is 256 KiB (`WebEditor.razor:155`) — a 2× mismatch recorded as unverified in practice.
 - Owner decision required: approve (a) as the baseline surface, and decide whether v2 adds a transaction transport or keeps whole-document sync. Also decide whether the 256 KiB / 512 KiB mismatch is reconciled.
+
+## Owner decision (WE-M1.0, 2026-11-29)
+
+Approved (a) as the baseline surface. WE-M1.0 adds a verified interop smoke path only: `WebEditor/Components/EngineInterop.razor`
+(`@rendermode InteractiveServer`) imports the Vite-built ES module `js/engine/index.mjs` and calls `ping()`;
+verified by `WebEditor.Tests/EngineInteropTests.cs` (3 tests) and `EditorEngine/e2e/blazor/interop.spec.ts`.
+No transaction transport is added. The 256 KiB / 512 KiB mismatch is **not** reconciled at WE-M1.0; it is
+recorded as SEC-08 with resolution milestone WE-M1.2.

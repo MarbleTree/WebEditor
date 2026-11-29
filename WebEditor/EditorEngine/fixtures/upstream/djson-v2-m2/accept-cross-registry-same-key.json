@@ -1,0 +1,90 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "styles": {
+    "items": {
+      "k1": {
+        "type": "paragraph",
+        "name": "Shared"
+      }
+    }
+  },
+  "numbering": {
+    "k1": {
+      "levels": [
+        {
+          "level": 0,
+          "format": "decimal",
+          "text": "%1."
+        }
+      ]
+    }
+  },
+  "numberingInstances": {
+    "k1": {
+      "numberingId": "k1"
+    }
+  },
+  "resources": {
+    "k1": {
+      "kind": "image",
+      "mediaType": "image/png",
+      "source": {
+        "kind": "inline",
+        "data": "aGVp"
+      }
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "styleId": "k1",
+          "content": [
+            {
+              "text": "Shared"
+            }
+          ]
+        },
+        {
+          "id": "l1",
+          "type": "list",
+          "ordered": true,
+          "numberingId": "k1",
+          "numberingInstanceId": "k1",
+          "items": [
+            {
+              "id": "li1",
+              "blocks": [
+                {
+                  "id": "p2",
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "text": "Item"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ib1",
+          "type": "image",
+          "resourceId": "k1",
+          "alt": "shared"
+        }
+      ]
+    }
+  ]
+}

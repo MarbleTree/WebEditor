@@ -1,0 +1,29 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [],
+  "meta": {
+    "title": "Empty",
+    "keywords": [],
+    "authors": [],
+    "custom": {}
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "content": []
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "blocks": []
+    }
+  ]
+}

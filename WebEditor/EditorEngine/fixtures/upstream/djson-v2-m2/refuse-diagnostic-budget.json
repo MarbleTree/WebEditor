@@ -1,0 +1,37 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "styleId": "Ghost",
+          "content": [
+            {
+              "text": "A"
+            }
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "paragraph",
+          "styleId": "Ghost",
+          "content": [
+            {
+              "text": "B"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

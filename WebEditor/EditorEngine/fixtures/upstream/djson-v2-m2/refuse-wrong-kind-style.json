@@ -1,0 +1,35 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "styles": {
+    "items": {
+      "Em": {
+        "type": "character",
+        "name": "Em"
+      }
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "styleId": "Em",
+          "content": [
+            {
+              "text": "A"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -19,3 +19,9 @@ DOM mapping and IME complexity. M0 must inspect existing code and record concret
 - Alternatives actually available: (a) model-position selection with a DOM↔model mapping (the ADR's proposal); (b) DOM offsets only (rejected by the ADR); (c) hybrid — keep DOM ranges for caret work and add model anchors for persistence.
 - Compatibility impact: (a) satisfies r0.4 §21 (code-point offsets) and grapheme safety, but carries a mapping cost per keystroke and **cannot be applied to existing v1 documents while their IDs are regenerated**; the unstable-ID finding may invalidate "stable IDs" for v1 content as written, which is a finding for architecture review, not a decision M0 made.
 - Owner decision required: approve (a) and accept the mapping cost, plus decide whether v1 block IDs are stabilized first (a production change outside WE-M0) or whether v2 selection is scoped to newly created v2 documents only.
+
+## Owner decision (WE-M1.0, 2026-11-29)
+
+Approved (a). The v1-ID question is withdrawn by ADR-007: v1 documents are not a product requirement, so no
+v1 ID stabilization step is planned. The v2 stable-identity requirement (TD-09) remains and is implemented in
+the v2 identity layer, not by changing v1. WE-M1.0 implements no selection.

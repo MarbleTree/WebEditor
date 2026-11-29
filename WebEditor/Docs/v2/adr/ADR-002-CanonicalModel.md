@@ -19,3 +19,11 @@ Shared fixtures and contract approval required. M0 must inspect existing code an
 - Alternatives actually available: (a) adopt the r0.4 subset including `x` preservation and a resource table; (b) keep a v1-shaped model and convert at the boundary.
 - Compatibility impact: (a) is the only option that satisfies §15.4 (preserve unknowns) and §10 (resources), but it depends on an approved contract that does not exist — `03-DJSON-2.0-Specification.md` and `04-DJSON-v1-Migration-Specification.md` are both "Status: Proposed", and `Document_JSON_Specification_v2_r0.4.md` is a draft dated 2026-11-21. (b) keeps v1 working but cannot round-trip v2 documents and contradicts the shared-DJSON requirement.
 - Owner decision required: approve (a) **only after** the contract-approval gate is resolved; until then WE-M1 has no approved contract to implement against and must not claim any wire-contract compliance.
+
+## Owner decision (WE-M1.0, 2026-11-29)
+
+Approved (a). The contract-approval gate is resolved: approved authority is upstream
+`Document_JSON_Specification_v2_r0.4.md` at DocumentPlatform commit `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
+plus the approved legacy-compatibility amendment and adoption decision A1-A8; the implemented profile is
+`m1-flow`. The `04-DJSON-v1-Migration-Specification.md` dependency named in the evidence above is withdrawn
+by ADR-007. WE-M1.0 establishes fixture provenance only; the model itself is WE-M1.1 (not yet authorized).

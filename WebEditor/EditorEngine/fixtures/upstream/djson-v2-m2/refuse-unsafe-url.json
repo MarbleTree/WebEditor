@@ -1,0 +1,32 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "click",
+              "marks": [
+                {
+                  "type": "link",
+                  "href": "javascript:alert(1)"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

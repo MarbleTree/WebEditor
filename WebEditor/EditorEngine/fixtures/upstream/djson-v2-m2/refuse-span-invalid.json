@@ -1,0 +1,51 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "t1",
+          "type": "table",
+          "columns": [
+            {
+              "width": 100
+            },
+            {
+              "width": 100
+            }
+          ],
+          "rows": [
+            {
+              "id": "r1",
+              "cells": [
+                {
+                  "id": "c1",
+                  "colSpan": 0,
+                  "blocks": [
+                    {
+                      "id": "p1",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "A"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

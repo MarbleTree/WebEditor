@@ -1,0 +1,35 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "meta": {
+    "custom": {
+      "stringValue": "123",
+      "numberValue": 123,
+      "booleanValue": true,
+      "booleanString": "true",
+      "zeroValue": 0,
+      "falseValue": false,
+      "emptyString": "",
+      "nullString": "null",
+      "dateString": "2024-01-01T00:00:00Z",
+      "largeInteger": 9007199254740993,
+      "veryLargeInteger": 123456789012345678901234567890,
+      "decimalValue": 0.12345678901234567890123456789,
+      "exponentValue": 1.25e20,
+      "smallValue": 1e-30,
+      "negativeZero": -0.0
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ]
+}

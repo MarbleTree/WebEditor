@@ -1,0 +1,56 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "settings": {
+    "defaultLanguage": "en-US",
+    "vendorSetting": {
+      "kept": 1
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "vendorBlockExtra": {
+            "deep": {
+              "deeper": [
+                true
+              ]
+            }
+          },
+          "content": [
+            {
+              "text": "Kept",
+              "vendorRunExtra": [
+                1,
+                2,
+                3
+              ]
+            },
+            {
+              "text": "Marked",
+              "marks": [
+                {
+                  "type": "bold",
+                  "vendorMarkExtra": {
+                    "a": null
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "vendorSectionExtra": "kept"
+    }
+  ]
+}

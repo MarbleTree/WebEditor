@@ -1,0 +1,71 @@
+import { test, expect } from '@playwright/test';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+
+const BUNDLE_PATH = new URL('../../dist/webeditor-engine.esm.js', import.meta.url);
+
+const HARNESS_HTML = `<!doctype html>
+<meta charset="utf-8">
+<title>engine harness</title>
+<script type="module">
+import * as engine from '/editor-engine.mjs';
+window.__enginePing = engine.ping();
+window.__engineLayerCount = engine.LAYERS.length;
+window.__engineImplementedLayers = engine.LAYERS.filter(l => l.status === 'implemented').map(l => l.layer);
+</script>
+`;
+
+async function startHarnessServer(port: number): Promise<() => void> {
+    const bundle = await readFile(BUNDLE_PATH);
+
+    const server = createServer((_req, res) => {
+        const url = _req.url ?? '/';
+
+        if (url === '/editor-engine.mjs') {
+            res.statusCode = 200;
+            res.setHeader('content-type', 'application/javascript; charset=utf-8');
+            res.end(bundle);
+            return;
+        }
+
+        if (url === '/harness.html') {
+            res.statusCode = 200;
+            res.setHeader('content-type', 'text/html; charset=utf-8');
+            res.end(HARNESS_HTML);
+            return;
+        }
+
+        res.statusCode = 404;
+        res.end('not found');
+    });
+
+    server.listen({ port, host: '127.0.0.1' });
+
+    return () => {
+        server.close();
+    };
+}
+
+test('compiled engine bundle loads as an ES module in a browser', async ({ page }) => {
+    const port = 8231;
+    const stop = await startHarnessServer(port);
+
+    try {
+        await page.goto(`http://127.0.0.1:${port}/harness.html`);
+
+        await page.waitForFunction(
+            () => (window as any).__enginePing !== undefined,
+            { timeout: 10_000 },
+        );
+
+        const ping = await page.evaluate(() => (window as any).__enginePing);
+        const layerCount = await page.evaluate(() => (window as any).__engineLayerCount);
+        const implemented = await page.evaluate(() => (window as any).__engineImplementedLayers);
+
+        expect(ping).toMatch(/^@marbtree\/webeditor-engine@2\.0\.0\+WE-M1\.0$/);
+        expect(layerCount).toBe(10);
+        expect(implemented).toEqual(['interop']);
+    } finally {
+        await stop();
+    }
+});

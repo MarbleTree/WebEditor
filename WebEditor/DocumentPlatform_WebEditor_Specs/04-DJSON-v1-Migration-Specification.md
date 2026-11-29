@@ -1,6 +1,12 @@
 # DJSON v1 → Canonical Model / DJSON 2.0 Migration Specification
 
-**Status:** Proposed
+**Status:** Superseded (2026-11-29). Kept as historical planning evidence only.
+
+**Superseded by:** ADR-007 (owner decision, 2026-11-29) and upstream DocumentPlatform governance §4.1 plus the
+approved `DJSON_v2_r0.4_Legacy_Compatibility_Amendment.md`. DJSON v1 and WebEditor v1 were experimental and
+never released; no mandatory v1 migration, downgrade, dual-engine support or v1 feature parity is required.
+Nothing in this document is an active requirement, a conformance obligation, or a test plan. Do not implement
+from this document.
 
 ## 1. Objective
 Safe compatibility from WebEditor DJSON v1 to canonical model and optional DJSON 2.0.

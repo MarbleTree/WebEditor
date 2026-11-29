@@ -1,0 +1,125 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "settings": {
+    "trackRevisions": false,
+    "evenAndOddHeaders": false,
+    "mirrorMargins": false
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "t1",
+          "type": "table",
+          "columns": [
+            {
+              "width": 100
+            },
+            {
+              "width": 100
+            }
+          ],
+          "format": {
+            "look": {
+              "firstRow": false,
+              "bandedRows": false,
+              "lastRow": false
+            }
+          },
+          "rows": [
+            {
+              "id": "r1",
+              "cells": [
+                {
+                  "id": "c1",
+                  "colSpan": 1,
+                  "rowSpan": 1,
+                  "blocks": [
+                    {
+                      "id": "p1",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "A"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "c2",
+                  "blocks": [
+                    {
+                      "id": "p2",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "B"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ib1",
+          "type": "image",
+          "resourceId": "r1",
+          "decorative": false,
+          "behindText": false,
+          "rotation": 0,
+          "alt": "flat"
+        },
+        {
+          "id": "l1",
+          "type": "list",
+          "ordered": false,
+          "restart": false,
+          "items": [
+            {
+              "id": "li1",
+              "checked": false,
+              "blocks": [
+                {
+                  "id": "p3",
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "text": "Item"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "blocks": [],
+      "break": "continuous"
+    }
+  ],
+  "resources": {
+    "r1": {
+      "kind": "image",
+      "mediaType": "image/png",
+      "source": {
+        "kind": "inline",
+        "data": "aGVp"
+      }
+    }
+  }
+}

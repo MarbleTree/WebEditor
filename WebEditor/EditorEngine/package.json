@@ -1,0 +1,32 @@
+{
+  "name": "@marbtree/webeditor-engine",
+  "version": "2.0.0",
+  "description": "WebEditor v2 editor engine (TypeScript/ES modules) consumed by the Blazor host through Playwright/JS interop.",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "vite build && node tools/publish-to-blazor.mjs",
+    "typecheck": "tsc --p tsconfig.json",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "test:blazor": "node tools/run-blazor-interop.mjs",
+    "test": "npm run typecheck && npm run test:unit && npm run test:e2e",
+    "fixtures:fetch": "node tools/fetch-upstream-fixtures.mjs",
+    "fixtures:verify": "node tools/verify-fixture-provenance.mjs"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/webeditor-engine.esm.js"
+    }
+  },
+  "dependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
+    "playwright": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

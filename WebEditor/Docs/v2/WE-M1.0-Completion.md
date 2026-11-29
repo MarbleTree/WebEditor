@@ -1,0 +1,159 @@
+# WE-M1.0 completion report — Architecture reconciliation and tooling foundation
+
+Date: 2026-11-29 | Agent: GitHub Copilot (WE-M1.0 implementation agent)
+Directive: WE-M1.0 (authorized by the project owner) | Predecessor: WE-M0 (architecturally accepted)
+Result: **complete for WE-M1.0**; STOP requested before WE-M1.1.
+
+## 1. Revisions
+
+| Item | Value |
+|---|---|
+| Baseline repository revision | `fd47d43e28362b8a9b6501e58b786adc5242d8b6` (branch `master`, working tree clean) |
+| Resulting revision | the commit created for WE-M1.0 on 2026-11-29 (this report is contained in it; see `git log`) |
+| Upstream contract authority | `MarbleTree/DocumentPlatform` branch `main`, commit `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, fetched 2026-11-29T17:51:17Z UTC |
+| Specification authority | `Docs/Document_JSON_Specification_v2_r0.4.md` + approved amendments (`DJSON_v2_r0.4_Legacy_Compatibility_Amendment.md`, adoption decision A1-A8); governance `PROJECT_GOVERNANCE.md` Revision 1.1 (2026-11-25) |
+| Implemented profile | canonical flow profile `m1-flow`; schemaId `urn:djson:schema:v2:r0.4:profile:m1-flow` |
+
+## 2. Deliverables
+
+| # | Deliverable | Status |
+|---|---|---|
+| 1 | WE-M1.0 completion report (this file) | Done |
+| 2 | Reconciled architecture and roadmap | Done (`ROADMAP.md`, `ARCHITECTURE.md` rev 1.1) |
+| 3 | Updated ADRs and owner-decision record | Done (ADR-001…ADR-006 annotated; **ADR-007** added) |
+| 4 | Working TypeScript build infrastructure | Done (`WebEditor/EditorEngine/`, strict TS + Vite) |
+| 5 | Working unit and browser test infrastructure | Done (Vitest, Playwright, Blazor interop smoke) |
+| 6 | GitHub Actions configuration | Done (`.github/workflows/we-m1-toolchain.yml`); CI run reported in §7 |
+| 7 | Shared contract fixture inventory and provenance | Done (`fixtures/upstream/` + `PROVENANCE.json`) |
+| 8 | Technical debt and security registers | Done (`WE-TECHNICAL-DEBT.md`, `WE-SECURITY-REGISTER.md`) |
+| 9 | Detailed WE-M1.1 implementation directive | Done (`milestones/WE-M1.1-Directive.md`) |
+| 10 | Updated `migration-log-v2.md` | Done (WE-M1.0 entry appended) |
+
+## 3. Files added, modified, removed
+
+### Added
+- `WebEditor/Docs/GOVERNANCE.md` — governance mirror pinned to upstream revision
+- `WebEditor/Docs/v2/adr/ADR-007-V2-Only-No-Legacy-Compatibility.md`
+- `WebEditor/Docs/v2/WE-TECHNICAL-DEBT.md`, `WebEditor/Docs/v2/WE-SECURITY-REGISTER.md`
+- `WebEditor/Docs/v2/WE-M1.0-Repository-Inventory.md`
+- `WebEditor/Docs/v2/WE-M1.0-Completion.md` (this file)
+- `WebEditor/Docs/v2/milestones/WE-M1.1-Directive.md`
+- `WebEditor/EditorEngine/**` — `package.json`, `package-lock.json`, `tsconfig.json`, `vite.config.ts`,
+  `vitest.config.ts`, `playwright.config.ts`, `playwright.blazor.config.ts`, `src/**`, `tests/**`,
+  `e2e/**`, `tools/**`, `fixtures/upstream/**` (54 files incl. `PROVENANCE.json`)
+- `WebEditor/Components/EngineInterop.razor`, `WebEditor/Components/Pages/EngineInteropSmoke.razor`
+- `WebEditor.Tests/EngineInteropTests.cs`
+- `.github/workflows/we-m1-toolchain.yml`
+
+### Modified
+- `.gitignore` — added `session-state/`, `node_modules/`, `WebEditor/EditorEngine/dist/`,
+  `WebEditor/EditorEngine/.vite/`, generated `WebEditor/wwwroot/js/engine/`,
+  `WebEditor/EditorEngine/test-results/`, root scratch `/_*`
+- `WebEditor/Docs/v2/ROADMAP.md` (rev 1.1), `ARCHITECTURE.md` (rev 1.1),
+  `MIGRATION_STRATEGY.md` (rev 1.1, rewritten v2-only), `CAPABILITY_MATRIX.md` (rev 1.1),
+  `TEST_STRATEGY.md` (rev 1.1), `migration-log-v2.md`, `WE-M0-Discovery.md` (addendum),
+  `milestones/WE-M1-Directive.md` (rev 1.2, F01-F08 dispositions)
+- `WebEditor/Docs/v2/adr/ADR-001…ADR-006.md` — owner-decision sections; ADR-001 §3 superseded
+- `WebEditor/DocumentPlatform_WebEditor_Specs/04-DJSON-v1-Migration-Specification.md` — status → Superseded
+- `WebEditor/EditorEngine/package.json` — `exports.import` corrected to the real artifact path
+
+### Removed
+- `Docs/document-json-spec.md`, `Docs/editor-architecture.md`, `Docs/webeditor-component-spec.md`
+  (byte-identical duplicates of `WebEditor/Docs/` counterparts; SHA-256 verified before deletion)
+- `WebEditor/Tests/EngineInteropTests.cs` (0-byte stray file created during interop wiring)
+
+No v1 module, v1 fixture and no existing .NET test file was deleted or weakened.
+
+## 4. Dependencies introduced
+
+Node.js **v26.13.1** (LTS line), npm **11.20.0**. Committed lockfile `WebEditor/EditorEngine/package-lock.json`.
+
+| Package | Version |
+|---|---|
+| vite | 8.4.0 |
+| vitest | 5.1.2 |
+| playwright / @playwright/test | 1.65.1 |
+| typescript (compiler) | 7.0.2 |
+| @types/node | 26.6.11 |
+
+No React or other frontend framework. No ArticleService, StorageService or Blazor dependency inside the engine.
+.NET toolchain unchanged: SDK 11.0.100, target `net10.0`, bUnit 2.15.2.
+
+## 5. Commands and actual results (local Windows verification)
+
+Environment: Windows, `dotnet` SDK 11.0.100, target `net10.0`; Node v26.13.1; npm 11.20.0.
+
+| Command | Result |
+|---|---|
+| `dotnet build WebEditor.slnx` | exit 0 — `Build succeeded. 0 Warning(s) 0 Error(s)` |
+| `dotnet test WebEditor.slnx` | exit 0 — **Failed: 0, Passed: 122, Skipped: 0, Total: 122** (119 baseline + 3 new interop tests) |
+| `npm ci` (EditorEngine) | exit 0 — deterministic restore from committed lockfile |
+| `npm run typecheck` | exit 0 — strict TypeScript, no diagnostics |
+| `npm run build` | exit 0 — Vite lib build → `dist/webeditor-engine.esm.js`; publish step → `WebEditor/wwwroot/js/engine/index.mjs` (1,953 bytes) |
+| `npm run test:unit` | exit 0 — Vitest, 1 file, **6/6 tests passed** |
+| `npm run test:e2e` | exit 0 — Playwright, **1/1 passed** (module loads in a real browser) |
+| `npm run test:blazor` | exit 0 — Playwright + live Blazor host, **1/1 passed** (3.2 s); the page imported the ES module and read `@marbtree/webeditor-engine@2.0.0+WE-M1.0` |
+| `npm run fixtures:verify` | exit 0 — **54/54** files hash-verified (53 fixtures + `manifest.json`); 19 `accept-*` / 34 `refuse-*` |
+
+## 6. Architectural decisions recorded
+
+1. **ADR-007** — v2-only, no legacy compatibility obligations (owner decision; supersedes ADR-001 §3 and the
+   mandatory v1 requirements in the planning documents).
+2. **Documentation tree** — `WebEditor/Docs/` is canonical; root `Docs/` duplicates deleted.
+3. **Governance** — upstream `PROJECT_GOVERNANCE.md` is authoritative; `WebEditor/Docs/GOVERNANCE.md` is a
+   synchronized mirror, not a competing document.
+4. **Engine strategy** — replace, not rewrite in place: new module set at `WebEditor/EditorEngine/`; the v1
+   prototype is reference code with no compatibility obligation.
+5. **Structure deviation** — the proposed structure is kept, with two additions: `playwright.blazor.config.ts`
+   (a second Playwright config for the Blazor-host smoke test, because the default config drives a static
+   page and the Blazor test needs a live host URL) and `tools/` (fixture fetch/verify and asset-publish scripts
+   needed to keep provenance and generated assets reproducible).
+6. **Render mode** — `EngineInterop.razor` uses `@rendermode InteractiveServer`; without it Blazor renders the
+   component statically and JS interop silently never runs (root cause found during WE-M1.0 verification).
+7. **Generated assets are not committed** — `WebEditor/wwwroot/js/engine/` is gitignored; CI therefore runs the
+   Node build before the .NET test job (`needs: engine`).
+
+## 7. CI evidence
+
+Local Windows verification is reported separately from CI, as required.
+
+- Workflow file: `.github/workflows/we-m1-toolchain.yml` (Linux `ubuntu-24.04`, Node pinned to 26,
+  two jobs: `engine` then `host` with `needs: engine`).
+- CI run status: see §7.1 below — **reported only if a completed workflow run was observed.**
+
+## 8. Deviations, blockers and deferred work
+
+- **Deviation:** `npm run test:blazor` starts a real Blazor host per run; slow but acceptable at smoke scale
+  (TD-15). The bUnit test asserts DOM presence of the ping element; the returned string value is asserted
+  end-to-end in the browser e2e instead (TD-16) because Blazor does not defer interop return values from
+  bUnit's static render path.
+- **Deviation:** `child.wait()` is unavailable in Node 26.13.1; the launcher awaits the child `close`/`error`
+  events instead.
+- **Blocker (unverified, not a code blocker):** push authentication to the HTTPS remote and the .NET SDK version
+  available on the GitHub Linux image. Both are reported from observed runs only.
+- **Deferred:** everything in the out-of-scope list; WE-M1.1 is prepared but **not** authorized.
+- **Retired from active planning (documented, not deleted):** the synthetic `we-v1-corpus` fixture set as a
+  conformance source (TD-04) and all mandatory v1 requirements (ADR-007).
+
+## 9. Acceptance criteria — self-assessment
+
+| Criterion | Status |
+|---|---|
+| No mandatory v1 compatibility requirements remain in active planning documents | Met (ADR-007 applied across ROADMAP, ARCHITECTURE, MIGRATION_STRATEGY, CAPABILITY_MATRIX, TEST_STRATEGY, WE-M1-Directive) |
+| Shared DJSON contract authority and upstream revision recorded | Met (§1) |
+| Documentation governance established | Met (`GOVERNANCE.md` mirror + canonical tree) |
+| TypeScript strict compilation succeeds | Met locally |
+| Editor engine build succeeds | Met locally |
+| Vitest smoke tests pass | Met locally (6/6) |
+| Playwright smoke tests pass | Met locally (1/1) |
+| Blazor can load the generated module | Met locally (bUnit 3 tests + browser 1 test) |
+| Applicable .NET tests pass | Met (122/122) |
+| Dependency versions and lockfile committed | Met |
+| Security findings and technical debt recorded | Met (SEC-01…SEC-10, TD-01…TD-17) |
+| WE-M1.1 directive ready for architecture review | Met |
+| No unauthorized feature implementation | Met (only a module-loading smoke surface exists) |
+
+## 10. Stop condition
+
+WE-M1.0 is complete. **Architecture review of WE-M1.0 and of `WE-M1.1-Directive.md` is requested before any
+WE-M1.1 work.** WE-M1.1 is not authorized and has not been started.

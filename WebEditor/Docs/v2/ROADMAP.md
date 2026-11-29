@@ -1,8 +1,6 @@
 # WebEditor v2 roadmap
 
-Revision: 1.0 | Date: 2026-11-28 | Status: proposed for owner approval
-
-## Milestones
+Revision: 1.1 | Date: 2026-11-29 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations)
 
 | ID | Focus | Engineering days | Dependency | Deliverables | Gate |
 |---|---|---:|---|---|---|
@@ -11,13 +9,13 @@ Revision: 1.0 | Date: 2026-11-28 | Status: proposed for owner approval
 | WE-M2 | Core text editing | 5–10 | DP-M2 | Text operations, selection, marks, clipboard, IME | Unicode-safe editing and browser input tests |
 | WE-M3 | Structured blocks | 7–12 | DP-M2–M3 | Lists, tables, images, nested containers | Valid structure, spans and references after edits |
 | WE-M4 | Formatting and styles | 5–10 | Approved style and numbering contract | Direct formatting, named styles, inheritance | Computed styles and overrides agree with fixtures |
-| WE-M5 | Flow integration | 4–7 | DP-M3–M6 | Host API, persistence, migration, accessibility | Release A: verified flow editor |
+| WE-M5 | Flow integration | 4-7 | DP-M3-M6 | Host API, persistence, accessibility | Release A: verified flow editor |
 | WE-M6 | Paged layout | 10–20 | DP-M7 | Pagination, sections, headers, print | Stable pagination without model corruption |
 | WE-M7 | Advanced editing | 10–20 | DP-M8 | Review, notes, fields, frames, controls | Release B: scoped paged interoperability |
 | WE-M8 | Fixed layout | 15–30 | DP-M9 | PDF geometry, annotation, positioned edits | Verified geometry and explicit fidelity limits |
 | WE-M9 | Hardening and release | 5–10 | Cross-project | Performance, security, accessibility, API docs | Release C: scoped production readiness |
 
-Estimates are planning ranges, not calendar commitments: flow release 28–50 engineering days; complete scoped roadmap 68–130. Re-estimate after M0. DP dependencies are capability gates, not a requirement to wait for entire milestones before local development. Use approved fixtures and mocks for parallel work; do not claim interoperability until actual integration passes. DP-M6 is the shared browser integration gate, not a prerequisite to starting WebEditor. DP-M2 wire validation is needed before M1 final wire-conformance acceptance; DP-M3 owns authoritative v1 migration.
+Estimates are planning ranges, not calendar commitments: flow release 28–50 engineering days; complete scoped roadmap 68–130. Re-estimate after M0. DP dependencies are capability gates, not a requirement to wait for entire milestones before local development. Use approved fixtures and mocks for parallel work; do not claim interoperability until actual integration passes. DP-M6 is the shared browser integration gate, not a prerequisite to starting WebEditor. DP-M2 wire validation is needed before M1 final wire-conformance acceptance; DP-M3 is "Canonical DJSON v2 Adoption", not a legacy migration project (ADR-007 and upstream governance 4.1).
 
 ## Submilestones
 
@@ -29,6 +27,7 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
 - WE-M0.5: ADR review and M1 directive
 
 ### WE-M1 — Editor foundation
+- WE-M1.0: Tooling and infrastructure foundation (implemented 2026-11-29, see WE-M1.0-Completion.md)
 - WE-M1.1: DJSON model and loader
 - WE-M1.2: Traversal, IDs and references
 - WE-M1.3: Positions and selection
@@ -66,7 +65,7 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
 - WE-M5.3: Save/load and DP integration
 - WE-M5.4: Search/replace and outline
 - WE-M5.5: Accessibility and read-only
-- WE-M5.6: v1 migration and E2E
+- WE-M5.6: End-to-end host integration (v1 migration withdrawn — ADR-007)
 - WE-M5.7: Release candidate
 
 ### WE-M6 — Paged layout
@@ -109,4 +108,12 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
 - WE-M9.8: Release
 
 ## Release policy
-A: flow editing for RiverAtrium and other hosts; B: paged editing with verified scoped DOCX/ODT mappings; C: fixed-layout and hardening. No release promises arbitrary lossless conversion or complete PDF editing. Collaboration transport, macros, spreadsheets and presentations are outside this roadmap. Each milestone requires directive, evidence, architecture review and owner acceptance. A later milestone never implicitly authorizes work.
+A: flow editing for RiverAtrium and other hosts; B: paged editing with verified scoped DOCX/ODT mappings; C: fixed-layout and hardening. No release promises arbitrary lossless conversion or complete PDF editing. Collaboration transport, macros, spreadsheets and presentations are outside this roadmap.
+
+## Withdrawn planning (ADR-007, owner decision 2026-11-29)
+
+DJSON v1 and WebEditor v1 were experimental and never released; WebEditor v2 and DJSON v2 are the first
+official editor and format. Mandatory v1 compatibility, legacy migration, downgrade, dual-engine support and
+v1 feature parity are therefore **withdrawn** from this roadmap and from every active planning document. Any
+remaining mention of v1 in active documents is either historical evidence or an explicit refusal requirement
+("unsupported inputs may be explicitly refused"), which is a v2 behavior. Each milestone requires directive, evidence, architecture review and owner acceptance. A later milestone never implicitly authorizes work.

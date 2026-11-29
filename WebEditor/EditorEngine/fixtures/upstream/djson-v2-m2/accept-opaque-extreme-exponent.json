@@ -1,0 +1,18 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ],
+  "vendor": {
+    "big": 1e401,
+    "under": 1e-400,
+    "exact": 9007199254740993,
+    "padded": 1e000000000000000000401
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "numbering": {
+    "n1": {
+      "multiLevel": true,
+      "levels": [
+        {
+          "level": 0,
+          "format": "decimal",
+          "text": "%1.",
+          "start": 1,
+          "suffix": "tab",
+          "indent": {
+            "left": 36,
+            "hanging": 18
+          }
+        },
+        {
+          "level": 1,
+          "format": "lowerLetter",
+          "text": "%2)",
+          "restartAfter": 0
+        },
+        {
+          "level": 2,
+          "format": "bullet",
+          "text": "\u2022"
+        }
+      ]
+    }
+  },
+  "numberingInstances": {
+    "i1": {
+      "numberingId": "n1"
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "l1",
+          "type": "list",
+          "ordered": true,
+          "numberingId": "n1",
+          "numberingInstanceId": "i1",
+          "start": 1,
+          "restart": true,
+          "items": [
+            {
+              "id": "li1",
+              "checked": false,
+              "blocks": [
+                {
+                  "id": "p1",
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "text": "One"
+                    }
+                  ]
+                },
+                {
+                  "id": "l2",
+                  "type": "list",
+                  "ordered": false,
+                  "items": [
+                    {
+                      "id": "li2",
+                      "blocks": [
+                        {
+                          "id": "p2",
+                          "type": "paragraph",
+                          "content": [
+                            {
+                              "text": "Nested"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "li2b",
+              "blocks": [
+                {
+                  "id": "p3",
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "text": "Two"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

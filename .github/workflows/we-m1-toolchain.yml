@@ -1,0 +1,72 @@
+name: WE-M1 toolchain verification
+
+# WebEditor v2, milestone WE-M1.0. Verifies both toolchains on Linux.
+# The .NET job depends on the engine job because the engine build publishes the
+# ES-module bundle that the .NET interop tests assert is served by the host.
+# Generated bundles and node_modules are never committed.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Pin Node.js toolchain
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache-dependency-glob: WebEditor/EditorEngine/package-lock.json
+
+      - name: Restore Node dependencies (npm ci)
+        working-directory: WebEditor/EditorEngine
+        run: npm ci
+
+      - name: TypeScript strict type check
+        working-directory: WebEditor/EditorEngine
+        run: npm run typecheck
+
+      - name: Editor engine build (publishes the Blazor asset)
+        working-directory: WebEditor/EditorEngine
+        run: npm run build
+
+      - name: Verify upstream fixture provenance
+        working-directory: WebEditor/EditorEngine
+        run: npm run fixtures:verify
+
+      - name: Vitest unit tests
+        working-directory: WebEditor/EditorEngine
+        run: npm run test:unit
+
+      - name: Install Chromium for Playwright
+        working-directory: WebEditor/EditorEngine
+        run: npm exec playwright install chromium
+
+      - name: Playwright browser smoke tests
+        working-directory: WebEditor/EditorEngine
+        run: npm run test:e2e
+
+  host:
+    runs-on: ubuntu-24.04
+    needs: engine
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Report .NET toolchain version
+        run: dotnet --version
+
+      - name: Restore .NET dependencies
+        run: dotnet restore WebEditor.slnx
+
+      - name: Build .NET host
+        run: dotnet build WebEditor.slnx
+
+      - name: .NET tests (xUnit, bUnit, Blazor JS interop)
+        run: dotnet test WebEditor.slnx

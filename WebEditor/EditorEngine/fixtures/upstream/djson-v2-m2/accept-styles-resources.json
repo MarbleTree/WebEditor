@@ -1,0 +1,145 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "styles": {
+    "defaults": {
+      "format": {
+        "spacing": {
+          "after": 8,
+          "line": 1.15,
+          "lineRule": "multiple"
+        }
+      },
+      "marks": [
+        {
+          "type": "font",
+          "family": "Calibri"
+        },
+        {
+          "type": "fontSize",
+          "pt": 11
+        }
+      ]
+    },
+    "items": {
+      "Body": {
+        "type": "paragraph",
+        "name": "Body",
+        "builtin": "normal"
+      },
+      "Em": {
+        "type": "character",
+        "name": "Emphasis",
+        "builtin": "emphasis",
+        "marks": [
+          "italic"
+        ]
+      },
+      "Grid": {
+        "type": "table",
+        "name": "Grid",
+        "format": {
+          "cellPadding": 4.5,
+          "borders": {
+            "all": {
+              "style": "single",
+              "width": 0.75,
+              "color": "#cccccc"
+            }
+          },
+          "tableLayout": "fixed",
+          "look": {
+            "firstRow": true,
+            "bandedRows": true
+          }
+        },
+        "conditions": {
+          "firstRow": {
+            "marks": [
+              "bold"
+            ],
+            "background": "#fef3c7"
+          }
+        }
+      },
+      "Bul": {
+        "type": "list",
+        "name": "Bullets"
+      }
+    }
+  },
+  "resources": {
+    "r1": {
+      "kind": "image",
+      "mediaType": "image/png",
+      "width": 640,
+      "height": 480,
+      "dpi": 96,
+      "sha256": "3a7b0000000000000000000000000000000000000000000000000000000000ab",
+      "bytes": 2048,
+      "source": {
+        "kind": "storage",
+        "storageId": "588fb695-8ef0-4d8f-b044-c6e01733c00b"
+      }
+    },
+    "r2": {
+      "kind": "font",
+      "family": "Calibri",
+      "postscriptName": "Calibri-Bold",
+      "embedded": false,
+      "format": "truetype"
+    },
+    "r3": {
+      "kind": "file",
+      "mediaType": "application/xml",
+      "name": "theme1.xml",
+      "source": {
+        "kind": "inline",
+        "data": "PCE+"
+      }
+    },
+    "r4": {
+      "kind": "image",
+      "mediaType": "image/jpeg",
+      "source": {
+        "kind": "url",
+        "href": "https://example.com/a.jpg"
+      }
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "styleId": "Body",
+          "content": [
+            {
+              "text": "Styled",
+              "marks": [
+                {
+                  "type": "style",
+                  "styleId": "Em"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ib1",
+          "type": "image",
+          "resourceId": "r1",
+          "alt": "a diagram"
+        }
+      ]
+    }
+  ]
+}

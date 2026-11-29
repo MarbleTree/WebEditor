@@ -20,3 +20,9 @@ Memory and coalescing strategy need measurement. M0 must inspect existing code a
 - Alternatives actually available: (a) introduce a model-owned command/history layer (the ADR's proposal); (b) accept browser-native undo and drop reversibility — this contradicts DJSON r0.4 §21, which states "Undo restores previous identities".
 - Compatibility impact: (a) is required for §21 compliance and for ADR-004's stable-identity promise, but it changes the shipping `wwwroot/js/editor` modules, which WE-M0 was not authorized to touch. Undo semantics across a v1→v2 migration are a behavioural change for existing users and need an explicit owner decision.
 - Owner decision required: approve (a), and decide history depth and memory policy (the ADR cannot leave this unmeasured once WE-M1 ships it).
+
+## Owner decision (WE-M1.0, 2026-11-29)
+
+Approved (a). The v1-to-v2 undo behavioural concern in the evidence above is withdrawn by ADR-007 (no v1 users
+exist). History depth and memory policy remain an open parameter to be fixed when WE-M1.5 ships, measured
+against real documents; WE-M1.0 implements no history.

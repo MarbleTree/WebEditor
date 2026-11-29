@@ -1,0 +1,375 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "meta": {
+    "title": "Full",
+    "subject": "shapes",
+    "description": "d",
+    "category": "c",
+    "keywords": [
+      "a"
+    ],
+    "language": "en-US",
+    "authors": [
+      "one"
+    ],
+    "created": "2024-01-01T00:00:00Z",
+    "modified": "2024-02-01T00:00:00Z",
+    "lastModifiedBy": "two",
+    "revision": 3,
+    "custom": {
+      "reviewed": "yes",
+      "score": 12,
+      "flag": true,
+      "empty": "",
+      "zero": 0,
+      "off": false
+    }
+  },
+  "settings": {
+    "defaultLanguage": "en-US",
+    "defaultTabStop": 48,
+    "direction": "ltr",
+    "trackRevisions": true,
+    "evenAndOddHeaders": true,
+    "mirrorMargins": true,
+    "extensions": [
+      {
+        "name": "ext:acme.crm",
+        "schema": "urn:example",
+        "version": "1"
+      }
+    ]
+  },
+  "styles": {
+    "defaults": {
+      "format": {
+        "spacing": {
+          "after": 8
+        }
+      },
+      "marks": [
+        "bold"
+      ]
+    },
+    "items": {
+      "Normal": {
+        "type": "paragraph",
+        "name": "Normal",
+        "builtin": "normal"
+      },
+      "Heading1": {
+        "type": "paragraph",
+        "name": "Heading 1",
+        "builtin": "heading1",
+        "basedOn": "Normal",
+        "next": "Normal",
+        "format": {
+          "keepNext": true,
+          "outlineLevel": 1
+        },
+        "marks": [
+          "bold",
+          {
+            "type": "fontSize",
+            "pt": 20
+          }
+        ]
+      },
+      "Em": {
+        "type": "character",
+        "name": "Em",
+        "marks": [
+          "italic"
+        ]
+      }
+    }
+  },
+  "numbering": {
+    "n1": {
+      "levels": [
+        {
+          "level": 0,
+          "format": "decimal",
+          "text": "%1.",
+          "start": 1
+        }
+      ]
+    }
+  },
+  "numberingInstances": {
+    "i1": {
+      "numberingId": "n1"
+    }
+  },
+  "resources": {
+    "img1": {
+      "kind": "image",
+      "mediaType": "image/png",
+      "width": 640,
+      "height": 480,
+      "dpi": 96,
+      "sha256": "3a7b0000000000000000000000000000000000000000000000000000000000ab",
+      "bytes": 2048,
+      "source": {
+        "kind": "url",
+        "href": "https://example.com/media/image.png"
+      }
+    },
+    "f1": {
+      "kind": "file",
+      "mediaType": "application/xml",
+      "name": "t.xml",
+      "source": {
+        "kind": "inline",
+        "data": "PCE+"
+      }
+    }
+  },
+  "x": {
+    "com.example.crm": {
+      "xml": "<crm id=\"1\"/>",
+      "modelHash": "sha256:0000"
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "styleId": "Normal",
+          "content": [
+            {
+              "text": "Hello",
+              "marks": [
+                "bold",
+                {
+                  "type": "color",
+                  "value": "#c00000"
+                }
+              ]
+            },
+            {
+              "type": "lineBreak"
+            },
+            {
+              "type": "image",
+              "resourceId": "img1",
+              "alt": "inline",
+              "title": "t",
+              "size": {
+                "width": 120,
+                "height": "50%"
+              },
+              "crop": {
+                "left": "5%",
+                "top": "10%",
+                "right": "15%",
+                "bottom": "20%"
+              },
+              "rotation": 90,
+              "flip": "horizontal",
+              "wrap": "square",
+              "anchor": {
+                "to": "paragraph",
+                "hAlign": "center",
+                "vAlign": "top",
+                "x": 12,
+                "y": 24
+              },
+              "behindText": true,
+              "link": {
+                "href": "https://example.com"
+              }
+            },
+            {
+              "type": "field",
+              "format": "decimal",
+              "instruction": "PAGE",
+              "content": [
+                {
+                  "text": "1"
+                }
+              ],
+              "dirty": true
+            },
+            {
+              "type": "bookmark",
+              "id": "bm1",
+              "bookmarkId": "bm-end",
+              "name": "here",
+              "edge": "start"
+            }
+          ]
+        },
+        {
+          "id": "h1",
+          "type": "heading",
+          "level": 1,
+          "styleId": "Heading1",
+          "content": [
+            {
+              "text": "Title"
+            }
+          ]
+        },
+        {
+          "id": "l1",
+          "type": "list",
+          "ordered": true,
+          "numberingId": "n1",
+          "numberingInstanceId": "i1",
+          "items": [
+            {
+              "id": "li1",
+              "blocks": [
+                {
+                  "id": "p2",
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "text": "One"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "q1",
+          "type": "blockquote",
+          "quoteStyle": "accent",
+          "quoteCitation": "Someone",
+          "blocks": [
+            {
+              "id": "p4",
+              "type": "paragraph",
+              "content": [
+                {
+                  "text": "Quoted"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "code1",
+          "type": "code",
+          "language": "csharp",
+          "showLineNumbers": true,
+          "wrap": true,
+          "content": [
+            {
+              "text": "int x = 1;"
+            },
+            {
+              "text": "int y = 2;"
+            }
+          ]
+        },
+        {
+          "id": "t1",
+          "type": "table",
+          "columns": [
+            {
+              "width": 165
+            },
+            {
+              "width": null
+            }
+          ],
+          "rows": [
+            {
+              "id": "r1",
+              "cells": [
+                {
+                  "id": "c1",
+                  "blocks": [
+                    {
+                      "id": "p5",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "A"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "c2",
+                  "blocks": [
+                    {
+                      "id": "p6",
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "text": "B"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ib1",
+          "type": "image",
+          "resourceId": "img1",
+          "alt": "block image",
+          "title": "fig 1",
+          "size": {
+            "width": 200,
+            "height": 150
+          },
+          "caption": [
+            {
+              "text": "Figure 1"
+            }
+          ]
+        },
+        {
+          "id": "hr1",
+          "type": "horizontalRule"
+        },
+        {
+          "id": "pb1",
+          "type": "pageBreak",
+          "kind": "page"
+        },
+        {
+          "id": "g1",
+          "type": "group",
+          "name": "intro",
+          "blocks": [
+            {
+              "id": "p8",
+              "type": "paragraph",
+              "content": [
+                {
+                  "text": "Grouped"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "blocks": [],
+      "break": "continuous"
+    }
+  ]
+}

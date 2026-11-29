@@ -1,0 +1,17 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "fixed",
+  "features": [
+    "styles",
+    "sections",
+    "fixed-layout"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": []
+    }
+  ]
+}

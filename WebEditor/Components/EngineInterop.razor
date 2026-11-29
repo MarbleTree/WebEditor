@@ -1,0 +1,44 @@
+@using Microsoft.JSInterop
+@rendermode InteractiveServer
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<div class="engine-interop" data-role="engine-interop">
+    <button type="button" data-role="engine-load" @onclick="PingEngineAsync">Ping engine module</button>
+    <p data-role="engine-ping">@(_pingText)</p>
+    <span data-role="engine-ping-count">@(_pingCount)</span>
+</div>
+
+@code {
+    // Published by EditorEngine (`npm run build`) into wwwroot/js/engine/index.mjs.
+    private const string EngineModulePath = "js/engine/index.mjs";
+
+    private IJSObjectReference? _module;
+    private string? _pingText;
+    private int _pingCount;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        // Assets[...] resolves to the fingerprinted URL; dynamic import() needs an absolute one.
+        var moduleUrl = Navigation.ToAbsoluteUri(Assets[EngineModulePath]).ToString();
+        _module = await JS.InvokeAsync<IJSObjectReference>("import", moduleUrl);
+
+        await PingEngineAsync();
+    }
+
+    private async Task PingEngineAsync()
+    {
+        if (_module is null)
+        {
+            return;
+        }
+
+        _pingText = await _module.InvokeAsync<string>("ping");
+        _pingCount++;
+    }
+}

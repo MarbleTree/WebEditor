@@ -1,0 +1,65 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "numbering": {
+    "n1": {
+      "levels": [
+        {
+          "level": 0,
+          "format": "decimal",
+          "text": "%1."
+        }
+      ]
+    },
+    "n2": {
+      "levels": [
+        {
+          "level": 0,
+          "format": "decimal",
+          "text": "%1."
+        }
+      ]
+    }
+  },
+  "numberingInstances": {
+    "i1": {
+      "numberingId": "n2"
+    }
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "l1",
+          "type": "list",
+          "ordered": true,
+          "numberingId": "n1",
+          "numberingInstanceId": "i1",
+          "items": [
+            {
+              "id": "li1",
+              "blocks": [
+                {
+                  "id": "p1",
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "text": "One"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
