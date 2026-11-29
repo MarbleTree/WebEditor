@@ -4,6 +4,17 @@
 * text=auto
 
 ###############################################################################
+# WE-M1.0: the vendored upstream DJSON corpus and the editor engine sources are
+# byte-verified (SHA-256 of the exact upstream bytes), so they must keep LF in
+# the working copy on every platform. Without this, a Windows checkout inserts
+# CRLF and the fixture provenance check fails outside Linux.
+###############################################################################
+WebEditor/EditorEngine/fixtures/upstream/** text eol=lf
+WebEditor/EditorEngine/**/*.ts text eol=lf
+WebEditor/EditorEngine/**/*.mjs text eol=lf
+WebEditor/EditorEngine/**/*.json text eol=lf
+
+###############################################################################
 # Set default behavior for command prompt diff.
 #
 # This is need for earlier builds of msysgit that does not have it on by

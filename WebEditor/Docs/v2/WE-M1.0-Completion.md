@@ -9,7 +9,7 @@ Result: **complete for WE-M1.0**; STOP requested before WE-M1.1.
 | Item | Value |
 |---|---|
 | Baseline repository revision | `fd47d43e28362b8a9b6501e58b786adc5242d8b6` (branch `master`, working tree clean) |
-| Resulting revision | the commit created for WE-M1.0 on 2026-11-29 (this report is contained in it; see `git log`) |
+| Resulting revision | WE-M1.0 commit `2c0c6eba0117d5235d3116b3dfa98c124a6eab70`, followed by the provenance/line-ending fix commit (see §7.1); both pushed to `master` |
 | Upstream contract authority | `MarbleTree/DocumentPlatform` branch `main`, commit `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, fetched 2026-11-29T17:51:17Z UTC |
 | Specification authority | `Docs/Document_JSON_Specification_v2_r0.4.md` + approved amendments (`DJSON_v2_r0.4_Legacy_Compatibility_Amendment.md`, adoption decision A1-A8); governance `PROJECT_GOVERNANCE.md` Revision 1.1 (2026-11-25) |
 | Implemented profile | canonical flow profile `m1-flow`; schemaId `urn:djson:schema:v2:r0.4:profile:m1-flow` |
@@ -119,7 +119,23 @@ Local Windows verification is reported separately from CI, as required.
 
 - Workflow file: `.github/workflows/we-m1-toolchain.yml` (Linux `ubuntu-24.04`, Node pinned to 26,
   two jobs: `engine` then `host` with `needs: engine`).
-- CI run status: see §7.1 below — **reported only if a completed workflow run was observed.**
+- CI results are reported in §7.1 and only from observed workflow runs.
+
+### 7.1 Observed workflow runs
+
+| Run | Commit | Jobs | Result |
+|---|---|---|---|
+| 1 — [`46303496457`](https://github.com/MarbleTree/WebEditor/actions/runs/46303496457) | `2c0c6eba0117d5235d3116b3dfa98c124a6eab70` | `engine` (job `141473503119`) | **FAILED** at step 7 of 10, "Verify upstream fixture provenance"; steps 1-6 (checkout, Node pin, `npm ci`, typecheck, build) succeeded; Vitest, Chromium install and Playwright skipped. `host` job skipped because of `needs: engine`. |
+| 2 — pending after the provenance fix push | see below | | |
+
+**Diagnosis of run 1 (fixed during WE-M1.0, see TD-18):** the fixture hashes recorded in `PROVENANCE.json`
+had been computed from Windows working copies that carry CRLF, while the committed blobs and the Linux
+checkout are LF. Verification therefore passed on Windows and failed on Linux. The fix recomputed every
+recorded hash from the exact upstream blob bytes at the pinned commit `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
+(re-fetched from the upstream repository) and added `.gitattributes` rules pinning `text eol=lf` for the
+engine sources and the vendored corpus, so the working copy is byte-identical on every platform. The
+re-vendoring step asserted that all 54 upstream files were identical to the previously vendored copies
+modulo CR bytes — **no upstream fixture content or expected outcome was changed**.
 
 ## 8. Deviations, blockers and deferred work
 
