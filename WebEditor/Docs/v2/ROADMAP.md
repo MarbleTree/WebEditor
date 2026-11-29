@@ -1,0 +1,112 @@
+# WebEditor v2 roadmap
+
+Revision: 1.0 | Date: 2026-11-28 | Status: proposed for owner approval
+
+## Milestones
+
+| ID | Focus | Engineering days | Dependency | Deliverables | Gate |
+|---|---|---:|---|---|---|
+| WE-M0 | Discovery and baseline | 2–3 | DP-M0 | Inventory, fixtures, baseline tests, ADR reconciliation | Owner approves M1 directive |
+| WE-M1 | Editor foundation | 5–8 | DP-M1; DP-M2 for wire gate | Model, IDs, positions, transactions, history, renderer | Reversible edits; lossless supported round trip |
+| WE-M2 | Core text editing | 5–10 | DP-M2 | Text operations, selection, marks, clipboard, IME | Unicode-safe editing and browser input tests |
+| WE-M3 | Structured blocks | 7–12 | DP-M2–M3 | Lists, tables, images, nested containers | Valid structure, spans and references after edits |
+| WE-M4 | Formatting and styles | 5–10 | Approved style and numbering contract | Direct formatting, named styles, inheritance | Computed styles and overrides agree with fixtures |
+| WE-M5 | Flow integration | 4–7 | DP-M3–M6 | Host API, persistence, migration, accessibility | Release A: verified flow editor |
+| WE-M6 | Paged layout | 10–20 | DP-M7 | Pagination, sections, headers, print | Stable pagination without model corruption |
+| WE-M7 | Advanced editing | 10–20 | DP-M8 | Review, notes, fields, frames, controls | Release B: scoped paged interoperability |
+| WE-M8 | Fixed layout | 15–30 | DP-M9 | PDF geometry, annotation, positioned edits | Verified geometry and explicit fidelity limits |
+| WE-M9 | Hardening and release | 5–10 | Cross-project | Performance, security, accessibility, API docs | Release C: scoped production readiness |
+
+Estimates are planning ranges, not calendar commitments: flow release 28–50 engineering days; complete scoped roadmap 68–130. Re-estimate after M0. DP dependencies are capability gates, not a requirement to wait for entire milestones before local development. Use approved fixtures and mocks for parallel work; do not claim interoperability until actual integration passes. DP-M6 is the shared browser integration gate, not a prerequisite to starting WebEditor. DP-M2 wire validation is needed before M1 final wire-conformance acceptance; DP-M3 owns authoritative v1 migration.
+
+## Submilestones
+
+### WE-M0 — Discovery and baseline
+- WE-M0.1: Repository inventory
+- WE-M0.2: Contract and dependency reconciliation
+- WE-M0.3: Baseline build and tests
+- WE-M0.4: v1 fixtures and capability inventory
+- WE-M0.5: ADR review and M1 directive
+
+### WE-M1 — Editor foundation
+- WE-M1.1: DJSON model and loader
+- WE-M1.2: Traversal, IDs and references
+- WE-M1.3: Positions and selection
+- WE-M1.4: Commands and transactions
+- WE-M1.5: Undo/redo
+- WE-M1.6: Basic renderer and Blazor integration
+
+### WE-M2 — Core text editing
+- WE-M2.1: Insert/delete/replace
+- WE-M2.2: Split/merge paragraphs
+- WE-M2.3: Cursor and cross-block selection
+- WE-M2.4: Marks and links
+- WE-M2.5: Clipboard, shortcuts and input
+- WE-M2.6: Unicode, CJK, IME and bidi
+
+### WE-M3 — Structured blocks
+- WE-M3.1: Headings, quotes and code
+- WE-M3.2: Nested/task lists
+- WE-M3.3: Table grid and cells
+- WE-M3.4: Table merge/split/resize
+- WE-M3.5: Images and resources
+- WE-M3.6: Nested containers and block movement
+
+### WE-M4 — Formatting and styles
+- WE-M4.1: Fonts, colors and marks
+- WE-M4.2: Paragraph formatting
+- WE-M4.3: Named styles
+- WE-M4.4: Inheritance and overrides
+- WE-M4.5: Table styles and numbering
+- WE-M4.6: Toolbar and style management
+
+### WE-M5 — Flow integration
+- WE-M5.1: Reusable component API
+- WE-M5.2: Host callbacks and resource providers
+- WE-M5.3: Save/load and DP integration
+- WE-M5.4: Search/replace and outline
+- WE-M5.5: Accessibility and read-only
+- WE-M5.6: v1 migration and E2E
+- WE-M5.7: Release candidate
+
+### WE-M6 — Paged layout
+- WE-M6.1: Layout abstraction
+- WE-M6.2: Paper, margins and orientation
+- WE-M6.3: Pagination and breaks
+- WE-M6.4: Sections
+- WE-M6.5: Headers, footers and page numbers
+- WE-M6.6: Table pagination and paragraph rules
+- WE-M6.7: Print preview and interoperability
+
+### WE-M7 — Advanced editing
+- WE-M7.1: Bookmarks
+- WE-M7.2: Comments
+- WE-M7.3: Tracked changes
+- WE-M7.4: Accept/reject
+- WE-M7.5: Notes
+- WE-M7.6: Fields and TOC
+- WE-M7.7: Floating objects and text boxes
+- WE-M7.8: Controls and advanced inline
+
+### WE-M8 — Fixed layout
+- WE-M8.1: Fixed rendering
+- WE-M8.2: Zoom/navigation/transforms
+- WE-M8.3: Hit testing and selection
+- WE-M8.4: Highlights/annotations/comments
+- WE-M8.5: Positioned text editing
+- WE-M8.6: Images and objects
+- WE-M8.7: Page operations and DP integration
+- WE-M8.8: Fidelity and security
+
+### WE-M9 — Hardening and release
+- WE-M9.1: Performance
+- WE-M9.2: Incremental rendering and virtualization
+- WE-M9.3: Browser compatibility
+- WE-M9.4: Extension architecture
+- WE-M9.5: Security and accessibility audits
+- WE-M9.6: API documentation
+- WE-M9.7: Regression suite
+- WE-M9.8: Release
+
+## Release policy
+A: flow editing for RiverAtrium and other hosts; B: paged editing with verified scoped DOCX/ODT mappings; C: fixed-layout and hardening. No release promises arbitrary lossless conversion or complete PDF editing. Collaboration transport, macros, spreadsheets and presentations are outside this roadmap. Each milestone requires directive, evidence, architecture review and owner acceptance. A later milestone never implicitly authorizes work.
