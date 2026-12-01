@@ -378,9 +378,12 @@ WebEditor/wwwroot/js/engine/
 # Local test output
 WebEditor/EditorEngine/test-results/
 
-# Publish-output verification directory created by `dotnet publish -o WebEditor/dist-verification`
+# Publish-output verification directory created by `dotnet publish -o dist-verification`
 # (WE-M1.1-R1, M11-F08: the CI host job asserts the generated engine asset in the publish output).
-WebEditor/dist-verification/
+# It must stay OUTSIDE the WebEditor project directory: a publish output inside `WebEditor/` puts a
+# second copy of `wwwroot/Components/Layout/ReconnectModal.razor.js` inside the project tree, and the
+# Blazor compiler then reports BLAZOR106 on the next build of `WebEditor.csproj`.
+dist-verification/
 
 # Temporary scratch files at the repository root (diagnostic captures)
 /_*

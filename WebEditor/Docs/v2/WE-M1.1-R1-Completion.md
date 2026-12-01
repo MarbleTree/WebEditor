@@ -233,9 +233,12 @@ Predecessor: WE-M1.1 (`WebEditor/Docs/v2/WE-M1.1-Completion.md`), conditionally 
   Vite 8.4.0, Vitest 5.1.2, Playwright 1.65.1, `@types/node` 26.6.11) plus the exact build/publish commands.
   `.github/workflows/we-m1-toolchain.yml` gained "Record Node.js and npm versions" steps in both jobs (the host job
   already reported `dotnet --version`), and a new host-job step runs `dotnet publish WebEditor/WebEditor.csproj
-  -o WebEditor/dist-verification` and asserts `WebEditor/dist-verification/wwwroot/js/engine/index.mjs` exists, so
-  asset inclusion in the actual published output is enforced in CI. `WebEditor/dist-verification/` was added to
-  `.gitignore`. Four tracked transient session artifacts were removed
+  -o dist-verification` and asserts `dist-verification/wwwroot/js/engine/index.mjs` exists, so asset inclusion in
+  the actual published output is enforced in CI. The output directory is deliberately a sibling of the `WebEditor/`
+  project directory: publishing into `WebEditor/dist-verification` put a second
+  `wwwroot/Components/Layout/ReconnectModal.razor.js` inside the project tree, and the next build of
+  `WebEditor.csproj` then failed with `BLAZOR106` (Linux run `46725258004`, reproduced locally). `dist-verification/`
+  was added to `.gitignore`. Four tracked transient session artifacts were removed
   (`session-state/baseline-test-output.txt`, `session-state/files/scratch/json-contract-probe.cs`,
   `session-state/m0-build.txt`, `session-state/m0-test.txt`); the WE-M0 evidence they carried is preserved as text in
   `WebEditor/Docs/v2/WE-M0-Discovery.md` (mismatch row 13 and the command table) and in the migration log.
@@ -247,7 +250,7 @@ Predecessor: WE-M1.1 (`WebEditor/Docs/v2/WE-M1.1-Completion.md`), conditionally 
   `WebEditor/EditorEngine/tools/run-blazor-interop.mjs`, `WebEditor/Docs/v2/TOOLCHAIN.md`, the four removed
   `session-state/**` blobs.
 * **Verification evidence:** local `dotnet publish` produced
-  `WebEditor/dist-verification/wwwroot/js/engine/index.mjs` at 193,876 bytes (exit 0);
+  `dist-verification/wwwroot/js/engine/index.mjs` at 193,876 bytes (exit 0);
   `npm ci` exit 0 and `dotnet restore WebEditor.slnx` exit 0 from the current checkout;
   `npm run test:blazor` exit 0 with the preflight reporting the served asset identical to the built bundle
   (SHA-256 `017cd7f7f146bc2d2808d39cc7aa9c617136811fe93b82b85ac9d7637c856087`, 193,876 chars) and 2/2 browser
@@ -271,7 +274,7 @@ Predecessor: WE-M1.1 (`WebEditor/Docs/v2/WE-M1.1-Completion.md`), conditionally 
 | `dotnet restore WebEditor.slnx` | 0 | `All projects are up-to-date for restore.` |
 | `dotnet build WebEditor.slnx` | 0 | `Build succeeded. 0 Warning(s) 0 Error(s)`, 8.19 s |
 | `dotnet test WebEditor.slnx` | 0 | `Failed: 0, Passed: 122, Skipped: 0, Total: 122, Duration: 30 s` (net10.0) |
-| `dotnet publish WebEditor/WebEditor.csproj -o WebEditor/dist-verification` | 0 | `WebEditor/dist-verification/wwwroot/js/engine/index.mjs` present, 193,876 bytes |
+| `dotnet publish WebEditor/WebEditor.csproj -o dist-verification` | 0 | `dist-verification/wwwroot/js/engine/index.mjs` present, 193,876 bytes |
 | `git ls-remote https://github.com/MarbleTree/DocumentPlatform.git HEAD main` | 0 | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` for `HEAD` and `refs/heads/main` |
 
 Per-file Vitest counts: `module-loading` 6, `strict-reader` 27, `canonical-writer` 16,
@@ -305,7 +308,7 @@ significant collection ordering (map insertion order is part of the comparison).
 See `WebEditor/Docs/v2/TOOLCHAIN.md` (revision 1.0) for the pinned versions, the clean-checkout restoration
 commands (`npm ci`, `dotnet restore WebEditor.slnx`), the engine build/publish commands and the host
 build/publish/test commands. The publish evidence is the file
-`WebEditor/dist-verification/wwwroot/js/engine/index.mjs` at 193,876 bytes produced by `dotnet publish`, which is
+`dist-verification/wwwroot/js/engine/index.mjs` at 193,876 bytes produced by `dotnet publish`, which is
 the same generated bundle `npm run build` publishes into the gitignored Blazor asset root.
 
 ## 8. CI evidence

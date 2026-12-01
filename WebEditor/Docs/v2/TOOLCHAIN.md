@@ -61,24 +61,27 @@ first — this is the ordering requirement recorded as TD-17/TD-23.
 
 Run from the repository root:
 
-```
-dotnet restore WebEditor.slnx
-dotnet build WebEditor.slnx
-dotnet test WebEditor.slnx
-dotnet publish WebEditor/WebEditor.csproj -o WebEditor/dist-verification
-```
+ ```
+ dotnet restore WebEditor.slnx
+ dotnet build WebEditor.slnx
+ dotnet test WebEditor.slnx
+ dotnet publish WebEditor/WebEditor.csproj -o dist-verification
+ ```
 
 `dotnet publish` copies the Blazor static-asset tree into the publish output, so the generated engine asset is
 present in the actual published artifact:
 
 ```
-WebEditor/dist-verification/wwwroot/js/engine/index.mjs   186,538 bytes
+dist-verification/wwwroot/js/engine/index.mjs   193,876 bytes
 ```
 
-The publish output directory is gitignored (`WebEditor/dist-verification/` in `.gitignore`) and exists only to
-make the asset-inclusion claim verifiable. The CI host job runs the same command and asserts the file exists
-(`ls -l WebEditor/dist-verification/wwwroot/js/engine/index.mjs`), which fails the job if the generated asset is
-not part of the published output.
+The publish output directory is gitignored (`dist-verification/` in `.gitignore`) and exists only to make the
+asset-inclusion claim verifiable. The CI host job runs the same command and asserts the file exists
+(`ls -l dist-verification/wwwroot/js/engine/index.mjs`), which fails the job if the generated asset is not part
+of the published output. The output directory is deliberately a sibling of the `WebEditor/` project directory
+rather than a directory inside it: a publish copy inside the project tree places a second
+`wwwroot/Components/Layout/ReconnectModal.razor.js` where the Blazor compiler scans for JS modules, and the next
+build of `WebEditor.csproj` then fails with `BLAZOR106` (the failure observed in run `46725258004`).
 
 ## 5. Static-asset preflight
 

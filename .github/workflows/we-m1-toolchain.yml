@@ -118,9 +118,12 @@ jobs:
         run: dotnet build WebEditor.slnx
 
       - name: Publish .NET host and verify the generated engine asset is in the publish output
+        # The publish output goes to a directory at the checkout root, NOT inside WebEditor/.
+        # A publish copy inside the project tree would add a second wwwroot/Components/Layout/ReconnectModal.razor.js
+        # for the Blazor compiler to find, and the next build of WebEditor.csproj then fails with BLAZOR106.
         run: |
-          dotnet publish WebEditor/WebEditor.csproj -o WebEditor/dist-verification
-          ls -l WebEditor/dist-verification/wwwroot/js/engine/index.mjs
+          dotnet publish WebEditor/WebEditor.csproj -o dist-verification
+          ls -l dist-verification/wwwroot/js/engine/index.mjs
 
       - name: .NET tests (xUnit, bUnit, Blazor JS interop)
         run: dotnet test WebEditor.slnx
