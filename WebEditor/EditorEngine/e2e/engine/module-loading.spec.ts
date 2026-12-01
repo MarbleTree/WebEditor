@@ -12,6 +12,8 @@ import * as engine from '/editor-engine.mjs';
 window.__enginePing = engine.ping();
 window.__engineLayerCount = engine.LAYERS.length;
 window.__engineImplementedLayers = engine.LAYERS.filter(l => l.status === 'implemented').map(l => l.layer);
+window.__engineAccepted = engine.loadDocument('{"schema":"djson","version":2,"layoutMode":"flow","sections":[{"id":"s1","blocks":[]}]}', null).accepted;
+window.__engineRefused = engine.loadDocument('{"schema":"djson","version":2,"layoutMode":"flow","sections":[],"a":1,"a":2}', null).accepted;
 </script>
 `;
 
@@ -61,10 +63,14 @@ test('compiled engine bundle loads as an ES module in a browser', async ({ page 
         const ping = await page.evaluate(() => (window as any).__enginePing);
         const layerCount = await page.evaluate(() => (window as any).__engineLayerCount);
         const implemented = await page.evaluate(() => (window as any).__engineImplementedLayers);
+        const accepted = await page.evaluate(() => (window as any).__engineAccepted);
+        const refused = await page.evaluate(() => (window as any).__engineRefused);
 
-        expect(ping).toMatch(/^@marbtree\/webeditor-engine@2\.0\.0\+WE-M1\.0$/);
+        expect(ping).toMatch(/^@marbletree\/webeditor-engine@2\.0\.0\+WE-M1\.1$/);
         expect(layerCount).toBe(10);
-        expect(implemented).toEqual(['interop']);
+        expect(implemented).toEqual(['interop', 'model', 'serialization', 'validation']);
+        expect(accepted).toBe(true);
+        expect(refused).toBe(false);
     } finally {
         await stop();
     }

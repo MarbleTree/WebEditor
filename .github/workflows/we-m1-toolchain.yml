@@ -1,6 +1,8 @@
 name: WE-M1 toolchain verification
 
-# WebEditor v2, milestone WE-M1.0. Verifies both toolchains on Linux.
+# WebEditor v2, milestones WE-M1.0 and WE-M1.1. Verifies both toolchains on Linux.
+# The engine job also runs the live Blazor browser interop test (npm run test:blazor), which starts
+# the real Blazor host and drives the engine through JS interop in a browser (finding M10-F06).
 # The .NET job depends on the engine job only as an ordering signal: each job runs
 # in its own container with its own checkout, so the gitignored bundle produced by
 # the engine job is NOT visible to the .NET job. The .NET interop tests request
@@ -54,6 +56,10 @@ jobs:
       - name: Playwright browser smoke tests
         working-directory: WebEditor/EditorEngine
         run: npm run test:e2e
+
+      - name: Live Blazor host browser interop test
+        working-directory: WebEditor/EditorEngine
+        run: npm run test:blazor
 
   host:
     runs-on: ubuntu-24.04

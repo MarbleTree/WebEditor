@@ -1,6 +1,6 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.0 | Date: 2026-11-29 | Scope: WebEditor v2 (WE-M1.0 and later)
+Revision: 1.1 | Date: 2026-11-29 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 
@@ -9,16 +9,16 @@ only where the same boundary exists in v2. No finding below may be closed by wea
 
 | ID | Finding | Severity | Affected components | Status | Proposed resolution milestone | Verification requirements |
 |---|---|---|---|---|---|---|
-| SEC-01 | Image proxy is unauthenticated: `/storage/images/{id:guid}` forwards to StorageService without authorization, exposing every image by GUID | 🔴 HIGH | `WebEditor/Program.cs:58-91`, `WebEditor/Services/StorageServiceClient.cs` | Open | WE-M1.2 (transport/interop) | Authorization check on the route; negative test that an unauthorized/foreign-tenant GUID is refused; no GUID enumeration |
+| SEC-01 | Image proxy is unauthenticated: `/storage/images/{id:guid}` forwards to StorageService without authorization, exposing every image by GUID | 🔴 HIGH | `WebEditor/Program.cs:58-91`, `WebEditor/Services/StorageServiceClient.cs` | Open | WE-M5.2 (host callbacks and resource providers) | Authorization check on the route; negative test that an unauthorized/foreign-tenant GUID is refused; no GUID enumeration |
 | SEC-02 | Raw HTML injection: `InitialHtml` is injected as raw HTML into the page, bypassing the sanitizer | 🔴 HIGH | `WebEditor/Components/Pages/WebEditor.razor:211`, `WebEditor/Services/DocumentHtmlRenderer.cs` | Open | WE-M1.1 (strict loading + validation boundary) | Renderer sanitizes or refuses authored HTML; bUnit test asserts `<script>`/event-handler payloads do not reach the DOM |
-| SEC-03 | Unsafe URL handling: `HtmlSafety.SanitizeLinkUrl` accepts protocol-relative (`//host`) and backslash (`\evil.com`) URLs | 🟠 MEDIUM | `WebEditor/Services/HtmlSafety.cs`, `WebEditor/wwwroot/js/editor/html-sanitizer.js` | Open | WE-M1.1 | Table-driven tests: `//x`, `\x`, `javascript:`, `data:` refused; only allow-listed schemes accepted |
-| SEC-04 | Duplicate JSON members accepted: System.Text.Json permits duplicate keys, but DJSON §15.4 requires rejection | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; new `EditorEngine/src/serialization` | Open | WE-M1.1 (strict JSON loading) | Strict loader rejects duplicate members; upstream `refuse-*` fixture with duplicate members must be refused |
-| SEC-05 | Invalid Unicode accepted: unpaired surrogates are not rejected | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; new `EditorEngine/src/validation` | Open | WE-M1.1 | Validation rejects unpaired surrogates and invalid escapes; upstream fixture refused with diagnostic |
-| SEC-06 | Unknown-content loss: unknown fields and block types are silently dropped on load/save | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; new `EditorEngine/src/model` (unknown-property preservation) | Open | WE-M1.1 | Round-trip test preserves unknown members byte-for-byte in canonical output; no silent drop |
-| SEC-07 | Resource lifecycle: orphaned StorageService objects; no dispose path for images/uploads | 🟡 LOW | `WebEditor/Program.cs` (upload route), `StorageServiceClient.cs` | Open | WE-M1.2 | Lifecycle test: upload then delete leaves no orphan; dispose endpoint exercised |
-| SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open | WE-M1.2 | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
-| SEC-09 | `"AllowedHosts": "*"` ships in the tracked default configuration | 🟡 LOW | `WebEditor/appsettings.json:18` | Open | WE-M1.2 | Host allow-list configured; test asserts a disallowed `Host` header is refused |
-| SEC-10 | Fixture provenance drift: vendored upstream fixtures must stay pinned to an upstream revision | 🟡 LOW | `WebEditor/EditorEngine/fixtures/upstream/`, `tools/fetch-upstream-fixtures.mjs` | Open (guardrail) | WE-M1.1 | `npm run fixtures:verify` must pass in CI; hash mismatch fails the build |
+| SEC-03 | Unsafe URL handling: `HtmlSafety.SanitizeLinkUrl` accepts protocol-relative (`//host`) and backslash (`\evil.com`) URLs | 🟠 MEDIUM | `WebEditor/Services/HtmlSafety.cs`, `WebEditor/wwwroot/js/editor/html-sanitizer.js`; `EditorEngine/src/validation/validator.ts` | Partially resolved at WE-M1.1 (engine link-scheme validation green) | WE-M1.1 (engine) / WE-M1.6 (renderer) | Table-driven tests: `//x`, `\x`, `javascript:`, `data:` refused; only allow-listed schemes accepted |
+| SEC-04 | Duplicate JSON members accepted: System.Text.Json permits duplicate keys, but DJSON §15.4 requires rejection | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/serialization/wire.ts` | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Strict loader rejects duplicate members; upstream `refuse-*` fixture with duplicate members must be refused |
+| SEC-05 | Invalid Unicode accepted: unpaired surrogates are not rejected | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/serialization/wire.ts` | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Validation rejects unpaired surrogates and invalid escapes; upstream fixture refused with diagnostic |
+| SEC-06 | Unknown-content loss: unknown fields and block types are silently dropped on load/save | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/model` (unknown-property preservation) | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Round-trip test preserves unknown members byte-for-byte in canonical output; no silent drop |
+| SEC-07 | Resource lifecycle: orphaned StorageService objects; no dispose path for images/uploads | 🟡 LOW | `WebEditor/Program.cs` (upload route), `StorageServiceClient.cs` | Open | WE-M5.2 (host callbacks and resource providers) | Lifecycle test: upload then delete leaves no orphan; dispose endpoint exercised |
+| SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open (engine half resolved) | WE-M5.3 (save/load and DP integration) | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
+| SEC-09 | `"AllowedHosts": "*"` ships in the tracked default configuration | 🟡 LOW | `WebEditor/appsettings.json:18` | Open | WE-M5.3 (save/load and DP integration) | Host allow-list configured; test asserts a disallowed `Host` header is refused |
+| SEC-10 | Fixture provenance drift: vendored upstream fixtures must stay pinned to an upstream revision | 🟡 LOW | `WebEditor/EditorEngine/fixtures/upstream/`, `tools/fetch-upstream-fixtures.mjs` | **Guardrail active at WE-M1.1** (conformance runner re-verifies provenance before every run) | WE-M1.1 (delivered) | `npm run fixtures:verify` must pass in CI; hash mismatch fails the build |
 
 ## Notes
 
@@ -28,3 +28,11 @@ only where the same boundary exists in v2. No finding below may be closed by wea
 - WE-M1.0 adds no new security exposure: the new engine module exports only `ping()` and `LAYERS`, and the
   interop page imports a same-origin fingerprinted asset. Verified by `WebEditor.Tests/EngineInteropTests.cs`
   and `EditorEngine/e2e/blazor/interop.spec.ts`.
+- WE-M1.1 adds no new security exposure either: the engine still performs no network, filesystem or process access,
+  unknown content is carried as already-tokenised data and never evaluated, and object members live in `Map`s so
+  `__proto__`/`constructor`/`prototype` cannot reach a prototype chain. The published bundle grew to 186,538 bytes
+  and remains same-origin and fingerprinted. Verified by `tests/strict-reader.test.ts`, `tests/canonical-writer.test.ts`
+  and the live Blazor interop test.
+- SEC-01, SEC-07, SEC-08 and SEC-09 are host-integration concerns; WE-M1.1 deliberately did not touch transport,
+  authorization or lifecycle, and removing a resource reference must not delete a shared StorageService object
+  (finding M10-F07).

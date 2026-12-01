@@ -8,7 +8,7 @@ namespace WebEditor.Tests;
 public class EngineInteropTests
 {
     private const string EngineModuleUrl = "http://localhost/js/engine/index.mjs";
-    private const string EnginePingResult = "@marbtree/webeditor-engine@2.0.0+WE-M1.0";
+    private const string EnginePingResult = "@marbletree/webeditor-engine@2.0.0+WE-M1.1";
 
     [Fact]
     public async Task Engine_module_is_served_from_the_Blazor_static_asset_root()
@@ -20,7 +20,7 @@ public class EngineInteropTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var script = await response.Content.ReadAsStringAsync();
-        Assert.Contains("@marbtree/webeditor-engine", script);
+        Assert.Contains("@marbletree/webeditor-engine", script);
         Assert.Contains("as ping", script);
         Assert.Contains("as LAYERS", script);
     }

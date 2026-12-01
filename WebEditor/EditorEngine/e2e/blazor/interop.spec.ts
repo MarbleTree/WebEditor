@@ -20,5 +20,5 @@ test('Blazor host imports the compiled engine module through JS interop', async 
         () => document.querySelector('[data-role="engine-ping"]')?.textContent ?? '',
     );
 
-    expect(text).toMatch(/^@marbtree\/webeditor-engine@2\.0\.0\+WE-M1\.0$/);
+    expect(text).toMatch(/^@marbletree\/webeditor-engine@2\.0\.0\+WE-M1\.1$/);
 });

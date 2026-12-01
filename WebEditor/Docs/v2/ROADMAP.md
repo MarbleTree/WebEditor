@@ -1,6 +1,6 @@
 # WebEditor v2 roadmap
 
-Revision: 1.1 | Date: 2026-11-29 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations)
+Revision: 1.2 | Date: 2026-11-29 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations)
 
 | ID | Focus | Engineering days | Dependency | Deliverables | Gate |
 |---|---|---:|---|---|---|
@@ -28,8 +28,8 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
 
 ### WE-M1 — Editor foundation
 - WE-M1.0: Tooling and infrastructure foundation (implemented 2026-11-29, see WE-M1.0-Completion.md)
-- WE-M1.1: DJSON model and loader
-- WE-M1.2: Traversal, IDs and references
+- WE-M1.1: DJSON model and loader (implemented 2026-11-29, see WE-M1.1-Completion.md)
+- WE-M1.2: Traversal, IDs and references (directive proposed, not authorized)
 - WE-M1.3: Positions and selection
 - WE-M1.4: Commands and transactions
 - WE-M1.5: Undo/redo

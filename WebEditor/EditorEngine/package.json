@@ -1,5 +1,5 @@
 {
-  "name": "@marbtree/webeditor-engine",
+  "name": "@marbletree/webeditor-engine",
   "version": "2.0.0",
   "description": "WebEditor v2 editor engine (TypeScript/ES modules) consumed by the Blazor host through Playwright/JS interop.",
   "type": "module",
@@ -21,9 +21,11 @@
       "import": "./dist/webeditor-engine.esm.js"
     }
   },
-  "dependencies": {
+  "dependencies": {},
+  "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
     "playwright": "^1.65.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",

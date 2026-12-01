@@ -7,9 +7,9 @@ describe('engine identity', () => {
     });
 
     test('engine constants are populated', () => {
-        expect(engineId()).toBe('@marbtree/webeditor-engine');
+        expect(engineId()).toBe('@marbletree/webeditor-engine');
         expect(engineVersion()).toBe('2.0.0');
-        expect(engineBuild()).toBe('WE-M1.0');
+        expect(engineBuild()).toBe('WE-M1.1');
     });
 });
 
@@ -31,10 +31,10 @@ describe('layer registry', () => {
         expect(new Set(names).size).toBe(names.length);
     });
 
-    test('only the interop layer is implemented at WE-M1.0', () => {
+    test('WE-M1.1 implements the model, serialization and validation layers only', () => {
         const implemented = LAYERS.filter((entry) => entry.status === 'implemented');
-        expect(implemented).toEqual([{ layer: 'interop', status: 'implemented', milestone: 'WE-M1.0', note: 'Module-loading smoke surface only; no document behaviour is implemented.' }]);
-        expect(LAYERS.filter((entry) => entry.status === 'deferred').length).toBe(9);
+        expect(implemented.map((entry) => entry.layer)).toEqual(['interop', 'model', 'serialization', 'validation']);
+        expect(LAYERS.filter((entry) => entry.status === 'deferred').length).toBe(6);
     });
 
     test('no layer claims a milestone earlier than the one that authorizes it', () => {
