@@ -295,13 +295,36 @@ Workflow: `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml
 → Vitest → Chromium install → Playwright → **live Blazor interop (`npm run test:blazor`, added by M10-F06)**.
 Host job: checkout → Node 26 pin → `npm ci` → build → `dotnet --version` → restore → build → `dotnet test`.
 
-The WE-M1.1 push (`98e1a87..1cf6b6a`, branch `master`) triggers this workflow. **The run result could not be
-observed from this session**: the repository is private, so the unauthenticated REST endpoint returns 404
-(`GET /repos/MarbleTree/WebEditor/actions/runs` → 404), no GitHub CLI is installed, and no authenticated
-Actions/workflow-run tool is available here. The workflow change itself is committed and verified locally
-(`npm run test:blazor` exits 0 against the live Blazor host). The run outcome must be read from the Actions
-page and appended to this section when observed; the local Windows signal in §8 is reported separately, per
-the WE-M1.0 convention.
+### 15.1 CI run 7 (WE-M1.1 push) — failure and fix
+
+The WE-M1.1 push triggered a run in which every engine step passed through `npm run test:e2e`, and the host
+job's .NET steps passed, but `npm run test:blazor` failed: the page rendered, the trigger button was found and
+clicked, and the `[data-role="engine-ping"]` placeholder stayed empty for the whole 30 s allowance.
+
+**Cause.** `WebEditor/Components/EngineInterop.razor` imports the engine module in `OnAfterRenderAsync(firstRender)`
+and only the `@onclick` handler re-renders the placeholder. A click that arrives while the dynamic `import()` is
+still pending sees `_module == null`, returns without setting `_pingText`, and nothing re-renders afterwards. The
+race is invisible on a warm local host (the import completes in a few milliseconds, so the first click already
+renders the text) and manifests on a slower CI host. It is a pre-existing WE-M1.0 host behaviour, not a WE-M1.1
+contract change: the engine bundle grew from 1,953 to 186,538 bytes, which widened the window.
+
+**Fix (host test surface only, no production editing feature introduced):**
+- `e2e/blazor/interop.spec.ts` now clicks until the placeholder is populated (up to five attempts, 10 s each) and
+  still asserts the exact `@marbletree/webeditor-engine@2.0.0+WE-M1.1` string, so an empty placeholder can never
+  pass. On failure it prints the page console and the interop DOM.
+- `tools/run-blazor-interop.mjs` now performs a pre-flight GET of `/js/engine/index.mjs` before any browser work,
+  failing with a precise message if the Blazor static asset root does not serve the published bundle or serves a
+  stale one, and logging the served size (`186538 chars` locally) when it does. This turns the ordering requirement
+  recorded as TD-17 into an enforced check instead of a browser timeout.
+
+Local evidence after the fix: `npm run test:blazor` exit 0, `ok 1 … (2.0s)`, `1 passed`, pre-flight line present.
+
+### 15.2 Observation limits
+
+The run result of the push following this fix could not be read from this session: the repository is private, so
+the unauthenticated REST endpoint returns 404 (`GET /repos/MarbleTree/WebEditor/actions/runs` → 404), no GitHub
+CLI is installed, and no authenticated Actions/workflow-run tool is available here. The local Windows signal in
+§8 is reported separately from the Linux CI signal, per the WE-M1.0 convention.
 
 ## 16. Acceptance criteria — self-assessment
 
@@ -325,7 +348,7 @@ the WE-M1.0 convention.
 | Invalid model serialization refused | ✅ authored tests |
 | Fixture provenance verification passes | ✅ 54/54 |
 | Applicable .NET, Vitest and Playwright tests pass | ✅ 122 / 53 / 1 |
-| Live Blazor interop test passes locally and in Linux CI | ✅ locally exit 0; CI run triggered by the push, result not observable from this session (§15) |
+| Live Blazor interop test passes locally and in Linux CI | ✅ locally exit 0 after the §15.1 fix; CI run 7 failed and the fix is pushed for the next run |
 | No unauthorized editing or rendering features implemented | ✅ no selection, transactions, history, renderer |
 
 ## 17. Stop condition

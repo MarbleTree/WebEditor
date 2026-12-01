@@ -37,6 +37,25 @@ function probe(url) {
     });
 }
 
+// Fetches a whole response so the published engine asset can be checked before any browser work.
+function get(url) {
+    return new Promise((done) => {
+        const req = request(url);
+        req.on('error', () => done({ status: 0, body: '' }));
+        req.on('response', (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk.toString()));
+            res.on('end', () => done({ status: res.statusCode, body: chunks.join('') }));
+        });
+        req.method = 'GET';
+        req.setTimeout(10_000, () => {
+            req.destroy();
+            done({ status: 0, body: '' });
+        });
+        req.end();
+    });
+}
+
 async function waitForHost(url) {
     for (let attempt = 0; attempt < 60; attempt++) {
         if (await probe(url)) {
@@ -79,6 +98,22 @@ async function main() {
         }
 
         console.log(`[blazor-interop] host is live; running Playwright spec against ${PAGE_URL}`);
+
+        // The Blazor static asset root is compiled into the .NET app, so the published bundle must already
+        // be on disk when `dotnet run` compiles it. Checking before any browser work turns a missing or
+        // stale asset into a precise failure instead of an empty ping placeholder and a browser timeout.
+        const assetPath = 'js/engine/index.mjs';
+        const asset = await get(`${HOST_URL}/${assetPath}`);
+        if (asset.status !== 200) {
+            console.error(`[blazor-interop] the host did not serve /${assetPath} (HTTP ${asset.status}); the compiled app was built without the published engine asset`);
+            return 1;
+        }
+        if (!asset.body.includes('@marbletree/webeditor-engine')) {
+            console.error(`[blazor-interop] the served engine asset (${asset.body.length} chars) carries no engine namespace; it is a stale bundle`);
+            return 1;
+        }
+        console.log(`[blazor-interop] engine asset served at /${assetPath} (${asset.body.length} chars)`);
+
         const code = await spawnAndWait(
             process.execPath,
             [PLAYWRIGHT_CLI, 'test', '--config', CONFIG],
