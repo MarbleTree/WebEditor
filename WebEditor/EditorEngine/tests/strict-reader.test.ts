@@ -210,14 +210,14 @@ describe('limit boundaries', () => {
 
     test('an allowance exactly the encoded size is accepted', () => {
         const wire: WireLimits = { maxEncodedBytes: size, maxNestingDepth: 256, maxDiagnostics: 64 };
-        const outcome = loadDocument(MIN_DOC, { wire, model: null, policyMode: 'canonicalV2' });
+        const outcome = loadDocument(MIN_DOC, { wire, model: null });
         expect(outcome.accepted).toBe(true);
         expect(outcome.classification).toBe('accepted');
     });
 
     test('one byte over the allowance is refused before the input is parsed', () => {
         const wire: WireLimits = { maxEncodedBytes: size - 1, maxNestingDepth: 256, maxDiagnostics: 64 };
-        const outcome = loadDocument(MIN_DOC, { wire, model: null, policyMode: 'canonicalV2' });
+        const outcome = loadDocument(MIN_DOC, { wire, model: null });
         expect(outcome.accepted).toBe(false);
         expect(outcome.classification).toBe('structural');
         expect(codesFor(outcome.diagnostics)).toEqual([CODE.oversized]);
@@ -228,9 +228,9 @@ describe('limit boundaries', () => {
         const allowed: WireLimits = { maxEncodedBytes: 67108864, maxNestingDepth: 4, maxDiagnostics: 64 };
         const refused: WireLimits = { maxEncodedBytes: 67108864, maxNestingDepth: 3, maxDiagnostics: 64 };
 
-        expect(loadDocument(nested, { wire: allowed, model: null, policyMode: 'canonicalV2' }).accepted).toBe(true);
+        expect(loadDocument(nested, { wire: allowed, model: null }).accepted).toBe(true);
 
-        const tooDeep = loadDocument(nested, { wire: refused, model: null, policyMode: 'canonicalV2' });
+        const tooDeep = loadDocument(nested, { wire: refused, model: null });
         expect(tooDeep.accepted).toBe(false);
         expect(tooDeep.classification).toBe('structural');
         expect(codesFor(tooDeep.diagnostics)).toContain(CODE.tooDeep);
@@ -249,7 +249,7 @@ describe('diagnostic budget', () => {
 
     test('a budget of one reports a single finding and refuses the read', () => {
         const wire: WireLimits = { maxEncodedBytes: 67108864, maxNestingDepth: 256, maxDiagnostics: 1 };
-        const outcome = loadDocument(crowded, { wire, model: null, policyMode: 'canonicalV2' });
+        const outcome = loadDocument(crowded, { wire, model: null });
         expect(outcome.diagnostics.length).toBe(1);
         expect(outcome.accepted).toBe(false);
         expect(outcome.classification).toBe('structural');
@@ -257,7 +257,7 @@ describe('diagnostic budget', () => {
 
     test('a budget of one still accepts a document with nothing to report', () => {
         const wire: WireLimits = { maxEncodedBytes: 67108864, maxNestingDepth: 256, maxDiagnostics: 1 };
-        const outcome = loadDocument(withVendor('"vendor":{"a":1}'), { wire, model: null, policyMode: 'canonicalV2' });
+        const outcome = loadDocument(withVendor('"vendor":{"a":1}'), { wire, model: null });
         expect(outcome.accepted).toBe(true);
         expect(outcome.diagnostics.length <= 1).toBe(true);
     });

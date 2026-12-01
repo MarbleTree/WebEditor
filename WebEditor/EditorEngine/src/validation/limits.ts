@@ -26,6 +26,10 @@ export const MAX_NESTING_DEPTH_CEILING = 256;
 export const MAX_DIAGNOSTICS_CEILING = 1024;
 export const WIRE_DEPTH_CEILING = 256;
 
+export const MODEL_DEPTH_CEILING = 10000;
+export const MODEL_NODE_CEILING = 100000000;
+export const MODEL_PAYLOAD_CEILING = 1048576;
+
 export function defaultWireLimits(): WireLimits {
     return {
         maxEncodedBytes: 67108864,
@@ -46,15 +50,33 @@ export function defaultModelLimits(): ModelLimits {
     };
 }
 
-export function wireLimitsOf(overrides: WireLimits | null): WireLimits {
+// A caller may override any subset of a limit family. An absent allowance keeps the approved
+// default; a supplied allowance is carried through verbatim, so the resolver never has to tell
+// "absent" apart from "invalid" and rejectInvalidWireSettings can name the offending value.
+export interface WireLimitOverrides {
+    maxEncodedBytes?: number;
+    maxNestingDepth?: number;
+    maxDiagnostics?: number;
+}
+
+export interface ModelLimitOverrides {
+    maxBlockDepth?: number;
+    maxListDepth?: number;
+    maxTableDepth?: number;
+    maxNodes?: number;
+    maxTextRunCodePoints?: number;
+    maxInlineExtensionBytes?: number;
+    maxResourceInlineBytes?: number;
+}
+
+export function wireLimitsOf(overrides: WireLimitOverrides | null): WireLimits {
     const base = defaultWireLimits();
+
     if (overrides === null) {
         return base;
     }
 
-    // A partial override carries zeroes for the fields the fixture does not declare, so only a
-    // positive allowance replaces the default.
-    const pick = (value: number, fallback: number): number => Number.isSafeInteger(value) && value >= 1 ? value : fallback;
+    const pick = (supplied: number | undefined, fallback: number): number => supplied === undefined ? fallback : supplied;
 
     return {
         maxEncodedBytes: pick(overrides.maxEncodedBytes, base.maxEncodedBytes),
@@ -63,65 +85,91 @@ export function wireLimitsOf(overrides: WireLimits | null): WireLimits {
     };
 }
 
+export function modelLimitsOf(overrides: ModelLimitOverrides | null): ModelLimits {
+    const base = defaultModelLimits();
+
+    if (overrides === null) {
+        return base;
+    }
+
+    const pick = (supplied: number | undefined, fallback: number): number => supplied === undefined ? fallback : supplied;
+
+    return {
+        maxBlockDepth: pick(overrides.maxBlockDepth, base.maxBlockDepth),
+        maxListDepth: pick(overrides.maxListDepth, base.maxListDepth),
+        maxTableDepth: pick(overrides.maxTableDepth, base.maxTableDepth),
+        maxNodes: pick(overrides.maxNodes, base.maxNodes),
+        maxTextRunCodePoints: pick(overrides.maxTextRunCodePoints, base.maxTextRunCodePoints),
+        maxInlineExtensionBytes: pick(overrides.maxInlineExtensionBytes, base.maxInlineExtensionBytes),
+        maxResourceInlineBytes: pick(overrides.maxResourceInlineBytes, base.maxResourceInlineBytes),
+    };
+}
+
 export function effectiveNestingDepth(limits: WireLimits): number {
     return limits.maxNestingDepth < WIRE_DEPTH_CEILING ? limits.maxNestingDepth : WIRE_DEPTH_CEILING;
 }
 
-// A read cannot honour limits outside their range, and the check runs before any input is
-// touched, so an unknown read mode never falls back to the canonical reader.
-export function rejectInvalidWireSettings(limits: WireLimits, policyMode: string): Finding[] {
+// A supplied allowance outside its approved range is a caller-configuration fault, not document
+// content: it is reported before any input is touched, is never replaced by a default, and is
+// kept apart from the document refusals the reader would otherwise produce. Only an absent
+// allowance is a default, so zero, negative, fractional, NaN, Infinity, an over-ceiling value or
+// a value of the wrong runtime type all refuse the call.
+export function rejectInvalidWireSettings(overrides: WireLimitOverrides | null, resolved: WireLimits): Finding[] {
     const found: Finding[] = [];
 
-    const range = (name: string, value: number, min: number, max: number): void => {
-        if (!Number.isSafeInteger(value) || value < min || value > max) {
+    const check = (name: string, supplied: number | undefined, min: number, max: number): void => {
+        if (supplied === undefined) {
+            return;
+        }
+
+        if (typeof supplied !== 'number' || !Number.isSafeInteger(supplied) || supplied < min || supplied > max) {
             found.push({
                 code: CODE.settingsInvalid,
                 severity: 'error',
-                message: name + ' must be between ' + min + ' and ' + max + '.',
+                message: name + ' must be an integer between ' + min + ' and ' + max + '; the supplied allowance ' + describeAllowance(supplied) + ' is refused rather than replaced by a default.',
                 path: null,
             });
         }
     };
 
-    range('maxEncodedBytes', limits.maxEncodedBytes, 1, MAX_ENCODED_BYTES_CEILING);
-    range('maxNestingDepth', limits.maxNestingDepth, 1, MAX_NESTING_DEPTH_CEILING);
-    range('maxDiagnostics', limits.maxDiagnostics, 1, MAX_DIAGNOSTICS_CEILING);
-
-    if (policyMode !== 'canonicalV2' && policyMode !== 'transitional') {
-        found.push({
-            code: CODE.settingsInvalid,
-            severity: 'error',
-            message: 'the read policy names a mode this reader does not implement: ' + policyMode + '.',
-            path: null,
-        });
-    }
+    check('maxEncodedBytes', overrides === null ? undefined : overrides.maxEncodedBytes, 1, MAX_ENCODED_BYTES_CEILING);
+    check('maxNestingDepth', overrides === null ? undefined : overrides.maxNestingDepth, 1, MAX_NESTING_DEPTH_CEILING);
+    check('maxDiagnostics', overrides === null ? undefined : overrides.maxDiagnostics, 1, MAX_DIAGNOSTICS_CEILING);
 
     return found;
 }
 
-export function rejectInvalidModelSettings(limits: ModelLimits): Finding[] {
+// The cross-checks run on the resolved record so a partial override that leaves one family
+// inconsistent with the approved defaults is refused as well.
+export function rejectInvalidModelSettings(overrides: ModelLimitOverrides | null, resolved: ModelLimits): Finding[] {
     const found: Finding[] = [];
 
-    const range = (name: string, value: number, min: number, max: number): void => {
-        if (!Number.isSafeInteger(value) || value < min || value > max) {
+    const check = (name: string, supplied: number | undefined, min: number, max: number): void => {
+        if (supplied === undefined) {
+            return;
+        }
+
+        if (typeof supplied !== 'number' || !Number.isSafeInteger(supplied) || supplied < min || supplied > max) {
             found.push({
                 code: 'validation.settingsInvalid',
                 severity: 'error',
-                message: name + ' must be between ' + min + ' and ' + max + '.',
+                message: name + ' must be an integer between ' + min + ' and ' + max + '; the supplied allowance ' + describeAllowance(supplied) + ' is refused rather than replaced by a default.',
                 path: null,
             });
         }
     };
 
-    range('maxBlockDepth', limits.maxBlockDepth, 1, 10000);
-    range('maxListDepth', limits.maxListDepth, 1, 10000);
-    range('maxTableDepth', limits.maxTableDepth, 1, 10000);
-    range('maxNodes', limits.maxNodes, 1, 100000000);
-    range('maxTextRunCodePoints', limits.maxTextRunCodePoints, 1, 100000000);
-    range('maxInlineExtensionBytes', limits.maxInlineExtensionBytes, 1, 1048576);
-    range('maxResourceInlineBytes', limits.maxResourceInlineBytes, 1, 1048576);
+    const supplied = overrides === null ? undefined : overrides;
 
-    if (limits.maxListDepth > limits.maxBlockDepth) {
+    check('maxBlockDepth', supplied === undefined ? undefined : supplied.maxBlockDepth, 1, MODEL_DEPTH_CEILING);
+    check('maxListDepth', supplied === undefined ? undefined : supplied.maxListDepth, 1, MODEL_DEPTH_CEILING);
+    check('maxTableDepth', supplied === undefined ? undefined : supplied.maxTableDepth, 1, MODEL_DEPTH_CEILING);
+    check('maxNodes', supplied === undefined ? undefined : supplied.maxNodes, 1, MODEL_NODE_CEILING);
+    check('maxTextRunCodePoints', supplied === undefined ? undefined : supplied.maxTextRunCodePoints, 1, MODEL_NODE_CEILING);
+    check('maxInlineExtensionBytes', supplied === undefined ? undefined : supplied.maxInlineExtensionBytes, 1, MODEL_PAYLOAD_CEILING);
+    check('maxResourceInlineBytes', supplied === undefined ? undefined : supplied.maxResourceInlineBytes, 1, MODEL_PAYLOAD_CEILING);
+
+    if (resolved.maxListDepth > resolved.maxBlockDepth) {
         found.push({
             code: 'validation.settingsInvalid',
             severity: 'error',
@@ -130,7 +178,7 @@ export function rejectInvalidModelSettings(limits: ModelLimits): Finding[] {
         });
     }
 
-    if (limits.maxTableDepth > limits.maxBlockDepth) {
+    if (resolved.maxTableDepth > resolved.maxBlockDepth) {
         found.push({
             code: 'validation.settingsInvalid',
             severity: 'error',
@@ -140,4 +188,13 @@ export function rejectInvalidModelSettings(limits: ModelLimits): Finding[] {
     }
 
     return found;
+}
+
+// How a rejected allowance is named back to the caller, without assuming it really is a number.
+function describeAllowance(value: unknown): string {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? String(value) : value.toString();
+    }
+
+    return typeof value;
 }

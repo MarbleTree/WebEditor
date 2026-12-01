@@ -9,7 +9,8 @@
 import { describe, test, expect } from 'vitest';
 import { loadDocument, serializeDocument, validateDocument } from '../src/api';
 import { Finding } from '../src/validation/diagnostics';
-import { defaultWireLimits, defaultModelLimits, wireLimitsOf, WireLimits } from '../src/validation/limits';
+import { defaultWireLimits, defaultModelLimits, wireLimitsOf, WireLimits, WireLimitOverrides } from '../src/validation/limits';
+import { structuralDifference, preservedProbe } from './model-equivalence';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -76,27 +77,48 @@ function provenanceProblems(root: string): string[] {
     return problems;
 }
 
-function wireFor(declared: unknown): WireLimits {
-    const base = defaultWireLimits();
+// A fixture declares only the allowances it cares about. The rest stay omitted, so the engine
+// keeps its approved defaults rather than a zero placeholder that the resolver would have to
+// reinterpret. A declared allowance is carried through verbatim, so a fixture that declares an
+// unusable one is refused as a configuration fault rather than silently re-defaulted.
+function wireFor(declared: unknown): WireLimitOverrides {
+    const overrides: WireLimitOverrides = {};
 
     if (typeof declared !== 'object' || declared === null) {
-        return base;
+        return overrides;
     }
 
     const record = declared as Record<string, unknown>;
 
-    const pick = (name: string): number => {
-        const value = record[name];
-        return typeof value === 'number' && Number.isSafeInteger(value) ? value : 0;
-    };
+    if (typeof record.maxEncodedBytes === 'number') {
+        overrides.maxEncodedBytes = record.maxEncodedBytes;
+    }
 
-    const overrides: WireLimits = {
-        maxEncodedBytes: pick('maxEncodedBytes'),
-        maxNestingDepth: pick('maxNestingDepth'),
-        maxDiagnostics: pick('maxDiagnostics'),
-    };
+    if (typeof record.maxNestingDepth === 'number') {
+        overrides.maxNestingDepth = record.maxNestingDepth;
+    }
 
-    return wireLimitsOf(overrides);
+    if (typeof record.maxDiagnostics === 'number') {
+        overrides.maxDiagnostics = record.maxDiagnostics;
+    }
+
+    return overrides;
+}
+
+function sourceIds(source: string): string[] {
+    const ids: string[] = [];
+    const pattern = /"id"\s*:\s*"([^"]*)"/g;
+    let match = pattern.exec(source);
+
+    while (match !== null) {
+        if (!ids.includes(match[1])) {
+            ids.push(match[1]);
+        }
+
+        match = pattern.exec(source);
+    }
+
+    return ids;
 }
 
 function codeSignature(codes: string[]): string {
@@ -121,69 +143,6 @@ function codesOf(findings: Finding[]): string[] {
     return codes;
 }
 
-// A structural fingerprint of the in-memory model: insertion order, Map identity, absent
-// versus present members and authored numeric lexemes all change the digest, so two models
-// with the same digest are equivalent for preservation purposes.
-function modelDigest(value: unknown, depth: number): string {
-    if (depth > 96) {
-        return '<bounded>';
-    }
-
-    if (value === null) {
-        return 'n';
-    }
-
-    if (typeof value === 'string') {
-        return 's' + value;
-    }
-
-    if (typeof value === 'number') {
-        return 'd' + value;
-    }
-
-    if (typeof value === 'boolean') {
-        return 'b' + (value ? '1' : '0');
-    }
-
-    if (value instanceof Map) {
-        let out = 'm:';
-
-        for (const entry of value) {
-            out += modelDigest(entry[0], depth + 1) + '=' + modelDigest(entry[1], depth + 1) + ';';
-        }
-
-        return out;
-    }
-
-    if (Array.isArray(value)) {
-        let out = 'a:';
-
-        for (const item of value) {
-            out += modelDigest(item, depth + 1) + ',';
-        }
-
-        return out;
-    }
-
-    if (typeof value === 'object') {
-        let out = 'o:';
-
-        for (const key of Object.keys(value)) {
-            const item = (value as Record<string, unknown>)[key];
-
-            if (item === undefined) {
-                continue;
-            }
-
-            out += key + '=' + modelDigest(item, depth + 1) + ';';
-        }
-
-        return out;
-    }
-
-    return '?';
-}
-
 interface FixtureRun {
     id: string;
     category: string;
@@ -202,9 +161,10 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
     for (const entry of manifest.fixtures) {
         const id = entry.id;
         const expect = entry.expect;
-        const wire = wireFor(expect.limits);
+        const overrides = wireFor(expect.limits);
+        const wire = wireLimitsOf(overrides);
         const bytes = new Uint8Array(readFileSync(join(root, id + '.json')));
-        const result = loadDocument(bytes, { wire, model: null, policyMode: 'canonicalV2' });
+        const result = loadDocument(bytes, { wire: overrides, model: null });
         const codes: string[] = [];
 
         for (const finding of result.diagnostics) {
@@ -225,7 +185,39 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
                 failures.push(id + ': canonical serialization refused (' + first.diagnostics.map((f) => f.code).join(',') + ')');
                 roundTrip = 'write-refused';
             } else {
-                const reloaded = loadDocument(first.text, { wire, model: null, policyMode: 'canonicalV2' });
+                const canonicalEnvelope = '{"schema":"djson","version":2,"layoutMode":"flow"';
+
+                if (!first.text.startsWith(canonicalEnvelope)) {
+                    failures.push(id + ': canonical output does not start with the canonical v2 envelope');
+                }
+
+                const probe = preservedProbe(loaded);
+
+                for (const name of probe.names) {
+                    if (!first.text.includes('"' + name + '":')) {
+                        failures.push(id + ': preserved member ' + name + ' is missing from the canonical output');
+                    }
+                }
+
+                for (const lexeme of probe.lexemes) {
+                    if (!first.text.includes(lexeme)) {
+                        failures.push(id + ': preserved lexeme ' + lexeme + ' is missing from the canonical output');
+                    }
+                }
+
+                for (const name of probe.nulls) {
+                    if (!first.text.includes('"' + name + '":null')) {
+                        failures.push(id + ': preserved member ' + name + ' is not written as an explicit null');
+                    }
+                }
+
+                for (const authored of sourceIds(new TextDecoder().decode(bytes))) {
+                    if (!first.text.includes('"' + authored + '"')) {
+                        failures.push(id + ': authored content id ' + authored + ' is missing from the canonical output');
+                    }
+                }
+
+                const reloaded = loadDocument(first.text, { wire: overrides, model: null });
 
                 if (!reloaded.accepted || reloaded.document === null) {
                     failures.push(id + ': canonical output refused on reload (' + reloaded.classification + ' / ' + codesOf(reloaded.diagnostics).join(',') + ')');
@@ -241,8 +233,8 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
                     } else if (first.text !== second.text || second.text !== third.text) {
                         failures.push(id + ': canonical output is not byte-stable');
                         roundTrip = 'unstable';
-                    } else if (modelDigest(loaded, 0) !== modelDigest(reloadedModel, 0)) {
-                        failures.push(id + ': reloaded model is not equivalent to the loaded model');
+                    } else if (structuralDifference(loaded, reloadedModel, '') !== null) {
+                        failures.push(id + ': reloaded model is not equivalent to the loaded model at ' + structuralDifference(loaded, reloadedModel, ''));
                         roundTrip = 'model-drift';
                     } else {
                         roundTrip = 'stable';
@@ -367,11 +359,39 @@ describe('upstream fixture conformance', () => {
 
             const check = validateDocument(result.document, null);
 
-            if (!check.valid) {
+            if (!check.valid || check.truncated) {
                 mismatches += 1;
             }
         }
 
         expect(mismatches).toBe(0);
+    });
+
+    test('a canonical v2 envelope is the only shape the validator and writer accept', () => {
+        const root = fixturesRoot();
+        const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+        let accepted = 0;
+
+        for (const entry of manifest.fixtures) {
+            if (entry.expect.accepted !== true) {
+                continue;
+            }
+
+            const bytes = new Uint8Array(readFileSync(join(root, entry.id + '.json')));
+            const result = loadDocument(bytes, null);
+
+            if (!result.accepted || result.document === null) {
+                continue;
+            }
+
+            accepted += 1;
+            const model = result.document as unknown as Record<string, unknown>;
+
+            expect(model.schema).toBe('djson');
+            expect(model.version).toBe(2);
+            expect(model.layout).toBe('flow');
+        }
+
+        expect(accepted).toBe(19);
     });
 });

@@ -9,6 +9,12 @@ name: WE-M1 toolchain verification
 # /js/engine/index.mjs from the Blazor static asset root, so the host job publishes
 # the asset itself (npm ci + npm run build) before running dotnet test.
 # Generated bundles and node_modules are never committed.
+#
+# Toolchain pinning (WE-M1.1-R1, M11-F08): Node.js is pinned to the '26' line by actions/setup-node in both
+# jobs, and the exact resolved versions are recorded in the log by the "Record Node.js and npm versions" step
+# (see also WebEditor/Docs/v2/TOOLCHAIN.md, which records the local versions and the build/publish commands).
+# The host job additionally runs `dotnet publish` and asserts that the generated engine asset is present in the
+# publish output, which is the actual artifact the host serves.
 
 on:
   push:
@@ -28,6 +34,12 @@ jobs:
         with:
           node-version: '26'
           cache-dependency-glob: WebEditor/EditorEngine/package-lock.json
+
+      - name: Record Node.js and npm versions
+        working-directory: WebEditor/EditorEngine
+        run: |
+          node --version
+          npm --version
 
       - name: Restore Node dependencies (npm ci)
         working-directory: WebEditor/EditorEngine
@@ -90,6 +102,12 @@ jobs:
         working-directory: WebEditor/EditorEngine
         run: npm run build
 
+      - name: Record Node.js and npm versions
+        working-directory: WebEditor/EditorEngine
+        run: |
+          node --version
+          npm --version
+
       - name: Report .NET toolchain version
         run: dotnet --version
 
@@ -98,6 +116,11 @@ jobs:
 
       - name: Build .NET host
         run: dotnet build WebEditor.slnx
+
+      - name: Publish .NET host and verify the generated engine asset is in the publish output
+        run: |
+          dotnet publish WebEditor/WebEditor.csproj -o WebEditor/dist-verification
+          ls -l WebEditor/dist-verification/wwwroot/js/engine/index.mjs
 
       - name: .NET tests (xUnit, bUnit, Blazor JS interop)
         run: dotnet test WebEditor.slnx

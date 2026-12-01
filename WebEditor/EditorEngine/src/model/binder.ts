@@ -20,6 +20,7 @@ import {
     ImageResourceModel, FontResourceModel, FileResourceModel, ExtensionPayload, ExtensionDeclaration,
     MetaEntry, LengthValue, ColorValue, StyleDefaultsModel, StyleDefinitionModel, StyleConditionsModel,
     StyleConditionModel, UnknownBag, ExtensionMap,
+    CANONICAL_SCHEMA, CANONICAL_VERSION, CANONICAL_LAYOUT,
 } from './kinds';
 import { isWithinRawJsonBounds } from './numeric';
 
@@ -2446,29 +2447,29 @@ function bindResourceSource(ctx: BindContext, value: DomValue | null, path: stri
 }
 
 // ---------------------------------------------------------------------------
-// The envelope decision, made before any content is bound
-// ---------------------------------------------------------------------------
-
-export function envelopeDecision(ctx: BindContext, root: DomObject, transitional: boolean): string {
+// The envelope decision, made before any content is bound. WebEditor v2 implements the canonical
+// v2 profile only (ADR-007): a document that is not canonical v2 is refused with the draft's own
+// vocabulary, never converted, and no read policy can ask for a transitional interpretation.
+export function envelopeDecision(ctx: BindContext, root: DomObject): string {
     const schemaValue = root.members.get('schema');
     const versionValue = root.members.get('version');
     const layoutModeValue = root.members.get('layoutMode');
 
     const schema = schemaValue === undefined ? null : textMember(ctx, schemaValue, 'schema');
 
-    if (schema === null || schema === 'we-content') {
-        if (schema === 'we-content') {
-            ctx.note(CODE.migrationRequired, 'the schema we-content names a v1 document; the draft reports a migration rather than converting it.', 'schema');
+    if (schema === 'we-content') {
+        ctx.note(CODE.migrationRequired, 'the schema we-content names a v1 document; the draft reports a migration rather than converting it.', 'schema');
 
-            return CODE.migrationRequired;
-        }
+        return CODE.migrationRequired;
+    }
 
+    if (schema === null) {
         ctx.note(CODE.envelopeConflict, 'schema must be djson for a v2 document.', 'schema');
 
         return CODE.envelopeConflict;
     }
 
-    if (schema !== 'djson') {
+    if (schema !== CANONICAL_SCHEMA) {
         ctx.note(CODE.envelopeConflict, 'schema must be djson for a v2 document.', 'schema');
 
         return CODE.envelopeConflict;
@@ -2482,20 +2483,26 @@ export function envelopeDecision(ctx: BindContext, root: DomObject, transitional
 
     const version = Number((versionValue as DomNumber).lexeme);
 
+    if (!Number.isInteger(version)) {
+        ctx.note(CODE.envelopeConflict, 'version must be an integer major version; a fractional value is not a document version this contract defines.', 'version');
+
+        return CODE.envelopeConflict;
+    }
+
     if (version === 1) {
         ctx.note(CODE.migrationRequired, 'a version 1 document needs the v1 migration, which this milestone reports rather than performs.', 'version');
 
         return CODE.migrationRequired;
     }
 
-    if (version > 2) {
+    if (version > CANONICAL_VERSION) {
         ctx.note(CODE.unsupportedCapability, 'the document is written for a later major version than this milestone reads.', 'version');
 
         return CODE.unsupportedCapability;
     }
 
-    if (version < 0) {
-        ctx.note(CODE.envelopeConflict, 'version must be a nonnegative number.', 'version');
+    if (version !== CANONICAL_VERSION) {
+        ctx.note(CODE.envelopeConflict, 'version must be 2 for a canonical v2 document.', 'version');
 
         return CODE.envelopeConflict;
     }
@@ -2520,7 +2527,9 @@ export function envelopeDecision(ctx: BindContext, root: DomObject, transitional
         return CODE.envelopeConflict;
     }
 
-    let layoutMode = 'flow';
+    // The draft gives layoutMode a default of flow, so an absent allowance is the canonical
+    // layout rather a legacy fallback; the old top-level `layout` string is never read here.
+    let layoutMode = CANONICAL_LAYOUT;
 
     if (layoutModeValue !== undefined && layoutModeValue !== null) {
         if (layoutModeValue.kind !== 'string') {
@@ -2530,12 +2539,6 @@ export function envelopeDecision(ctx: BindContext, root: DomObject, transitional
         }
 
         layoutMode = (layoutModeValue as DomString).value;
-    } else if (transitional) {
-        const layoutValue = root.members.get('layout');
-
-        if (layoutValue !== undefined && layoutValue !== null && layoutValue.kind === 'string') {
-            layoutMode = (layoutValue as DomString).value;
-        }
     }
 
     if (LAYOUT_MODES.indexOf(layoutMode) < 0) {
@@ -2544,7 +2547,7 @@ export function envelopeDecision(ctx: BindContext, root: DomObject, transitional
         return CODE.envelopeConflict;
     }
 
-    if (layoutMode !== 'flow') {
+    if (layoutMode !== CANONICAL_LAYOUT) {
         ctx.note(CODE.unsupportedCapability, 'the accepted model validates flow documents only, so ' + boundedKey(layoutMode) + ' layout is refused rather than approximated.', 'layoutMode');
 
         return CODE.unsupportedCapability;
@@ -2561,12 +2564,12 @@ export function envelopeDecision(ctx: BindContext, root: DomObject, transitional
     return '';
 }
 
-export function bindDocument(ctx: BindContext, root: DomObject, transitional: boolean): DocumentModel {
+export function bindDocument(ctx: BindContext, root: DomObject): DocumentModel {
     const model: DocumentModel = {
-        schema: 'djson',
-        version: 2,
+        schema: CANONICAL_SCHEMA,
+        version: CANONICAL_VERSION,
         minor: 0,
-        layout: 'flow',
+        layout: CANONICAL_LAYOUT,
         features: [],
         meta: {
             title: '', subject: '', description: '', category: '', language: '', created: '', modified: '',
@@ -2586,12 +2589,12 @@ export function bindDocument(ctx: BindContext, root: DomObject, transitional: bo
 
     for (const [name, child] of root.members) {
         if (name === 'schema') {
-            model.schema = textMember(ctx, child, name);
+            // envelopeDecision already refused anything but the canonical identifier; the member
+            // is consumed here only so it cannot also land in the unknown bag.
             continue;
         }
 
         if (name === 'version') {
-            model.version = intMember(ctx, child, name);
             continue;
         }
 
@@ -2601,9 +2604,6 @@ export function bindDocument(ctx: BindContext, root: DomObject, transitional: bo
         }
 
         if (name === 'layoutMode') {
-            const mode = textMember(ctx, child, name);
-
-            model.layout = mode === '' ? 'flow' : mode;
             continue;
         }
 

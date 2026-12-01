@@ -58,6 +58,7 @@ import {
     LengthValue,
     ColorValue,
     StyleNumberingModel,
+    CANONICAL_SCHEMA, CANONICAL_VERSION, CANONICAL_LAYOUT,
 } from '../model/kinds';
 
 // ---------------------------------------------------------------------------
@@ -962,7 +963,9 @@ function isModelledName(holder: string, name: string): boolean {
 
 export class ValidationContext {
     readonly limits: ModelLimits;
+    readonly maxDiagnostics: number;
     found: Finding[];
+    truncated: boolean;
     seenIds: Set<string>;
     styleIds: Set<string>;
     paragraphStyleIds: Set<string>;
@@ -987,9 +990,11 @@ export class ValidationContext {
     budgetReported: boolean;
     payloadBudgetReported: boolean;
 
-    constructor(limits: ModelLimits) {
+    constructor(limits: ModelLimits, maxDiagnostics: number) {
         this.limits = limits;
+        this.maxDiagnostics = maxDiagnostics;
         this.found = [];
+        this.truncated = false;
         this.seenIds = new Set<string>();
         this.styleIds = new Set<string>();
         this.paragraphStyleIds = new Set<string>();
@@ -1015,7 +1020,15 @@ export class ValidationContext {
         this.payloadBudgetReported = false;
     }
 
+    // The diagnostic budget is enforced while the document is walked, not after it: once the
+    // allowance is full the fact that a finding was dropped is recorded in `truncated`, so a
+    // validity decision is never made from a retained array alone.
     add(code: string, severity: string, message: string, path: string | null): void {
+        if (this.found.length >= this.maxDiagnostics) {
+            this.truncated = true;
+            return;
+        }
+
         this.found.push({ code, severity, message, path: boundedPath(path) });
     }
 
@@ -2982,41 +2995,259 @@ function checkNodeId(context: ValidationContext, id: string, path: string): void
     context.seenIds.add(id);
 }
 
-export function validateDocument(model: DocumentModel, limits: ModelLimits): { valid: boolean; diagnostics: Finding[]; nodeCount: number } {
-    const context = new ValidationContext(limits);
+// The canonical v2 envelope, re-checked at runtime. `DocumentModel` declares the envelope as
+// literal types, but a type is a compile-time guard only: a model can be assembled by hand,
+// mutated by a caller, or reach the engine through an untyped host boundary, so the values are
+// read through an untyped view and refused when they are not canonical. WebEditor v2 has no
+// transitional or v1 acceptance anywhere (ADR-007), so this refusal is the whole contract.
+export function rejectNonCanonicalEnvelope(model: DocumentModel): Finding[] {
+    const raw = model as unknown;
+    const found: Finding[] = [];
+
+    if (raw === null || typeof raw !== 'object') {
+        found.push({
+            code: CODE.envelopeUnsupported,
+            severity: SEVERITY_ERROR,
+            message: 'a document model must be an object carrying the canonical v2 envelope; a non-object reached the validator, so validity cannot be established.',
+            path: null,
+        });
+
+        return found;
+    }
+
+    const shape = raw as Record<string, unknown>;
+    const schema = shape.schema;
+    const version = shape.version;
+    const minor = shape.minor;
+    const layout = shape.layout;
+    const sections = shape.sections;
+    const features = shape.features;
+
+    if (typeof schema !== 'string' || schema !== CANONICAL_SCHEMA) {
+        const why = typeof schema === 'string' && schema === 'we-content'
+            ? 'the schema we-content names a v1 document; WebEditor v2 reads canonical v2 only, so the document is refused rather than migrated.'
+            : 'schema must be djson; a model whose schema is not the canonical identifier is refused rather than emitted.';
+
+        found.push({ code: CODE.envelopeUnsupported, severity: SEVERITY_ERROR, message: why, path: 'schema' });
+    }
+
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version !== CANONICAL_VERSION) {
+        const why = typeof version === 'number' && version === 1
+            ? 'version 1 is a v1 document; WebEditor v2 reads canonical v2 only, so the document is refused rather than migrated.'
+            : 'version must be 2; a model whose version is not the canonical major version is refused rather than emitted.';
+
+        found.push({ code: CODE.envelopeUnsupported, severity: SEVERITY_ERROR, message: why, path: 'version' });
+    }
+
+    if (typeof minor !== 'number' || !Number.isSafeInteger(minor) || minor < 0) {
+        found.push({ code: CODE.envelopeUnsupported, severity: SEVERITY_ERROR, message: 'minor must be a nonnegative integer; M1 accepts the r0.4 baseline only.', path: 'minor' });
+    }
+
+    if (typeof layout !== 'string' || layout !== CANONICAL_LAYOUT) {
+        found.push({ code: CODE.layoutUnsupported, severity: SEVERITY_ERROR, message: 'M1 validates flow documents only; a model whose layout is not flow belongs to a later milestone and is refused rather than emitted.', path: 'layout' });
+    }
+
+    if (!Array.isArray(sections)) {
+        found.push({ code: CODE.envelopeUnsupported, severity: SEVERITY_ERROR, message: 'a canonical v2 flow document carries a sections array; a model without one is refused rather than emitted.', path: 'sections' });
+    }
+
+    if (!Array.isArray(features)) {
+        found.push({ code: CODE.envelopeUnsupported, severity: SEVERITY_ERROR, message: 'features must be an array of declared capability names.', path: 'features' });
+    }
+
+    return found;
+}
+
+// A model that never went through the loader can promise a container the runtime value does not
+// provide. The pass dereferences these containers directly, so they are checked before the walk
+// starts: a shape fault is reported with the existing envelope code and the model is refused,
+// rather than throwing part way through the pass or recursing into a value that cannot be walked.
+function rejectMalformedModel(model: DocumentModel): Finding[] {
+    const shape = model as unknown as Record<string, unknown>;
+    const found: Finding[] = [];
+
+    const fault = (path: string, expected: string): void => {
+        found.push({
+            code: CODE.envelopeUnsupported,
+            severity: SEVERITY_ERROR,
+            message: path + ' must be ' + expected + '; a model whose shape the validator cannot walk is refused rather than walked.',
+            path: path,
+        });
+    };
+
+    const meta = shape.meta;
+
+    if (meta === null || typeof meta !== 'object') {
+        fault('meta', 'an object carrying the canonical metadata fields');
+    } else {
+        const metaShape = meta as Record<string, unknown>;
+
+        for (const name of ['title', 'subject', 'description', 'category', 'language', 'created', 'modified', 'lastModifiedBy']) {
+            if (typeof metaShape[name] !== 'string') {
+                fault('meta.' + name, 'a string');
+            }
+        }
+
+        for (const name of ['keywords', 'authors', 'custom']) {
+            if (!Array.isArray(metaShape[name])) {
+                fault('meta.' + name, 'an array');
+            }
+        }
+
+        if (typeof metaShape.revision !== 'number') {
+            fault('meta.revision', 'a number');
+        }
+
+        if (Array.isArray(metaShape.custom)) {
+            const custom = metaShape.custom as unknown[];
+
+            for (let index = 0; index < custom.length; index += 1) {
+                const entry = custom[index];
+
+                if (entry === null || typeof entry !== 'object') {
+                    fault('meta.custom[' + index + ']', 'an object carrying name, kind and value');
+                    break;
+                }
+            }
+        }
+    }
+
+    const settings = shape.settings;
+
+    if (settings !== null && settings !== undefined && typeof settings !== 'object') {
+        fault('settings', 'null or an object carrying the document settings');
+    } else if (settings !== null && settings !== undefined) {
+        const settingsShape = settings as Record<string, unknown>;
+
+        for (const name of ['defaultLanguage', 'direction']) {
+            if (typeof settingsShape[name] !== 'string') {
+                fault('settings.' + name, 'a string');
+            }
+        }
+
+        if (!Array.isArray(settingsShape.extensions)) {
+            fault('settings.extensions', 'an array of extension declarations');
+        } else {
+            for (const declaration of settingsShape.extensions as unknown[]) {
+                if (declaration === null || typeof declaration !== 'object') {
+                    fault('settings.extensions', 'an object carrying the declaration name');
+                    break;
+                }
+            }
+        }
+    }
+
+    if (shape.styles !== null && shape.styles !== undefined && typeof shape.styles !== 'object') {
+        fault('styles', 'null or an object carrying the style catalog');
+    }
+
+    for (const name of ['numbering', 'numberingInstances', 'resources']) {
+        const value = shape[name];
+
+        if (value !== null && value !== undefined && !(value instanceof Map)) {
+            fault(name, 'null or a Map keyed by registry id');
+        }
+    }
+
+    for (const name of ['x', 'unknown']) {
+        const value = shape[name];
+
+        if (value !== null && value !== undefined && !(value instanceof Map)) {
+            fault(name, 'null or a Map of preserved carriers');
+        } else if (value instanceof Map) {
+            for (const entry of value.values()) {
+                if (entry === null || typeof entry !== 'object') {
+                    fault(name, 'a Map whose values are carrier objects');
+                    break;
+                }
+            }
+        }
+    }
+
+    const sections = shape.sections;
+
+    if (!Array.isArray(sections)) {
+        fault('sections', 'an array of sections');
+    } else {
+        for (let index = 0; index < sections.length; index += 1) {
+            const section = sections[index] as unknown;
+
+            if (section === null || typeof section !== 'object') {
+                fault('sections[' + index + ']', 'an object carrying the section id and its blocks');
+                break;
+            }
+
+            const sectionShape = section as Record<string, unknown>;
+
+            if (typeof sectionShape.id !== 'string') {
+                fault('sections[' + index + '].id', 'a string');
+            }
+
+            for (const name of ['x', 'unknown']) {
+                const carrier = sectionShape[name];
+
+                if (carrier !== null && carrier !== undefined && !(carrier instanceof Map)) {
+                    fault('sections[' + index + '].' + name, 'null or a Map of preserved carriers');
+                }
+            }
+
+            const blocks = sectionShape.blocks;
+
+            if (!Array.isArray(blocks)) {
+                fault('sections[' + index + '].blocks', 'an array of blocks');
+                break;
+            }
+
+            for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+                const block = blocks[blockIndex] as unknown;
+
+                if (block === null || typeof block !== 'object') {
+                    fault('sections[' + index + '].blocks[' + blockIndex + ']', 'an object carrying the block id and type');
+                    break;
+                }
+
+                const blockShape = block as Record<string, unknown>;
+
+                for (const name of ['x', 'unknown']) {
+                    const carrier = blockShape[name];
+
+                    if (carrier !== null && carrier !== undefined && !(carrier instanceof Map)) {
+                        fault('sections[' + index + '].blocks[' + blockIndex + '].' + name, 'null or a Map of preserved carriers');
+                    }
+                }
+            }
+        }
+    }
+
+    return found;
+}
+
+export function validateDocument(model: DocumentModel, limits: ModelLimits, maxDiagnostics: number): { valid: boolean; diagnostics: Finding[]; nodeCount: number; truncated: boolean } {
+    const context = new ValidationContext(limits, maxDiagnostics);
     const found = context.found;
 
-    for (const finding of rejectInvalidModelSettings(limits)) {
-        found.push(finding);
+    for (const finding of rejectInvalidModelSettings(limits, limits)) {
+        context.add(finding.code, finding.severity, finding.message, finding.path);
     }
 
-    if (['djson', 'we-content'].indexOf(model.schema) < 0) {
-        context.add(
-            CODE.envelopeUnsupported,
-            SEVERITY_ERROR,
-            'schema must be djson; we-content is accepted only while reading v1 and transitional documents.',
-            'schema',
-        );
+    for (const finding of rejectNonCanonicalEnvelope(model)) {
+        context.add(finding.code, finding.severity, finding.message, finding.path);
     }
 
-    if (model.version !== 2 && model.version !== 1) {
-        context.add(CODE.envelopeUnsupported, SEVERITY_ERROR, 'version must be 2; 1 is accepted only while reading v1 documents.', 'version');
+    const malformed = rejectMalformedModel(model);
+
+    for (const finding of malformed) {
+        context.add(finding.code, finding.severity, finding.message, finding.path);
     }
 
-    if (model.minor < 0) {
-        context.add(CODE.envelopeUnsupported, SEVERITY_ERROR, 'minor must be a nonnegative number; M1 accepts the r0.4 baseline only.', 'minor');
+    if (malformed.length > 0) {
+        return { valid: false, diagnostics: context.found, nodeCount: 0, truncated: context.truncated };
     }
 
-    if (['flow', 'paged', 'fixed'].indexOf(model.layout) < 0) {
-        context.add(CODE.envelopeUnsupported, SEVERITY_ERROR, 'layout must be flow, paged or fixed.', 'layout');
-    }
+    const featureNames = Array.isArray(model.features) ? model.features : [];
 
-    if (model.layout !== 'flow') {
-        context.add(CODE.layoutUnsupported, SEVERITY_ERROR, 'M1 validates flow documents only; paged and fixed models belong to later milestones.', 'layout');
-    }
-
-    for (let index = 0; index < model.features.length; index += 1) {
-        if (KNOWN_FEATURES.indexOf(model.features[index]) < 0) {
+    for (let index = 0; index < featureNames.length; index += 1) {
+        if (KNOWN_FEATURES.indexOf(featureNames[index]) < 0) {
             context.add(
                 CODE.featureUnknown,
                 SEVERITY_WARNING,
@@ -3108,7 +3339,7 @@ export function validateDocument(model: DocumentModel, limits: ModelLimits): { v
 
     const nodeCount = addContentFindings(context, model);
 
-    let valid = true;
+    let valid = !context.truncated;
 
     for (const finding of found) {
         if (finding.severity === SEVERITY_ERROR) {
@@ -3117,7 +3348,7 @@ export function validateDocument(model: DocumentModel, limits: ModelLimits): { v
         }
     }
 
-    return { valid, diagnostics: found, nodeCount };
+    return { valid, diagnostics: found, nodeCount, truncated: context.truncated };
 }
 
 function isNumberToken(value: string): boolean {
@@ -3196,12 +3427,12 @@ function addContentFindings(context: ValidationContext, model: DocumentModel): n
     };
 
     if (model.sections.length === 0) {
-        found.push({
-            code: CODE.sectionMissing,
-            severity: SEVERITY_ERROR,
-            message: 'a v2 document must contain exactly one content representation; sections is empty.',
-            path: 'sections',
-        });
+        context.add(
+            CODE.sectionMissing,
+            SEVERITY_ERROR,
+            'a v2 document must contain exactly one content representation; sections is empty.',
+            'sections',
+        );
 
         return nodes;
     }
@@ -3484,12 +3715,12 @@ function addContentFindings(context: ValidationContext, model: DocumentModel): n
     }
 
     if (budgetExceeded) {
-        found.push({
-            code: CODE.limitExceeded,
-            severity: SEVERITY_ERROR,
-            message: 'the document exceeds the configured node budget; the walk stopped at node ' + nodes + ' and the rest was not inspected.',
-            path: 'sections',
-        });
+        context.add(
+            CODE.limitExceeded,
+            SEVERITY_ERROR,
+            'the document exceeds the configured node budget; the walk stopped at node ' + nodes + ' and the rest was not inspected.',
+            'sections',
+        );
     }
 
     return nodes;

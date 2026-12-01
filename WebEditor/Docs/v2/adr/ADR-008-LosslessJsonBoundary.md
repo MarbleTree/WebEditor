@@ -131,8 +131,11 @@ substituted for canonical DJSON limits:
 - Raw-JSON payloads are bounded by the upstream `RawJsonPolicy` (4,096 nodes, depth 64 per value), enforced
   by `isWithinRawJsonBounds` in `src/model/numeric.ts` with a breadth-first walk that cannot recurse.
 - Fixture-specific overrides from the manifest (`maxEncodedBytes: 64`, `maxNestingDepth: 3`,
-  `maxDiagnostics: 1`) are honoured; `wireLimitsOf` accepts an override only when it is a safe integer ≥ 1,
-  so the manifest's `0` placeholders fall back to defaults instead of refusing everything.
+  `maxDiagnostics: 1`) are honoured. **Amended at WE-M1.1-R1:** `wireLimitsOf` distinguishes an omitted limit
+  (approved default) from an explicit one, and an explicit limit must be an integer in 1…approved ceiling; zero,
+  negative, fractional, non-finite or wrong-typed configuration is refused as `settings.invalid` /
+  `validation.settingsInvalid` before any document processing. The fixture runner therefore sends only the
+  overrides a fixture declares, instead of building a full limit record with `0` placeholders.
 - The diagnostic budget truncates the report and marks the read truncated, which classifies as structural.
 
 ### 3.6 Diagnostic generation
@@ -161,7 +164,7 @@ fixtures.
 
 - **No runtime dependency added.** `package.json` keeps `dependencies: {}`; every toolchain package stays in
   `devDependencies` (finding M10-F08). The published bundle is self-contained
-  (`WebEditor/wwwroot/js/engine/index.mjs`, 186,538 bytes after WE-M1.1).
+  (`WebEditor/wwwroot/js/engine/index.mjs`, 193,876 bytes after WE-M1.1-R1; 186,538 after WE-M1.1).
 - **No `eval`, no `Function`, no executable expression, no raw-token injection.** Numbers reach the writer
   only as validated lexemes; unknown content reaches the writer only as already-tokenised DOM.
 - **Prototype pollution is impossible at the boundary.** Object members are held in `Map`s keyed by decoded
@@ -182,3 +185,18 @@ fixtures.
 | Writer | Refuses invalid models, so an invalid in-memory state can never produce a document. |
 | Upstream drift | The pinned revision is recorded in `fixtures/upstream/PROVENANCE.json`; `npm run fixtures:verify` fails on drift, so the ADR does not silently track upstream. |
 | Later milestones | WE-M1.2 (traversal, IDs, references) consumes this model unchanged; no identity or traversal API was added here. |
+
+## 6. Amendment at WE-M1.1-R1 (boundary strengthening, decision unchanged)
+
+WE-M1.1-R1 findings M11-F02, M11-F04 and M11-F06 strengthened this boundary without changing the decision. The
+recorded behaviour after the corrective milestone is:
+
+| Area | Behaviour after WE-M1.1-R1 |
+|---|---|
+| Reader sizing | Encoded UTF-8 size is bounded **while** it is computed, so an input above `maxEncodedBytes` is refused before an encoded buffer of that size is allocated. Multibyte input is measured in bytes, not code units. |
+| Reader diagnostics | The diagnostic budget stops collection at the limit and marks the result `truncated`; validity is decided independently of the retained array, so a full budget cannot make an invalid document look valid. |
+| Limit configuration | Omitted → approved default; explicit → integer in 1…approved ceiling, otherwise a configuration fault (`settings.invalid` / `validation.settingsInvalid`) with no document processing. Partial overrides remain supported. |
+| Writer sizing | The encoded output limit is enforced **during** output generation; on overflow the writer returns no output rather than partial JSON. |
+| Writer diagnostics | A malformed in-memory model exhausts the diagnostic budget and still refuses (`writeRefused`); non-plain or cyclic objects are refused without stack exhaustion. |
+| Opaque numerics | Unchanged: valid numeric lexemes, including extreme exponents, are re-emitted verbatim and are never expanded. |
+| Structural equality | The depth-limited delimiter digest used by the conformance runner was replaced by a complete structural comparison (`structuralDifference` in `tests/model-equivalence.ts`) that covers objects, arrays, maps, primitives, numeric lexemes, opaque payloads, unknown properties, `x` carriers and absent-versus-authored properties across the full approved nesting range. |

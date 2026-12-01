@@ -1,8 +1,9 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.1 | Date: 2026-11-29 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.2 | Date: 2026-12-02 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
+Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -16,9 +17,10 @@ only where the same boundary exists in v2. No finding below may be closed by wea
 | SEC-05 | Invalid Unicode accepted: unpaired surrogates are not rejected | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/serialization/wire.ts` | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Validation rejects unpaired surrogates and invalid escapes; upstream fixture refused with diagnostic |
 | SEC-06 | Unknown-content loss: unknown fields and block types are silently dropped on load/save | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/model` (unknown-property preservation) | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Round-trip test preserves unknown members byte-for-byte in canonical output; no silent drop |
 | SEC-07 | Resource lifecycle: orphaned StorageService objects; no dispose path for images/uploads | 🟡 LOW | `WebEditor/Program.cs` (upload route), `StorageServiceClient.cs` | Open | WE-M5.2 (host callbacks and resource providers) | Lifecycle test: upload then delete leaves no orphan; dispose endpoint exercised |
-| SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open (engine half resolved) | WE-M5.3 (save/load and DP integration) | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
+| SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open (engine half resolved at WE-M1.1 and strengthened at WE-M1.1-R1: encoded input size is bounded before allocation, the output limit is enforced while output is generated rather than after, and invalid limit configuration is refused instead of silently defaulted) | WE-M5.3 (save/load and DP integration) | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
 | SEC-09 | `"AllowedHosts": "*"` ships in the tracked default configuration | 🟡 LOW | `WebEditor/appsettings.json:18` | Open | WE-M5.3 (save/load and DP integration) | Host allow-list configured; test asserts a disallowed `Host` header is refused |
-| SEC-10 | Fixture provenance drift: vendored upstream fixtures must stay pinned to an upstream revision | 🟡 LOW | `WebEditor/EditorEngine/fixtures/upstream/`, `tools/fetch-upstream-fixtures.mjs` | **Guardrail active at WE-M1.1** (conformance runner re-verifies provenance before every run) | WE-M1.1 (delivered) | `npm run fixtures:verify` must pass in CI; hash mismatch fails the build |
+| SEC-10 | Fixture provenance drift: vendored upstream fixtures must stay pinned to an upstream revision | 🟡 LOW | `WebEditor/EditorEngine/fixtures/upstream/`, `tools/fetch-upstream-fixtures.mjs` | **Guardrail active at WE-M1.1** (conformance runner re-verifies provenance before every run); re-verified at WE-M1.1-R1 against the same revision | WE-M1.1 (delivered) | `npm run fixtures:verify` must pass in CI; hash mismatch fails the build |
+| SEC-11 | Limit configuration was coerced silently: `wireLimitsOf()` replaced zero, negative, fractional and non-finite values with approved defaults, so a caller-supplied limit could be dropped without the caller learning, weakening the size/depth/diagnostic guards | 🟡 MEDIUM | `WebEditor/EditorEngine/src/validation/limits.ts`, `src/api.ts`, `tools/verify-upstream-fixtures.mjs` | **Resolved at WE-M1.1-R1:** omitted limits take the approved default; any other value must be an integer in 1…approved ceiling, otherwise the operation refuses with `settings.invalid` / `validation.settingsInvalid` before document processing and the writer returns no output | WE-M1.1-R1 (delivered) | Boundary tests for every limit at 0, negative, fractional, non-finite, above ceiling and wrong type; partial overrides still honoured; configuration faults carry a distinct diagnostic code from document faults |
 
 ## Notes
 
@@ -36,3 +38,12 @@ only where the same boundary exists in v2. No finding below may be closed by wea
 - SEC-01, SEC-07, SEC-08 and SEC-09 are host-integration concerns; WE-M1.1 deliberately did not touch transport,
   authorization or lifecycle, and removing a resource reference must not delete a shared StorageService object
   (finding M10-F07).
+- WE-M1.1-R1 adds no new security exposure. It strengthens the engine boundary: the reader bounds UTF-8 encoded size
+  before allocating an encoded buffer, the writer stops and refuses while the output exceeds its limit instead of
+  returning partial JSON, the validator stops at its diagnostic budget instead of collecting unbounded diagnostics,
+  non-serializable in-memory shapes (cycles, non-plain objects) are refused without stack exhaustion, and invalid
+  limit configuration is refused as a caller fault rather than coerced. The engine still performs no network,
+  filesystem or process access, and unknown content is still carried as already-tokenised data that is never evaluated.
+  The published bundle is 193,876 bytes, same-origin and fingerprinted. Verified by
+  `tests/resource-limits.test.ts`, `tests/limit-configuration.test.ts`, `tests/diagnostic-truncation.test.ts`,
+  `tests/canonical-envelope.test.ts`, `tests/model-equivalence.test.ts` and the live Blazor interop test.

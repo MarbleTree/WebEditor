@@ -10,6 +10,8 @@ import { request } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const engineRoot = resolve(here, '..');
@@ -112,7 +114,18 @@ async function main() {
             console.error(`[blazor-interop] the served engine asset (${asset.body.length} chars) carries no engine namespace; it is a stale bundle`);
             return 1;
         }
-        console.log(`[blazor-interop] engine asset served at /${assetPath} (${asset.body.length} chars)`);
+
+        // WE-M1.1-R1 (M11-F08) strengthening, deliberately non-blocking: the served bundle is compared,
+        // byte for byte, with the bundle this run built. A mismatch is reported but does not fail the run,
+        // because the browser spec below asserts the engine marker in the page that actually loaded it.
+        const builtBundle = await readFile(join(engineRoot, 'dist', 'webeditor-engine.esm.js'), 'utf8');
+        const servedDigest = createHash('sha256').update(asset.body).digest('hex');
+        const builtDigest = createHash('sha256').update(builtBundle).digest('hex');
+        if (servedDigest === builtDigest) {
+            console.log(`[blazor-interop] engine asset served at /${assetPath} (${asset.body.length} chars), sha256 ${builtDigest} — identical to the bundle built this run`);
+        } else {
+            console.warn(`[blazor-interop] non-blocking: served asset at /${assetPath} (${asset.body.length} chars, sha256 ${servedDigest}) is not the bundle built this run (sha256 ${builtDigest})`);
+        }
 
         const code = await spawnAndWait(
             process.execPath,

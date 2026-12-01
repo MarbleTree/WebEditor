@@ -428,11 +428,19 @@ export interface ImageAnchorModel {
     y: LengthValue | null;
 }
 
+// The canonical v2 envelope the whole engine is built around. The declared types are a
+// compile-time guard only: a model can be assembled at runtime (or reach the engine through an
+// untyped host boundary), so every public entry point re-checks these values with
+// rejectNonCanonicalEnvelope before it trusts or emits them.
+export const CANONICAL_SCHEMA = 'djson';
+export const CANONICAL_VERSION = 2;
+export const CANONICAL_LAYOUT = 'flow';
+
 export interface DocumentModel {
-    schema: string;
-    version: number;
+    schema: 'djson';
+    version: 2;
     minor: number;
-    layout: string;
+    layout: 'flow';
     features: string[];
     meta: MetaModel;
     settings: SettingsModel | null;

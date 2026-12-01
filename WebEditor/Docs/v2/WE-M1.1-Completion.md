@@ -390,3 +390,20 @@ these results are local evidence only.
 
 WE-M1.1 is complete. **Architecture review is requested before WE-M1.2 begins.** The proposed
 `WE-M1.2-Directive.md` is a planning document only and is **not** authorized for implementation.
+
+## 18. WE-M1.1-R1 disposition (corrective milestone)
+
+WE-M1.1 was conditionally accepted and corrected by **WE-M1.1-R1** (findings M11-F01…M11-F08). This report is not
+edited retroactively; the corrections and their evidence live in
+`WebEditor/Docs/v2/WE-M1.1-R1-Completion.md` and the directive
+`WebEditor/Docs/v2/milestones/WE-M1.1-R1-Directive.md`. What changed after this report:
+
+| Item in this report | Status after WE-M1.1-R1 |
+|---|---|
+| §12 "Canonical serialization deterministic" / the `modelDigest()` comparison used by the conformance runner | **Superseded.** The depth-96, delimiter-based digest helper was replaced by the complete structural comparison `structuralDifference` in `WebEditor/EditorEngine/tests/model-equivalence.ts` (finding M11-F05) |
+| `LoadOptions.policyMode` (transitional read policy) | **Removed** (finding M11-F03); the engine implements the canonical v2 profile only |
+| `wireLimitsOf()` accepting zero/negative/fractional values by re-defaulting them | **Refused as a configuration fault** with `settings.invalid` / `validation.settingsInvalid` (finding M11-F04) |
+| Validity derived from the retained diagnostic array | **Truncation-aware validity** — `truncated` is propagated through every stage and a truncated collection never establishes validity (finding M11-F02) |
+| Bundle size 186,538 bytes | **193,876 bytes** after the corrective revision (TD-23) |
+| §15.3 "Linux CI rerun pending" | Resolved: the baseline run `46685497358` succeeded, and the corrective revision is verified by its own new run (see `WE-M1.1-R1-Completion.md` §8 and the migration log) |
+| Vitest 4 files / 52 tests | **9 files / 140 tests** after the corrective revision |

@@ -79,6 +79,8 @@ export class WriteContext {
     wire: WireLimits;
     failures: Finding[];
     memberStack: Set<string>[];
+    outputOversizedReported: boolean;
+    tooDeepReported: boolean;
 
     constructor(limits: ModelLimits, wire: WireLimits) {
         this.chunks = [];
@@ -90,10 +92,33 @@ export class WriteContext {
         this.wire = wire;
         this.failures = [];
         this.memberStack = [];
+        this.outputOversizedReported = false;
+        this.tooDeepReported = false;
     }
 
     note(code: string, message: string, path: string): void {
         this.failures.push({ code, severity: SEVERITY_ERROR, message, path: boundedKey(path) });
+    }
+
+    // The encoded-output allowance is charged while the document is generated, so an oversized
+    // document is refused before its remaining content is accumulated and no partial JSON is ever
+    // returned as success.
+    noteOutputOversized(): void {
+        if (this.outputOversizedReported) {
+            return;
+        }
+
+        this.outputOversizedReported = true;
+        this.note(OUTPUT_OVERSIZED, 'the canonical encoding of this document is larger than the configured limit of ' + this.wire.maxEncodedBytes + ' bytes.', '');
+    }
+
+    noteTooDeep(): void {
+        if (this.tooDeepReported) {
+            return;
+        }
+
+        this.tooDeepReported = true;
+        this.note(TOO_DEEP, 'the canonical encoding of this document nests deeper than the configured budget of ' + effectiveNestingDepth(this.wire) + ' levels.', '');
     }
 
     // True when the write can still continue; every emission checks this so a refused
@@ -137,9 +162,20 @@ export class WriteContext {
     }
 
     push(text: string): void {
+        if (this.failures.length > 0) {
+            return;
+        }
+
+        const added = utf8Length(text);
+
+        if (this.bytes > this.wire.maxEncodedBytes - added) {
+            this.noteOutputOversized();
+            return;
+        }
+
         this.chunks.push(text);
         this.length += text.length;
-        this.bytes += utf8Length(text);
+        this.bytes += added;
     }
 
     // A member name is written once per object; a model that would write the same name
@@ -290,7 +326,31 @@ function utf8Length(text: string): number {
 // ---------------------------------------------------------------------------
 // Preserved content: written back exactly as it was authored.
 
+// Preserved payloads are authored JSON, so their shape is not bounded by the model types. The
+// walk carries the ancestors of the current node: a repeated object on the current path is a
+// cycle in a hand-built model, and the nesting is capped at the configured wire depth. Either
+// fault refuses the write instead of recursing until the stack is exhausted.
 function writeDomValue(context: WriteContext, value: DomValue, path: string): boolean {
+    return writeDomValueGuarded(context, value, path, []);
+}
+
+function writeDomValueGuarded(context: WriteContext, value: DomValue, path: string, ancestors: DomValue[]): boolean {
+    if (ancestors.length >= effectiveNestingDepth(context.wire)) {
+        context.noteTooDeep();
+
+        return false;
+    }
+
+    for (const ancestor of ancestors) {
+        if (ancestor === value) {
+            context.note(WRITE_REFUSED, 'the preserved value at ' + boundedKey(path) + ' repeats a container already on its own path, so no finite JSON can carry it; the model is refused rather than emitted.', path);
+
+            return false;
+        }
+    }
+
+    const nested = ancestors.concat([value]);
+
     if (value.kind === 'string') {
         return context.appendQuoted((value as DomString).value, path);
     }
@@ -323,7 +383,7 @@ function writeDomValue(context: WriteContext, value: DomValue, path: string): bo
                 context.push(',');
             }
 
-            if (!writeDomValue(context, items[index], path + '[' + index + ']')) {
+            if (!writeDomValueGuarded(context, items[index], path + '[' + index + ']', nested)) {
                 return false;
             }
         }
@@ -341,7 +401,7 @@ function writeDomValue(context: WriteContext, value: DomValue, path: string): bo
                 return false;
             }
 
-            if (!writeDomValue(context, entry[1], path + '.' + entry[0])) {
+            if (!writeDomValueGuarded(context, entry[1], path + '.' + entry[0], nested)) {
                 return false;
             }
         }
@@ -2743,8 +2803,8 @@ function writeSections(context: WriteContext, sections: SectionModel[], path: st
 export function serializeDocument(model: DocumentModel, limits: ModelLimits, wire: WireLimits): { ok: boolean; text: string; diagnostics: Finding[] } {
     const context = new WriteContext(limits, wire);
 
-    const validation = validateDocument(model, limits);
-    let valid = true;
+    const validation = validateDocument(model, limits, wire.maxDiagnostics);
+    let valid = !validation.truncated;
 
     for (const finding of validation.diagnostics) {
         if (finding.severity === SEVERITY_ERROR) {
@@ -2900,14 +2960,12 @@ function metaIsEmpty(meta: MetaModel): boolean {
 }
 
 function finish(context: WriteContext, _unused: string): { ok: boolean; text: string; diagnostics: Finding[] } {
-    const effectiveDepth = effectiveNestingDepth(context.wire);
-
-    if (context.maxDepth > effectiveDepth) {
-        context.note(TOO_DEEP, 'the canonical encoding of this document nests deeper than the configured budget of ' + effectiveDepth + ' levels.', '');
+    if (context.maxDepth > effectiveNestingDepth(context.wire)) {
+        context.noteTooDeep();
     }
 
     if (context.bytes > context.wire.maxEncodedBytes) {
-        context.note(OUTPUT_OVERSIZED, 'the canonical encoding of this document is larger than the configured limit of ' + context.wire.maxEncodedBytes + ' bytes.', '');
+        context.noteOutputOversized();
     }
 
     if (context.failures.length > 0) {

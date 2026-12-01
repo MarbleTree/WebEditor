@@ -4,7 +4,7 @@
 - Supersedes: ADR-001 §3 "Compatibility and migration strategy"; the mandatory v1-compatibility requirements
   in ROADMAP, ARCHITECTURE, MIGRATION_STRATEGY, CAPABILITY_MATRIX and TEST_STRATEGY; WE-M1-Directive §4
   items 1-3 and §5 items 1-2
-- Superseded by: nothing at WE-M1.0
+- Superseded by: nothing through WE-M1.1-R1 (WE-M1.1-R1 strengthens the decision, it does not change it)
 - Related: ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006
 
 ## 1. Owner decision (verbatim intent)
@@ -64,6 +64,20 @@ WebEditor therefore inherits the same v2-only obligation and must not re-introdu
 | Governance mirror established | Done (`WebEditor/Docs/GOVERNANCE.md`) |
 | v1 fixtures retired from active test planning | Done (`fixtures/v1-corpus-r0.json` marked historical-only) |
 | Obsolete v1 code removed | Deferred (inventory recorded in `WE-M1.0-Repository-Inventory.md`) |
+
+## 4.1. Implementation status at WE-M1.1-R1
+
+WE-M1.1-R1 finding M11-F03 removed transitional processing that WE-M1.1 had carried, which is the behaviour this
+ADR requires. No transitional policy survives in the engine.
+
+| Item | Status |
+|---|---|
+| Public `LoadOptions.policyMode` (transitional read policy) removed from `src/api.ts` | Done |
+| Legacy `layout` no longer interpreted as a substitute for canonical `layoutMode` (`src/model/binder.ts`) | Done |
+| Canonical `schema === 'djson'` and `version === 2` enforced by loader, validator and writer | Done (finding M11-F01) |
+| Refusal of `we-content`, DJSON v1 and unsupported versions retained and extended | Done (`tests/canonical-envelope.test.ts`) |
+| Unknown content still preserved after removing transitional interpretation (no compatibility adapters introduced) | Done (`tests/model-equivalence.test.ts`, `tests/canonical-writer.test.ts`) |
+| No new editing functionality introduced by the removal | Done |
 
 ## 5. Verification
 

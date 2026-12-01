@@ -4,26 +4,32 @@
 // structured diagnostics; a partially bound model is never handed out as valid.
 
 import { CLASSIFICATION, CODE, Finding, BindContext, decideClassification, classifyScan, boundedKey } from './validation/diagnostics';
-import { WireLimits, ModelLimits, defaultWireLimits, defaultModelLimits, wireLimitsOf, rejectInvalidWireSettings, rejectInvalidModelSettings } from './validation/limits';
+import { WireLimits, ModelLimits, defaultWireLimits, defaultModelLimits, wireLimitsOf, modelLimitsOf, rejectInvalidWireSettings, rejectInvalidModelSettings, WireLimitOverrides, ModelLimitOverrides } from './validation/limits';
 import { scanWire, parseDom, DomObject, DomValue } from './serialization/wire';
 import { envelopeDecision, bindDocument } from './model/binder';
 import { validateDocument as validateModelShape } from './validation/validator';
 import { serializeDocument as writeCanonical } from './serialization/writer';
 import { DocumentModel } from './model/kinds';
 
+// Every public operation takes the same two limit families. A limit may be omitted, which keeps
+// the approved default, or supplied, in which case it must be an integer within its approved
+// ceiling. A supplied value outside that range is a configuration fault: it is reported with
+// `settings.invalid` (wire) or `validation.settingsInvalid` (model) before any document input is
+// touched, is never replaced by a default, and is kept apart from a document refusal. There is no
+// read policy to select: the engine implements the canonical v2 profile only (ADR-007).
 export interface LoadOptions {
-    wire: WireLimits | null;
-    model: ModelLimits | null;
-    policyMode: string;
+    wire: WireLimitOverrides | null;
+    model: ModelLimitOverrides | null;
 }
 
 export interface ValidateOptions {
-    model: ModelLimits | null;
+    model: ModelLimitOverrides | null;
+    wire: WireLimitOverrides | null;
 }
 
 export interface SerializeOptions {
-    model: ModelLimits | null;
-    wire: WireLimits | null;
+    model: ModelLimitOverrides | null;
+    wire: WireLimitOverrides | null;
 }
 
 export interface LoadResult {
@@ -38,6 +44,7 @@ export interface LoadResult {
 
 export interface ValidationResult {
     valid: boolean;
+    truncated: boolean;
     diagnostics: Finding[];
     nodeCount: number;
 }
@@ -50,14 +57,10 @@ export interface SerializeResult {
 
 function optionsForLoad(options: LoadOptions | null): LoadOptions {
     if (options === null) {
-        return { wire: null, model: null, policyMode: 'canonicalV2' };
+        return { wire: null, model: null };
     }
 
-    return {
-        wire: options.wire,
-        model: options.model,
-        policyMode: options.policyMode === '' ? 'canonicalV2' : options.policyMode,
-    };
+    return { wire: options.wire, model: options.model };
 }
 
 // A string entry point carries Unicode scalars already, so its integrity is checked
@@ -87,10 +90,41 @@ function scanScalarSurrogates(text: string): number {
     return -1;
 }
 
+// The encoded size of a string entry point, counted only up to the allowance the read was given.
+// Counting before encoding means an over-allowance document is refused without first allocating a
+// UTF-8 copy of itself, which is what keeps a huge input from doubling the peak memory.
+function encodedSizeWithin(text: string, maxBytes: number): number {
+    let bytes = 0;
+
+    for (let index = 0; index < text.length; index += 1) {
+        const unit = text.charCodeAt(index);
+        let width: number;
+
+        if (unit < 0x80) {
+            width = 1;
+        } else if (unit < 0x800) {
+            width = 2;
+        } else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < text.length) {
+            width = 4;
+            index += 1;
+        } else {
+            width = 3;
+        }
+
+        if (bytes > maxBytes - width) {
+            return maxBytes + 1;
+        }
+
+        bytes += width;
+    }
+
+    return bytes;
+}
+
 export function loadDocument(input: Uint8Array | string, options: LoadOptions | null): LoadResult {
     const settings = optionsForLoad(options);
     const wire = wireLimitsOf(settings.wire);
-    const modelLimits = settings.model === null ? defaultModelLimits() : settings.model;
+    const modelLimits = modelLimitsOf(settings.model);
 
     const refused = (diagnostics: Finding[], classification: string): LoadResult => {
         return {
@@ -104,16 +138,10 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
         };
     };
 
-    const settingsFindings = rejectInvalidWireSettings(wire, settings.policyMode);
+    const settingsFindings = rejectInvalidWireSettings(settings.wire, wire).concat(rejectInvalidModelSettings(settings.model, modelLimits));
 
     if (settingsFindings.length > 0) {
         return refused(settingsFindings, CLASSIFICATION.structural);
-    }
-
-    const modelFindings = rejectInvalidModelSettings(modelLimits);
-
-    if (modelFindings.length > 0) {
-        return refused(modelFindings, CLASSIFICATION.structural);
     }
 
     let bytes: Uint8Array;
@@ -130,6 +158,20 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
                     path: null,
                 }],
                 CLASSIFICATION.syntax,
+            );
+        }
+
+        // The encoded-size allowance is charged before the bytes are materialised, so an
+        // over-allowance document never allocates its encoded form.
+        if (encodedSizeWithin(input, wire.maxEncodedBytes) > wire.maxEncodedBytes) {
+            return refused(
+                [{
+                    code: CODE.oversized,
+                    severity: 'error',
+                    message: 'the encoded JSON is larger than the configured ' + wire.maxEncodedBytes + ' byte allowance.',
+                    path: null,
+                }],
+                CLASSIFICATION.structural,
             );
         }
 
@@ -183,11 +225,10 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
     }
 
     const root = parsed.root as DomObject;
-    const transitional = settings.policyMode === 'transitional';
     const ctx = new BindContext(wire.maxDiagnostics);
 
-    if (envelopeDecision(ctx, root, transitional) !== '') {
-        const merged = mergeFindings(ctx.findings, [], wire.maxDiagnostics);
+    if (envelopeDecision(ctx, root) !== '') {
+        const merged = mergeFindings(ctx.findings, [], wire.maxDiagnostics, ctx.truncated);
 
         return {
             accepted: false,
@@ -200,9 +241,9 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
         };
     }
 
-    const model = bindDocument(ctx, root, transitional);
-    const validation = validateModelShape(model, modelLimits);
-    const merged = mergeFindings(ctx.findings, validation.diagnostics, wire.maxDiagnostics);
+    const model = bindDocument(ctx, root);
+    const validation = validateModelShape(model, modelLimits, wire.maxDiagnostics);
+    const merged = mergeFindings(ctx.findings, validation.diagnostics, wire.maxDiagnostics, ctx.truncated || validation.truncated);
 
     let hasError = false;
 
@@ -213,6 +254,9 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
         }
     }
 
+    // A dropped diagnostic is a fact, not a gap in the report: when any stage could not retain one
+    // of its findings, validity is unknown and the document is refused rather than accepted on the
+    // evidence that happens to have survived.
     const accepted = !hasError && !merged.truncated && !ctx.unrepresentable && validation.valid;
 
     return {
@@ -226,9 +270,11 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
     };
 }
 
-function mergeFindings(first: Finding[], second: Finding[], maxDiagnostics: number): { findings: Finding[]; truncated: boolean } {
+// Truncation is carried in from every stage: the binding context records it independently of the
+// merged collection, so a finding the binder could not retain still refuses the read.
+function mergeFindings(first: Finding[], second: Finding[], maxDiagnostics: number, alreadyTruncated: boolean): { findings: Finding[]; truncated: boolean } {
     const findings: Finding[] = [];
-    let truncated = false;
+    let truncated = alreadyTruncated;
 
     const take = (source: Finding[]): void => {
         for (const finding of source) {
@@ -248,22 +294,27 @@ function mergeFindings(first: Finding[], second: Finding[], maxDiagnostics: numb
 }
 
 export function validateDocument(model: DocumentModel, options: ValidateOptions | null): ValidationResult {
-    const limits = options !== null && options.model !== null ? options.model : defaultModelLimits();
-    const settingsFindings = rejectInvalidModelSettings(limits);
+    const modelOverrides = options === null ? null : options.model;
+    const wireOverrides = options === null ? null : options.wire;
+    const limits = modelLimitsOf(modelOverrides);
+    const wire = wireLimitsOf(wireOverrides);
+    const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits).concat(rejectInvalidWireSettings(wireOverrides, wire));
 
     if (settingsFindings.length > 0) {
-        return { valid: false, diagnostics: settingsFindings, nodeCount: 0 };
+        return { valid: false, truncated: false, diagnostics: settingsFindings, nodeCount: 0 };
     }
 
-    const result = validateModelShape(model, limits);
+    const result = validateModelShape(model, limits, wire.maxDiagnostics);
 
-    return { valid: result.valid, diagnostics: result.diagnostics, nodeCount: result.nodeCount };
+    return { valid: result.valid, truncated: result.truncated, diagnostics: result.diagnostics, nodeCount: result.nodeCount };
 }
 
 export function serializeDocument(model: DocumentModel, options: SerializeOptions | null): SerializeResult {
-    const limits = options !== null && options.model !== null ? options.model : defaultModelLimits();
-    const wire = options !== null && options.wire !== null ? options.wire : defaultWireLimits();
-    const settingsFindings = rejectInvalidModelSettings(limits);
+    const modelOverrides = options === null ? null : options.model;
+    const wireOverrides = options === null ? null : options.wire;
+    const limits = modelLimitsOf(modelOverrides);
+    const wire = wireLimitsOf(wireOverrides);
+    const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits).concat(rejectInvalidWireSettings(wireOverrides, wire));
 
     if (settingsFindings.length > 0) {
         return { ok: false, text: '', diagnostics: settingsFindings };

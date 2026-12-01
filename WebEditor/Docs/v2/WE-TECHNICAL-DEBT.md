@@ -1,10 +1,11 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.1 | Date: 2026-11-29 | Scope: WebEditor v2
+Revision: 1.2 | Date: 2026-12-02 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
 Revision 1.1 corrects the deferred-capability milestone assignments against ROADMAP (finding M10-F07).
+Revision 1.2 records the debt introduced by WE-M1.1-R1 (TD-25…TD-28) and re-points TD-23 to the corrected bundle size.
 
 ## 1. Debt items
 
@@ -61,5 +62,14 @@ Recorded so they are never mistaken for unfinished work. None is authorized befo
 | TD-20 | The reader keeps a two-pass shape (pre-scan, then DOM parse) mirroring upstream, so a valid document is tokenised twice | Accepted; the pre-scan exists so size, depth and Unicode refusals happen before allocation and so upstream's paired `json.syntax` + `json.tooDeep` reporting is reproducible |
 | TD-21 | `LoadResult` exposes a `truncated` and `unrepresentable` flag that upstream's read result does not expose, so consumers of this API see more than the upstream shape | Accepted and documented in `src/api.ts`; it is additive, not a contract change, and the conformance runner ignores it when comparing to upstream |
 | TD-22 | The validator's finding helper drops upstream's registry `key` argument, so a registry-scoped finding carries only its path | Accepted deviation, recorded in the completion report; no fixture depends on the key |
-| TD-23 | The engine bundle published to `WebEditor/wwwroot/js/engine/index.mjs` grew from 1,953 bytes (WE-M1.0) to 186,538 bytes (WE-M1.1) and is still gitignored, so CI must regenerate it before `dotnet test` | Accepted; the ordering requirement is already documented in `.github/workflows/we-m1-toolchain.yml` (TD-17) and is now enforced by a pre-flight asset check in `tools/run-blazor-interop.mjs` |
+| TD-23 | The engine bundle published to `WebEditor/wwwroot/js/engine/index.mjs` grew from 1,953 bytes (WE-M1.0) to 186,538 bytes (WE-M1.1) and is still gitignored, so CI must regenerate it before `dotnet test` | Accepted; the ordering requirement is already documented in `.github/workflows/we-m1-toolchain.yml` (TD-17) and is now enforced by a pre-flight asset check in `tools/run-blazor-interop.mjs`. **WE-M1.1-R1:** the bundle is 193,876 bytes; the preflight additionally compares the served bundle against the bundle built in the same run by SHA-256 (non-blocking), and the CI host job asserts the asset is present in the actual `dotnet publish` output |
 | TD-24 | `WebEditor/Components/EngineInterop.razor` depended on an `@onclick` re-render after asynchronous module initialization, making the smoke test timing-sensitive | **Resolved:** initialization explicitly calls `StateHasChanged` after the first ping, and the button is disabled until the module is ready. Browser regressions verify automatic rendering and subsequent clicks for both normal startup and a deliberately blocked module import; no click-retry workaround remains |
+
+## 5. Debt introduced by WE-M1.1-R1 itself
+
+| ID | Item | Status |
+|---|---|---|
+| TD-25 | The approved upstream diagnostic vocabulary has no code for "the diagnostic collection budget was exhausted" and no `envelopeConflict` classification, so the engine exposes the additive `truncated` boolean (TD-21) and classifies envelope conflicts as `structural` | Accepted and documented in `src/api.ts`, `src/validation/validator.ts` and `WE-M1.1-R1-Completion.md` §3 (M11-F02); architecture review requested on whether upstream should name both conditions (§11) |
+| TD-26 | The complete structural comparison required by M11-F05 lives in the test tree (`tests/model-equivalence.ts`), not in a production module, because WE-M1.1-R1 authorizes no new public surface | Accepted; the primitive is expected to be consumed by WE-M1.2's read-only addressing surface, which is where a production comparison belongs |
+| TD-27 | `rejectMalformedModel()` guards the document, section and block containers; malformed shapes deeper than that are still detected by the existing structural walk rather than by the guard | Accepted at WE-M1.1-R1; both paths refuse, so no invalid document is exposed as valid |
+| TD-28 | The WE-M0 session artifacts (`session-state/m0-build.txt`, `session-state/m0-test.txt`, `session-state/baseline-test-output.txt`, `session-state/files/scratch/json-contract-probe.cs`) were untracked and deleted, so the WE-M0 command output and the JSON-contract probe are preserved as recorded text only and are no longer reproducible as executables | Accepted; the evidence text is preserved in `WebEditor/Docs/v2/WE-M0-Discovery.md` (command table and mismatch row 13) and in the migration log, which is the documentation-tree requirement |
