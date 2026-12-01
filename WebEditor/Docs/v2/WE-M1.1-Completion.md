@@ -340,6 +340,27 @@ the unauthenticated REST endpoint returns 404 (`GET /repos/MarbleTree/WebEditor/
 CLI is installed, and no authenticated Actions/workflow-run tool is available here. The local Windows signal in
 §8 is reported separately from the Linux CI signal, per the WE-M1.0 convention.
 
+### 15.4 Follow-up: fix initialization rather than retrying clicks
+
+The next supplied Linux log reached the 120 s test timeout before diagnostics could run. The old
+`waitForFunction(callback, { timeout: 8_000 })` passed the timeout object as the callback argument, not
+Playwright options (the third parameter), so the first wait could consume the entire test allowance.
+The console handler also captured `message.text` rather than calling `message.text()`.
+
+The component now explicitly calls `StateHasChanged` after its initial import and ping, because completing
+`OnAfterRenderAsync` does not automatically render. The trigger button is disabled until the module is
+available. The browser test no longer retries clicks: both normal startup and a deliberately blocked module
+import must render the exact ping and count `1` automatically, then a single click must advance the count to
+`2`. The blocked-import case also checks the disabled button, empty ping and count `0` before releasing the
+module request. This resolves TD-24.
+
+Verification on Windows: both new browser cases failed against the original component, then passed after
+the lifecycle fix (`2 passed`, 4.5 s). Strict TypeScript checking, the host build and all three targeted
+`EngineInteropTests` passed. The browser configuration retains failure traces and screenshots, and CI uploads
+`test-results` as `playwright-failure-diagnostics`; console, page errors and failed requests are logged as they
+occur. Linux CI has not been rerun from this session: the Actions tool returned a parameter-header error, so
+these results are local evidence only.
+
 ## 16. Acceptance criteria — self-assessment
 
 | Criterion | Result |
@@ -362,7 +383,7 @@ CLI is installed, and no authenticated Actions/workflow-run tool is available he
 | Invalid model serialization refused | ✅ authored tests |
 | Fixture provenance verification passes | ✅ 54/54 |
 | Applicable .NET, Vitest and Playwright tests pass | ✅ 122 / 53 / 1 |
-| Live Blazor interop test passes locally and in Linux CI | ✅ locally exit 0 after the §15.1 fix; CI run 7 failed and the fix is pushed for the next run |
+| Live Blazor interop test passes locally and in Linux CI | Local: 2/2 browser cases pass after the §15.4 lifecycle fix; Linux CI rerun pending (not yet verified) |
 | No unauthorized editing or rendering features implemented | ✅ no selection, transactions, history, renderer |
 
 ## 17. Stop condition

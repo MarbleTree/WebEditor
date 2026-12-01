@@ -4,7 +4,7 @@
 @inject NavigationManager Navigation
 
 <div class="engine-interop" data-role="engine-interop">
-    <button type="button" data-role="engine-load" @onclick="PingEngineAsync">Ping engine module</button>
+    <button type="button" data-role="engine-load" disabled="@(_module is null)" @onclick="PingEngineAsync">Ping engine module</button>
     <p data-role="engine-ping">@(_pingText)</p>
     <span data-role="engine-ping-count">@(_pingCount)</span>
 </div>
@@ -29,6 +29,8 @@
         _module = await JS.InvokeAsync<IJSObjectReference>("import", moduleUrl);
 
         await PingEngineAsync();
+        // OnAfterRenderAsync completion does not schedule another render.
+        StateHasChanged();
     }
 
     private async Task PingEngineAsync()

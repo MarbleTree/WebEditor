@@ -1,8 +1,12 @@
+import { defineConfig } from '@playwright/test';
+
 // Driven by tools/run-blazor-interop.mjs, which starts the Blazor host first.
-export default {
+export default defineConfig({
     testDir: './e2e/blazor',
-    testRunner: 'v2',
-    runTestsPerTest: 1,
-    browser: 'chromium',
-    headless: true,
-};
+    use: {
+        browserName: 'chromium',
+        headless: true,
+        trace: 'retain-on-failure',
+        screenshot: 'only-on-failure',
+    },
+});
