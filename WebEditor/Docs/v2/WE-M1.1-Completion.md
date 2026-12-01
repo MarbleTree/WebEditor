@@ -295,8 +295,13 @@ Workflow: `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml
 → Vitest → Chromium install → Playwright → **live Blazor interop (`npm run test:blazor`, added by M10-F06)**.
 Host job: checkout → Node 26 pin → `npm ci` → build → `dotnet --version` → restore → build → `dotnet test`.
 
-The run produced by the WE-M1.1 push is reported here once observed; the local Windows signal in §8 is
-reported separately from the Linux CI signal, per the WE-M1.0 convention.
+The WE-M1.1 push (`98e1a87..1cf6b6a`, branch `master`) triggers this workflow. **The run result could not be
+observed from this session**: the repository is private, so the unauthenticated REST endpoint returns 404
+(`GET /repos/MarbleTree/WebEditor/actions/runs` → 404), no GitHub CLI is installed, and no authenticated
+Actions/workflow-run tool is available here. The workflow change itself is committed and verified locally
+(`npm run test:blazor` exits 0 against the live Blazor host). The run outcome must be read from the Actions
+page and appended to this section when observed; the local Windows signal in §8 is reported separately, per
+the WE-M1.0 convention.
 
 ## 16. Acceptance criteria — self-assessment
 
@@ -320,7 +325,7 @@ reported separately from the Linux CI signal, per the WE-M1.0 convention.
 | Invalid model serialization refused | ✅ authored tests |
 | Fixture provenance verification passes | ✅ 54/54 |
 | Applicable .NET, Vitest and Playwright tests pass | ✅ 122 / 53 / 1 |
-| Live Blazor interop test passes locally and in Linux CI | ✅ locally exit 0; CI run reported in §15 |
+| Live Blazor interop test passes locally and in Linux CI | ✅ locally exit 0; CI run triggered by the push, result not observable from this session (§15) |
 | No unauthorized editing or rendering features implemented | ✅ no selection, transactions, history, renderer |
 
 ## 17. Stop condition
