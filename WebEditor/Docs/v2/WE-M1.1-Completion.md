@@ -317,9 +317,23 @@ contract change: the engine bundle grew from 1,953 to 186,538 bytes, which widen
   stale one, and logging the served size (`186538 chars` locally) when it does. This turns the ordering requirement
   recorded as TD-17 into an enforced check instead of a browser timeout.
 
-Local evidence after the fix: `npm run test:blazor` exit 0, `ok 1 … (2.0s)`, `1 passed`, pre-flight line present.
+### 15.2 CI run 8 (the fix push) — second failure and second change
 
-### 15.2 Observation limits
+Run 8 failed again, but with a different signature: `Test timeout of 30000ms exceeded` together with
+`page.evaluate: Target page, context or browser has been closed`. Two facts follow directly:
+
+- the pre-flight passed (`engine asset served at /js/engine/index.mjs (186538 chars)`), so the TD-17 ordering
+  fault is ruled out — the Blazor static asset root does serve the WE-M1.1 bundle in the engine job;
+- Playwright's **30 s per-test default** was cutting the retry loop before its diagnostic branch ran, so the
+  console and DOM dumps never printed and the retry count is unknown.
+
+Change: the spec now calls `test.setTimeout(120_000)`, uses three attempts of 8 s, and on failure prints the page
+console, an in-page direct-import probe of `/js/engine/index.mjs` (separating a broken module from broken interop
+wiring), the resource-timing entries (which name the fingerprinted asset URL the compiled component resolved) and
+the interop DOM. Local evidence: `npm run test:blazor` exit 0, `ok 1 … (1.9s)`, `1 passed`, pre-flight line present;
+`npm run typecheck` clean.
+
+### 15.3 Observation limits
 
 The run result of the push following this fix could not be read from this session: the repository is private, so
 the unauthenticated REST endpoint returns 404 (`GET /repos/MarbleTree/WebEditor/actions/runs` → 404), no GitHub
