@@ -316,9 +316,19 @@ the same generated bundle `npm run build` publishes into the gitignored Blazor a
 * Baseline (M11-F07, recorded, not re-run): run `46685497358` on head `68bc41e94f81ac3555fa19cc4c7269a93cabbb3b`,
   completed, conclusion **success**.
 * Corrective revision: the WE-M1.1-R1 push is verified by its own Linux run of the workflow
-  `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml`). The run ID and per-step outcome are
-  recorded in `WebEditor/Docs/v2/migration-log-v2.md` (WE-M1.1-R1 entry) and in the follow-up commit that records
-  the observation; the baseline run above is **not** substituted for this verification.
+  `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml`). The first corrective run
+  `46725258004` (head `bf8f7ccc944a92e435e039ab2217f3100ac0f396`) **failed** the `host` job at the `.NET tests`
+  step with `BLAZOR106` - the new publish-verification step had written its output inside the `WebEditor/` project
+  tree, so the Blazor compiler found a second `wwwroot/Components/Layout/ReconnectModal.razor.js`. The cause was
+  reproduced locally, fixed by moving the publish output to `dist-verification` at the checkout root, and the
+  resulting revision `05969ce9945f2c347bd81a5ec2f3e5b8c6bb5fea` is verified by run
+  **`46727808667`**, completed with conclusion **success** on Ubuntu 24.04:
+  `engine` job `142930546787` (19:34:15Z-19:35:14Z) - checkout, Node pinning, version recording, `npm ci`,
+  strict type check, engine build, fixture provenance, Vitest, Chromium install, Playwright smoke tests and the
+  live Blazor host interop test all success;
+  `host` job `142931232394` (19:35:15Z-19:36:35Z) - `npm ci`, engine bundle publish, version recording,
+  `dotnet --version`, restore, build, `dotnet publish` plus the engine-asset assertion, and `.NET tests` all
+  success. The baseline run `46685497358` above is **not** substituted for this verification.
 
 ## 9. Acceptance criteria — self-assessment
 
@@ -337,7 +347,7 @@ the same generated bundle `npm run build` publishes into the gitignored Blazor a
 | Existing Blazor lifecycle regression tests pass | ✅ 2/2 (normal startup, delayed import) |
 | Generated engine asset verified in published output | ✅ 193,876 bytes in `dotnet publish` output |
 | Applicable TypeScript, browser and .NET tests pass | ✅ typecheck 0 / 140 Vitest / 1 e2e + 2 blazor / 122 .NET |
-| Linux CI succeeds for the corrective revision | §8 — verified against the new run after the push |
+| Linux CI succeeds for the corrective revision | ✅ run `46727808667` conclusion success (head `05969ce9945f…`) |
 | Revised WE-M1.2 directive ready for review | ✅ revision 2.0, planning only |
 | No unauthorized feature implementation | ✅ no snapshot system, no index, no mutation, no selection, no rendering |
 
