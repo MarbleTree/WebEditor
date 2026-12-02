@@ -103,6 +103,13 @@ published instance in a module-private `WeakSet`. Every public query - in `src/a
 methods - refuses an object the factory did not publish with the query diagnostic `validation.snapshotUnowned`. The
 check is one hash lookup per query and is not a cloning mechanism; no additional deep copy was introduced.
 
+**Construction capability (architectural review closure, CP-01).** Hiding the class is only half of the rule: a JavaScript
+reader can take the constructor out of a published instance through its prototype (`snapshot.constructor`) and call it,
+which would build an object that never went through the validated pipeline. The constructor therefore demands a
+module-private construction token that no caller can present, and the published instance is `Object.freeze`d so a caller
+cannot shadow a query method or replace a property on the object the factory handed out. The WeakSet membership check is
+kept unchanged beside these two measures.
+
 **Address qualification (M12-F04).** "Every index handle carries the snapshot's own token" was true of index handles but
 not of structural addresses, which were bare `AddressStep[]`. WE-M1.2-R1 separates the two concepts the decision had
 already assumed:
@@ -120,10 +127,23 @@ only `SnapshotAddress`; a raw path returns `invalid`, an address from another sn
 opaque and is never derived from revision, content, or path shape, which is the sentence this ADR already stated and
 which the R1 suite now enforces.
 
-**Result immutability (M12-F03).** Public query result wrappers, traversal nodes and resolved node wrappers are
-`Object.freeze`d so a write into handed-out state throws rather than corrupting an index. Registry entry payloads stay
-unfrozen on purpose: an existing ownership test asserts a caller write into an entry payload does not reach the
-snapshot, and freezing the payload would change that test's premise (recorded as TD-33).
+**Step ownership (architectural review closure, CP-02).** Qualification had frozen the caller's own step objects, which
+contradicts the rule that a caller's model and paths stay untouched. `frozenAddress` now copies every step before freezing
+the copy, and `AddressStep` declares its properties `readonly`. The caller's array and steps therefore remain writable when
+they were originally writable, and every step, array and address the engine hands back is an independent frozen copy.
+
+**Source validation (architectural review closure, CP-03).** `getParent` and `getSiblingAddresses` had dropped the last
+step before resolving, so an address naming nothing still answered with the parent's collection. Every location-consuming
+query now proves the complete source address first, so direct resolution, parent, ancestor, child and sibling queries
+report the same status for the same address, and the document root keeps its documented answer.
+
+**Result immutability (M12-F03, corrected at the architectural review closure).** Public query result wrappers, traversal
+nodes and resolved node wrappers are `Object.freeze`d so a write into handed-out state throws rather than corrupting an
+index. Registry entries are handed out as frozen defensive copies of the index record, so a write into a handed-out entry
+cannot reach the record the snapshot looks up with; the entry's `RegistryAddress` payload stays a plain value because it is
+a location rather than index state. TD-33 recorded the earlier representation, in which the internal index record itself was
+handed out unfrozen; the closure patch resolves it in code, and `tests/snapshot-ownership.test.ts` accepts either outcome
+because it counts only writes that silently succeed.
 
 ## 4. Why the copy is table-driven and iterative
 
@@ -144,9 +164,11 @@ depthBound = (maxBlockDepth + maxListDepth + maxTableDepth) * MODEL_DEPTH_FACTOR
 - External aliases cannot change what a snapshot reports, at any depth, including registry `Map`s, unknown bags,
   extension carriers and opaque payloads. Verified by `tests/snapshot-ownership.test.ts`.
 - Public query results cannot reach private state: traversal entries describe occurrences, addresses are frozen
-copies, registry entries are frozen, and `referenceEdges()` hands out frozen defensive copies. Attempts to write
-into a public result throw in strict mode rather than corrupting an index. WE-M1.2-R1 extends this to every public
-query wrapper and to traversal nodes, and adds runtime refusal of objects the factory did not publish.
+ copies, registry entries are frozen defensive copies of the index record, and `referenceEdges()` hands out frozen
+ defensive copies. Attempts to write into a public result throw in strict mode rather than corrupting an index. WE-M1.2-R1
+ extends this to every public query wrapper, to traversal nodes, and to runtime refusal of objects the factory did not
+ publish; the architectural review closure adds the construction capability token, a frozen published instance, and
+ step-copying for structural addresses.
 - Refusal is predictable and total: malformed or cyclic models, invalid configuration, and configured resource
   boundaries all refuse without publishing a partial snapshot.
 - The snapshot's own canonical text is byte-stable, so indexing cannot have introduced editor state into DJSON.
