@@ -9,7 +9,7 @@ describe('engine identity', () => {
     test('engine constants are populated', () => {
         expect(engineId()).toBe('@marbletree/webeditor-engine');
         expect(engineVersion()).toBe('2.0.0');
-        expect(engineBuild()).toBe('WE-M1.1');
+        expect(engineBuild()).toBe('WE-M1.2');
     });
 });
 
@@ -31,10 +31,10 @@ describe('layer registry', () => {
         expect(new Set(names).size).toBe(names.length);
     });
 
-    test('WE-M1.1 implements the model, serialization and validation layers only', () => {
+    test('WE-M1.2 implements the model, serialization, validation and identity layers only', () => {
         const implemented = LAYERS.filter((entry) => entry.status === 'implemented');
-        expect(implemented.map((entry) => entry.layer)).toEqual(['interop', 'model', 'serialization', 'validation']);
-        expect(LAYERS.filter((entry) => entry.status === 'deferred').length).toBe(6);
+        expect(implemented.map((entry) => entry.layer)).toEqual(['interop', 'model', 'serialization', 'validation', 'identity']);
+        expect(LAYERS.filter((entry) => entry.status === 'deferred').length).toBe(5);
     });
 
     test('no layer claims a milestone earlier than the one that authorizes it', () => {

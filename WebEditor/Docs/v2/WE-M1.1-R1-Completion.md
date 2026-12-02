@@ -2,7 +2,8 @@
 
 Revision: 1.0 | Date: 2026-12-02 | Scope: WE-M1.1-R1 only (work packages A–H, corrective milestone)
 Directive: `WebEditor/Docs/v2/milestones/WE-M1.1-R1-Directive.md` revision 1.0, **authorized for implementation**.
-Predecessor: WE-M1.1 (`WebEditor/Docs/v2/WE-M1.1-Completion.md`), conditionally accepted; findings M11-F01…M11-F08.
+Predecessor: WE-M1.1 (`WebEditor/Docs/v2/WE-M1.1-Completion.md`), conditionally accepted at the time this report was written; findings M11-F01…M11-F08.
+Acceptance status: **accepted and closed** (recorded 2026-12-14; the WE-M1.2 directive revision 3.0 names WE-M1.1 and WE-M1.1-R1 as "Accepted and closed" predecessors). WE-M1.2 also corrects the bundle-size figure used in this report: 193,876 bytes is the accepted WE-M1.2 baseline value; 186,538 bytes was the WE-M1.1 value.
 
 ## 1. Revisions
 

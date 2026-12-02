@@ -56,6 +56,13 @@ export function boundedPath(path: string | null): string | null {
     return path.length <= PATH_BOUND ? path : path.slice(0, PATH_BOUND) + '...';
 }
 
+// A collector a derived-index pass can charge a finding into without first building an
+// intermediate array of findings: the collector itself decides whether the finding is retained,
+// and a finding that cannot be retained still leaves the caller aware that validation failed.
+export interface DiagnosticSink {
+    add(code: string, severity: string, message: string, path: string | null): void;
+}
+
 // A mutable collector threaded through the whole read. Recording is bounded by the
 // diagnostic budget: once the budget is full, further findings are dropped and the read
 // is marked truncated, which is what refuses the document rather than under-reporting it.

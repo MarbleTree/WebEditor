@@ -2,6 +2,7 @@
 
 Revision: 1.0 | Date: 2026-11-29 | Scope: WE-M1.1 only (work packages A–H plus the public engine API)
 Directive: `WebEditor/Docs/v2/milestones/WE-M1.1-Directive.md` revision 1.1, **authorized for implementation**.
+Acceptance status: **accepted and closed** (recorded 2026-12-14; the WE-M1.2 directive revision 3.0 names WE-M1.1 as an "Accepted and closed" predecessor).
 
 ## 1. Revisions
 

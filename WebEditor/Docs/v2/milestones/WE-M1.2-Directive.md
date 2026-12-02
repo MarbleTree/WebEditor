@@ -1,208 +1,839 @@
 # WE-M1.2 directive — Traversal, stable identity and reference resolution
 
-Revision: 2.0 | Date: 2026-12-02 | Status: **proposed for architecture review and owner approval**
-Authorization: **planning only.** WE-M1.2 is **not** authorized for implementation by WE-M1.1 or by WE-M1.1-R1.
-Implementation requires a separate owner authorization of this directive.
-Predecessor: WE-M1.1, corrected by WE-M1.1-R1 (see `WebEditor/Docs/v2/WE-M1.1-Completion.md` and
-`WebEditor/Docs/v2/WE-M1.1-R1-Completion.md`). Scope: WE-M1.2 only.
+**Directive revision:** 3.0
+**Date:** 2026-12-14
+**Status:** Authorized for implementation
+**Predecessor:** WE-M1.1 and WE-M1.1-R1 — Accepted and closed
+**Scope:** WE-M1.2 only. Implementation stops after WE-M1.2; WE-M1.3 is proposed, not implemented.
 
-Revision 2.0 records the architecture decisions taken during WE-M1.1-R1 (finding M11-F05 / work package H).
-It removes the document-mutation primitives that revision 1.0 placed in WE-M1.2, because those operations
-belong to WE-M1.4 — Transaction Engine. **The snapshot system is not implemented during WE-M1.1-R1.**
+This directive supersedes conflicting architectural proposals in revision 2.0. Nonconflicting requirements from
+revision 2.0 remain applicable. §20 records the reconciliation explicitly.
 
-## 1. Governing decisions (inherited, unchanged)
+---
 
-- WebEditor v2 is the first official editor implementation; DJSON v2 is the only supported document format.
-- No DJSON v1 compatibility, migration, downgrade or dual-engine support (ADR-007).
-- DocumentPlatform is authoritative for shared document semantics; WebEditor must not redefine the wire contract.
-- The TypeScript engine remains independent of Blazor and application services.
-- **The canonical model, not the DOM, is the source of truth** (ADR-002, ADR-008). WE-M1.2 adds an index over
-  that model; it does not introduce a second representation of the document.
-- **WE-M1.2 indexes the existing canonical model directly.** No parallel node-wrapper model is introduced
-  (decision D-R1.1, resolving revision 1.0 open question 1). A wrapper would duplicate the source of truth.
-- **Document snapshot ownership is established in WE-M1.2**, and every derived index is associated with one
-  specific snapshot revision (decision D-R1.2, resolving revision 1.0 open question 3). Indexes are immutable
-  or effectively immutable; they are rebuilt when a new snapshot is created. Incremental indexing is deferred
-  until justified by actual editing workloads. Full validation is preferred initially.
-- **WE-M1.2 introduces no document mutation mechanism.** `replaceNode`, `insertNode` and `removeNode` are
-  removed from this directive; they are WE-M1.4 operations (decision D-R1.3).
+## 1. Accepted baseline
 
-## 2. Contract authority (do not restate or re-derive)
+WebEditor repository revision:
 
-| Item | Value |
-|---|---|
-| Upstream repository | `MarbleTree/DocumentPlatform`, branch `main` |
-| Pinned upstream revision | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (re-verified unchanged during WE-M1.1) |
-| Normative specification | `Docs/Document_JSON_Specification_v2_r0.4.md` plus approved amendments |
-| Implemented profile | canonical flow profile `urn:djson:schema:v2:r0.4:profile:m1-flow` |
-| Canonical fixtures | `WebEditor/EditorEngine/fixtures/upstream/djson-v2-m2/` (53 fixtures + `manifest.json`), pinned by `WebEditor/EditorEngine/fixtures/upstream/PROVENANCE.json` |
-| Model produced by WE-M1.1 | `WebEditor/EditorEngine/src/model/**` (`DocumentModel`, `SectionModel`, `BlockModel`, `InlineItemModel`, `MarkModel`, `ListItemModel`, `StylesCatalogModel`, registries, `UnknownBag`, `ExtensionMap`) |
+`ae6211478f53a8e0e2d67711faf4c97fbf19cdaf`
 
-Do not silently update the pinned upstream revision; report and reconcile drift explicitly. The full normative
-specification and the implemented flow profile are not equivalent; implement the approved profile only. Do not
-create a competing authoritative schema.
+Independently verified successful GitHub Actions workflow:
 
-## 3. Scope and submilestones
+https://github.com/MarbleTree/WebEditor/actions/runs/46728648994
 
-| Submilestone | Focus | Deliverable |
-|---|---|---|
-| WE-M1.2.1 | Stable content identity | address model, ID well-formedness, cross-registry key separation |
-| WE-M1.2.2 | Traversal | forward/backward walk over blocks, inline items, marks, list items, table cells |
-| WE-M1.2.3 | Derived indexes | node index, registry index, reference index (built, never persisted) |
-| WE-M1.2.4 | Reference resolution | style, resource and numbering references resolved to definitions |
-| WE-M1.2.5 | Snapshot ownership and immutability | snapshot identity, read-only access, stale-index prevention (no mutation primitives) |
-| WE-M1.2.6 | Conformance | identity/traversal behaviour over the pinned corpus |
+Pinned DocumentPlatform contract revision:
 
-## 4. Work package A — Identity
+`78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 
-Implement the identity surface the profile defines, without re-minting:
+Accepted baseline evidence:
 
-- Content IDs are authored values; nothing in WE-M1.2 may generate, replace or renumber an ID on load or save.
-- Address model: document → section → block → inline item → mark/list item, plus registry entries
-  (styles, numbering definitions, numbering instances, resources) addressed by their typed namespace.
-- Cross-registry key separation: `accept-cross-registry-same-key` proves the same key in two registries is two
-  distinct identities; the index must not collapse them.
-- ID well-formedness and uniqueness are already validator concerns (`validation.idMalformed`,
-  `validation.duplicateId`); WE-M1.2 must reuse those diagnostics, not introduce new codes for the same fault.
-- Unknown content and extension carriers are **not** identity-bearing: they are preserved but never addressed.
+- TypeScript unit and conformance tests: 140 passed.
+- .NET tests: 122 passed.
+- Upstream fixture conformance: 53/53.
+- Accepted fixture round trips: 19/19.
+- Fixture provenance: 54/54 hashes.
+- Live Blazor browser tests: 2/2.
+- Published engine bundle: 193,876 bytes.
+- Linux CI: successful.
 
-## 5. Work package B — Traversal
+Reconcile the existing `WE-M1.2-Directive.md` revision 2.0 with this directive before implementation.
 
-- Provide a total, deterministic walk of the canonical flow model: document order, section order, block order,
-  inline order, mark order, list nesting, table row/cell order.
-- Traversal must be iterative (no recursion depth proportional to document size) and must terminate on cyclic
-  reference graphs (`validation.cycleDetected` already names the fault).
-- Traversal must cover preserved unknown subtrees as opaque leaves: reachable, never interpreted.
-- Position/offset concepts from WE-M1.3 (selection, document positions) are **out of scope**; a traversal may
-  expose structural order only.
+## 2. Governing principles
 
-## 6. Work package C — Indexes and reference resolution
+- Canonical DJSON v2 is the only supported document format.
+- WebEditor v2 is the first official editor.
+- DocumentPlatform remains authoritative for shared DJSON semantics.
+- The existing canonical model remains the single source of document content.
+- Do not introduce a parallel document or node-wrapper model.
+- Do not introduce a second mutation mechanism.
+- Derived indexes are never persisted into DJSON.
+- Preserve authored content IDs, unknown properties, extension carriers and opaque numeric lexemes.
+- No silent data loss.
+- No DJSON v1 compatibility.
+- No new wire semantics without separate architecture approval.
 
-- Build a node index, a registry index and a reference index on demand. Indexes are derived state: they must
-  never be serialized into DJSON (WE-M1.1 already guarantees this; WE-M1.2 must not break it).
-- Resolve style references to style definitions, resource references to resource descriptors, numbering
-  instance references to numbering definitions, and report unresolved references through the existing
-  `validation.dangling-reference`, `validation.styleKindMismatch`,
-  `validation.resourceKindMismatch`, `validation.numberingInstanceMismatch` codes.
-- Index construction must respect the existing `ModelLimits` family (`maxNodes`, `maxBlockDepth`,
-  `maxListDepth`, `maxTableDepth`) and must not allocate an index before the limits are checked.
-  Limit configuration follows the WE-M1.1-R1 rules (work package D): omitted limits take approved defaults,
-  a supplied limit is applied only when it is a valid positive integer within the approved ceiling, and
-  invalid configuration is refused with `validation.settingsInvalid` before any document input is processed.
-- **Every derived index is bound to one snapshot revision.** An index carries the revision of the snapshot it
-  was built from, and any consumer must refuse to use an index whose snapshot revision is stale (decision D-R1.2).
-- Indexes are **immutable or effectively immutable** for the whole of WE-M1.2. Rebuilding on snapshot creation
-  is the approved strategy; incremental (delta) indexing is deferred until a measured editing workload justifies
-  it. This decision is recorded here and in the architecture-decision records; it is not re-opened at WE-M1.4.
+## 3. Work package A — Canonical boundary refinements
 
-## 7. Work package D — Snapshot ownership and immutability
+Address the remaining findings from the WE-M1.1-R1 architecture review.
 
-WE-M1.1-R1 established that the canonical model is the single owner of document content and that no
-transitional representation exists. WE-M1.2 makes that ownership usable by snapshots; it does **not**
-provide a mutation mechanism.
+### A.1 R1-F01 — Malformed runtime models
 
-- A **document snapshot** is an owned, frozen view of the canonical model plus the derived indexes built from
-  it. Each snapshot has a monotonically increasing revision. Indexes are keyed to that revision.
-- The persisted model remains the only owner of content; snapshots and indexes are non-owning views.
-- **TypeScript `readonly` declarations alone are insufficient**: they are compile-time only and do not stop
-  runtime mutation through an alias. The design must address every one of:
-  * external aliases to mutable model objects — a caller holding a reference obtained from the model must not
-    be able to change what a snapshot reports;
-  * nested arrays and objects — `Map`/array containers are mutable even when the property holding them is
-    `readonly`;
-  * mutable `Map`s — `Map.set`/`delete` bypass a `readonly` property;
-  * opaque extension payloads — preserved unknown content and `x` carriers are plain JS values and must be
-    treated as attacker-mutable;
-  * read-only access to indexes — index consumers must not be able to insert or reorder entries;
-  * stale-index prevention — an index must be rejected when its snapshot revision no longer matches.
-- Candidate ownership mechanisms, with tradeoffs to be recorded in an ADR before implementation:
-  1. **Deep structural copy at snapshot creation.** Simple and provably safe; cost is proportional to document
-     size, so it is only acceptable with the existing `ModelLimits` ceilings applied.
-  2. **Freeze-on-snapshot (`Object.freeze` recursively, including maps converted to frozen projections).**
-     Cheap for plain objects, but `Map` instances are not frozen by `Object.freeze`, so maps and opaque payloads
-     need an explicit projection — a real cost, and it changes identity (`===`) for nested containers.
-  3. **Accessor/proxy discipline (snapshot exposes frozen projections, never raw model containers).**
-     Cheapest at creation, enforced at every access; requires discipline in every accessor and is not
-     self-enforcing for code that already holds an alias.
-  4. **Structural-equality re-check before index use** (the WE-M1.1-R1 complete structural comparison, work
-     package E). Detects external mutation without preventing it; cost is proportional to document size, so it
-     is a guard, not an ownership mechanism.
-  The approved starting point is (2) or (3) plus (4) as a defensive check, with (1) reserved for small
-  documents; the choice is a decision for the WE-M1.2 architecture review, not for WE-M1.1-R1.
-- Re-validation: full validation is preferred initially (decision D-R1.4). A scoped re-validation contract may
-  only be introduced with a documented soundness argument, and must reuse the WE-M1.1 validator including its
-  canonical-envelope and malformed-model guards and its diagnostic-budget behaviour.
-- No DOM API, no Blazor, no `ArticleService`, no `StorageService` dependency.
+This is an entry gate for snapshot implementation.
 
-## 8. Public surface
+Strengthen the public model-validation boundary.
 
-Conceptual, not frozen:
+The existing `rejectMalformedModel()` guard permits some malformed shapes to reach validation code that assumes
+fully initialized model objects.
+
+Review the entire supported canonical model, including nested structures.
+
+Requirements:
+
+- Reject null or invalid root objects before accessing their properties.
+- Stop processing when the canonical envelope is invalid.
+- Distinguish required properties, nullable properties and omitted properties according to the internal model contract.
+- Do not accept undefined where later processing requires an object or explicit null.
+- Validate nested arrays, maps, registry entries, block containers and opaque payload structures.
+- Detect unsupported cyclic object graphs.
+- Refuse malformed runtime values predictably.
+- Do not expose unexpected TypeError or RangeError exceptions for malformed model input.
+- Do not silently normalize malformed runtime objects into valid documents.
+- Apply bounded processing before snapshot copying or indexing.
+
+Do not implement a blanket exception handler as a substitute for proper shape validation.
+
+Add focused regression tests for malformed root, section, block, inline, registry and extension structures.
+
+### A.2 R1-F02 — Diagnostic budget consistency
+
+Complete the diagnostic budget contract across loading, validation and serialization.
+
+Requirements:
+
+- Charge malformed-model findings directly to a bounded diagnostic collector.
+- Do not construct an unbounded intermediate diagnostic array.
+- Include `truncated` in the public serialization result.
+- Ensure writer refusal diagnostics respect the configured diagnostic budget.
+- Propagate truncation from early duplicate-member refusal.
+- Preserve the fact that validation failed even when a diagnostic cannot be retained.
+- Keep invalid configuration distinct from invalid document content.
+- Do not invent new upstream diagnostic codes.
+
+A diagnostic budget must never permit invalid content to be accepted.
+
+### A.3 R1-F03 — Source-to-output preservation
+
+Strengthen the fixture conformance runner.
+
+The existing structural equality helper is accepted. However, preservation assertions derived only from an already-loaded
+model cannot detect information lost during initial binding.
+
+Use the original lossless JSON representation as the source of preservation expectations.
+
+Compare preserved content at its actual structural location.
+
+Cover:
+
+- Unknown property names and values.
+- Explicit extension carriers.
+- Nested opaque objects and arrays.
+- Exact numeric lexemes.
+- Explicit false and null values where preservation is required.
+- Authored content IDs.
+- Significant collection ordering.
+- Absent versus authored values where semantically distinct.
+
+Allow only canonical normalization authorized by the upstream contract.
+
+Do not require byte equality between the original noncanonical input and canonical output.
+
+Add negative tests demonstrating that the preservation checker detects a deliberately removed or relocated unknown
+property.
+
+### A.4 R1-F04 — Writer allocation limits
+
+Carry this finding into WE-M1.7.
+
+The remaining full-string escaping allocation and writer early-termination refinements are deferred.
+
+Record the finding in the technical debt register with its planned resolution and verification criteria.
+
+Do not undertake a general writer rewrite during WE-M1.2.
+
+### A.5 R1-F05 — Documentation reconciliation
+
+Correct:
+
+- Published bundle size: 193,876 bytes at the accepted baseline.
+- Snapshot ownership terminology.
+- WE-M1.1 and WE-M1.1-R1 acceptance status.
+- Verified CI evidence.
+- Remaining finding dispositions.
+
+Complete A.1 before implementing the public snapshot factory.
+
+## 4. Work package B — Document snapshot ownership
+
+### B.1 Approved ownership architecture
+
+A document snapshot owns an independent canonical model instance.
+
+It is not a non-owning view of a caller-owned mutable model.
+
+The initial implementation shall use:
+
+1. Bounded validation of the supplied model.
+2. Independent structural copying of the supported canonical model.
+3. Private ownership of the copied model.
+4. Full validation of the owned representation before publication.
+5. Construction of snapshot-specific derived indexes.
+6. Publication through a read-only query surface.
+
+No partially constructed snapshot may escape when validation or index construction fails.
+
+The copy operation must preserve all supported canonical information.
+
+Do not use:
+
+- JSON.stringify/JSON.parse cloning.
+- A shallow spread operation as a deep copy.
+- TypeScript readonly declarations as the sole immutability mechanism.
+- Object.freeze(Map) as proof that map contents are immutable.
+- Structural equality checks on every index access.
+- Caller promises not to mutate their input.
+
+### B.2 Ownership isolation
+
+After successful snapshot creation, mutating the original model must not change the snapshot.
+
+This applies to:
+
+- Document metadata and settings.
+- Sections and blocks.
+- Inline content and marks.
+- Lists and table structures.
+- Registry maps.
+- Unknown property bags.
+- Extension carriers.
+- Nested opaque payloads.
+- Numeric lexeme representations.
+
+The snapshot must not expose private mutable arrays, maps or objects through its public API.
+
+Use private storage, immutable projections or defensive copies where appropriate.
+
+Avoid exposing raw references that can be cast back to mutable types.
+
+### B.3 Bounded copying
+
+The copy operation must respect the approved model and wire-related resource constraints applicable to its input.
+
+Requirements:
+
+- No unbounded recursion.
+- Detect cycles.
+- Account for copied nodes and opaque payloads.
+- Do not allocate an unrestricted copy before checking limits.
+- Preserve ordered maps and arrays.
+- Reject unsupported runtime object types.
+- Avoid copying derived indexes as document content.
+
+Do not introduce persistent data structures or structural sharing optimization at this stage.
+
+### B.4 Snapshot identity
+
+Each snapshot has:
+
+- An opaque, unique snapshot identity.
+- A revision meaningful within its document session or lineage.
+
+Revision numbers alone must not establish snapshot identity.
+
+Two independent snapshots may both have revision 1 and still be different snapshots.
+
+Every index must be associated with its exact originating snapshot.
+
+An older snapshot remains valid with its own indexes. It must not be rejected merely because a newer snapshot exists.
+
+Reject an index when used against a different snapshot.
+
+Do not serialize snapshot identities or revisions into DJSON as editor infrastructure metadata.
+
+Do not confuse the editor's snapshot revision with authored document metadata revision.
+
+### B.5 Snapshot lifecycle
+
+Define and document:
+
+- Snapshot creation.
+- Ownership transfer or copying rules.
+- Read-only access.
+- Index construction.
+- Failure behavior.
+- Snapshot identity and revision semantics.
+- Snapshot lifetime and garbage collection.
+
+Do not implement a document editing session manager or history engine during this milestone.
+
+Record the ownership decision in a new architecture decision record.
+
+## 5. Work package C — Deterministic traversal
+
+Implement traversal directly over the canonical model.
+
+### C.1 Structural traversal
+
+Provide deterministic document-order traversal of every supported flow-profile structure.
+
+Include, where applicable:
+
+- Document root.
+- Sections.
+- Blocks.
+- Paragraph inline content.
+- Marks.
+- Nested lists and list items.
+- Tables, rows and cells.
+- Nested block containers.
+- Other supported content structures.
+
+Traversal must follow the approved model structure rather than assumptions derived from the old WebEditor.
+
+Registry traversal is a separate typed operation.
+
+Unknown content and extension payloads may be exposed as opaque leaves or preservation metadata. Do not interpret their
+internal properties as canonical document nodes.
+
+### C.2 Traversal semantics
+
+Document the traversal order explicitly.
+
+Provide sufficient structural context for later selection and transaction development:
+
+- Node kind.
+- Structural address.
+- Parent address.
+- Ancestor relationships.
+- Sibling order.
+- Child order.
+- Authored content ID, where applicable.
+
+Do not introduce text offsets, cursor positions or selection ranges.
+
+### C.3 Safety
+
+Traversal must:
+
+- Be iterative where depth could otherwise exhaust the JavaScript stack.
+- Respect approved model limits.
+- Terminate on invalid or cyclic structures.
+- Avoid following reference edges as structural children.
+- Avoid visiting the same structural occurrence multiple times.
+- Preserve canonical collection ordering.
+
+Do not traverse external resources or fetch network content.
+
+## 6. Work package D — Stable identity and structural addressing
+
+### D.1 Identity categories
+
+Distinguish:
+
+1. Authored content IDs.
+2. Snapshot-specific structural addresses.
+3. Typed registry keys.
+4. Internal snapshot identity.
+
+These concepts must not be interchangeable.
+
+### D.2 Content ID index
+
+Index every identity-bearing canonical content object required by the supported profile.
+
+Requirements:
+
+- Preserve authored IDs exactly.
+- Never generate replacement IDs during indexing.
+- Never renumber existing IDs.
+- Reject duplicate or malformed IDs through existing validation semantics.
+- Provide deterministic lookup.
+- Associate every result with its originating snapshot.
+
+Do not assume every inline object, mark or traversable structure has an authored content ID.
+
+### D.3 Structural addressing
+
+Provide a read-only addressing mechanism for structures that do not have authored IDs.
+
+A structural address identifies an occurrence within one snapshot.
+
+Requirements:
+
+- Unambiguous path representation.
+- Explicit container and collection relationships.
+- Deterministic address generation.
+- Address-to-node resolution.
+- Parent and ancestor lookup.
+- Appropriate sibling and child lookup.
+- Rejection of malformed or foreign-snapshot addresses.
+
+Do not persist structural addresses into DJSON.
+
+Do not promise that an index-based structural address remains stable across future edits.
+
+### D.4 Lookup results
+
+Distinguish:
+
+- Found.
+- Not found.
+- Invalid address.
+- Snapshot mismatch.
+- Refused operation.
+
+Use explicit typed results where appropriate.
+
+Do not return a mutable internal node reference.
+
+## 7. Work package E — Typed registry indexing
+
+Index the supported canonical registries.
+
+Include:
+
+- Styles and their approved kinds.
+- Numbering definitions.
+- Numbering instances.
+- Resources.
+- Other registries only if already supported by the pinned flow profile.
+
+Registry identity consists of namespace and key.
+
+The same key appearing in different registries must remain distinct.
+
+Do not collapse registry keys into the global content ID namespace.
+
+Do not introduce unsupported registries or future-profile capabilities.
+
+Verify the upstream `accept-cross-registry-same-key` fixture explicitly.
+
+Preserve registry ordering wherever significant to canonical serialization.
+
+## 8. Work package F — Reference resolution
+
+### F.1 Structural edges versus reference edges
+
+Structural traversal describes ownership and containment.
+
+Reference resolution describes relationships between canonical objects.
+
+Keep these operations separate.
+
+A paragraph referring to a style does not structurally contain that style.
+
+A resource reference does not structurally contain the resource descriptor or resource bytes.
+
+### F.2 Supported reference types
+
+Resolve references already supported by the approved flow profile, including:
+
+- Style references.
+- Style inheritance references where applicable.
+- Resource references.
+- Numbering definition references.
+- Numbering instance references.
+- Other existing supported references.
+
+Derive the exact reference inventory from the canonical model and authoritative contract.
+
+Do not add speculative reference types.
+
+### F.3 Resolution behavior
+
+Provide:
+
+- Source structural address.
+- Reference kind.
+- Referenced namespace and key.
+- Resolved target address or registry identity.
+- Explicit unresolved or incompatible result.
+
+Reuse existing validation codes and classifications for dangling references, kind mismatches and invalid reference
+relationships.
+
+Do not invent competing DJSON diagnostics.
+
+### F.4 Cycle handling
+
+Reference graphs may require different traversal rules from the structural document tree.
+
+Use appropriate visited-state tracking.
+
+Do not recursively expand reference targets during ordinary structural traversal.
+
+Do not confuse a repeated reference to a shared target with a structural ownership cycle.
+
+### F.5 Resource resolution boundary
+
+Resolve resource references to their canonical descriptors only.
+
+Do not:
+
+- Download resource bytes.
+- Fetch external URLs.
+- Access StorageService.
+- Introduce authentication or authorization workflows.
+- Decode embedded resources unnecessarily.
+
+Actual resource acquisition remains a host integration responsibility.
+
+## 9. Index architecture
+
+The initial implementation uses full, snapshot-specific index construction.
+
+Approved decisions:
+
+- Build indexes from the owned canonical model.
+- Keep indexes private or effectively immutable.
+- Bind indexes to opaque snapshot identity.
+- Reuse an existing index only for its originating snapshot.
+- Rebuild indexes when a new snapshot is created.
+- Prefer full validation initially.
+- Defer incremental indexing until actual editing workloads justify it.
+
+Do not introduce index mutation APIs.
+
+Do not perform complete model comparison on every lookup.
+
+Record construction complexity and memory considerations.
+
+Prefer predictable correctness over premature optimization.
+
+## 10. Public API direction
+
+The following surface is conceptual, not a mandatory naming contract:
 
 ```typescript
-snapshotDocument(model, options): Snapshot            // owned snapshot + revision, no mutation
-indexDocument(snapshot, options): IndexResult         // index bound to snapshot.revision
-resolveReferences(snapshot, index, options): ResolveResult
-walk(snapshot, order, options): WalkResult
+createSnapshot(model, options): SnapshotResult
+
+walk(snapshot, options): TraversalResult
+
+findById(snapshot, id): LookupResult
+
+resolveAddress(snapshot, address): LookupResult
+
+getParent(snapshot, address): LookupResult
+
+getAncestors(snapshot, address): AncestorResult
+
+findRegistryEntry(snapshot, namespace, key): RegistryResult
+
+resolveReferences(snapshot, options): ReferenceResult
 ```
 
-There is deliberately **no** `applyChange`, `replaceNode`, `insertNode` or `removeNode` in this surface.
-Mutation primitives are introduced at WE-M1.4 as part of the transaction engine.
+The implementation may expose indexes through a snapshot-owned query interface instead of passing them separately.
 
-Requirements mirror WE-M1.1: explicit success/refusal results, structured diagnostics from the existing code
-vocabulary, no partially valid state exposed as valid, no new wire format, no derived state on the wire,
-predictable error handling.
+Document the chosen public surface.
 
-## 9. Acceptance criteria
+Requirements:
 
-- [ ] `npm run typecheck` clean (strict) and `npm run build` succeeds.
-- [ ] All 53 upstream fixtures still produce their expected outcomes after WE-M1.2 changes (no regression).
-- [ ] All 19 accepted fixtures still round-trip byte-stably after WE-M1.2 changes.
-- [ ] Identity: no ID is generated, replaced or renumbered by any WE-M1.2 operation.
-- [ ] `accept-cross-registry-same-key` keeps two distinct identities.
-- [ ] Traversal is total, deterministic and iterative over every supported node kind.
-- [ ] Indexes are derived and never serialized; canonical output is unchanged by WE-M1.2.
-- [ ] Reference resolution reports only existing diagnostic codes.
-- [ ] Snapshot ownership is explicit: an index cannot be used against a stale snapshot revision, and no mutation
-  primitive exists in WE-M1.2.
-- [ ] No independent document mutation mechanism is introduced (mutation belongs to WE-M1.4).
-- [ ] Index invalidation decision recorded in an ADR.
-- [ ] Applicable Vitest, Playwright and .NET tests pass, including the live Blazor interop test in Linux CI.
-- [ ] No unauthorized feature implemented: no selection/positions (WE-M1.3), no transactions (WE-M1.4),
-	  no undo/redo (WE-M1.5), no renderer (WE-M1.6).
+- Strong TypeScript typing.
+- Explicit ownership.
+- Predictable refusal behavior.
+- No mutable model leakage.
+- No DOM dependencies.
+- No Blazor dependencies.
+- No host-service dependencies.
+- No serialization of derived editor state.
 
-## 10. Explicitly out of scope
+The exact names and file organization may be adjusted with documented justification.
 
-Selection and document positions (WE-M1.3); commands, transactions and editing UI (WE-M1.4); undo/redo
-(WE-M1.5); renderer and production Blazor editing integration (WE-M1.6); advanced formatting authoring (WE-M4);
-paged layout (WE-M6); fixed layout (WE-M8); host resource authorization, transport and lifecycle (WE-M5.2/WE-M5.3);
-external format conversion; collaboration; DJSON v1 compatibility (withdrawn by ADR-007); any modification of
-DocumentPlatform without separate authorization.
+## 11. Suggested source organization
 
-## 11. Dependencies and gates
+```text
+EditorEngine/src/
+  model/
+  serialization/
+  validation/
+  snapshot/
+	snapshot.ts
+	ownership.ts
+	types.ts
+  traversal/
+	walker.ts
+	address.ts
+	types.ts
+  identity/
+	content-index.ts
+	registry-index.ts
+	types.ts
+  references/
+	resolver.ts
+	reference-index.ts
+	types.ts
+  api.ts
+```
 
-- Contract gate: resolved (§2). The pinned upstream revision is verified current.
-- Code gate: WE-M1.1 model, reader, writer and validator are implemented and conformance-green **as corrected by
-  WE-M1.1-R1** (canonical envelope enforcement, truncation-safe validation, strict limit configuration, complete
-  structural equality, limits enforced during processing).
-- No new runtime dependency is expected; if one becomes necessary it must be justified in an ADR and added to
-  the committed lockfile in the same change (ADR-008 §2 records why the JSON boundary has no dependency).
-- Evidence required at completion: baseline and resulting commits, exact commands, exit codes, test counts,
-  per-fixture regression results, index/identity evidence, deviations, and architecture review before WE-M1.3.
+This is a suggested organization, not a requirement to create unnecessary files.
 
-## 12. Decisions and open questions
+Avoid circular dependencies.
 
-Resolved by the WE-M1.1-R1 architecture decisions (recorded in this directive revision 2.0):
+The canonical model and boundary layer must not depend on editor-specific traversal consumers.
 
-1. **Decided — index the existing canonical model unchanged.** No parallel node-wrapper model.
-3. **Decided — immutable (or effectively immutable) indexes bound to a snapshot revision**, rebuilt when a new
-   snapshot is created; incremental indexing deferred until justified by actual editing workloads.
-4. **Decided — full validation initially.** A scoped re-validation contract requires a documented soundness
-   argument before it may be adopted.
+## 12. Required regression tests
 
-Still open for architecture review (not resolved here):
+### Snapshot ownership
 
-2. Is the `UnknownBag` / `ExtensionMap` ownership boundary sufficient for WE-M1.4 change control, or does
-   transaction control need a node-level owner introduced in WE-M1.2?
-5. Does the published bundle growth change the CI asset strategy recorded as TD-17?
-   (WE-M1.1-R1 evidence: the published bundle is unchanged at 186,538 bytes; see
-   `WebEditor/Docs/v2/WE-M1.1-R1-Completion.md` §8.)
+- Mutating the original model after snapshot creation.
+- Mutating original nested arrays.
+- Mutating original registry maps.
+- Mutating original opaque payloads.
+- Attempting mutation through public query results.
+- Preservation of numeric lexemes.
+- Invalid and cyclic model refusal.
+- Snapshot creation at configured resource boundaries.
+- Failure without partial snapshot publication.
+
+### Snapshot identity
+
+- Two independent snapshots with the same revision.
+- Foreign-index rejection.
+- Foreign-address rejection.
+- Older snapshot remains valid with its own indexes.
+- Snapshot infrastructure does not change canonical output.
+
+### Traversal
+
+- Deterministic document order.
+- Every supported content kind.
+- Multiple sections.
+- Nested lists.
+- Nested tables and cells.
+- Inline content and marks.
+- Empty containers.
+- Opaque unknown content.
+- Parent and ancestor relationships.
+- No structural traversal through reference edges.
+
+### Identity and addressing
+
+- Authored ID lookup.
+- Missing ID.
+- Duplicate ID refusal.
+- Malformed ID refusal.
+- Objects without authored IDs.
+- Address generation and resolution.
+- Invalid address refusal.
+- Sibling and child ordering.
+- No generated or modified persistent IDs.
+
+### Registries and references
+
+- Same key in different namespaces.
+- Valid reference resolution.
+- Missing reference.
+- Incompatible target kind.
+- Multiple references to one target.
+- Reference cycles where applicable.
+- No external resource fetching.
+
+### Canonical conformance
+
+For all 53 pinned upstream fixtures:
+
+- Preserve the expected acceptance or refusal outcome.
+- Preserve approved diagnostic behavior.
+
+For all 19 accepted fixtures:
+
+- Create a valid snapshot.
+- Verify deterministic traversal.
+- Verify identity and reference behavior.
+- Verify source-content preservation.
+- Verify canonical serialization remains unchanged by indexing.
+- Verify complete structural equivalence after round trip.
+- Verify repeated canonical serialization is deterministic.
+
+## 13. Performance evidence
+
+Record representative measurements for:
+
+- Snapshot creation.
+- Validation.
+- Structural copying.
+- Index construction.
+- Content ID lookup.
+- Structural address resolution.
+- Reference resolution.
+- Memory growth where practical.
+
+Use synthetic documents at several representative sizes, including nested structures.
+
+These measurements establish a baseline.
+
+Do not introduce arbitrary latency targets or fail the milestone solely because an unoptimized initial implementation
+does not meet a speculative target.
+
+Identify pathological behavior, unbounded allocation or unexpectedly nonlinear processing.
+
+## 14. Out of scope
+
+- DJSON v1 support.
+- New wire-level document capabilities.
+- Document mutation commands.
+- `replaceNode`, `insertNode`, `removeNode`.
+- Selection and cursor positions.
+- Text offsets and grapheme navigation.
+- Transactions.
+- Undo/redo.
+- Incremental indexing.
+- Persistent data structures.
+- Production rendering.
+- DOM synchronization.
+- Paged or fixed layout.
+- Resource downloading.
+- Collaboration.
+- External repository changes.
+- Production deployment.
+
+Selection belongs to WE-M1.3.
+
+Mutation belongs to WE-M1.4.
+
+History belongs to WE-M1.5.
+
+## 15. Required verification
+
+Execute the applicable existing verification commands:
+
+- Fixture provenance verification.
+- TypeScript type checking.
+- Vitest unit and conformance tests.
+- Engine build.
+- Playwright engine tests.
+- Live Blazor interop tests.
+- .NET build.
+- .NET tests.
+- .NET publish verification.
+
+Retain the normal-startup and delayed-module-import browser regressions.
+
+Keep publish verification output outside the Blazor project tree.
+
+Verify the resulting GitHub Actions workflow after committing and pushing.
+
+Do not modify the pinned upstream fixture corpus or expected outcomes.
+
+## 16. Acceptance criteria
+
+- [ ] R1-F01 resolved before snapshot implementation.
+- [ ] R1-F02 diagnostic consistency resolved.
+- [ ] R1-F03 source-to-output preservation strengthened.
+- [ ] R1-F04 recorded for WE-M1.7.
+- [ ] R1-F05 documentation reconciled.
+- [ ] Snapshot owns an independent canonical model.
+- [ ] External aliases cannot mutate snapshot content.
+- [ ] Public query results cannot mutate private state.
+- [ ] Snapshot copying is bounded and preserves canonical information.
+- [ ] Snapshot identity is distinct from revision.
+- [ ] Foreign indexes and addresses are rejected.
+- [ ] Older snapshots remain valid with their own indexes.
+- [ ] Traversal is deterministic and covers the supported profile.
+- [ ] Content IDs are preserved without reminting.
+- [ ] Structural addresses resolve correctly.
+- [ ] Parent and ancestor relationships are correct.
+- [ ] Typed registry namespaces remain distinct.
+- [ ] Reference resolution is separate from structural traversal.
+- [ ] No external resource fetching.
+- [ ] No derived editor state appears in canonical DJSON.
+- [ ] All 53 upstream fixtures remain conformant.
+- [ ] All 19 accepted fixtures pass snapshot and round-trip verification.
+- [ ] Applicable TypeScript, browser and .NET tests pass.
+- [ ] Published engine asset verified.
+- [ ] Linux CI succeeds.
+- [ ] Performance baseline recorded.
+- [ ] No unauthorized functionality introduced.
+
+## 17. Required deliverables
+
+1. Revised `WE-M1.2-Directive.md`, revision 3.0.
+2. Canonical boundary refinements.
+3. Snapshot ownership implementation.
+4. Deterministic traversal implementation.
+5. Content identity and structural addressing implementation.
+6. Typed registry indexes.
+7. Reference resolution implementation.
+8. Regression and conformance tests.
+9. ADR covering snapshot ownership and index lifecycle.
+10. Public API documentation.
+11. Performance baseline evidence.
+12. Updated technical debt and security registers.
+13. `WE-M1.2-Completion.md`.
+14. Updated `migration-log-v2.md`.
+15. Proposed `WE-M1.3-Directive.md`.
+
+## 18. Preparation for WE-M1.3
+
+Prepare, but do not implement, the next milestone.
+
+The proposed WE-M1.3 directive should address:
+
+- Story and container identity.
+- Model-based document positions.
+- Unicode code-point offsets.
+- Grapheme-safe cursor movement.
+- Position affinity.
+- Selection anchors and focus.
+- Cross-block selection.
+- Nested container boundaries.
+- Snapshot-specific position validity.
+- Future transaction position mapping.
+- IME and composition requirements.
+
+Use the approved DJSON editing semantics.
+
+Do not introduce DOM Range as the canonical selection model.
+
+Any unresolved position semantics must be identified for architecture review.
+
+## 19. Completion report
+
+Record:
+
+- Baseline and resulting repository revisions.
+- Pinned upstream contract revision.
+- Disposition of R1-F01 through R1-F05.
+- Architecture decisions.
+- Ownership and index decisions.
+- Verification evidence with commands, exit codes and counts.
+- Deviations, blockers and deferred items.
+- Architecture review recommendation before WE-M1.3.
+
+---
+
+## 20. Reconciliation against revision 2.0
+
+Revision 2.0 was written during the WE-M1.1-R1 architecture review and is superseded where it conflicts with this
+revision. The reconciliation is recorded here so the surviving decisions remain traceable.
+
+### 20.1 Surviving from revision 2.0 (unchanged)
+
+- **D-R1.1 — index the existing canonical model unchanged.** No parallel node-wrapper model. Revision 3.0 §2 states
+  the same principle; nothing in revision 3.0 changes it.
+- **D-R1.2 — derived indexes are bound to one snapshot and rebuilt when a new snapshot is created; incremental
+  indexing deferred.** Revision 3.0 §9 keeps this and replaces the *revision-number* binding with an *opaque
+  snapshot identity* binding (see 20.2).
+- **D-R1.3 — WE-M1.2 introduces no document mutation mechanism.** `replaceNode`, `insertNode`, `removeNode` remain
+  WE-M1.4 operations; revision 3.0 §14 repeats the exclusion.
+- **D-R1.4 — full validation initially.** A scoped re-validation contract requires a documented soundness argument
+  before adoption; revision 3.0 §9 keeps "prefer full validation initially".
+- The revision 2.0 requirement that index construction respect the `ModelLimits` family and refuse invalid limit
+  configuration before processing (revision 2.0 §6) is unchanged and is exercised by the WE-M1.2 snapshot-boundary
+  tests.
+- The revision 2.0 requirement that reference resolution report only existing diagnostic codes (revision 2.0 §9) is
+  unchanged (revision 3.0 §8 F.3).
+- The revision 2.0 prohibition of DOM, Blazor, `ArticleService` and `StorageService` dependencies is unchanged
+  (revision 3.0 §10).
+
+### 20.2 Superseded by revision 3.0
+
+| Revision 2.0 statement | Superseded by revision 3.0 |
+|---|---|
+| §7: "The persisted model remains the only owner of content; snapshots and indexes are non-owning views." | §4 B.1: **a snapshot owns an independent canonical model instance**; it is explicitly *not* a non-owning view of a caller-owned mutable model. |
+| §7 candidate ownership mechanisms 1–4, with "the approved starting point is (2) or (3) plus (4) as a defensive check, with (1) reserved for small documents" | §4 B.1 fixes the initial implementation to bounded validation → independent structural copy → private ownership → full validation of the copy → snapshot-specific indexes → read-only query surface. §4 B.1 and §9 forbid `Object.freeze(Map)` as proof of immutability, structural-equality re-checks on index access, `JSON.stringify`/`JSON.parse` cloning, shallow spread copies, `readonly` declarations as the sole mechanism, and caller promises. The rejected alternatives and their tradeoffs are recorded in ADR-009 rather than left open for review. |
+| §7: "Each snapshot has a monotonically increasing revision. Indexes are keyed to that revision." and "an index must be rejected when its snapshot revision no longer matches" | §6 B.4: revision numbers alone must not establish snapshot identity; two independent snapshots may both be revision 1 and still be different snapshots. Indexes are bound to opaque snapshot identity, and an older snapshot stays valid alongside a newer one. |
+| §8 conceptual surface `snapshotDocument`, `indexDocument(snapshot, options)`, `resolveReferences(snapshot, index, options)`, `walk(snapshot, order, options)` | §10: `createSnapshot`, `walk`, `findById`, `resolveAddress`, `getParent`, `getAncestors`, `findRegistryEntry`, `resolveReferences`, with the note that indexes may be exposed through a snapshot-owned query interface instead of being passed separately. The delivered surface is snapshot-owned (see `Docs/v2/ENGINE_API.md`). |
+| §12 open question 5: "Does the published bundle growth change the CI asset strategy recorded as TD-17? (WE-M1.1-R1 evidence: the published bundle is unchanged at 186,538 bytes)" | Corrected by A.5 (R1-F05): the published bundle is **193,876 bytes at the accepted WE-M1.2 baseline** (186,538 bytes was the WE-M1.1 figure, see `WE-M1.1-R1-Completion.md` §8 and TD-23). The CI asset strategy under TD-17 is unchanged: the bundle stays gitignored and is regenerated by `npm run build` before `dotnet test`/`dotnet publish` verification. |
+| §12 open question 2: whether the `UnknownBag`/`ExtensionMap` ownership boundary is sufficient for WE-M1.4 change control | Not resolved by WE-M1.2: WE-M1.2 introduces no change-control mechanism. The boundary is preserved and copied by the snapshot; the question remains open for the WE-M1.4 architecture review. |
+| Status "proposed for architecture review and owner approval / planning only" | Status: Authorized for implementation (this revision). |
+
+### 20.3 New in revision 3.0 (not present in revision 2.0)
+
+- Work package A (canonical boundary refinements R1-F01…R1-F05), including the requirement that the malformed-model
+  entry gate be completed **before** the public snapshot factory.
+- Explicit source-to-output preservation from the original lossless JSON representation (A.3).
+- Explicit identity categories and typed lookup-result vocabularies (§6 D.1, D.4).
+- Explicit reference-edge separation from structural containment, cycle handling with visited-state tracking, and the
+  resource resolution boundary (§8 F.1, F.4, F.5).
+- Performance evidence requirements (§13) and the performance baseline deliverable.
+- WE-M1.3 preparation (§18) and the completion-report requirements (§19).

@@ -81,6 +81,7 @@ export class WriteContext {
     memberStack: Set<string>[];
     outputOversizedReported: boolean;
     tooDeepReported: boolean;
+    truncated: boolean;
 
     constructor(limits: ModelLimits, wire: WireLimits) {
         this.chunks = [];
@@ -94,9 +95,18 @@ export class WriteContext {
         this.memberStack = [];
         this.outputOversizedReported = false;
         this.tooDeepReported = false;
+        this.truncated = false;
     }
 
+    // WE-M1.2 (R1-F02): refusals are charged to the same diagnostic budget every other stage
+    // honours. A finding that cannot be retained is recorded as truncation rather than dropped,
+    // and truncation refuses the write, so a budget can never let invalid content through.
     note(code: string, message: string, path: string): void {
+        if (this.failures.length >= this.wire.maxDiagnostics) {
+            this.truncated = true;
+            return;
+        }
+
         this.failures.push({ code, severity: SEVERITY_ERROR, message, path: boundedKey(path) });
     }
 
@@ -2800,7 +2810,7 @@ function writeSections(context: WriteContext, sections: SectionModel[], path: st
 // ---------------------------------------------------------------------------
 // The public entry point.
 
-export function serializeDocument(model: DocumentModel, limits: ModelLimits, wire: WireLimits): { ok: boolean; text: string; diagnostics: Finding[] } {
+export function serializeDocument(model: DocumentModel, limits: ModelLimits, wire: WireLimits): { ok: boolean; text: string; diagnostics: Finding[]; truncated: boolean } {
     const context = new WriteContext(limits, wire);
 
     const validation = validateDocument(model, limits, wire.maxDiagnostics);
@@ -2814,18 +2824,27 @@ export function serializeDocument(model: DocumentModel, limits: ModelLimits, wir
     }
 
     if (!valid) {
+        // The refusal itself is always reported, and the validation findings that follow share
+        // the remaining budget: a finding that does not fit is a fact about the report, so the
+        // result is marked truncated and stays a refusal.
         const diagnostics: Finding[] = [{
             code: WRITE_REFUSED,
             severity: SEVERITY_ERROR,
             message: 'the model is not valid, so writing it would produce a document that reads back differently; the model is refused rather than emitted.',
             path: '',
         }];
+        let truncated = validation.truncated;
 
         for (const finding of validation.diagnostics) {
+            if (diagnostics.length >= wire.maxDiagnostics) {
+                truncated = true;
+                break;
+            }
+
             diagnostics.push(finding);
         }
 
-        return { ok: false, text: '', diagnostics };
+        return { ok: false, text: '', diagnostics, truncated };
     }
 
     context.openObject();
@@ -2959,7 +2978,7 @@ function metaIsEmpty(meta: MetaModel): boolean {
     );
 }
 
-function finish(context: WriteContext, _unused: string): { ok: boolean; text: string; diagnostics: Finding[] } {
+function finish(context: WriteContext, _unused: string): { ok: boolean; text: string; diagnostics: Finding[]; truncated: boolean } {
     if (context.maxDepth > effectiveNestingDepth(context.wire)) {
         context.noteTooDeep();
     }
@@ -2968,9 +2987,9 @@ function finish(context: WriteContext, _unused: string): { ok: boolean; text: st
         context.noteOutputOversized();
     }
 
-    if (context.failures.length > 0) {
-        return { ok: false, text: '', diagnostics: context.failures };
+    if (context.failures.length > 0 || context.truncated) {
+        return { ok: false, text: '', diagnostics: context.failures, truncated: context.truncated };
     }
 
-    return { ok: true, text: context.chunks.join(''), diagnostics: [] };
+    return { ok: true, text: context.chunks.join(''), diagnostics: [], truncated: false };
 }

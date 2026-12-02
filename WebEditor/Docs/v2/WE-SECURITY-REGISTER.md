@@ -1,9 +1,10 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.2 | Date: 2026-12-02 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.3 | Date: 2026-12-14 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
+Revision 1.3 records the boundary strengthening delivered by WE-M1.2 (SEC-08 engine half: bounded snapshot copying and the model-shape entry gate).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -17,7 +18,7 @@ only where the same boundary exists in v2. No finding below may be closed by wea
 | SEC-05 | Invalid Unicode accepted: unpaired surrogates are not rejected | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/serialization/wire.ts` | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Validation rejects unpaired surrogates and invalid escapes; upstream fixture refused with diagnostic |
 | SEC-06 | Unknown-content loss: unknown fields and block types are silently dropped on load/save | 🟠 MEDIUM | `WebEditor/Services/DocumentJson.cs`; `EditorEngine/src/model` (unknown-property preservation) | **Resolved for v2 at WE-M1.1** (v1 C# path still open) | WE-M1.1 (delivered) | Round-trip test preserves unknown members byte-for-byte in canonical output; no silent drop |
 | SEC-07 | Resource lifecycle: orphaned StorageService objects; no dispose path for images/uploads | 🟡 LOW | `WebEditor/Program.cs` (upload route), `StorageServiceClient.cs` | Open | WE-M5.2 (host callbacks and resource providers) | Lifecycle test: upload then delete leaves no orphan; dispose endpoint exercised |
-| SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open (engine half resolved at WE-M1.1 and strengthened at WE-M1.1-R1: encoded input size is bounded before allocation, the output limit is enforced while output is generated rather than after, and invalid limit configuration is refused instead of silently defaulted) | WE-M5.3 (save/load and DP integration) | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
+| SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open (engine half resolved at WE-M1.1 and strengthened at WE-M1.1-R1 and WE-M1.2: encoded input size is bounded before allocation, the output limit is enforced while output is generated rather than after, invalid limit configuration is refused instead of silently defaulted, and snapshot copying refuses at `limits.maxNodes` and at a depth bound derived from the approved nesting limits instead of recursing unbounded) | WE-M5.3 (save/load and DP integration) | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
 | SEC-09 | `"AllowedHosts": "*"` ships in the tracked default configuration | 🟡 LOW | `WebEditor/appsettings.json:18` | Open | WE-M5.3 (save/load and DP integration) | Host allow-list configured; test asserts a disallowed `Host` header is refused |
 | SEC-10 | Fixture provenance drift: vendored upstream fixtures must stay pinned to an upstream revision | 🟡 LOW | `WebEditor/EditorEngine/fixtures/upstream/`, `tools/fetch-upstream-fixtures.mjs` | **Guardrail active at WE-M1.1** (conformance runner re-verifies provenance before every run); re-verified at WE-M1.1-R1 against the same revision | WE-M1.1 (delivered) | `npm run fixtures:verify` must pass in CI; hash mismatch fails the build |
 | SEC-11 | Limit configuration was coerced silently: `wireLimitsOf()` replaced zero, negative, fractional and non-finite values with approved defaults, so a caller-supplied limit could be dropped without the caller learning, weakening the size/depth/diagnostic guards | 🟡 MEDIUM | `WebEditor/EditorEngine/src/validation/limits.ts`, `src/api.ts`, `tools/verify-upstream-fixtures.mjs` | **Resolved at WE-M1.1-R1:** omitted limits take the approved default; any other value must be an integer in 1…approved ceiling, otherwise the operation refuses with `settings.invalid` / `validation.settingsInvalid` before document processing and the writer returns no output | WE-M1.1-R1 (delivered) | Boundary tests for every limit at 0, negative, fractional, non-finite, above ceiling and wrong type; partial overrides still honoured; configuration faults carry a distinct diagnostic code from document faults |
@@ -47,3 +48,12 @@ only where the same boundary exists in v2. No finding below may be closed by wea
   The published bundle is 193,876 bytes, same-origin and fingerprinted. Verified by
   `tests/resource-limits.test.ts`, `tests/limit-configuration.test.ts`, `tests/diagnostic-truncation.test.ts`,
   `tests/canonical-envelope.test.ts`, `tests/model-equivalence.test.ts` and the live Blazor interop test.
+- WE-M1.2 adds no new security exposure. The snapshot layer performs no network, filesystem or process access; it
+  resolves resource references to canonical descriptors only, never fetches `mark.href`, never touches `StorageService`
+  and never decodes embedded resources. Unknown content and extension payloads remain opaque data that is never
+  evaluated, and the snapshot's deep copy refuses unsupported runtime object types, cycles (`validation.cycleDetected`)
+  and over-budget graphs before allocation rather than after. No snapshot id, revision, structural address or index
+  appears in canonical DJSON output. The published bundle is 228,970 bytes, same-origin and fingerprinted. Verified by
+  `tests/snapshot-ownership.test.ts`, `tests/traversal.test.ts`, `tests/identity-addressing.test.ts`,
+  `tests/registry-references.test.ts`, `tests/model-shape.test.ts`, `tests/preservation.test.ts` and the live Blazor
+  interop test.

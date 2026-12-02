@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import process from 'node:process';
 
-const enginePing = '@marbletree/webeditor-engine@2.0.0+WE-M1.1';
+const enginePing = '@marbletree/webeditor-engine@2.0.0+WE-M1.2';
 const engineModuleUrl = /\/js\/engine\/[^/?]+\.mjs(?:\?.*)?$/;
 
 for (const delayedImport of [false, true]) {

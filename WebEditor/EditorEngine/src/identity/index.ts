@@ -1,8 +1,8 @@
-import { DEFERRED } from '../deferred';
+import { IMPLEMENTED } from '../deferred';
 
 export const IDENTITY_LAYER = {
     layer: 'identity',
-    status: DEFERRED,
+    status: IMPLEMENTED,
     milestone: 'WE-M1.2',
-    note: 'Traversal, stable identifiers and reference resolution.',
+    note: 'Deterministic traversal, snapshot-owned indexes, structural addressing and reference resolution.',
 };

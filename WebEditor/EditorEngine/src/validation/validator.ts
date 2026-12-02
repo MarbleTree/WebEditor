@@ -11,6 +11,7 @@ import { ModelLimits, defaultModelLimits, rejectInvalidModelSettings } from './l
 import { isWithinRawJsonBounds } from '../model/numeric';
 import { DomValue } from '../serialization/wire';
 
+import { checkModelShape, ShapeFaultSink } from './model-shape';
 import {
     DocumentModel,
     SectionModel,
@@ -927,7 +928,9 @@ function isKnownStyleBuiltin(name: string): boolean {
 }
 
 // Names a holder already models, so the same field cannot also appear in its unknown bag.
-const MODELLED_NAMES: Record<string, string[]> = {
+// Exported because the conformance runner's source-to-output preservation check needs the same
+// authoritative list: a name here is modelled content, a name not here is preserved verbatim.
+export const MODELLED_NAMES: Record<string, string[]> = {
     document: ['schema', 'version', 'minor', 'layoutMode', 'features', 'meta', 'settings', 'styles', 'numbering', 'numberingInstances', 'resources', 'sections', 'x'],
     section: ['id', 'break', 'blocks', 'x'],
     block: [
@@ -3058,170 +3061,6 @@ export function rejectNonCanonicalEnvelope(model: DocumentModel): Finding[] {
     return found;
 }
 
-// A model that never went through the loader can promise a container the runtime value does not
-// provide. The pass dereferences these containers directly, so they are checked before the walk
-// starts: a shape fault is reported with the existing envelope code and the model is refused,
-// rather than throwing part way through the pass or recursing into a value that cannot be walked.
-function rejectMalformedModel(model: DocumentModel): Finding[] {
-    const shape = model as unknown as Record<string, unknown>;
-    const found: Finding[] = [];
-
-    const fault = (path: string, expected: string): void => {
-        found.push({
-            code: CODE.envelopeUnsupported,
-            severity: SEVERITY_ERROR,
-            message: path + ' must be ' + expected + '; a model whose shape the validator cannot walk is refused rather than walked.',
-            path: path,
-        });
-    };
-
-    const meta = shape.meta;
-
-    if (meta === null || typeof meta !== 'object') {
-        fault('meta', 'an object carrying the canonical metadata fields');
-    } else {
-        const metaShape = meta as Record<string, unknown>;
-
-        for (const name of ['title', 'subject', 'description', 'category', 'language', 'created', 'modified', 'lastModifiedBy']) {
-            if (typeof metaShape[name] !== 'string') {
-                fault('meta.' + name, 'a string');
-            }
-        }
-
-        for (const name of ['keywords', 'authors', 'custom']) {
-            if (!Array.isArray(metaShape[name])) {
-                fault('meta.' + name, 'an array');
-            }
-        }
-
-        if (typeof metaShape.revision !== 'number') {
-            fault('meta.revision', 'a number');
-        }
-
-        if (Array.isArray(metaShape.custom)) {
-            const custom = metaShape.custom as unknown[];
-
-            for (let index = 0; index < custom.length; index += 1) {
-                const entry = custom[index];
-
-                if (entry === null || typeof entry !== 'object') {
-                    fault('meta.custom[' + index + ']', 'an object carrying name, kind and value');
-                    break;
-                }
-            }
-        }
-    }
-
-    const settings = shape.settings;
-
-    if (settings !== null && settings !== undefined && typeof settings !== 'object') {
-        fault('settings', 'null or an object carrying the document settings');
-    } else if (settings !== null && settings !== undefined) {
-        const settingsShape = settings as Record<string, unknown>;
-
-        for (const name of ['defaultLanguage', 'direction']) {
-            if (typeof settingsShape[name] !== 'string') {
-                fault('settings.' + name, 'a string');
-            }
-        }
-
-        if (!Array.isArray(settingsShape.extensions)) {
-            fault('settings.extensions', 'an array of extension declarations');
-        } else {
-            for (const declaration of settingsShape.extensions as unknown[]) {
-                if (declaration === null || typeof declaration !== 'object') {
-                    fault('settings.extensions', 'an object carrying the declaration name');
-                    break;
-                }
-            }
-        }
-    }
-
-    if (shape.styles !== null && shape.styles !== undefined && typeof shape.styles !== 'object') {
-        fault('styles', 'null or an object carrying the style catalog');
-    }
-
-    for (const name of ['numbering', 'numberingInstances', 'resources']) {
-        const value = shape[name];
-
-        if (value !== null && value !== undefined && !(value instanceof Map)) {
-            fault(name, 'null or a Map keyed by registry id');
-        }
-    }
-
-    for (const name of ['x', 'unknown']) {
-        const value = shape[name];
-
-        if (value !== null && value !== undefined && !(value instanceof Map)) {
-            fault(name, 'null or a Map of preserved carriers');
-        } else if (value instanceof Map) {
-            for (const entry of value.values()) {
-                if (entry === null || typeof entry !== 'object') {
-                    fault(name, 'a Map whose values are carrier objects');
-                    break;
-                }
-            }
-        }
-    }
-
-    const sections = shape.sections;
-
-    if (!Array.isArray(sections)) {
-        fault('sections', 'an array of sections');
-    } else {
-        for (let index = 0; index < sections.length; index += 1) {
-            const section = sections[index] as unknown;
-
-            if (section === null || typeof section !== 'object') {
-                fault('sections[' + index + ']', 'an object carrying the section id and its blocks');
-                break;
-            }
-
-            const sectionShape = section as Record<string, unknown>;
-
-            if (typeof sectionShape.id !== 'string') {
-                fault('sections[' + index + '].id', 'a string');
-            }
-
-            for (const name of ['x', 'unknown']) {
-                const carrier = sectionShape[name];
-
-                if (carrier !== null && carrier !== undefined && !(carrier instanceof Map)) {
-                    fault('sections[' + index + '].' + name, 'null or a Map of preserved carriers');
-                }
-            }
-
-            const blocks = sectionShape.blocks;
-
-            if (!Array.isArray(blocks)) {
-                fault('sections[' + index + '].blocks', 'an array of blocks');
-                break;
-            }
-
-            for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
-                const block = blocks[blockIndex] as unknown;
-
-                if (block === null || typeof block !== 'object') {
-                    fault('sections[' + index + '].blocks[' + blockIndex + ']', 'an object carrying the block id and type');
-                    break;
-                }
-
-                const blockShape = block as Record<string, unknown>;
-
-                for (const name of ['x', 'unknown']) {
-                    const carrier = blockShape[name];
-
-                    if (carrier !== null && carrier !== undefined && !(carrier instanceof Map)) {
-                        fault('sections[' + index + '].blocks[' + blockIndex + '].' + name, 'null or a Map of preserved carriers');
-                    }
-                }
-            }
-        }
-    }
-
-    return found;
-}
-
 export function validateDocument(model: DocumentModel, limits: ModelLimits, maxDiagnostics: number): { valid: boolean; diagnostics: Finding[]; nodeCount: number; truncated: boolean } {
     const context = new ValidationContext(limits, maxDiagnostics);
     const found = context.found;
@@ -3234,13 +3073,16 @@ export function validateDocument(model: DocumentModel, limits: ModelLimits, maxD
         context.add(finding.code, finding.severity, finding.message, finding.path);
     }
 
-    const malformed = rejectMalformedModel(model);
+    // WE-M1.2 (R1-F01): the whole supported model is shape-checked before the pass dereferences
+    // it, and every fault is charged straight into the bounded collector rather than collected
+    // into an intermediate array that could grow without limit.
+    const shapeSink: ShapeFaultSink = {
+        add: (code: string, severity: string, message: string, path: string | null): void => {
+            context.add(code, severity, message, path);
+        },
+    };
 
-    for (const finding of malformed) {
-        context.add(finding.code, finding.severity, finding.message, finding.path);
-    }
-
-    if (malformed.length > 0) {
+    if (!checkModelShape(model, shapeSink, limits)) {
         return { valid: false, diagnostics: context.found, nodeCount: 0, truncated: context.truncated };
     }
 

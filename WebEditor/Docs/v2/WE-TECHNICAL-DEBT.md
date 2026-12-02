@@ -1,11 +1,12 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.2 | Date: 2026-12-02 | Scope: WebEditor v2
+Revision: 1.3 | Date: 2026-12-14 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
 Revision 1.1 corrects the deferred-capability milestone assignments against ROADMAP (finding M10-F07).
 Revision 1.2 records the debt introduced by WE-M1.1-R1 (TD-25…TD-28) and re-points TD-23 to the corrected bundle size.
+Revision 1.3 records the debt introduced by WE-M1.2 (TD-29…TD-31), carries R1-F04 into WE-M1.7 as TD-29, and marks TD-27 resolved by the WE-M1.2 boundary gate.
 
 ## 1. Debt items
 
@@ -71,5 +72,13 @@ Recorded so they are never mistaken for unfinished work. None is authorized befo
 |---|---|---|
 | TD-25 | The approved upstream diagnostic vocabulary has no code for "the diagnostic collection budget was exhausted" and no `envelopeConflict` classification, so the engine exposes the additive `truncated` boolean (TD-21) and classifies envelope conflicts as `structural` | Accepted and documented in `src/api.ts`, `src/validation/validator.ts` and `WE-M1.1-R1-Completion.md` §3 (M11-F02); architecture review requested on whether upstream should name both conditions (§11) |
 | TD-26 | The complete structural comparison required by M11-F05 lives in the test tree (`tests/model-equivalence.ts`), not in a production module, because WE-M1.1-R1 authorizes no new public surface | Accepted; the primitive is expected to be consumed by WE-M1.2's read-only addressing surface, which is where a production comparison belongs |
-| TD-27 | `rejectMalformedModel()` guards the document, section and block containers; malformed shapes deeper than that are still detected by the existing structural walk rather than by the guard | Accepted at WE-M1.1-R1; both paths refuse, so no invalid document is exposed as valid |
+| TD-27 | `rejectMalformedModel()` guards the document, section and block containers; malformed shapes deeper than that are still detected by the existing structural walk rather than by the guard | **Resolved at WE-M1.2 (R1-F01):** the guard is replaced by `WebEditor/EditorEngine/src/validation/model-shape.ts` `checkModelShape()`, a table-driven iterative gate over the whole supported canonical model (44 descriptor kinds, nested arrays, maps, registry entries, block containers and opaque payloads) with cycle detection and a bounded diagnostic sink, applied before snapshot copying or indexing. `tests/model-shape.test.ts` (31 tests) covers malformed root, section, block, inline, registry and extension structures |
 | TD-28 | The WE-M0 session artifacts (`session-state/m0-build.txt`, `session-state/m0-test.txt`, `session-state/baseline-test-output.txt`, `session-state/files/scratch/json-contract-probe.cs`) were untracked and deleted, so the WE-M0 command output and the JSON-contract probe are preserved as recorded text only and are no longer reproducible as executables | Accepted; the evidence text is preserved in `WebEditor/Docs/v2/WE-M0-Discovery.md` (command table and mismatch row 13) and in the migration log, which is the documentation-tree requirement |
+
+## 6. Debt introduced by WE-M1.2
+
+| ID | Item | Severity | Affected components | Proposed resolution milestone | Verification requirement |
+|---|---|---|---|---|---|
+| TD-29 | **R1-F04 (carried forward, not resolved at WE-M1.2).** The canonical writer still allocates a full escaped string per string member and terminates only after the whole document is built, so a document that will exceed `wire.maxEncodedBytes` is fully allocated first; the writer's early-termination and allocation refinements remain open | 🟠 MEDIUM | `WebEditor/EditorEngine/src/serialization/writer.ts` | **WE-M1.7** (writer allocation limits). WE-M1.2 explicitly does not undertake a general writer rewrite | Chunked or segmented string emission with a bounded output accumulator that refuses at `wire.maxEncodedBytes` before the final assembly; writer refusal diagnostics must respect `wire.maxDiagnostics`; peak allocation for an over-allowance document must be bounded by the allowance, not by the document size; all 53 upstream fixtures and the 19 accepted round trips must stay byte-identical to the WE-M1.2 output |
+| TD-30 | `createSnapshot` performs a full independent copy of the owned model plus full re-validation of the copy, so snapshot cost is linear in document size with a large constant: measured at WE-M1.2, ≈36.8 µs per wire node and ≈35 MB retained per 12,017-node owned snapshot (`WE-M1.2-Performance-Baseline.md`) | 🟡 LOW | `WebEditor/EditorEngine/src/snapshot/ownership.ts`, `src/snapshot/snapshot.ts` | Accepted at WE-M1.2. Incremental indexing and structural sharing are deferred until real editing workloads justify them (ADR-009 §Index lifecycle); no latency target is asserted | Baseline measurements recorded; pathological (non-linear) behaviour absent over the four synthetic sizes; any later optimization must preserve the ownership guarantees in ADR-009 |
+| TD-31 | The snapshot's structural index is built eagerly even when a caller only needs `canonicalText()`, so read-only consumers pay index construction cost | 🟡 LOW | `WebEditor/EditorEngine/src/snapshot/snapshot.ts` | Accepted at WE-M1.2; predictable correctness is preferred over lazy construction (directive §9) | Same as TD-30: construction cost measured, no arbitrary target |

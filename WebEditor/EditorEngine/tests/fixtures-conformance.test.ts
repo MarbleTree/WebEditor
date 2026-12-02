@@ -7,10 +7,11 @@
 // before any conformance assertion runs, so a drifted corpus fails as provenance rather
 // than as a silently different expectation.
 import { describe, test, expect } from 'vitest';
-import { loadDocument, serializeDocument, validateDocument } from '../src/api';
+import { loadDocument, serializeDocument, validateDocument, createSnapshot, walk, findById, resolveAddress, findRegistryEntry, resolveReferences } from '../src/api';
 import { Finding } from '../src/validation/diagnostics';
 import { defaultWireLimits, defaultModelLimits, wireLimitsOf, WireLimits, WireLimitOverrides } from '../src/validation/limits';
-import { structuralDifference, preservedProbe } from './model-equivalence';
+import { structuralDifference } from './model-equivalence';
+import { checkSourcePreservation, preservationExpectations } from './preservation';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -105,22 +106,6 @@ function wireFor(declared: unknown): WireLimitOverrides {
     return overrides;
 }
 
-function sourceIds(source: string): string[] {
-    const ids: string[] = [];
-    const pattern = /"id"\s*:\s*"([^"]*)"/g;
-    let match = pattern.exec(source);
-
-    while (match !== null) {
-        if (!ids.includes(match[1])) {
-            ids.push(match[1]);
-        }
-
-        match = pattern.exec(source);
-    }
-
-    return ids;
-}
-
 function codeSignature(codes: string[]): string {
     const unique: string[] = [];
 
@@ -151,6 +136,7 @@ interface FixtureRun {
     codes: string[];
     findings: number;
     roundTrip: string;
+    snapshot: string;
 }
 
 function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
@@ -172,6 +158,7 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
         }
 
         let roundTrip = '-';
+        let snapshotReport = '-';
 
         if (expect.accepted === true && result.document === null) {
             failures.push(id + ': accepted fixture exposed no document');
@@ -191,30 +178,15 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
                     failures.push(id + ': canonical output does not start with the canonical v2 envelope');
                 }
 
-                const probe = preservedProbe(loaded);
+                const sourceText = new TextDecoder().decode(bytes);
+                const preservation = checkSourcePreservation(sourceText, first.text, overrides);
 
-                for (const name of probe.names) {
-                    if (!first.text.includes('"' + name + '":')) {
-                        failures.push(id + ': preserved member ' + name + ' is missing from the canonical output');
-                    }
+                for (const problem of preservation.problems) {
+                    failures.push(id + ': preservation ' + problem);
                 }
 
-                for (const lexeme of probe.lexemes) {
-                    if (!first.text.includes(lexeme)) {
-                        failures.push(id + ': preserved lexeme ' + lexeme + ' is missing from the canonical output');
-                    }
-                }
-
-                for (const name of probe.nulls) {
-                    if (!first.text.includes('"' + name + '":null')) {
-                        failures.push(id + ': preserved member ' + name + ' is not written as an explicit null');
-                    }
-                }
-
-                for (const authored of sourceIds(new TextDecoder().decode(bytes))) {
-                    if (!first.text.includes('"' + authored + '"')) {
-                        failures.push(id + ': authored content id ' + authored + ' is missing from the canonical output');
-                    }
+                if (preservation.checked === 0) {
+                    failures.push(id + ': no preservation expectation could be derived from the authored bytes');
                 }
 
                 const reloaded = loadDocument(first.text, { wire: overrides, model: null });
@@ -242,6 +214,92 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
 
                     if (codeSignature(codesOf(reloaded.diagnostics)) !== codeSignature(expect.codes)) {
                         failures.push(id + ': reload diagnostics ' + codeSignature(codesOf(reloaded.diagnostics)) + ' vs expected ' + codeSignature(expect.codes));
+                    }
+                }
+            }
+
+            // The snapshot obligations are checked against the same authored model: a valid snapshot,
+            // deterministic traversal, identity and reference behaviour, and canonical output that
+            // indexing did not change.
+            if (result.document !== null) {
+                const owned = createSnapshot(result.document, { limits: null, wire: overrides, maxDiagnostics: 64, revision: 1 });
+
+                if (!owned.ok || owned.snapshot === null) {
+                    failures.push(id + ': snapshot creation refused (' + owned.diagnostics.map((f) => f.code).join(',') + ')');
+                    snapshotReport = 'refused';
+                } else {
+                    const snap = owned.snapshot;
+                    const traversal = walk(snap, null);
+
+                    if (!traversal.ok || traversal.nodes.length === 0) {
+                        failures.push(id + ': traversal ' + (traversal.ok ? 'produced no occurrence' : 'refused'));
+                        snapshotReport = 'traversal-refused';
+                    } else {
+                        const again = walk(snap, null);
+
+                        if (again.nodes.length !== traversal.nodes.length) {
+                            failures.push(id + ': traversal is not deterministic (' + traversal.nodes.length + ' vs ' + again.nodes.length + ')');
+                            snapshotReport = 'traversal-unstable';
+                        } else {
+                            let identityProblems = 0;
+
+                            for (const node of traversal.nodes) {
+                                if (node.contentId.length === 0) {
+                                    continue;
+                                }
+
+                                const found = findById(snap, node.contentId, null);
+
+                                if (found.status !== 'found') {
+                                    identityProblems += 1;
+                                } else {
+                                    const back = resolveAddress(snap, node.address, null);
+
+                                    if (back.status !== 'found') {
+                                        identityProblems += 1;
+                                    }
+                                }
+                            }
+
+                            if (identityProblems > 0) {
+                                failures.push(id + ': authored content id lookup ' + identityProblems + ' problem(s)');
+                                snapshotReport = 'identity-problem';
+                            } else {
+                                const handle = snap.registryIndexHandle();
+                                let registryProblems = 0;
+
+                                for (const namespace of handle.namespaces) {
+                                    for (const key of handle.keys(namespace)) {
+                                        if (findRegistryEntry(snap, namespace, key, null).status !== 'found') {
+                                            registryProblems += 1;
+                                        }
+                                    }
+                                }
+
+                                if (registryProblems > 0) {
+                                    failures.push(id + ': registry entry lookup ' + registryProblems + ' problem(s)');
+                                    snapshotReport = 'registry-problem';
+                                } else {
+                                    const references = resolveReferences(snap);
+                                    const expected = new Set(expect.codes);
+
+                                    for (const finding of references.diagnostics) {
+                                        if (!expected.has(finding.code)) {
+                                            failures.push(id + ': reference resolution reported ' + finding.code + ' which the fixture does not expect');
+                                        }
+                                    }
+
+                                    const unchanged = serializeDocument(result.document, { model: defaultModelLimits(), wire });
+
+                                    if (!unchanged.ok || unchanged.text !== first.text) {
+                                        failures.push(id + ': canonical output changed by snapshot indexing');
+                                        snapshotReport = 'output-changed';
+                                    } else {
+                                        snapshotReport = 'ok:' + traversal.nodes.length + ':' + handle.namespaces.length;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -290,6 +348,7 @@ function runCorpus(root: string): { runs: FixtureRun[]; failures: string[] } {
             codes,
             findings: result.diagnostics.length,
             roundTrip,
+            snapshot: snapshotReport,
         });
     }
 
@@ -339,6 +398,21 @@ describe('upstream fixture conformance', () => {
         expect(accepted.filter((run) => run.roundTrip === 'stable').length).toBe(accepted.length);
     });
 
+    test('every accepted fixture yields a snapshot whose indexes answer correctly', () => {
+        const outcome = runCorpus(fixturesRoot());
+        const accepted = outcome.runs.filter((run) => run.category === 'accept');
+        const reported = accepted.filter((run) => run.snapshot.startsWith('ok:'));
+        expect(reported.length).toBe(accepted.length);
+
+        let occurrences = 0;
+
+        for (const run of reported) {
+            occurrences += Number(run.snapshot.split(':')[1]);
+        }
+
+        expect(occurrences).toBeGreaterThan(accepted.length);
+    });
+
     test('validateDocument agrees with loadDocument for every accepted fixture', () => {
         const root = fixturesRoot();
         const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
@@ -365,6 +439,28 @@ describe('upstream fixture conformance', () => {
         }
 
         expect(mismatches).toBe(0);
+    });
+
+    // The preservation expectations themselves are observable, so a fixture that carries nothing
+    // to preserve is visible rather than silently vacuous.
+    test('the authored bytes of every accepted fixture yield preservation expectations', () => {
+        const root = fixturesRoot();
+        const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+        let total = 0;
+
+        for (const entry of manifest.fixtures) {
+            if (entry.expect.accepted !== true) {
+                continue;
+            }
+
+            const bytes = new Uint8Array(readFileSync(join(root, entry.id + '.json')));
+            const derived = preservationExpectations(new TextDecoder().decode(bytes), null);
+            expect(derived.rejected).toBe(null);
+            expect(derived.expectations.length).toBeGreaterThan(0);
+            total += derived.expectations.length;
+        }
+
+        expect(total).toBeGreaterThan(100);
     });
 
     test('a canonical v2 envelope is the only shape the validator and writer accept', () => {

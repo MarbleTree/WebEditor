@@ -10,6 +10,12 @@ import { envelopeDecision, bindDocument } from './model/binder';
 import { validateDocument as validateModelShape } from './validation/validator';
 import { serializeDocument as writeCanonical } from './serialization/writer';
 import { DocumentModel } from './model/kinds';
+import { Snapshot, createSnapshot as createOwnedSnapshot, SnapshotResult } from './snapshot/snapshot';
+import { SnapshotOptions } from './snapshot/types';
+import { WalkOptions, TraversalResult, StructuralAddress } from './traversal/types';
+import { LookupResult, AncestorResult, RegistryResult, ContentIndexHandle, RegistryIndexHandle } from './identity/types';
+import { AddressList } from './traversal/address';
+import { ReferenceResult } from './references/types';
 
 // Every public operation takes the same two limit families. A limit may be omitted, which keeps
 // the approved default, or supplied, in which case it must be an integer within its approved
@@ -53,6 +59,7 @@ export interface SerializeResult {
     ok: boolean;
     text: string;
     diagnostics: Finding[];
+    truncated: boolean;
 }
 
 function optionsForLoad(options: LoadOptions | null): LoadOptions {
@@ -317,10 +324,66 @@ export function serializeDocument(model: DocumentModel, options: SerializeOption
     const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits).concat(rejectInvalidWireSettings(wireOverrides, wire));
 
     if (settingsFindings.length > 0) {
-        return { ok: false, text: '', diagnostics: settingsFindings };
+        return { ok: false, text: '', diagnostics: settingsFindings, truncated: false };
     }
 
     const result = writeCanonical(model, limits, wire);
 
-    return { ok: result.ok, text: result.text, diagnostics: result.diagnostics };
+    return { ok: result.ok, text: result.text, diagnostics: result.diagnostics, truncated: result.truncated };
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot ownership and derived queries (WE-M1.2).
+//
+// A snapshot owns an independent canonical model: nothing the caller kept can reach the snapshot's
+// content, and nothing the snapshot hands out can reach back into its own state. Indexes belong to
+// the snapshot that built them, so a handle from another snapshot is refused rather than answered
+// with the wrong document's data. Nothing here serializes derived editor state into DJSON.
+export function createSnapshot(model: DocumentModel, options: SnapshotOptions | null): SnapshotResult {
+    return createOwnedSnapshot(model, options);
+}
+
+/** Deterministic document-order traversal of the snapshot's own model. */
+export function walk(snapshot: Snapshot, options: WalkOptions | null): TraversalResult {
+    return snapshot.walk(options);
+}
+
+/** Look up an authored content id inside this snapshot. */
+export function findById(snapshot: Snapshot, id: string, foreign: ContentIndexHandle | null): LookupResult {
+    return snapshot.findById(id, foreign);
+}
+
+/** Resolve a structural address against this snapshot's own model. */
+export function resolveAddress(snapshot: Snapshot, address: StructuralAddress, foreign: ContentIndexHandle | null): LookupResult {
+    return snapshot.resolveAddressQuery(address, foreign);
+}
+
+/** The structural address one level above an occurrence. */
+export function getParent(snapshot: Snapshot, address: StructuralAddress): LookupResult {
+    return snapshot.getParent(address);
+}
+
+/** Every enclosing occurrence, outermost first. */
+export function getAncestors(snapshot: Snapshot, address: StructuralAddress): AncestorResult {
+    return snapshot.getAncestors(address);
+}
+
+/** The addresses of an occurrence's children, in the documented traversal order. */
+export function getChildAddresses(snapshot: Snapshot, address: StructuralAddress): AddressList {
+    return snapshot.childrenOf(address);
+}
+
+/** The addresses of the collection the occurrence's own step indexes. */
+export function getSiblingAddresses(snapshot: Snapshot, address: StructuralAddress): AddressList {
+    return snapshot.siblingsOf(address);
+}
+
+/** Find a registry entry by namespace and key. Namespaces stay distinct; keys are never merged. */
+export function findRegistryEntry(snapshot: Snapshot, namespace: string, key: string, foreign: RegistryIndexHandle | null): RegistryResult {
+    return snapshot.findRegistryEntry(namespace, key, foreign);
+}
+
+/** Resolve every reference edge this snapshot holds, against this snapshot's registries only. */
+export function resolveReferences(snapshot: Snapshot): ReferenceResult {
+    return snapshot.resolveReferences();
 }
