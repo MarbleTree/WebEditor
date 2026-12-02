@@ -157,6 +157,24 @@ conclusion **`success`** (jobs `engine` `143356140309`, `host` `143356856065`), 
 typecheck clean, `vitest run` 21 files / 353 tests, `playwright test` 1 passed, live Blazor interop 2 passed with the
 served asset at 238,161 bytes, `dotnet build` 0 warnings / 0 errors, `dotnet test` Failed 0 / Passed 122 / Total 122.
 
+**Closure patch Linux CI evidence.** Linux workflow run **`46953646706`** —
+https://github.com/MarbleTree/WebEditor/actions/runs/46953646706 — workflow `WE-M1 toolchain verification`, branch
+`master`, head `6e3c7fc9e458789349c5333d057b094d3ddb483a` (the documentation-only commit recording the closure evidence),
+status `completed`, conclusion **`success`** (jobs `engine` `143721699146`, `host` `143722400276`), reproducing the
+closure measurements: typecheck clean, `vite build` published to `WebEditor/wwwroot/js/engine/index.mjs`, `fixtures:verify`
+19 accept / 34 refuse with the 53-fixture table, `vitest run` **25 files / 406 tests passed**, `playwright test` 1 passed,
+`tools/run-blazor-interop.mjs` served asset 239,386 chars with preflight SHA-256
+`fcd05b3530448fb7a8b1f383ca783a839ac536148dd712f71b6b1780d7504643` identical to the bundle built in the same run and 2
+passed; host job `dotnet build WebEditor.slnx` 0 warnings / 0 errors, `dotnet publish` with
+`dist-verification/wwwroot/js/engine/index.mjs` at 239,386 bytes, `dotnet test WebEditor.slnx` Failed 0 / Passed 122 /
+Skipped 0 / Total 122.
+
+The first closure run, **`46948552950`** (head `a50458529a77f2b699256a4c26ec08c4d2c4e85b`), concluded `failure` on one
+step only: the live Blazor host never answered within the interop tool's startup window although the host build itself
+succeeded, while typecheck, build, fixture provenance, `vitest run` 25 files / 406 tests and `playwright test` all passed.
+The same step passed on the run above, so the difference is host-startup timing in that run, not a code regression; both
+runs are reported rather than only the successful one.
+
 ---
 
 ### 5.4 Closure patch verification (Windows host, 2026-12-02, reported as measured)
