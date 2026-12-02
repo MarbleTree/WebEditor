@@ -37,6 +37,22 @@ function nextSnapshotToken(): string {
 
     return 'snapshot:' + snapshotSequence.toString(36) + ':' + Math.random().toString(36).substring(2, 10);
 }
+// WE-M1.2-R1 (CP-01): the construction capability. It is module-private and never leaves the
+// module, so no caller can present it - not even one that reaches the constructor through a
+// published instance's prototype (`snapshot.constructor`), which is how a JavaScript caller can
+// name a class the type system hides. The constructor refuses without the exact token, so the
+// validated factory stays the only construction path at runtime as well as at compile time.
+const CONSTRUCTION_TOKEN = { sealed: 'snapshot-construction' };
+
+/** A frozen defensive copy of a registry index record, for the public query surface. */
+function frozenRegistryEntry(entry: RegistryEntry): RegistryEntry {
+    return Object.freeze({
+        namespace: entry.namespace,
+        key: entry.key,
+        kind: entry.kind,
+        address: entry.address,
+    }) as unknown as RegistryEntry;
+}
 
 export interface SnapshotResult {
     ok: boolean;
@@ -94,14 +110,18 @@ class OwnedSnapshot {
     #depthBound: number;
     #maxDiagnostics: number;
 
-    constructor(model: DocumentModel, nodes: TraversalNode[], values: unknown[], content: Map<string, SnapshotAddress>, registry: Map<string, Map<string, RegistryEntry>>, edges: ReferenceEdge[], token: string, revision: number, limits: ModelLimits, wire: WireLimits, depthBound: number, maxDiagnostics: number) {
+    constructor(token: unknown, model: DocumentModel, nodes: TraversalNode[], values: unknown[], content: Map<string, SnapshotAddress>, registry: Map<string, Map<string, RegistryEntry>>, edges: ReferenceEdge[], token2: string, revision: number, limits: ModelLimits, wire: WireLimits, depthBound: number, maxDiagnostics: number) {
+        if (token !== CONSTRUCTION_TOKEN) {
+            throw new Error('a snapshot can only be published by the validated factory');
+        }
+
         this.#model = model;
         this.#nodes = nodes;
         this.#values = values;
         this.#content = content;
         this.#registry = registry;
         this.#edges = edges;
-        this.#token = token;
+        this.#token = token2;
         this.#revision = revision;
         this.#limits = limits;
         this.#wire = wire;
@@ -164,7 +184,7 @@ class OwnedSnapshot {
                 const bucket = registry.get(namespace);
                 const entry = bucket === undefined ? undefined : bucket.get(key);
 
-                return entry === undefined ? null : entry;
+                return entry === undefined ? null : frozenRegistryEntry(entry);
             },
             keys: (namespace: string) => {
                 const bucket = registry.get(namespace);
@@ -175,7 +195,9 @@ class OwnedSnapshot {
     }
 
     walk(options: WalkOptions | null): TraversalResult {
-        const optionFaults = rejectInvalidWalkOptions(options, options === null ? null : options.maxNodes);
+        // The option record is proved to be a record before its budget is read out of it, so a
+        // malformed record cannot drive an allowance read (CP-04).
+        const optionFaults = rejectInvalidWalkOptions(options);
 
         if (optionFaults.length > 0) {
             const kept = optionFaults.length > this.#maxDiagnostics ? optionFaults.slice(0, this.#maxDiagnostics) : optionFaults;
@@ -183,8 +205,13 @@ class OwnedSnapshot {
             return { ok: false, nodes: [], diagnostics: kept, truncated: optionFaults.length > kept.length };
         }
 
-        const requested = options === null ? null : options.maxNodes;
-        const maxNodes = requested === null ? this.#limits.maxNodes : (requested < this.#limits.maxNodes ? requested : this.#limits.maxNodes);
+        // An omitted budget (absent record, absent property, `null` or `undefined`) inherits the
+        // snapshot's own node allowance; a supplied budget is clamped down to it, so a caller can
+        // ask for a smaller walk but never for one wider than the snapshot was built to hold.
+        const requested = options === null || options === undefined ? null : (options as WalkOptions).maxNodes;
+        const maxNodes = requested === null || requested === undefined
+            ? this.#limits.maxNodes
+            : (requested < this.#limits.maxNodes ? requested : this.#limits.maxNodes);
         const collected: Finding[] = [];
         let truncated = false;
         const sink: DiagnosticSink = {
@@ -305,8 +332,19 @@ class OwnedSnapshot {
 
         const qualified = address as unknown as SnapshotAddress;
 
+        // The document root has no enclosing occurrence; that is the documented answer rather than
+        // a refusal.
         if (qualified.path.length === 0) {
             return { status: LOOKUP_STATUS.notFound, node: null, address: null };
+        }
+
+        // The complete source address is proved before its parent is taken (CP-03), so an
+        // occurrence that does not exist, a container this kind cannot hold, or an index past the
+        // end of a real collection refuses with the same status direct resolution gives.
+        const source = resolveAddress(this.#model, this.#token, qualified.path, this.#depthBound);
+
+        if (source.status !== LOOKUP_STATUS.found) {
+            return { status: source.status, node: null, address: null };
         }
 
         return this.resolveAddressQuery(parentAddressOf(qualified), null);
@@ -368,7 +406,9 @@ class OwnedSnapshot {
             return { status: LOOKUP_STATUS.notFound, entry: null };
         }
 
-        return { status: LOOKUP_STATUS.found, entry };
+        // The index record itself stays private: the caller receives a frozen defensive copy, so a
+        // write into a handed-out entry cannot reach the record this snapshot looks up with.
+        return { status: LOOKUP_STATUS.found, entry: frozenRegistryEntry(entry) };
     }
 
     /** Resolve every reference edge this snapshot holds, against this snapshot's registries only. */
@@ -422,17 +462,29 @@ class OwnedSnapshot {
 }
 
 export function createSnapshot(model: DocumentModel, options: SnapshotOptions | null): SnapshotResult {
-    const modelOverrides: ModelLimitOverrides | null = options === null ? null : options.limits;
-    const wireOverrides: WireLimitOverrides | null = options === null ? null : options.wire;
+    // The option record is proved to be a record before any allowance is read out of it (CP-04),
+    // so a malformed record cannot drive a read of the limit families it names.
+    const snapshotFaults = rejectInvalidSnapshotSettings(options);
+
+    if (snapshotFaults.length > 0) {
+        const kept = snapshotFaults.length > DEFAULT_SNAPSHOT_DIAGNOSTICS
+            ? snapshotFaults.slice(0, DEFAULT_SNAPSHOT_DIAGNOSTICS)
+            : snapshotFaults;
+
+        return { ok: false, snapshot: null, diagnostics: kept, truncated: snapshotFaults.length > kept.length };
+    }
+
+    const modelOverrides: ModelLimitOverrides | null = options === null || options === undefined ? null : (options as unknown as SnapshotOptions).limits;
+    const wireOverrides: WireLimitOverrides | null = options === null || options === undefined ? null : (options as unknown as SnapshotOptions).wire;
     const limits = modelLimitsOf(modelOverrides);
     const wire = wireLimitsOf(wireOverrides);
 
-    // An omitted budget keeps the approved default; a supplied budget has already been
-    // validated, so it is carried through verbatim rather than truncated or clamped.
-    const suppliedDiagnostics = options === null ? undefined : options.maxDiagnostics;
-    const suppliedRevision = options === null || options.revision === null ? undefined : options.revision;
+    // An omitted budget keeps the approved default; a supplied budget has already been validated,
+    // so it is carried through verbatim rather than truncated or clamped.
+    const suppliedDiagnostics = options === null || options === undefined ? undefined : (options as unknown as SnapshotOptions).maxDiagnostics;
+    const rawRevision = options === null || options === undefined ? null : (options as unknown as SnapshotOptions).revision;
     const maxDiagnostics = suppliedDiagnostics === undefined ? DEFAULT_SNAPSHOT_DIAGNOSTICS : suppliedDiagnostics;
-    const revision = suppliedRevision === undefined ? 1 : suppliedRevision;
+    const revision = rawRevision === null || rawRevision === undefined ? 1 : rawRevision;
 
     const diagnostics: Finding[] = [];
     let truncated = false;
@@ -449,19 +501,17 @@ export function createSnapshot(model: DocumentModel, options: SnapshotOptions | 
         },
     };
 
-    // Invalid configuration is kept distinct from invalid document content. The snapshot's own
-    // budget and revision are checked with the same rules as the two limit families, and an
-    // option record that is not a record at all is refused before any allowance is read.
+    // The two limit records the snapshot options name are checked after the record itself has been
+    // proved, so an unusable family is reported apart from the document content it would govern.
     const settingsFaults = rejectInvalidModelSettings(modelOverrides, limits)
         .concat(rejectInvalidWireSettings(wireOverrides, wire))
-        .concat(rejectInvalidSnapshotSettings(options))
         .concat(rejectInvalidAllowanceRecord(modelOverrides, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'))
         .concat(rejectInvalidAllowanceRecord(wireOverrides, 'the wire limit record', WIRE_LIMIT_KEYS, 'validation.settingsInvalid'));
 
     if (settingsFaults.length > 0) {
         // The settings are unusable, so the refusal is reported with the approved default budget
         // rather than a budget the caller might have corrupted.
-        const budget = maxDiagnostics === DEFAULT_SNAPSHOT_DIAGNOSTICS ? maxDiagnostics : DEFAULT_SNAPSHOT_DIAGNOSTICS;
+        const budget = DEFAULT_SNAPSHOT_DIAGNOSTICS;
         const kept = settingsFaults.length > budget ? settingsFaults.slice(0, budget) : settingsFaults;
 
         return { ok: false, snapshot: null, diagnostics: kept, truncated: settingsFaults.length > kept.length };
@@ -524,7 +574,12 @@ export function createSnapshot(model: DocumentModel, options: SnapshotOptions | 
     }
 
     const depthBound = (limits.maxBlockDepth + limits.maxListDepth + limits.maxTableDepth) * 4 + 16;
-    const snapshot = new OwnedSnapshot(copy.model, walk.nodes, walk.values, content.index, registry.index, references.edges, token, revision, limits, wire, depthBound, maxDiagnostics);
+    const snapshot = new OwnedSnapshot(CONSTRUCTION_TOKEN, copy.model, walk.nodes, walk.values, content.index, registry.index, references.edges, token, revision, limits, wire, depthBound, maxDiagnostics);
+
+    // A published instance is frozen, so a caller cannot shadow a query method or replace a
+    // property on the object the factory handed out (CP-01). The accessors on the query surface
+    // stay readable because they belong to the implementation, not to the instance.
+    Object.freeze(snapshot);
 
     // Registration is the only place an object becomes a snapshot, and only this factory can reach
     // it, so a hand-built look-alike is never a member of the set.

@@ -56,8 +56,8 @@ export const CHILD_CONTAINERS: Record<string, string[]> = {
 export const ID_BEARING_KINDS = ['section', 'block', 'list-item', 'table-row', 'table-cell'];
 
 export interface AddressStep {
-    container: string;
-    index: number;
+    readonly container: string;
+    readonly index: number;
 }
 
 // A structural path describes a location inside a document structure. It is a *shape*, not a
@@ -80,10 +80,17 @@ export interface SnapshotAddress {
     readonly path: StructuralPath;
 }
 
-// A structural address is handed out frozen: the arrays and steps a caller receives are its own
-// copies, and an attempt to write into one is refused rather than quietly corrupting an index.
+// A structural address is handed out frozen: the array and the steps a caller receives are the
+// engine's own copies (WE-M1.2-R1 CP-02), so freezing them cannot freeze a caller-owned step and
+// an attempt to write into a handed-out path is refused rather than quietly corrupting an index.
 export function frozenAddress(steps: StructuralPath): StructuralPath {
-    const copy = steps.slice();
+    const copy: AddressStep[] = [];
+
+    for (let index = 0; index < steps.length; index += 1) {
+        const step = steps[index];
+
+        copy.push({ container: step.container, index: step.index });
+    }
 
     for (let index = 0; index < copy.length; index += 1) {
         Object.freeze(copy[index]);
@@ -102,8 +109,9 @@ export function frozenStep(container: string, index: number): AddressStep {
     return step;
 }
 
-// The qualified form of a structural path inside one snapshot. The path is copied and frozen, so a
-// caller holding the address cannot reach the snapshot's own step arrays.
+// The qualified form of a structural path inside one snapshot. The path and its steps are the
+// engine's own frozen copies, so a caller holding the address cannot reach the snapshot's own
+// step arrays and a caller-supplied path is never frozen on the way in.
 export function frozenSnapshotAddress(snapshotId: string, steps: StructuralPath): SnapshotAddress {
     return Object.freeze({ snapshotId, path: frozenAddress(steps) }) as SnapshotAddress;
 }

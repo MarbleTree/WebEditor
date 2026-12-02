@@ -4,7 +4,7 @@
 // structured diagnostics; a partially bound model is never handed out as valid.
 
 import { CLASSIFICATION, CODE, Finding, BindContext, decideClassification, classifyScan, boundedKey, SEVERITY_ERROR } from './validation/diagnostics';
-import { WireLimits, ModelLimits, defaultWireLimits, defaultModelLimits, wireLimitsOf, modelLimitsOf, rejectInvalidWireSettings, rejectInvalidModelSettings, rejectInvalidAllowanceRecord, rejectInvalidSnapshotSettings, rejectInvalidWalkOptions, LOAD_OPTION_KEYS, VALIDATE_OPTION_KEYS, SERIALIZE_OPTION_KEYS, WIRE_LIMIT_KEYS, MODEL_LIMIT_KEYS, SNAPSHOT_OPTION_KEYS, WALK_OPTION_KEYS, MAX_DIAGNOSTICS_CEILING, REVISION_CEILING, WireLimitOverrides, ModelLimitOverrides } from './validation/limits';
+import { WireLimits, ModelLimits, defaultWireLimits, defaultModelLimits, wireLimitsOf, modelLimitsOf, rejectInvalidWireSettings, rejectInvalidModelSettings, rejectInvalidAllowanceRecord, rejectInvalidSnapshotSettings, LOAD_OPTION_KEYS, VALIDATE_OPTION_KEYS, SERIALIZE_OPTION_KEYS, WIRE_LIMIT_KEYS, MODEL_LIMIT_KEYS, SNAPSHOT_OPTION_KEYS, MAX_DIAGNOSTICS_CEILING, REVISION_CEILING, WireLimitOverrides, ModelLimitOverrides } from './validation/limits';
 import { scanWire, parseDom, DomObject, DomValue } from './serialization/wire';
 import { envelopeDecision, bindDocument } from './model/binder';
 import { validateDocument as validateModelShape } from './validation/validator';
@@ -129,10 +129,6 @@ function encodedSizeWithin(text: string, maxBytes: number): number {
 }
 
 export function loadDocument(input: Uint8Array | string, options: LoadOptions | null): LoadResult {
-    const settings = optionsForLoad(options);
-    const wire = wireLimitsOf(settings.wire);
-    const modelLimits = modelLimitsOf(settings.model);
-
     // Every refusal funnels through here, so the diagnostic budget is enforced once
     // and `truncated` is derived from whether a finding was actually dropped rather
     // than being hard-coded. Callers may assert that a path already knows it dropped
@@ -151,9 +147,20 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
         };
     };
 
+    // The option record is proved to be a record before any allowance is read out of it (CP-04),
+    // so a malformed record cannot drive a read of the limit families it names.
+    const recordFaults = rejectInvalidAllowanceRecord(options, 'the load options', LOAD_OPTION_KEYS, CODE.settingsInvalid);
+
+    if (recordFaults.length > 0) {
+        return refused(recordFaults, CLASSIFICATION.structural, false, defaultWireLimits().maxDiagnostics);
+    }
+
+    const settings = optionsForLoad(options);
+    const wire = wireLimitsOf(settings.wire);
+    const modelLimits = modelLimitsOf(settings.model);
+
     const settingsFindings = rejectInvalidWireSettings(settings.wire, wire)
         .concat(rejectInvalidModelSettings(settings.model, modelLimits))
-        .concat(rejectInvalidAllowanceRecord(options, 'the load options', LOAD_OPTION_KEYS, CODE.settingsInvalid))
         .concat(rejectInvalidAllowanceRecord(settings.wire, 'the wire limit record', WIRE_LIMIT_KEYS, CODE.settingsInvalid))
         .concat(rejectInvalidAllowanceRecord(settings.model, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'));
 
@@ -313,13 +320,23 @@ function mergeFindings(first: Finding[], second: Finding[], maxDiagnostics: numb
 }
 
 export function validateDocument(model: DocumentModel, options: ValidateOptions | null): ValidationResult {
-    const modelOverrides = options === null ? null : options.model;
-    const wireOverrides = options === null ? null : options.wire;
+    // The option record is proved to be a record before any allowance is read out of it (CP-04).
+    const recordFaults = rejectInvalidAllowanceRecord(options, 'the validation options', VALIDATE_OPTION_KEYS, CODE.settingsInvalid);
+
+    if (recordFaults.length > 0) {
+        const kept = recordFaults.length > defaultWireLimits().maxDiagnostics
+            ? recordFaults.slice(0, defaultWireLimits().maxDiagnostics)
+            : recordFaults;
+
+        return { valid: false, truncated: recordFaults.length > kept.length, diagnostics: kept, nodeCount: 0 };
+    }
+
+    const modelOverrides = options === null || options === undefined ? null : (options as unknown as ValidateOptions).model;
+    const wireOverrides = options === null || options === undefined ? null : (options as unknown as ValidateOptions).wire;
     const limits = modelLimitsOf(modelOverrides);
     const wire = wireLimitsOf(wireOverrides);
     const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits)
         .concat(rejectInvalidWireSettings(wireOverrides, wire))
-        .concat(rejectInvalidAllowanceRecord(options, 'the validation options', VALIDATE_OPTION_KEYS, CODE.settingsInvalid))
         .concat(rejectInvalidAllowanceRecord(wireOverrides, 'the wire limit record', WIRE_LIMIT_KEYS, CODE.settingsInvalid))
         .concat(rejectInvalidAllowanceRecord(modelOverrides, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'));
 
@@ -336,13 +353,23 @@ export function validateDocument(model: DocumentModel, options: ValidateOptions 
 }
 
 export function serializeDocument(model: DocumentModel, options: SerializeOptions | null): SerializeResult {
-    const modelOverrides = options === null ? null : options.model;
-    const wireOverrides = options === null ? null : options.wire;
+    // The option record is proved to be a record before any allowance is read out of it (CP-04).
+    const recordFaults = rejectInvalidAllowanceRecord(options, 'the serialization options', SERIALIZE_OPTION_KEYS, CODE.settingsInvalid);
+
+    if (recordFaults.length > 0) {
+        const kept = recordFaults.length > defaultWireLimits().maxDiagnostics
+            ? recordFaults.slice(0, defaultWireLimits().maxDiagnostics)
+            : recordFaults;
+
+        return { ok: false, text: '', diagnostics: kept, truncated: recordFaults.length > kept.length };
+    }
+
+    const modelOverrides = options === null || options === undefined ? null : (options as unknown as SerializeOptions).model;
+    const wireOverrides = options === null || options === undefined ? null : (options as unknown as SerializeOptions).wire;
     const limits = modelLimitsOf(modelOverrides);
     const wire = wireLimitsOf(wireOverrides);
     const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits)
         .concat(rejectInvalidWireSettings(wireOverrides, wire))
-        .concat(rejectInvalidAllowanceRecord(options, 'the serialization options', SERIALIZE_OPTION_KEYS, CODE.settingsInvalid))
         .concat(rejectInvalidAllowanceRecord(wireOverrides, 'the wire limit record', WIRE_LIMIT_KEYS, CODE.settingsInvalid))
         .concat(rejectInvalidAllowanceRecord(modelOverrides, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'));
 

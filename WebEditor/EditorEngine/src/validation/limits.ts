@@ -207,10 +207,16 @@ function describeAllowance(value: unknown): string {
 // Reading an allowance out of a record only makes sense once the record is known to be a record.
 // `null` is the documented "use the approved defaults" value and an absent property is an omitted
 // allowance, so both stay legal. Anything else - an array, a string, a number, a function, a class
-// instance, a null-prototype object - is an invalid option object, and a plain record carrying a
-// key the family never defines is a caller typo that would otherwise be silently ignored. Neither
-// is repaired into a default: both refuse the call with the family's own settings code, so a
-// malformed record can never widen, bypass or silently default a resource budget.
+// instance - is an invalid option object, and a plain record carrying a key the family never defines
+// is a caller typo that would otherwise be silently ignored. Neither is repaired into a default:
+// both refuse the call with the family's own settings code, so a malformed record can never widen,
+// bypass or silently default a resource budget.
+//
+// A record whose prototype is `null` is accepted as a plain record on the same terms as
+// `Object.prototype`: it inherits no allowance either, so it cannot smuggle a hidden one, and
+// rejecting it would refuse records callers legitimately build with `Object.setPrototypeOf`.
+// Anything with a non-null inherited prototype is refused because its prototype could carry
+// allowances the family never declared.
 // ---------------------------------------------------------------------------
 
 function isPlainAllowanceRecord(record: unknown): boolean {
@@ -327,10 +333,13 @@ export function rejectInvalidSnapshotSettings(options: unknown): Finding[] {
     return found;
 }
 
-// A traversal budget. An omitted value inherits the snapshot's own node allowance; a supplied
-// value must be a positive integer and is still clamped down to the snapshot's limit, so a caller
-// can ask for a smaller walk but can never ask a snapshot to walk more than it was built to hold.
-export function rejectInvalidWalkOptions(options: unknown, maxNodes: number | null): Finding[] {
+// A traversal budget. An omitted value (an absent record, an absent property, `null` or `undefined`)
+// inherits the snapshot's own node allowance; a supplied value must be a positive safe integer and
+// is still clamped down to that allowance, so a caller can ask for a smaller walk but can never ask
+// a snapshot to walk more than it was built to hold. There is no separate walk ceiling to enforce:
+// the effective ceiling is always the snapshot's `limits.maxNodes`, which the model family already
+// bounds by MODEL_NODE_CEILING. The record is proved before its budget is read (CP-04).
+export function rejectInvalidWalkOptions(options: unknown): Finding[] {
     const found = rejectInvalidAllowanceRecord(options, 'the walk options', WALK_OPTION_KEYS, 'validation.settingsInvalid');
 
     if (found.length > 0) {
@@ -341,15 +350,18 @@ export function rejectInvalidWalkOptions(options: unknown, maxNodes: number | nu
         return [];
     }
 
-    if (maxNodes === null || maxNodes === undefined) {
+    const supplied = (options as Record<string, unknown>).maxNodes;
+
+    if (supplied === null || supplied === undefined) {
+        // omitted -> the snapshot's own allowance
         return [];
     }
 
-    if (typeof maxNodes !== 'number' || !Number.isSafeInteger(maxNodes) || maxNodes < 1) {
+    if (typeof supplied !== 'number' || !Number.isSafeInteger(supplied) || supplied < 1) {
         found.push({
             code: 'validation.settingsInvalid',
             severity: 'error',
-            message: 'maxNodes must be an integer of at least 1; the supplied budget ' + describeAllowance(maxNodes) + ' is refused rather than replaced by a default.',
+            message: 'maxNodes must be an integer of at least 1; the supplied budget ' + describeAllowance(supplied) + ' is refused rather than replaced by a default.',
             path: null,
         });
     }

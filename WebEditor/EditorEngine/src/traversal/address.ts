@@ -125,7 +125,10 @@ export function childAddressesOf(model: DocumentModel, snapshotId: string, addre
     return { status: 'found', addresses };
 }
 
-// The addresses of every sibling: the whole collection the node's own step indexes.
+// The addresses of every sibling: the whole collection the node's own step indexes. The complete
+// source address is proved first (WE-M1.2-R1 CP-03), so an occurrence that does not exist, a
+// container this kind cannot hold, or an index past the end of a real collection refuses with the
+// same status direct resolution gives, rather than answering with the parent's collection.
 export function siblingAddressesOf(model: DocumentModel, snapshotId: string, address: StructuralPath, depthBound: number): AddressList {
     const steps = address as AddressStep[];
 
@@ -133,15 +136,21 @@ export function siblingAddressesOf(model: DocumentModel, snapshotId: string, add
         return { status: 'found', addresses: [] };
     }
 
-    const parentAddress = steps.slice(0, steps.length - 1);
-    const path = resolvePath(model, parentAddress, depthBound);
+    const source = resolvePath(model, steps, depthBound);
 
-    if (path.status !== 'found') {
-        return { status: path.status, addresses: [] };
+    if (source.status !== 'found') {
+        return { status: source.status, addresses: [] };
+    }
+
+    const parentAddress = steps.slice(0, steps.length - 1);
+    const parent = resolvePath(model, parentAddress, depthBound);
+
+    if (parent.status !== 'found') {
+        return { status: parent.status, addresses: [] };
     }
 
     const container = steps[steps.length - 1].container;
-    const collection = (path.value as unknown as Record<string, unknown>)[container];
+    const collection = (parent.value as unknown as Record<string, unknown>)[container];
 
     if (!Array.isArray(collection)) {
         return { status: 'not-found', addresses: [] };
