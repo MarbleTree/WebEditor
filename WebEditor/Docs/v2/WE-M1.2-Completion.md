@@ -12,7 +12,7 @@ Date: 2026-12-14
 | Item | Value |
 |---|---|
 | Baseline repository revision | `ae6211478f53a8e0e2d67711faf4c97fbf19cdaf` (branch `master`; working tree clean; independently verified successful Linux workflow run `46728648994`) |
-| Resulting repository revision | the WE-M1.2 commit created 2026-12-14 (contains this report; see `git log`) |
+| Resulting repository revision | `0a3775d5e6a3efda61befa64bc33f23e048ec27e` (branch `master`, "WE-M1.2 Document Traversal, Stable Identity and Reference Resolution", pushed 2026-12-14) |
 | Pinned upstream contract revision | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (`MarbleTree/DocumentPlatform`, branch `main`) |
 | Contract re-verification during WE-M1.2 | `git ls-remote https://github.com/MarbleTree/DocumentPlatform.git HEAD refs/heads/main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` for both `HEAD` and `refs/heads/main`, exit 0 — **unchanged**, so no upstream drift reconciliation was required |
 | Implemented profile | canonical flow profile `urn:djson:schema:v2:r0.4:profile:m1-flow` only |
@@ -117,10 +117,12 @@ All commands were run on the Windows host 2026-12-14; the Linux CI run is record
 
 ### 5.3 Linux CI evidence
 
-The Linux workflow run verifying the WE-M1.2 revision is recorded here once the push is verified:
+The Linux workflow run verifying the WE-M1.2 revision:
 
 - Workflow: `WE-M1 toolchain verification`, branch `master`, `ubuntu-24.04`, jobs `engine` then `host` (`needs: engine`).
-- Run: **to be recorded after the push** — see §5.4 below.
+- Run: **`46800101138`** — https://github.com/MarbleTree/WebEditor/actions/runs/46800101138 — head `0a3775d5e6a3efda61befa64bc33f23e048ec27e` (this WE-M1.2 commit), status `completed`, conclusion **`success`**.
+- Job `engine` `143184034815` — **success**: `npm ci`, typecheck clean, `vite build` publishing `dist/webeditor-engine.esm.js` 228.97 kB, `fixtures:verify` 19 accept / 34 refuse with the 53-fixture conformance table, `vitest run` **Test Files 15 passed (15), Tests 224 passed (224)**, `playwright test` **1 passed (987ms)**, `tools/run-blazor-interop.mjs` engine asset served at `/js/engine/index.mjs` (228,970 chars, sha256 `ed03f3b080a6ed2ca53d3566858f6e381d48273dbb415601d445f5236e0a0788` — identical to the bundle built in the same run), **2 passed (1.9s)**.
+- Job `host` `143184454813` — **success**: `dotnet restore`/`build WebEditor.slnx` → `Build succeeded. 0 Warning(s) 0 Error(s)`, `dotnet publish WebEditor/WebEditor.csproj -o dist-verification` with `ls -l dist-verification/wwwroot/js/engine/index.mjs` → `228970` bytes (publish output outside the Blazor project tree), `dotnet test WebEditor.slnx` → `Passed! - Failed: 0, Passed: 122, Skipped: 0, Total: 122`.
 
 The runs `46728648994` (baseline), `46727808667` (WE-M1.1-R1 corrective) and `46685497358` (WE-M1.1 CI fix) are evidence for those revisions only and are never reused as evidence for this revision.
 
@@ -152,7 +154,7 @@ The runs `46728648994` (baseline), `46727808667` (WE-M1.1-R1 corrective) and `46
 | All 19 accepted fixtures pass snapshot and round-trip verification | ✅ |
 | TypeScript, browser and .NET tests pass | ✅ §5 |
 | Published engine asset verified | ✅ 228,970 bytes, SHA-256 preflight match |
-| Linux CI succeeds | ✅ §5.3 (recorded after push) |
+| Linux CI succeeds | ✅ run `46800101138`, conclusion `success` (§5.3) |
 | Performance baseline recorded | ✅ `WE-M1.2-Performance-Baseline.md` |
 | No unauthorized functionality introduced | ✅ no selection, positions, mutation, transactions, undo/redo, renderer, incremental indexing, persistent data structures |
 
