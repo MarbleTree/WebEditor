@@ -124,6 +124,8 @@ The Linux workflow run verifying the WE-M1.2 revision:
 - Job `engine` `143184034815` — **success**: `npm ci`, typecheck clean, `vite build` publishing `dist/webeditor-engine.esm.js` 228.97 kB, `fixtures:verify` 19 accept / 34 refuse with the 53-fixture conformance table, `vitest run` **Test Files 15 passed (15), Tests 224 passed (224)**, `playwright test` **1 passed (987ms)**, `tools/run-blazor-interop.mjs` engine asset served at `/js/engine/index.mjs` (228,970 chars, sha256 `ed03f3b080a6ed2ca53d3566858f6e381d48273dbb415601d445f5236e0a0788` — identical to the bundle built in the same run), **2 passed (1.9s)**.
 - Job `host` `143184454813` — **success**: `dotnet restore`/`build WebEditor.slnx` → `Build succeeded. 0 Warning(s) 0 Error(s)`, `dotnet publish WebEditor/WebEditor.csproj -o dist-verification` with `ls -l dist-verification/wwwroot/js/engine/index.mjs` → `228970` bytes (publish output outside the Blazor project tree), `dotnet test WebEditor.slnx` → `Passed! - Failed: 0, Passed: 122, Skipped: 0, Total: 122`.
 
+- Follow-up run: **`46800812740`** — https://github.com/MarbleTree/WebEditor/actions/runs/46800812740 — head `1845d1133cdcc6eb14dd96a5413ef52040834937` (the documentation-only commit that records the evidence above), status `completed`, conclusion **`success`**, jobs `engine` `143186471401` and `host` `143186905685`. It reproduces the same measurements (224 unit tests / 15 files, 53 fixtures, 228,970-byte bundle, 1 Playwright engine test, 2 live Blazor tests, 122 .NET tests).
+
 The runs `46728648994` (baseline), `46727808667` (WE-M1.1-R1 corrective) and `46685497358` (WE-M1.1 CI fix) are evidence for those revisions only and are never reused as evidence for this revision.
 
 ## 6. Acceptance criteria
