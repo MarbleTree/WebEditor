@@ -10,8 +10,8 @@ import { DiagnosticSink, SEVERITY_ERROR, boundedKey } from '../validation/diagno
 
 export const REGISTRY_NAMESPACES = ['styles', 'numbering', 'numberingInstances', 'resources'];
 
-function frozenRegistryAddress(namespace: string, key: string): RegistryAddress {
-    const address: RegistryAddress = { kind: 'registry', namespace, key };
+function frozenRegistryAddress(snapshotId: string, namespace: string, key: string): RegistryAddress {
+    const address: RegistryAddress = { kind: 'registry', snapshotId, namespace, key };
 
     Object.freeze(address);
 
@@ -24,7 +24,7 @@ export interface RegistryIndexOutcome {
     overBudget: boolean;
 }
 
-export function buildRegistryIndex(model: DocumentModel, maxEntries: number, sink: DiagnosticSink): RegistryIndexOutcome {
+export function buildRegistryIndex(model: DocumentModel, snapshotId: string, maxEntries: number, sink: DiagnosticSink): RegistryIndexOutcome {
     const index = new Map<string, Map<string, RegistryEntry>>();
     let entries = 0;
     let overBudget = false;
@@ -52,7 +52,7 @@ export function buildRegistryIndex(model: DocumentModel, maxEntries: number, sin
             namespace,
             key,
             kind,
-            address: frozenRegistryAddress(namespace, key),
+            address: frozenRegistryAddress(snapshotId, namespace, key),
         }) as unknown as RegistryEntry);
 
         entries += 1;

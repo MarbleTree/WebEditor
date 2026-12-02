@@ -9,7 +9,8 @@ import { TRANSACTIONS_LAYER } from './transactions/index';
 import { HISTORY_LAYER } from './history/index';
 import { RENDERING_LAYER } from './rendering/index';
 import { LAYOUT_LAYER } from './layout/index';
-import { loadDocument, validateDocument, serializeDocument, createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences } from './api';
+import { loadDocument, validateDocument, serializeDocument, createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences, snapshotAddress } from './api';
+import { isOwnedSnapshot } from './snapshot/snapshot';
 
 export const LAYERS = [
     INTEROP_LAYER,
@@ -38,4 +39,5 @@ export function engineBuild(): string {
 
 export { ping, registerRoot, registeredRootCount, disposeRoot, INTEROP_LAYER };
 export { loadDocument, validateDocument, serializeDocument };
-export { createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences };
+export { createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences, snapshotAddress };
+export { isOwnedSnapshot };

@@ -16,6 +16,10 @@ import { DocumentModel } from '../src/model/kinds';
 
 const MIN_DOC = '{"schema":"djson","version":2,"layoutMode":"flow","sections":[{"id":"s1","blocks":[]}]}';
 
+// WE-M1.2-R1: the standalone index helpers below are not snapshots, but every address they mint is
+// snapshot-qualified, so they carry this token instead of a bare structural path.
+const STANDALONE = 'test-snapshot';
+
 function fixtureText(name: string): string {
     let dir = process.cwd();
 
@@ -57,7 +61,7 @@ function registryOf(model: DocumentModel): RegistryIndexOutcome {
             findings.push({ code, severity, message, path });
         },
     };
-    const outcome = buildRegistryIndex(model, 1_024, sink);
+    const outcome = buildRegistryIndex(model, STANDALONE, 1_024, sink);
 
     return { index: outcome.index, entries: outcome.entries, overBudget: outcome.overBudget };
 }
@@ -151,7 +155,7 @@ describe('WE-M1.2 typed registry indexes', () => {
                 findings.push({ code, severity, message, path });
             },
         };
-        const outcome = buildRegistryIndex(model, 2, sink);
+        const outcome = buildRegistryIndex(model, STANDALONE, 2, sink);
 
         expect(outcome.overBudget).toBe(true);
         expect(outcome.entries).toBe(2);
@@ -211,7 +215,7 @@ describe('WE-M1.2 reference resolution', () => {
         const registry = registryOf(loadModel(fixtureText('accept-minimal-flow'))).index;
         const edge: ReferenceEdge = {
             sourceKind: 'structural',
-            address: [{ container: 'sections', index: 0 }],
+            address: { snapshotId: STANDALONE, path: [{ container: 'sections', index: 0 }] },
             role: 'styleId',
             namespace: 'styles',
             key: 'ghost',
@@ -247,7 +251,7 @@ describe('WE-M1.2 reference resolution', () => {
         const registry = registryOf(loadModel(fixtureText('accept-full-m1-flow'))).index;
         const edge: ReferenceEdge = {
             sourceKind: 'structural',
-            address: [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }],
+            address: { snapshotId: STANDALONE, path: [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }] },
             role: 'styleId',
             namespace: 'styles',
             key: 'Em',
@@ -278,6 +282,7 @@ describe('WE-M1.2 reference resolution', () => {
         // and only a return to an entry already visited is a cycle.
         const chain: ReferenceChain = followReferenceChain(
             outcome.snapshot.referenceEdges(),
+            outcome.snapshot.identity,
             'styles',
             'Heading1',
             'basedOn',
@@ -295,7 +300,7 @@ describe('WE-M1.2 reference resolution', () => {
         const loop: ReferenceEdge[] = [
             {
                 sourceKind: 'registry',
-                address: { kind: 'registry', namespace: 'styles', key: 'a' },
+                address: { kind: 'registry', snapshotId: STANDALONE, namespace: 'styles', key: 'a' },
                 role: 'basedOn',
                 namespace: 'styles',
                 key: 'b',
@@ -303,7 +308,7 @@ describe('WE-M1.2 reference resolution', () => {
             },
             {
                 sourceKind: 'registry',
-                address: { kind: 'registry', namespace: 'styles', key: 'b' },
+                address: { kind: 'registry', snapshotId: STANDALONE, namespace: 'styles', key: 'b' },
                 role: 'basedOn',
                 namespace: 'styles',
                 key: 'a',
@@ -311,7 +316,7 @@ describe('WE-M1.2 reference resolution', () => {
             },
         ];
 
-        const chain = followReferenceChain(loop, 'styles', 'a', 'basedOn', 16);
+        const chain = followReferenceChain(loop, STANDALONE, 'styles', 'a', 'basedOn', 16);
 
         expect(chain.cycle).toBe(true);
         expect(chain.steps.length).toBe(2);
@@ -321,7 +326,7 @@ describe('WE-M1.2 reference resolution', () => {
         for (let step = 0; step < 40; step += 1) {
             long.push({
                 sourceKind: 'registry',
-                address: { kind: 'registry', namespace: 'styles', key: 'k' + step },
+                address: { kind: 'registry', snapshotId: STANDALONE, namespace: 'styles', key: 'k' + step },
                 role: 'basedOn',
                 namespace: 'styles',
                 key: 'k' + (step + 1),
@@ -329,7 +334,7 @@ describe('WE-M1.2 reference resolution', () => {
             });
         }
 
-        const bounded = followReferenceChain(long, 'styles', 'k0', 'basedOn', 8);
+        const bounded = followReferenceChain(long, STANDALONE, 'styles', 'k0', 'basedOn', 8);
 
         expect(bounded.cycle).toBe(false);
         expect(bounded.truncated).toBe(true);

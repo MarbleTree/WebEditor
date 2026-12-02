@@ -6,7 +6,7 @@
 // block naming a style, an image naming a resource or a numbering instance naming a definition is
 // a relationship, not a child, and reference resolution is a separate operation.
 import { DocumentModel } from '../model/kinds';
-import { CHILD_CONTAINERS, CONTAINER_CHILD, TraversalNode, AddressStep, contentIdOf, frozenAddress } from './types';
+import { CHILD_CONTAINERS, CONTAINER_CHILD, TraversalNode, contentIdOf, frozenAddress, frozenStep, frozenSnapshotAddress, SnapshotAddress, StructuralPath } from './types';
 
 // The values array is internal to the snapshot that ran the walk: it keeps the model objects the
 // derived-index passes need, and it is never handed out through the public query surface.
@@ -17,25 +17,84 @@ export interface WalkOutcome {
     cycles: number;
 }
 
+// WE-M1.2-R1 (M12-F06): the frame carries a cursor into the frame's own child containers, so a
+// child is materialised one at a time instead of an eager array of every pending child. A wide
+// document therefore costs one frame at a time rather than one array per level, and the budget is
+// charged before the next frame is ever built.
 interface Frame {
     value: unknown;
     kind: string;
     container: string;
     childIndex: number;
     depth: number;
-    address: AddressStep[];
-    parent: AddressStep[] | null;
-    close: boolean;
+    path: StructuralPath;
+    address: SnapshotAddress;
+    parent: SnapshotAddress | null;
+    entered: boolean;
+    containerIndex: number;
+    cursor: number;
 }
 
-export function walkStructure(model: DocumentModel, maxNodes: number): WalkOutcome {
+// The next child of a frame, advancing the frame's own cursors. Nothing is materialised for the
+// children that have not been reached yet.
+function nextChild(frame: Frame): Frame | null {
+    const containers = CHILD_CONTAINERS[frame.kind];
+
+    if (containers === undefined) {
+        return null;
+    }
+
+    const fields = frame.value as unknown as Record<string, unknown>;
+
+    while (frame.containerIndex < containers.length) {
+        const container = containers[frame.containerIndex];
+        const collection = fields[container];
+
+        if (!Array.isArray(collection)) {
+            frame.containerIndex += 1;
+            frame.cursor = 0;
+            continue;
+        }
+
+        if (frame.cursor < collection.length) {
+            const index = frame.cursor;
+            frame.cursor += 1;
+
+            const step = frozenStep(container, index);
+            const path = frozenAddress(frame.path.concat([step]));
+
+            return {
+                value: (collection as unknown[])[index],
+                kind: CONTAINER_CHILD[container],
+                container,
+                childIndex: index,
+                depth: frame.depth + 1,
+                path,
+                address: Object.freeze({ snapshotId: frame.address.snapshotId, path }) as SnapshotAddress,
+                parent: frame.address,
+                entered: false,
+                containerIndex: 0,
+                cursor: 0,
+            };
+        }
+
+        frame.containerIndex += 1;
+        frame.cursor = 0;
+    }
+
+    return null;
+}
+
+export function walkStructure(model: DocumentModel, maxNodes: number, snapshotId: string): WalkOutcome {
     const nodes: TraversalNode[] = [];
     const values: unknown[] = [];
     let overBudget = false;
     let cycles = 0;
 
+    const rootAddress: SnapshotAddress = frozenSnapshotAddress(snapshotId, []);
+
     const stack: Frame[] = [
-        { value: model, kind: 'document', container: '', childIndex: 0, depth: 0, address: [], parent: null, close: false },
+        { value: model, kind: 'document', container: '', childIndex: 0, depth: 0, path: rootAddress.path, address: rootAddress, parent: null, entered: false, containerIndex: 0, cursor: 0 },
     ];
 
     // The objects on the current root-to-node path. A value that is its own ancestor is a cyclic
@@ -44,81 +103,47 @@ export function walkStructure(model: DocumentModel, maxNodes: number): WalkOutco
     const ancestors = new Set<unknown>();
 
     while (stack.length > 0) {
-        const frame = stack.pop();
+        const frame = stack[stack.length - 1];
 
-        if (frame === undefined) {
-            continue;
-        }
-
-        if (frame.close) {
-            ancestors.delete(frame.value);
-            continue;
-        }
-
-        if (ancestors.has(frame.value)) {
-            cycles += 1;
-            continue;
-        }
-
-        if (nodes.length >= maxNodes) {
-            overBudget = true;
-            break;
-        }
-
-        const children: Frame[] = [];
-        const containers = CHILD_CONTAINERS[frame.kind];
-        const fields = frame.value as unknown as Record<string, unknown>;
-
-        if (containers !== undefined) {
-            for (let c = 0; c < containers.length; c += 1) {
-                const container = containers[c];
-                const collection = fields[container];
-
-                if (!Array.isArray(collection)) {
-                    continue;
-                }
-
-                for (let index = 0; index < collection.length; index += 1) {
-                    children.push({
-                        value: collection[index],
-                        kind: CONTAINER_CHILD[container],
-                        container,
-                        childIndex: index,
-                        depth: frame.depth + 1,
-                        address: frozenAddress(frame.address.concat([{ container, index }])),
-                        parent: frame.address,
-                        close: false,
-                    });
-                }
+        if (!frame.entered) {
+            if (ancestors.has(frame.value)) {
+                cycles += 1;
+                stack.pop();
+                continue;
             }
+
+            if (nodes.length >= maxNodes) {
+                overBudget = true;
+                stack.pop();
+                break;
+            }
+
+            ancestors.add(frame.value);
+            frame.entered = true;
+
+            nodes.push(
+                Object.freeze({
+                    kind: frame.kind,
+                    container: frame.container,
+                    childIndex: frame.childIndex,
+                    depth: frame.depth,
+                    address: frame.address,
+                    parent: frame.parent,
+                    contentId: contentIdOf(frame.value, frame.kind),
+                }) as TraversalNode,
+            );
+            values.push(frame.value);
         }
 
-        ancestors.add(frame.value);
-        stack.push({
-            value: frame.value,
-            kind: frame.kind,
-            container: frame.container,
-            childIndex: frame.childIndex,
-            depth: frame.depth,
-            address: frame.address,
-            parent: frame.parent,
-            close: true,
-        });
+        const child = nextChild(frame);
 
-        for (let index = children.length - 1; index >= 0; index -= 1) {
-            stack.push(children[index]);
+        if (child !== null) {
+            stack.push(child);
+            continue;
         }
 
-        nodes.push({
-            kind: frame.kind,
-            container: frame.container,
-            childIndex: frame.childIndex,
-            depth: frame.depth,
-            address: frame.address,
-            parent: frame.parent === null ? null : frozenAddress(frame.parent),
-            contentId: contentIdOf(frame.value, frame.kind),
-        });
-        values.push(frame.value);
+        ancestors.delete(frame.value);
+        stack.pop();
     }
 
     return { nodes, values, overBudget, cycles };

@@ -7,9 +7,10 @@
 import { describe, test, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { loadDocument, createSnapshot, walk, findById, resolveAddress, getChildAddresses, getSiblingAddresses } from '../src/api';
+import { loadDocument, createSnapshot, walk, findById, resolveAddress, getChildAddresses, getSiblingAddresses, snapshotAddress } from '../src/api';
 import { LOOKUP_STATUS } from '../src/identity/types';
-import { NODE_KINDS, ID_BEARING_KINDS, addressText } from '../src/traversal/types';
+import { NODE_KINDS, ID_BEARING_KINDS, addressText, StructuralPath, SnapshotAddress } from '../src/traversal/types';
+import { Snapshot } from '../src/snapshot/snapshot';
 import { DocumentModel } from '../src/model/kinds';
 
 const MIN_DOC = '{"schema":"djson","version":2,"layoutMode":"flow","sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[]}]}]}';
@@ -46,6 +47,18 @@ function fieldsOf(value: unknown): Record<string, unknown> {
 
 function asModel(value: unknown): DocumentModel {
     return value as unknown as DocumentModel;
+}
+
+// WE-M1.2-R1: a structural path only becomes queryable once a snapshot qualifies it. The helper
+// exists so the tests can say "this path, in this snapshot" without repeating the ownership check.
+function qualified(snapshot: Snapshot, path: StructuralPath): SnapshotAddress {
+    const address = snapshotAddress(snapshot, path);
+
+    if (address === null) {
+        throw new Error('a snapshot always qualifies its own structural paths');
+    }
+
+    return address;
 }
 
 describe('WE-M1.2 content identity', () => {
@@ -165,7 +178,7 @@ describe('WE-M1.2 structural addressing', () => {
         }
 
         const owned = snapshot.snapshot;
-        const children = getChildAddresses(owned, []);
+        const children = getChildAddresses(owned, qualified(owned, []));
 
         expect(children.status).toBe('found');
         expect(children.addresses.length).toBe(2);
@@ -183,11 +196,12 @@ describe('WE-M1.2 structural addressing', () => {
             }
 
             expect(resolvedNode.kind).toBe('section');
-            expect(addressText(resolvedAddress)).toBe(addressText(address));
+            expect(resolvedAddress.snapshotId).toBe(address.snapshotId);
+            expect(addressText(resolvedAddress.path)).toBe(addressText(address.path));
         }
 
         const deep = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 2 }, { container: 'items', index: 0 }, { container: 'blocks', index: 0 }];
-        const resolved = resolveAddress(owned, deep, null);
+        const resolved = resolveAddress(owned, qualified(owned, deep), null);
 
         expect(resolved.status).toBe(LOOKUP_STATUS.found);
 
@@ -212,12 +226,12 @@ describe('WE-M1.2 structural addressing', () => {
         const owned = snapshot.snapshot;
 
         // A container this kind cannot hold.
-        expect(resolveAddress(owned, [{ container: 'items', index: 0 }], null).status).toBe(LOOKUP_STATUS.invalid);
-        expect(resolveAddress(owned, [{ container: 'sections', index: 0 }, { container: 'items', index: 0 }], null).status).toBe(LOOKUP_STATUS.invalid);
+        expect(resolveAddress(owned, qualified(owned, [{ container: 'items', index: 0 }]), null).status).toBe(LOOKUP_STATUS.invalid);
+        expect(resolveAddress(owned, qualified(owned, [{ container: 'sections', index: 0 }, { container: 'items', index: 0 }]), null).status).toBe(LOOKUP_STATUS.invalid);
 
         // An index that is not a whole number.
-        expect(resolveAddress(owned, [{ container: 'sections', index: -1 }], null).status).toBe(LOOKUP_STATUS.invalid);
-        expect(resolveAddress(owned, [{ container: 'sections', index: 1.5 }], null).status).toBe(LOOKUP_STATUS.invalid);
+        expect(resolveAddress(owned, qualified(owned, [{ container: 'sections', index: -1 }]), null).status).toBe(LOOKUP_STATUS.invalid);
+        expect(resolveAddress(owned, qualified(owned, [{ container: 'sections', index: 1.5 }]), null).status).toBe(LOOKUP_STATUS.invalid);
 
         // A path deeper than the snapshot's own bound.
         const endless: { container: string; index: number }[] = [];
@@ -226,7 +240,7 @@ describe('WE-M1.2 structural addressing', () => {
             endless.push({ container: 'blocks', index: 0 });
         }
 
-        expect(resolveAddress(owned, endless, null).status).toBe(LOOKUP_STATUS.invalid);
+        expect(resolveAddress(owned, qualified(owned, endless), null).status).toBe(LOOKUP_STATUS.invalid);
     });
 
     test('a well-formed address for absent content is not found', () => {
@@ -236,8 +250,8 @@ describe('WE-M1.2 structural addressing', () => {
             throw new Error('the fixture must produce a snapshot');
         }
 
-        expect(resolveAddress(snapshot.snapshot, [{ container: 'sections', index: 9 }], null).status).toBe(LOOKUP_STATUS.notFound);
-        expect(resolveAddress(snapshot.snapshot, [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }], null).status).toBe(LOOKUP_STATUS.notFound);
+        expect(resolveAddress(snapshot.snapshot, qualified(snapshot.snapshot, [{ container: 'sections', index: 9 }]), null).status).toBe(LOOKUP_STATUS.notFound);
+        expect(resolveAddress(snapshot.snapshot, qualified(snapshot.snapshot, [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }]), null).status).toBe(LOOKUP_STATUS.notFound);
     });
 
     test('sibling and child ordering follows the authored collection order', () => {
@@ -249,11 +263,11 @@ describe('WE-M1.2 structural addressing', () => {
 
         const owned = snapshot.snapshot;
         const table = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }];
-        const children = getChildAddresses(owned, table);
+        const children = getChildAddresses(owned, qualified(owned, table));
 
         expect(children.status).toBe('found');
 
-        const order = children.addresses.map((address) => addressText(address));
+        const order = children.addresses.map((address) => addressText(address.path));
 
         expect(order).toEqual([
             'sections[0].blocks[0].columns[0]',
@@ -264,11 +278,11 @@ describe('WE-M1.2 structural addressing', () => {
         ]);
 
         const row1 = 'sections[0].blocks[0].rows[1]';
-        const siblings = getSiblingAddresses(owned, [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }, { container: 'rows', index: 1 }, { container: 'cells', index: 1 }]);
+        const siblings = getSiblingAddresses(owned, qualified(owned, [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }, { container: 'rows', index: 1 }, { container: 'cells', index: 1 }]));
 
         expect(siblings.status).toBe('found');
         expect(siblings.addresses.length).toBe(3);
-        expect(siblings.addresses.map((address) => addressText(address))).toEqual([row1 + '.cells[0]', row1 + '.cells[1]', row1 + '.cells[2]']);
+        expect(siblings.addresses.map((address) => addressText(address.path))).toEqual([row1 + '.cells[0]', row1 + '.cells[1]', row1 + '.cells[2]']);
     });
 
     test('structural addresses never appear in canonical output', () => {

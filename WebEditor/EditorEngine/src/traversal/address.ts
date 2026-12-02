@@ -4,7 +4,7 @@
 // that names nothing is 'not-found'. Nothing here is persisted, and an index-based address carries
 // no promise of surviving an edit.
 import { DocumentModel } from '../model/kinds';
-import { CHILD_CONTAINERS, CONTAINER_CHILD, TraversalNode, AddressStep, StructuralAddress, contentIdOf, frozenAddress, frozenStep } from './types';
+import { CHILD_CONTAINERS, CONTAINER_CHILD, TraversalNode, AddressStep, StructuralPath, SnapshotAddress, contentIdOf, frozenAddress, frozenStep, frozenSnapshotAddress } from './types';
 
 export interface AddressOutcome {
     status: string;
@@ -13,7 +13,7 @@ export interface AddressOutcome {
 
 export interface AddressList {
     status: string;
-    addresses: StructuralAddress[];
+    addresses: SnapshotAddress[];
 }
 
 interface ResolvedPath {
@@ -28,22 +28,24 @@ function refusePath(status: string): ResolvedPath {
     return { status, value: null, kind: '', container: '', childIndex: -1 };
 }
 
-function describeNode(path: ResolvedPath, address: StructuralAddress): TraversalNode {
-    return {
+function describeNode(path: ResolvedPath, snapshotId: string, address: StructuralPath): TraversalNode {
+    const steps = address as AddressStep[];
+
+    return Object.freeze({
         kind: path.kind,
         container: path.container,
         childIndex: path.childIndex,
-        depth: address.length,
-        address: frozenAddress(address),
-        parent: address.length === 0 ? null : frozenAddress(address.slice(0, address.length - 1)),
+        depth: steps.length,
+        address: frozenSnapshotAddress(snapshotId, steps),
+        parent: steps.length === 0 ? null : frozenSnapshotAddress(snapshotId, steps.slice(0, steps.length - 1)),
         contentId: contentIdOf(path.value, path.kind),
-    };
+    }) as TraversalNode;
 }
 
 // Walks a path from the root. A step whose container is not a container that kind can hold, or an
 // index that is not a whole number, is a malformed address; a step that indexes past the end of a
 // real collection is a well-formed address for content that is not there.
-function resolvePath(model: DocumentModel, address: StructuralAddress, depthBound: number): ResolvedPath {
+function resolvePath(model: DocumentModel, address: StructuralPath, depthBound: number): ResolvedPath {
     if (address.length > depthBound) {
         return refusePath('invalid');
     }
@@ -80,18 +82,18 @@ function resolvePath(model: DocumentModel, address: StructuralAddress, depthBoun
     return { status: 'found', value: current, kind, container, childIndex };
 }
 
-export function resolveAddress(model: DocumentModel, address: StructuralAddress, depthBound: number): AddressOutcome {
+export function resolveAddress(model: DocumentModel, snapshotId: string, address: StructuralPath, depthBound: number): AddressOutcome {
     const path = resolvePath(model, address, depthBound);
 
     if (path.status !== 'found') {
         return { status: path.status, node: null };
     }
 
-    return { status: 'found', node: describeNode(path, address) };
+    return { status: 'found', node: describeNode(path, snapshotId, address) };
 }
 
 // The addresses of every child of an occurrence, in the documented traversal order.
-export function childAddressesOf(model: DocumentModel, address: StructuralAddress, depthBound: number): AddressList {
+export function childAddressesOf(model: DocumentModel, snapshotId: string, address: StructuralPath, depthBound: number): AddressList {
     const path = resolvePath(model, address, depthBound);
 
     if (path.status !== 'found') {
@@ -99,7 +101,7 @@ export function childAddressesOf(model: DocumentModel, address: StructuralAddres
     }
 
     const containers = CHILD_CONTAINERS[path.kind];
-    const addresses: StructuralAddress[] = [];
+    const addresses: SnapshotAddress[] = [];
 
     if (containers === undefined) {
         return { status: 'found', addresses };
@@ -116,7 +118,7 @@ export function childAddressesOf(model: DocumentModel, address: StructuralAddres
         }
 
         for (let index = 0; index < collection.length; index += 1) {
-            addresses.push(frozenAddress(address.concat([frozenStep(container, index)])));
+            addresses.push(frozenSnapshotAddress(snapshotId, (address as AddressStep[]).concat([frozenStep(container, index)])));
         }
     }
 
@@ -124,47 +126,55 @@ export function childAddressesOf(model: DocumentModel, address: StructuralAddres
 }
 
 // The addresses of every sibling: the whole collection the node's own step indexes.
-export function siblingAddressesOf(model: DocumentModel, address: StructuralAddress, depthBound: number): AddressList {
-    if (address.length === 0) {
+export function siblingAddressesOf(model: DocumentModel, snapshotId: string, address: StructuralPath, depthBound: number): AddressList {
+    const steps = address as AddressStep[];
+
+    if (steps.length === 0) {
         return { status: 'found', addresses: [] };
     }
 
-    const parentAddress = address.slice(0, address.length - 1);
+    const parentAddress = steps.slice(0, steps.length - 1);
     const path = resolvePath(model, parentAddress, depthBound);
 
     if (path.status !== 'found') {
         return { status: path.status, addresses: [] };
     }
 
-    const container = address[address.length - 1].container;
+    const container = steps[steps.length - 1].container;
     const collection = (path.value as unknown as Record<string, unknown>)[container];
 
     if (!Array.isArray(collection)) {
         return { status: 'not-found', addresses: [] };
     }
 
-    const addresses: StructuralAddress[] = [];
+    const addresses: SnapshotAddress[] = [];
 
     for (let index = 0; index < collection.length; index += 1) {
-        addresses.push(frozenAddress(parentAddress.concat([frozenStep(container, index)])));
+        addresses.push(frozenSnapshotAddress(snapshotId, parentAddress.concat([frozenStep(container, index)])));
     }
 
     return { status: 'found', addresses };
 }
 
-export function parentAddressOf(address: StructuralAddress): StructuralAddress {
-    if (address.length === 0) {
-        return frozenAddress([]);
+// The address one level above a qualified address. The qualifier is carried through unchanged:
+// nothing here re-derives it, so a parent address stays bound to the same snapshot.
+export function parentAddressOf(address: SnapshotAddress): SnapshotAddress {
+    const steps = address.path as AddressStep[];
+
+    if (steps.length === 0) {
+        return frozenSnapshotAddress(address.snapshotId, []);
     }
 
-    return frozenAddress(address.slice(0, address.length - 1));
+    return frozenSnapshotAddress(address.snapshotId, steps.slice(0, steps.length - 1));
 }
 
-export function ancestorAddressesOf(address: StructuralAddress): StructuralAddress[] {
-    const ancestors: StructuralAddress[] = [];
+// Every enclosing occurrence, outermost first. The qualifier is carried through unchanged.
+export function ancestorAddressesOf(address: SnapshotAddress): SnapshotAddress[] {
+    const steps = address.path as AddressStep[];
+    const ancestors: SnapshotAddress[] = [];
 
-    for (let length = 0; length < address.length; length += 1) {
-        ancestors.push(frozenAddress(address.slice(0, length)));
+    for (let length = 0; length < steps.length; length += 1) {
+        ancestors.push(frozenSnapshotAddress(address.snapshotId, steps.slice(0, length)));
     }
 
     return ancestors;

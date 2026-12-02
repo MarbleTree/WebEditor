@@ -4,15 +4,20 @@
 // node"; this inventory answers "what does this node name". The two operations never share a walk:
 // a paragraph that names a style does not structurally contain the style, and an image that names a
 // resource does not contain the resource bytes.
-import { AddressStep } from '../traversal/types';
-import { RegistryAddress } from '../identity/types';
+import { AddressStep, StructuralPath, SnapshotAddress } from '../traversal/types';
+import { RegistryAddress, RegistryLocation, DocumentLocation } from '../identity/types';
 import { Finding } from '../validation/diagnostics';
 
+/**
+ * Where a reference lives. Four kinds, and each one says which snapshot it belongs to:
+ * a SnapshotAddress for a node reached by structural traversal, a RegistryAddress for a registry
+ * entry, a RegistryLocation for a holder nested inside a registry entry, and a DocumentLocation
+ * for the document root and the settings node, which sit outside every registry.
+ */
 export interface ReferenceEdge {
-    /** 'structural' for a node reached by document traversal, 'registry' for a registry entry. */
+    /** 'structural' for a node reached by document traversal, 'registry' for anything registry-contained. */
     sourceKind: string;
-    /** Where the referring value lives: a structural address or a registry address. */
-    address: AddressStep[] | RegistryAddress;
+    address: SnapshotAddress | RegistryAddress | RegistryLocation | DocumentLocation;
     /** The model property that carries the reference, e.g. 'styleId' or 'basedOn'. */
     role: string;
     /** The registry the reference names. */
@@ -29,7 +34,7 @@ export interface ReferenceEdge {
 export interface ReferenceResolution {
     role: string;
     sourceKind: string;
-    address: AddressStep[] | RegistryAddress;
+    address: SnapshotAddress | RegistryAddress | RegistryLocation | DocumentLocation;
     namespace: string;
     key: string;
     /** 'resolved', 'unresolved' or 'kind-mismatch'. */
@@ -48,14 +53,26 @@ export interface ReferenceResult {
     truncated: boolean;
 }
 
-export function referenceAddressText(address: AddressStep[] | RegistryAddress): string {
-    if ((address as unknown as { kind?: string; }).kind === 'registry') {
+export function referenceAddressText(address: SnapshotAddress | RegistryAddress | RegistryLocation | DocumentLocation): string {
+    const kind = (address as unknown as { kind?: string; }).kind;
+
+    if (kind === 'registry') {
         const registry = address as unknown as RegistryAddress;
 
-        return `${registry.namespace}[${registry.key}]`;
+        return registry.namespace + '[' + registry.key + ']';
     }
 
-    const steps = address as unknown as AddressStep[];
+    if (kind === 'registry-location') {
+        const location = address as unknown as RegistryLocation;
+
+        return location.namespace + '[' + location.entry + '].' + location.path;
+    }
+
+    if (kind === 'document-location') {
+        return (address as unknown as DocumentLocation).path;
+    }
+
+    const steps = (address as unknown as SnapshotAddress).path as StructuralPath;
 
     return steps.map((step) => `${step.container}[${step.index}]`).join('.');
 }

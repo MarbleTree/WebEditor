@@ -60,11 +60,29 @@ export interface AddressStep {
     index: number;
 }
 
+// A structural path describes a location inside a document structure. It is a *shape*, not a
+// reference: the same path describes different content in two different snapshots, so a path on
+// its own never acquires snapshot-qualified meaning. Raw paths stay exported for structural
+// operations that are explicitly documented as shape-only, but every public query that answers
+// with a location answers with a SnapshotAddress.
+export type StructuralPath = readonly AddressStep[];
+
+// The internal, mutable-array representation the walker and the address resolvers work on. It is
+// never handed out by a public query.
 export type StructuralAddress = AddressStep[];
+
+// A snapshot-qualified address: a structural path bound to the snapshot whose structure produced
+// it. The qualifier is the snapshot's opaque identity, which is never derived from a revision
+// number, from document content, or from the shape of the path, so two snapshots built from
+// identical content still have distinct qualifiers.
+export interface SnapshotAddress {
+    readonly snapshotId: string;
+    readonly path: StructuralPath;
+}
 
 // A structural address is handed out frozen: the arrays and steps a caller receives are its own
 // copies, and an attempt to write into one is refused rather than quietly corrupting an index.
-export function frozenAddress(steps: AddressStep[]): AddressStep[] {
+export function frozenAddress(steps: StructuralPath): StructuralPath {
     const copy = steps.slice();
 
     for (let index = 0; index < copy.length; index += 1) {
@@ -84,6 +102,47 @@ export function frozenStep(container: string, index: number): AddressStep {
     return step;
 }
 
+// The qualified form of a structural path inside one snapshot. The path is copied and frozen, so a
+// caller holding the address cannot reach the snapshot's own step arrays.
+export function frozenSnapshotAddress(snapshotId: string, steps: StructuralPath): SnapshotAddress {
+    return Object.freeze({ snapshotId, path: frozenAddress(steps) }) as SnapshotAddress;
+}
+
+// Shape check for a caller-supplied address. This is a runtime check, not a compile-time one: a
+// JavaScript caller can hand anything at all to a public query.
+export function isSnapshotAddress(candidate: unknown): boolean {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        return false;
+    }
+
+    const record = candidate as Record<string, unknown>;
+    const path = record.path;
+
+    if (typeof record.snapshotId !== 'string' || !Array.isArray(path)) {
+        return false;
+    }
+
+    for (let index = 0; index < path.length; index += 1) {
+        const step = path[index] as unknown;
+
+        if (typeof step !== 'object' || step === null || Array.isArray(step)) {
+            return false;
+        }
+
+        const fields = step as Record<string, unknown>;
+
+        if (typeof fields.container !== 'string') {
+            return false;
+        }
+
+        if (typeof fields.index !== 'number' || !Number.isInteger(fields.index) || fields.index < 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // The authored content id of a structural occurrence, or '' when the structure authors none.
 export function contentIdOf(value: unknown, kind: string): string {
     if (ID_BEARING_KINDS.indexOf(kind) < 0) {
@@ -96,15 +155,14 @@ export function contentIdOf(value: unknown, kind: string): string {
     return typeof id === 'string' ? id : '';
 }
 
-// A traversal entry is a description of an occurrence, never the model object itself, so a caller
-// cannot reach the snapshot's private model through it.
-// A human-readable rendering of a structural address, used in diagnostics. It is a rendering only:
-// parsing it back is not part of the contract.
-export function addressText(address: StructuralAddress): string {
+// A human-readable rendering of a structural path, used in diagnostics. It is a rendering only:
+// parsing it back is not part of the contract, and it deliberately carries no snapshot identity,
+// which is why it cannot be mistaken for an address.
+export function addressText(path: StructuralPath): string {
     let text = '';
 
-    for (let index = 0; index < address.length; index += 1) {
-        text = text + '.' + address[index].container + '[' + address[index].index + ']';
+    for (let index = 0; index < path.length; index += 1) {
+        text = text + '.' + path[index].container + '[' + path[index].index + ']';
     }
 
     return text === '' ? 'document' : text.substring(1);
@@ -115,8 +173,8 @@ export interface TraversalNode {
     container: string;
     childIndex: number;
     depth: number;
-    address: StructuralAddress;
-    parent: StructuralAddress | null;
+    address: SnapshotAddress;
+    parent: SnapshotAddress | null;
     contentId: string;
 }
 

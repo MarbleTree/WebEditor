@@ -87,7 +87,7 @@ export interface ReferenceChain {
     truncated: boolean;
 }
 
-export function followReferenceChain(edges: ReferenceEdge[], namespace: string, key: string, role: string, maxSteps: number): ReferenceChain {
+export function followReferenceChain(edges: ReferenceEdge[], snapshotId: string, namespace: string, key: string, role: string, maxSteps: number): ReferenceChain {
     const ceiling = Math.min(Math.trunc(maxSteps), MAX_CHAIN_CEILING);
 
     /** Only registry sources inside the namespace can continue a chain. */
@@ -98,9 +98,15 @@ export function followReferenceChain(edges: ReferenceEdge[], namespace: string, 
             continue;
         }
 
-        const source = edge.address as unknown as RegistryAddress;
+        // A reference held inside an entry continues the chain of the entry that holds it.
+        const source = edge.address as unknown as { kind?: string; key?: string; entry?: string; };
+        const from = source.kind === 'registry-location' ? source.entry : source.key;
 
-        next.set(source.key, edge.key);
+        if (from === undefined) {
+            continue;
+        }
+
+        next.set(from, edge.key);
     }
 
     const steps: RegistryAddress[] = [];
@@ -117,7 +123,7 @@ export function followReferenceChain(edges: ReferenceEdge[], namespace: string, 
         }
 
         visited.add(current);
-        steps.push({ kind: 'registry', namespace, key: current });
+        steps.push({ kind: 'registry', snapshotId, namespace, key: current });
 
         const following = next.get(current);
 

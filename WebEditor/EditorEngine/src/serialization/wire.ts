@@ -42,6 +42,35 @@ export interface ScanResult {
     bytes: number;
     deepest: number;
     diagnostics: Finding[];
+
+    /**
+     * `true` only when the scan dropped at least one finding because the
+     * configured `maxDiagnostics` allowance was already full. Reaching the
+     * allowance is not enough to set this flag: a scan that produces exactly
+     * `maxDiagnostics` findings and never tries to add another reports a
+     * complete set of findings, so `truncated` stays `false`.
+     */
+    truncated: boolean;
+}
+
+/** Accumulator threaded through the scanner so dropped findings are visible. */
+interface ScanReport {
+    findings: Finding[];
+    truncated: boolean;
+}
+
+/**
+ * Single funnel for every scanner finding. The budget is enforced here, which
+ * is what lets the scanner distinguish an exactly-full report from a report
+ * where a finding had to be dropped.
+ */
+function pushFinding(report: ScanReport, limits: WireLimits, code: string, message: string): void {
+    if (report.findings.length >= limits.maxDiagnostics) {
+        report.truncated = true;
+        return;
+    }
+
+    report.findings.push({ code, severity: 'error', message, path: null });
 }
 
 const NUMBER_END = 9;
@@ -131,13 +160,9 @@ function hexValue(unit: number): number {
 // ---------------------------------------------------------------------------
 
 export function scanWire(bytes: Uint8Array, limits: WireLimits): ScanResult {
-    const found: Finding[] = [];
+    const found: ScanReport = { findings: [], truncated: false };
     const add = (code: string, message: string): void => {
-        if (found.length >= limits.maxDiagnostics) {
-            return;
-        }
-
-        found.push({ code, severity: 'error', message, path: null });
+        pushFinding(found, limits, code, message);
     };
 
     const byteCount = bytes.length;
@@ -145,7 +170,7 @@ export function scanWire(bytes: Uint8Array, limits: WireLimits): ScanResult {
     if (byteCount > limits.maxEncodedBytes) {
         add(CODE.oversized, 'the encoded JSON is larger than the configured ' + limits.maxEncodedBytes + ' byte allowance.');
 
-        return { valid: false, bytes: byteCount, deepest: 0, diagnostics: found };
+        return { valid: false, bytes: byteCount, deepest: 0, diagnostics: found.findings, truncated: found.truncated };
     }
 
     const cursor = { index: 0, depth: 0, deepest: 0 };
@@ -169,7 +194,13 @@ export function scanWire(bytes: Uint8Array, limits: WireLimits): ScanResult {
         valid = false;
     }
 
-    return { valid: valid && found.length === 0, bytes: byteCount, deepest: cursor.deepest, diagnostics: found };
+    return {
+        valid: valid && found.findings.length === 0,
+        bytes: byteCount,
+        deepest: cursor.deepest,
+        diagnostics: found.findings,
+        truncated: found.truncated,
+    };
 }
 
 function skipWhitespace(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }): void {
@@ -184,7 +215,7 @@ function skipWhitespace(bytes: Uint8Array, cursor: { index: number; depth: numbe
     }
 }
 
-function parseValue(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function parseValue(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     if (cursor.index >= bytes.length) {
         pushSyntax(found, limits, 'a JSON value is missing where one is expected.');
         return false;
@@ -216,15 +247,11 @@ function parseValue(bytes: Uint8Array, cursor: { index: number; depth: number; d
     return false;
 }
 
-function pushSyntax(found: Finding[], limits: WireLimits, message: string): void {
-    if (found.length >= limits.maxDiagnostics) {
-        return;
-    }
-
-    found.push({ code: CODE.syntax, severity: 'error', message, path: null });
+function pushSyntax(found: ScanReport, limits: WireLimits, message: string): void {
+    pushFinding(found, limits, CODE.syntax, message);
 }
 
-function parseContainer(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[], opener: number): boolean {
+function parseContainer(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport, opener: number): boolean {
     const closer = opener === 0x7b ? 0x7d : 0x5d;
     const isObject = opener === 0x7b;
 
@@ -299,15 +326,11 @@ function parseContainer(bytes: Uint8Array, cursor: { index: number; depth: numbe
     }
 }
 
-function pushTooDeep(found: Finding[], limits: WireLimits, effectiveDepth: number): void {
-    if (found.length >= limits.maxDiagnostics) {
-        return;
-    }
-
-    found.push({ code: CODE.tooDeep, severity: 'error', message: 'the JSON nests deeper than the effective allowance of ' + effectiveDepth + ' levels.', path: null });
+function pushTooDeep(found: ScanReport, limits: WireLimits, effectiveDepth: number): void {
+    pushFinding(found, limits, CODE.tooDeep, 'the JSON nests deeper than the effective allowance of ' + effectiveDepth + ' levels.');
 }
 
-function scanString(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function scanString(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     cursor.index += 1;
 
     while (true) {
@@ -348,7 +371,7 @@ function scanString(bytes: Uint8Array, cursor: { index: number; depth: number; d
     }
 }
 
-function scanEscape(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function scanEscape(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     cursor.index += 1;
 
     if (cursor.index >= bytes.length) {
@@ -399,7 +422,7 @@ function scanEscape(bytes: Uint8Array, cursor: { index: number; depth: number; d
     return true;
 }
 
-function scanLowSurrogateEscape(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function scanLowSurrogateEscape(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     if (cursor.index + 1 >= bytes.length || bytes[cursor.index] !== 0x5c || bytes[cursor.index + 1] !== 0x75) {
         pushInvalidUnicode(found, limits, 'a string contains a high surrogate with no low surrogate after it.');
         return false;
@@ -433,15 +456,11 @@ function scanLowSurrogateEscape(bytes: Uint8Array, cursor: { index: number; dept
     return true;
 }
 
-function pushInvalidUnicode(found: Finding[], limits: WireLimits, message: string): void {
-    if (found.length >= limits.maxDiagnostics) {
-        return;
-    }
-
-    found.push({ code: CODE.invalidUnicode, severity: 'error', message, path: null });
+function pushInvalidUnicode(found: ScanReport, limits: WireLimits, message: string): void {
+    pushFinding(found, limits, CODE.invalidUnicode, message);
 }
 
-function scanUtf8Sequence(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function scanUtf8Sequence(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     const marker = bytes[cursor.index];
     let continuation = 0;
     let minimum = 0x80;
@@ -500,7 +519,7 @@ function scanUtf8Sequence(bytes: Uint8Array, cursor: { index: number; depth: num
     return true;
 }
 
-function scanLiteral(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function scanLiteral(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     const marker = bytes[cursor.index];
     const length = marker === 0x66 ? 5 : 4;
 
@@ -528,7 +547,7 @@ function literalLetter(marker: number, step: number): number {
     return step === 0 ? 0x6e : step === 1 ? 0x75 : 0x6c;
 }
 
-function scanNumber(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: Finding[]): boolean {
+function scanNumber(bytes: Uint8Array, cursor: { index: number; depth: number; deepest: number }, limits: WireLimits, found: ScanReport): boolean {
     let state = 0;
 
     while (cursor.index < bytes.length) {

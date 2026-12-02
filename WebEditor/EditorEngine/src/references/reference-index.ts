@@ -4,9 +4,9 @@
 // every role below names a property the pinned model actually has, and every namespace below is a
 // registry the pinned flow profile actually supports. Nothing here fetches anything - a resource
 // reference resolves to its descriptor, and acquiring bytes remains a host responsibility.
-import { DocumentModel, BlockModel, MarkModel, ExtensionPayload } from '../model/kinds';
-import { AddressStep, TraversalNode } from '../traversal/types';
-import { RegistryAddress, registryAddressOf, registryAddressPath } from '../identity/types';
+import { DocumentModel, BlockModel, MarkModel, ExtensionPayload, StylesCatalogModel, NumberingDefinitionModel, NumberingInstanceModel, ResourceDescriptorModel } from '../model/kinds';
+import { TraversalNode, SnapshotAddress } from '../traversal/types';
+import { RegistryAddress, RegistryLocation, DocumentLocation, registryAddressOf, registryLocationOf, documentLocationOf, registryAddressPath } from '../identity/types';
 import { DiagnosticSink, SEVERITY_ERROR } from '../validation/diagnostics';
 import { ReferenceEdge, referenceAddressText } from './types';
 
@@ -55,7 +55,7 @@ export interface ReferenceIndexOutcome {
     overBudget: boolean;
 }
 
-export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[], model: DocumentModel, maxEdges: number, sink: DiagnosticSink): ReferenceIndexOutcome {
+export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[], model: DocumentModel, snapshotId: string, maxEdges: number, sink: DiagnosticSink): ReferenceIndexOutcome {
     const ceiling = Math.min(Math.trunc(maxEdges), MAX_EDGES_CEILING);
     const edges: ReferenceEdge[] = [];
     let overBudget = false;
@@ -66,7 +66,7 @@ export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[],
         sink.add('validation.limit-exceeded', SEVERITY_ERROR, 'the reference inventory exceeds the configured allowance', path);
     }
 
-    function addEdge(sourceKind: string, address: AddressStep[] | RegistryAddress, role: string, namespace: string, key: string, expectKind: string, path: string): void {
+    function addEdge(sourceKind: string, address: SnapshotAddress | RegistryAddress | RegistryLocation | DocumentLocation, role: string, namespace: string, key: string, expectKind: string, path: string): void {
         // The model carries an absent reference as an empty string, which names nothing.
         if (key.length === 0) {
             return;
@@ -144,10 +144,39 @@ export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[],
     }
 
     // Registry entries are sources too: a style can name another style, an instance names its
-    // definition, and a font names the font it substitutes.
+    // definition, and a font names the font it substitutes. The contract also lets holders *inside*
+    // an entry carry references - a style's marks, a style's conditions, a numbering definition's
+    // levels - and those are recorded against the holder's location, not the entry alone.
+    function markRefs(marks: MarkModel[], addressOf: (index: number) => RegistryLocation, prefix: string): void {
+        for (let index = 0; index < marks.length; index += 1) {
+            const mark = marks[index];
+            const at = addressOf(index);
+            const location = prefix + 'marks[' + index + ']';
+            const styleId = readStringKey(mark, 'styleId');
+
+            if (styleId !== null) {
+                addEdge('registry', at, prefix + 'marks.styleId', 'styles', styleId, 'character', location);
+            }
+
+            for (const payload of readCarriers(mark)) {
+                const resourceId = readStringKey(payload, 'resourceId');
+
+                if (resourceId !== null) {
+                    addEdge('registry', at, prefix + 'marks.x.resourceId', 'resources', resourceId, 'file', location);
+                }
+            }
+        }
+    }
+
     if (model.styles !== null) {
-        for (const [key, entry] of model.styles.items.entries()) {
-            const address = registryAddressOf('styles', key);
+        const catalog = model.styles as StylesCatalogModel;
+
+        if (catalog.defaults !== null) {
+            markRefs(catalog.defaults.marks, (index: number) => registryLocationOf(snapshotId, 'styles', 'defaults', 'marks[' + index + ']'), '');
+        }
+
+        for (const [key, entry] of catalog.items.entries()) {
+            const address = registryAddressOf(snapshotId, 'styles', key);
             const path = registryAddressPath(address);
 
             if (entry.basedOn !== null) {
@@ -162,6 +191,32 @@ export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[],
                 addEdge('registry', address, 'link', 'styles', entry.link, linkKindForStyle(entry.type), path);
             }
 
+            markRefs(entry.marks, (index: number) => registryLocationOf(snapshotId, 'styles', key, 'marks[' + index + ']'), '');
+
+            if (entry.conditions !== null) {
+                for (const [name, condition] of Object.entries(entry.conditions as unknown as Record<string, unknown>)) {
+                    if (condition === null || condition === undefined) {
+                        continue;
+                    }
+
+                    const conditionMarks = (condition as unknown as Record<string, unknown>).marks;
+
+                    if (!Array.isArray(conditionMarks)) {
+                        continue;
+                    }
+
+                    markRefs(conditionMarks as MarkModel[], (index: number) => registryLocationOf(snapshotId, 'styles', key, 'conditions.' + name + '.marks[' + index + ']'), 'conditions.' + name + '.');
+                }
+            }
+
+            const format = (entry.format as unknown as Record<string, unknown> | null);
+            const formatNumbering = format === null ? null : (format['numbering'] as unknown as Record<string, unknown> | null);
+            const formatNumberingId = formatNumbering === null ? null : (typeof formatNumbering['numberingId'] === 'string' ? formatNumbering['numberingId'] : null);
+
+            if (formatNumberingId !== null) {
+                addEdge('registry', address, 'format.numbering.numberingId', 'numbering', formatNumberingId, '', path);
+            }
+
             for (const payload of readCarriers(entry)) {
                 const resourceId = readStringKey(payload, 'resourceId');
 
@@ -172,9 +227,42 @@ export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[],
         }
     }
 
+    if (model.numbering !== null) {
+        for (const [key, definition] of (model.numbering as Map<string, NumberingDefinitionModel>).entries()) {
+            const address = registryAddressOf(snapshotId, 'numbering', key);
+            const path = registryAddressPath(address);
+
+            for (const payload of readCarriers(definition)) {
+                const resourceId = readStringKey(payload, 'resourceId');
+
+                if (resourceId !== null) {
+                    addEdge('registry', address, 'x.resourceId', 'resources', resourceId, 'file', path);
+                }
+            }
+
+            for (let levelIndex = 0; levelIndex < definition.levels.length; levelIndex += 1) {
+                const level = definition.levels[levelIndex];
+
+                markRefs(level.marks, (index: number) => registryLocationOf(snapshotId, 'numbering', key, 'levels[' + levelIndex + '].marks[' + index + ']'), 'levels[' + levelIndex + '].');
+
+                let carrierIndex = 0;
+
+                for (const payload of readCarriers(level)) {
+                    const resourceId = readStringKey(payload, 'resourceId');
+
+                    if (resourceId !== null) {
+                        addEdge('registry', registryLocationOf(snapshotId, 'numbering', key, 'levels[' + levelIndex + '].x[' + carrierIndex + ']'), 'levels.x.resourceId', 'resources', resourceId, 'file', 'levels[' + levelIndex + '].x[' + carrierIndex + ']');
+                    }
+
+                    carrierIndex += 1;
+                }
+            }
+        }
+    }
+
     if (model.numberingInstances !== null) {
-        for (const [key, instance] of model.numberingInstances.entries()) {
-            const address = registryAddressOf('numberingInstances', key);
+        for (const [key, instance] of (model.numberingInstances as Map<string, NumberingInstanceModel>).entries()) {
+            const address = registryAddressOf(snapshotId, 'numberingInstances', key);
             const path = registryAddressPath(address);
             const numberingId = readStringKey(instance, 'numberingId');
 
@@ -193,8 +281,8 @@ export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[],
     }
 
     if (model.resources !== null) {
-        for (const [key, entry] of model.resources.entries()) {
-            const address = registryAddressOf('resources', key);
+        for (const [key, entry] of (model.resources as Map<string, ResourceDescriptorModel>).entries()) {
+            const address = registryAddressOf(snapshotId, 'resources', key);
             const path = registryAddressPath(address);
 
             if (entry.kind === 'font' && entry.font !== null) {
@@ -212,6 +300,22 @@ export function collectReferenceEdges(nodes: TraversalNode[], values: unknown[],
                     addEdge('registry', address, 'x.resourceId', 'resources', resourceId, 'file', path);
                 }
             }
+        }
+    }
+
+    // The settings node sits outside structural traversal, so its carriers are not reached by the
+    // loop above; the document root's carriers are, because the document is itself a node.
+    if (model.settings !== null) {
+        let carrierIndex = 0;
+
+        for (const payload of readCarriers(model.settings)) {
+            const resourceId = readStringKey(payload, 'resourceId');
+
+            if (resourceId !== null) {
+                addEdge('document', documentLocationOf(snapshotId, 'settings.x[' + carrierIndex + ']'), 'settings.x.resourceId', 'resources', resourceId, 'file', 'settings.x[' + carrierIndex + ']');
+            }
+
+            carrierIndex += 1;
         }
     }
 

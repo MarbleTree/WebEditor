@@ -11,13 +11,13 @@
 // older snapshot stays valid with its own indexes; a foreign index is refused.
 import { DocumentModel } from '../model/kinds';
 import { Finding, DiagnosticSink, SEVERITY_ERROR } from '../validation/diagnostics';
-import { ModelLimits, ModelLimitOverrides, WireLimits, WireLimitOverrides, modelLimitsOf, wireLimitsOf, rejectInvalidModelSettings, rejectInvalidWireSettings, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
+import { ModelLimits, ModelLimitOverrides, WireLimits, WireLimitOverrides, modelLimitsOf, wireLimitsOf, rejectInvalidModelSettings, rejectInvalidWireSettings, rejectInvalidSnapshotSettings, rejectInvalidWalkOptions, rejectInvalidAllowanceRecord, SNAPSHOT_OPTION_KEYS, MODEL_LIMIT_KEYS, WIRE_LIMIT_KEYS, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
 import { serializeDocument as writeCanonical } from '../serialization/writer';
 import { checkModelShape, ShapeFaultSink, SHAPE_CYCLE_CODE, SHAPE_LIMIT_CODE } from '../validation/model-shape';
 import { copyCanonicalModel, CopyOutcome } from './ownership';
 import { walkStructure, WalkOutcome } from '../traversal/walker';
 import { resolveAddress, AddressOutcome, AddressList, parentAddressOf, ancestorAddressesOf, childAddressesOf, siblingAddressesOf } from '../traversal/address';
-import { TraversalNode, TraversalResult, WalkOptions, StructuralAddress, frozenAddress } from '../traversal/types';
+import { TraversalNode, TraversalResult, WalkOptions, StructuralPath, SnapshotAddress, frozenSnapshotAddress, isSnapshotAddress } from '../traversal/types';
 import { LOOKUP_STATUS, LookupResult, AncestorResult, RegistryResult, RegistryEntry, ContentIndexHandle, RegistryIndexHandle } from '../identity/types';
 import { buildContentIndex, ContentIndexOutcome } from '../identity/content-index';
 import { buildRegistryIndex, RegistryIndexOutcome } from '../identity/registry-index';
@@ -45,11 +45,46 @@ export interface SnapshotResult {
     truncated: boolean;
 }
 
-export class Snapshot {
+// WE-M1.2-R1: the public surface of a snapshot is an interface, and the concrete implementation
+// below it is module-private. A consumer cannot name the implementation, so it cannot construct an
+// object that skipped the validated pipeline; createSnapshot is the only supported construction
+// path. The WeakSet records authenticity at runtime, which is what protects JavaScript callers
+// that ignore the type system: a hand-built look-alike is refused by the query surface rather than
+// answered with whatever state it happens to carry.
+const OWNED_SNAPSHOTS = new WeakSet<object>();
+
+export function isOwnedSnapshot(candidate: unknown): boolean {
+    return candidate !== null && typeof candidate === 'object' && OWNED_SNAPSHOTS.has(candidate);
+}
+
+/** The read-only query surface every published snapshot offers. */
+export interface Snapshot {
+    /** The opaque identity of this snapshot. Two snapshots with the same revision differ here. */
+    readonly identity: string;
+    readonly revision: number;
+    readonly limits: SnapshotLimitSummary;
+    canonicalText(): { ok: boolean; text: string; diagnostics: Finding[]; truncated: boolean };
+    contentIndexHandle(): ContentIndexHandle;
+    registryIndexHandle(): RegistryIndexHandle;
+    walk(options: WalkOptions | null): TraversalResult;
+    findById(id: string, foreign: ContentIndexHandle | null): LookupResult;
+    resolveAddressQuery(address: SnapshotAddress, foreign: ContentIndexHandle | null): LookupResult;
+    getParent(address: SnapshotAddress): LookupResult;
+    getAncestors(address: SnapshotAddress): AncestorResult;
+    childrenOf(address: SnapshotAddress): AddressList;
+    siblingsOf(address: SnapshotAddress): AddressList;
+    findRegistryEntry(namespace: string, key: string, foreign: RegistryIndexHandle | null): RegistryResult;
+    resolveReferences(): ReferenceResult;
+    referenceEdges(): ReferenceEdge[];
+    structuralNodeCount(): number;
+    snapshotAddress(path: StructuralPath): SnapshotAddress;
+}
+
+class OwnedSnapshot {
     #model: DocumentModel;
     #nodes: TraversalNode[];
     #values: unknown[];
-    #content: Map<string, StructuralAddress>;
+    #content: Map<string, SnapshotAddress>;
     #registry: Map<string, Map<string, RegistryEntry>>;
     #edges: ReferenceEdge[];
     #token: string;
@@ -59,7 +94,7 @@ export class Snapshot {
     #depthBound: number;
     #maxDiagnostics: number;
 
-    constructor(model: DocumentModel, nodes: TraversalNode[], values: unknown[], content: Map<string, StructuralAddress>, registry: Map<string, Map<string, RegistryEntry>>, edges: ReferenceEdge[], token: string, revision: number, limits: ModelLimits, wire: WireLimits, depthBound: number, maxDiagnostics: number) {
+    constructor(model: DocumentModel, nodes: TraversalNode[], values: unknown[], content: Map<string, SnapshotAddress>, registry: Map<string, Map<string, RegistryEntry>>, edges: ReferenceEdge[], token: string, revision: number, limits: ModelLimits, wire: WireLimits, depthBound: number, maxDiagnostics: number) {
         this.#model = model;
         this.#nodes = nodes;
         this.#values = values;
@@ -140,8 +175,16 @@ export class Snapshot {
     }
 
     walk(options: WalkOptions | null): TraversalResult {
+        const optionFaults = rejectInvalidWalkOptions(options, options === null ? null : options.maxNodes);
+
+        if (optionFaults.length > 0) {
+            const kept = optionFaults.length > this.#maxDiagnostics ? optionFaults.slice(0, this.#maxDiagnostics) : optionFaults;
+
+            return { ok: false, nodes: [], diagnostics: kept, truncated: optionFaults.length > kept.length };
+        }
+
         const requested = options === null ? null : options.maxNodes;
-        const maxNodes = requested === null || requested <= 0 ? this.#limits.maxNodes : Math.min(requested, this.#limits.maxNodes);
+        const maxNodes = requested === null ? this.#limits.maxNodes : (requested < this.#limits.maxNodes ? requested : this.#limits.maxNodes);
         const collected: Finding[] = [];
         let truncated = false;
         const sink: DiagnosticSink = {
@@ -156,7 +199,7 @@ export class Snapshot {
             },
         };
 
-        const outcome = walkStructure(this.#model, maxNodes);
+        const outcome = walkStructure(this.#model, maxNodes, this.#token);
 
         if (outcome.overBudget) {
             sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the document holds more structures than the configured allowance permits; traversal stopped rather than continuing without bound.', null);
@@ -172,6 +215,32 @@ export class Snapshot {
             diagnostics: collected,
             truncated,
         };
+    }
+
+    /**
+     * Classify a caller-supplied address before anything is read from this snapshot. A value that is
+     * not a qualified address at all is invalid; a qualified address from another snapshot is a
+     * mismatch. Nothing here infers ownership from revision numbers, matching content, or path
+     * shape, so two snapshots built from identical documents stay distinct.
+     */
+    addressOwnership(address: SnapshotAddress): string {
+        if (!isSnapshotAddress(address)) {
+            return 'invalid';
+        }
+
+        if ((address as unknown as SnapshotAddress).snapshotId !== this.#token) {
+            return LOOKUP_STATUS.mismatch;
+        }
+
+        return 'ok';
+    }
+
+    /**
+     * Qualify a raw structural path with this snapshot. The path is a shape on its own; this is the
+     * documented way to give it snapshot-qualified meaning. The caller's array is never mutated.
+     */
+    snapshotAddress(path: StructuralPath): SnapshotAddress {
+        return frozenSnapshotAddress(this.#token, path);
     }
 
     /**
@@ -193,7 +262,7 @@ export class Snapshot {
             return { status: LOOKUP_STATUS.notFound, node: null, address: null };
         }
 
-        const resolved = resolveAddress(this.#model, address, this.#depthBound);
+        const resolved = resolveAddress(this.#model, this.#token, address.path, this.#depthBound);
 
         if (resolved.status !== 'found') {
             return { status: LOOKUP_STATUS.invalid, node: null, address: null };
@@ -202,44 +271,85 @@ export class Snapshot {
         return { status: LOOKUP_STATUS.found, node: resolved.node, address };
     }
 
-    resolveAddressQuery(address: StructuralAddress, foreign: ContentIndexHandle | null): LookupResult {
+    /**
+     * Resolve a snapshot-qualified address. Ownership is checked first, so an address that came from
+     * another snapshot cannot resolve against this one even when both hold identical content.
+     */
+    resolveAddressQuery(address: SnapshotAddress, foreign: ContentIndexHandle | null): LookupResult {
         if (foreign !== null && foreign.token !== this.#token) {
             return { status: LOOKUP_STATUS.mismatch, node: null, address: null };
         }
 
-        const outcome = resolveAddress(this.#model, address, this.#depthBound);
+        const ownership = this.addressOwnership(address);
 
-        if (outcome.status !== 'found') {
+        if (ownership !== 'ok') {
+            return { status: ownership, node: null, address: null };
+        }
+
+        const outcome = resolveAddress(this.#model, this.#token, (address as unknown as SnapshotAddress).path, this.#depthBound);
+
+        if (outcome.status !== 'found' || outcome.node === null) {
             return { status: outcome.status === 'found' ? LOOKUP_STATUS.invalid : outcome.status, node: null, address: null };
         }
 
-        return { status: LOOKUP_STATUS.found, node: outcome.node, address: frozenAddress(address) };
+        return { status: LOOKUP_STATUS.found, node: outcome.node, address: outcome.node.address };
     }
 
-    getParent(address: StructuralAddress): LookupResult {
-        if (address.length === 0) {
+    /** The enclosing occurrence of a qualified address, under the same ownership rules. */
+    getParent(address: SnapshotAddress): LookupResult {
+        const ownership = this.addressOwnership(address);
+
+        if (ownership !== 'ok') {
+            return { status: ownership, node: null, address: null };
+        }
+
+        const qualified = address as unknown as SnapshotAddress;
+
+        if (qualified.path.length === 0) {
             return { status: LOOKUP_STATUS.notFound, node: null, address: null };
         }
 
-        return this.resolveAddressQuery(parentAddressOf(address), null);
+        return this.resolveAddressQuery(parentAddressOf(qualified), null);
     }
 
-    getAncestors(address: StructuralAddress): AncestorResult {
-        const outcome = resolveAddress(this.#model, address, this.#depthBound);
+    /** Every enclosing occurrence, outermost first, under the same ownership rules. */
+    getAncestors(address: SnapshotAddress): AncestorResult {
+        const ownership = this.addressOwnership(address);
+
+        if (ownership !== 'ok') {
+            return { status: ownership, ancestors: [] };
+        }
+
+        const qualified = address as unknown as SnapshotAddress;
+        const outcome = resolveAddress(this.#model, this.#token, qualified.path, this.#depthBound);
 
         if (outcome.status !== 'found') {
             return { status: outcome.status, ancestors: [] };
         }
 
-        return { status: LOOKUP_STATUS.found, ancestors: ancestorAddressesOf(address) };
+        return { status: LOOKUP_STATUS.found, ancestors: ancestorAddressesOf(qualified) };
     }
 
-    childrenOf(address: StructuralAddress): AddressList {
-        return childAddressesOf(this.#model, address, this.#depthBound);
+    /** The addresses of every child, in the documented traversal order. */
+    childrenOf(address: SnapshotAddress): AddressList {
+        const ownership = this.addressOwnership(address);
+
+        if (ownership !== 'ok') {
+            return { status: ownership, addresses: [] };
+        }
+
+        return childAddressesOf(this.#model, this.#token, (address as unknown as SnapshotAddress).path, this.#depthBound);
     }
 
-    siblingsOf(address: StructuralAddress): AddressList {
-        return siblingAddressesOf(this.#model, address, this.#depthBound);
+    /** The addresses of every sibling: the whole collection the node's own step indexes. */
+    siblingsOf(address: SnapshotAddress): AddressList {
+        const ownership = this.addressOwnership(address);
+
+        if (ownership !== 'ok') {
+            return { status: ownership, addresses: [] };
+        }
+
+        return siblingAddressesOf(this.#model, this.#token, (address as unknown as SnapshotAddress).path, this.#depthBound);
     }
 
     findRegistryEntry(namespace: string, key: string, foreign: RegistryIndexHandle | null): RegistryResult {
@@ -316,9 +426,13 @@ export function createSnapshot(model: DocumentModel, options: SnapshotOptions | 
     const wireOverrides: WireLimitOverrides | null = options === null ? null : options.wire;
     const limits = modelLimitsOf(modelOverrides);
     const wire = wireLimitsOf(wireOverrides);
-    const requestedDiagnostics = options === null || options.maxDiagnostics <= 0 ? DEFAULT_SNAPSHOT_DIAGNOSTICS : options.maxDiagnostics;
-    const maxDiagnostics = Math.min(Math.trunc(requestedDiagnostics), MAX_DIAGNOSTICS_CEILING);
-    const revision = options === null || options.revision === null ? 1 : options.revision;
+
+    // An omitted budget keeps the approved default; a supplied budget has already been
+    // validated, so it is carried through verbatim rather than truncated or clamped.
+    const suppliedDiagnostics = options === null ? undefined : options.maxDiagnostics;
+    const suppliedRevision = options === null || options.revision === null ? undefined : options.revision;
+    const maxDiagnostics = suppliedDiagnostics === undefined ? DEFAULT_SNAPSHOT_DIAGNOSTICS : suppliedDiagnostics;
+    const revision = suppliedRevision === undefined ? 1 : suppliedRevision;
 
     const diagnostics: Finding[] = [];
     let truncated = false;
@@ -335,11 +449,22 @@ export function createSnapshot(model: DocumentModel, options: SnapshotOptions | 
         },
     };
 
-    // Invalid configuration is kept distinct from invalid document content.
-    const settingsFaults = rejectInvalidModelSettings(modelOverrides, limits).concat(rejectInvalidWireSettings(wireOverrides, wire));
+    // Invalid configuration is kept distinct from invalid document content. The snapshot's own
+    // budget and revision are checked with the same rules as the two limit families, and an
+    // option record that is not a record at all is refused before any allowance is read.
+    const settingsFaults = rejectInvalidModelSettings(modelOverrides, limits)
+        .concat(rejectInvalidWireSettings(wireOverrides, wire))
+        .concat(rejectInvalidSnapshotSettings(options))
+        .concat(rejectInvalidAllowanceRecord(modelOverrides, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'))
+        .concat(rejectInvalidAllowanceRecord(wireOverrides, 'the wire limit record', WIRE_LIMIT_KEYS, 'validation.settingsInvalid'));
 
     if (settingsFaults.length > 0) {
-        return { ok: false, snapshot: null, diagnostics: settingsFaults.slice(0, maxDiagnostics), truncated: settingsFaults.length > maxDiagnostics };
+        // The settings are unusable, so the refusal is reported with the approved default budget
+        // rather than a budget the caller might have corrupted.
+        const budget = maxDiagnostics === DEFAULT_SNAPSHOT_DIAGNOSTICS ? maxDiagnostics : DEFAULT_SNAPSHOT_DIAGNOSTICS;
+        const kept = settingsFaults.length > budget ? settingsFaults.slice(0, budget) : settingsFaults;
+
+        return { ok: false, snapshot: null, diagnostics: kept, truncated: settingsFaults.length > kept.length };
     }
 
     const shapeSink: ShapeFaultSink = {
@@ -372,7 +497,11 @@ export function createSnapshot(model: DocumentModel, options: SnapshotOptions | 
         return { ok: false, snapshot: null, diagnostics, truncated: truncated || validation.truncated };
     }
 
-    const walk = walkStructure(copy.model, limits.maxNodes);
+    // The qualifier exists before the indexes are built, because every address they store is
+    // qualified by it.
+    const token = nextSnapshotToken();
+
+    const walk = walkStructure(copy.model, limits.maxNodes, token);
 
     if (walk.overBudget) {
         sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the document holds more structures than the configured allowance permits; no partial snapshot is published.', null);
@@ -387,19 +516,23 @@ export function createSnapshot(model: DocumentModel, options: SnapshotOptions | 
     }
 
     const content = buildContentIndex(walk.nodes, limits.maxNodes, sink);
-    const registry = buildRegistryIndex(copy.model, limits.maxNodes, sink);
-    const references = collectReferenceEdges(walk.nodes, walk.values, copy.model, limits.maxNodes, sink);
+    const registry = buildRegistryIndex(copy.model, token, limits.maxNodes, sink);
+    const references = collectReferenceEdges(walk.nodes, walk.values, copy.model, token, limits.maxNodes, sink);
 
     if (content.overBudget || content.duplicates > 0 || registry.overBudget || references.overBudget) {
         return { ok: false, snapshot: null, diagnostics, truncated };
     }
 
-    const token = nextSnapshotToken();
     const depthBound = (limits.maxBlockDepth + limits.maxListDepth + limits.maxTableDepth) * 4 + 16;
+    const snapshot = new OwnedSnapshot(copy.model, walk.nodes, walk.values, content.index, registry.index, references.edges, token, revision, limits, wire, depthBound, maxDiagnostics);
+
+    // Registration is the only place an object becomes a snapshot, and only this factory can reach
+    // it, so a hand-built look-alike is never a member of the set.
+    OWNED_SNAPSHOTS.add(snapshot);
 
     return {
         ok: true,
-        snapshot: new Snapshot(copy.model, walk.nodes, walk.values, content.index, registry.index, references.edges, token, revision, limits, wire, depthBound, maxDiagnostics),
+        snapshot,
         diagnostics,
         truncated,
     };

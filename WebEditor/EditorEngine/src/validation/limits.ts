@@ -3,7 +3,7 @@
 // Neither is a stand-in for a host transport limit (SignalR, browser buffers), which stay
 // deferred to the host-integration milestones.
 
-import { CODE, Finding } from './diagnostics';
+import { CODE, Finding, boundedKey } from './diagnostics';
 
 export interface WireLimits {
     maxEncodedBytes: number;
@@ -69,10 +69,10 @@ export interface ModelLimitOverrides {
     maxResourceInlineBytes?: number;
 }
 
-export function wireLimitsOf(overrides: WireLimitOverrides | null): WireLimits {
+export function wireLimitsOf(overrides: WireLimitOverrides | null | undefined): WireLimits {
     const base = defaultWireLimits();
 
-    if (overrides === null) {
+    if (overrides === null || overrides === undefined) {
         return base;
     }
 
@@ -85,10 +85,10 @@ export function wireLimitsOf(overrides: WireLimitOverrides | null): WireLimits {
     };
 }
 
-export function modelLimitsOf(overrides: ModelLimitOverrides | null): ModelLimits {
+export function modelLimitsOf(overrides: ModelLimitOverrides | null | undefined): ModelLimits {
     const base = defaultModelLimits();
 
-    if (overrides === null) {
+    if (overrides === null || overrides === undefined) {
         return base;
     }
 
@@ -114,7 +114,7 @@ export function effectiveNestingDepth(limits: WireLimits): number {
 // kept apart from the document refusals the reader would otherwise produce. Only an absent
 // allowance is a default, so zero, negative, fractional, NaN, Infinity, an over-ceiling value or
 // a value of the wrong runtime type all refuse the call.
-export function rejectInvalidWireSettings(overrides: WireLimitOverrides | null, resolved: WireLimits): Finding[] {
+export function rejectInvalidWireSettings(overrides: WireLimitOverrides | null | undefined, resolved: WireLimits): Finding[] {
     const found: Finding[] = [];
 
     const check = (name: string, supplied: number | undefined, min: number, max: number): void => {
@@ -132,16 +132,18 @@ export function rejectInvalidWireSettings(overrides: WireLimitOverrides | null, 
         }
     };
 
-    check('maxEncodedBytes', overrides === null ? undefined : overrides.maxEncodedBytes, 1, MAX_ENCODED_BYTES_CEILING);
-    check('maxNestingDepth', overrides === null ? undefined : overrides.maxNestingDepth, 1, MAX_NESTING_DEPTH_CEILING);
-    check('maxDiagnostics', overrides === null ? undefined : overrides.maxDiagnostics, 1, MAX_DIAGNOSTICS_CEILING);
+    const supplied = overrides === null || overrides === undefined ? undefined : overrides;
+
+    check('maxEncodedBytes', supplied === undefined ? undefined : supplied.maxEncodedBytes, 1, MAX_ENCODED_BYTES_CEILING);
+    check('maxNestingDepth', supplied === undefined ? undefined : supplied.maxNestingDepth, 1, MAX_NESTING_DEPTH_CEILING);
+    check('maxDiagnostics', supplied === undefined ? undefined : supplied.maxDiagnostics, 1, MAX_DIAGNOSTICS_CEILING);
 
     return found;
 }
 
 // The cross-checks run on the resolved record so a partial override that leaves one family
 // inconsistent with the approved defaults is refused as well.
-export function rejectInvalidModelSettings(overrides: ModelLimitOverrides | null, resolved: ModelLimits): Finding[] {
+export function rejectInvalidModelSettings(overrides: ModelLimitOverrides | null | undefined, resolved: ModelLimits): Finding[] {
     const found: Finding[] = [];
 
     const check = (name: string, supplied: number | undefined, min: number, max: number): void => {
@@ -159,7 +161,7 @@ export function rejectInvalidModelSettings(overrides: ModelLimitOverrides | null
         }
     };
 
-    const supplied = overrides === null ? undefined : overrides;
+    const supplied = overrides === null || overrides === undefined ? undefined : overrides;
 
     check('maxBlockDepth', supplied === undefined ? undefined : supplied.maxBlockDepth, 1, MODEL_DEPTH_CEILING);
     check('maxListDepth', supplied === undefined ? undefined : supplied.maxListDepth, 1, MODEL_DEPTH_CEILING);
@@ -197,4 +199,160 @@ function describeAllowance(value: unknown): string {
     }
 
     return typeof value;
+}
+
+// ---------------------------------------------------------------------------
+// The option records themselves (WE-M1.2-R1, M12-F01).
+//
+// Reading an allowance out of a record only makes sense once the record is known to be a record.
+// `null` is the documented "use the approved defaults" value and an absent property is an omitted
+// allowance, so both stay legal. Anything else - an array, a string, a number, a function, a class
+// instance, a null-prototype object - is an invalid option object, and a plain record carrying a
+// key the family never defines is a caller typo that would otherwise be silently ignored. Neither
+// is repaired into a default: both refuse the call with the family's own settings code, so a
+// malformed record can never widen, bypass or silently default a resource budget.
+// ---------------------------------------------------------------------------
+
+function isPlainAllowanceRecord(record: unknown): boolean {
+    if (typeof record !== 'object' || Array.isArray(record)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(record);
+
+    return prototype === Object.prototype || prototype === null;
+}
+
+function describeRecordKind(record: unknown): string {
+    if (record === undefined) {
+        return 'undefined';
+    }
+
+    if (record === null) {
+        return 'null';
+    }
+
+    if (Array.isArray(record)) {
+        return 'array';
+    }
+
+    return typeof record;
+}
+
+export function rejectInvalidAllowanceRecord(record: unknown, family: string, allowed: string[], code: string): Finding[] {
+    if (record === null || record === undefined) {
+        return [];
+    }
+
+    if (!isPlainAllowanceRecord(record)) {
+        return [
+            {
+                code,
+                severity: 'error',
+                message: family + ' must be a plain object of allowances; a ' + describeRecordKind(record) + ' record is refused rather than read for its allowances.',
+                path: null,
+            },
+        ];
+    }
+
+    const found: Finding[] = [];
+
+    for (const key of Object.keys(record)) {
+        if (allowed.indexOf(key) < 0) {
+            found.push({
+                code,
+                severity: 'error',
+                message: family + ' defines no allowance named ' + boundedKey(key) + '; the option is refused rather than ignored.',
+                path: null,
+            });
+        }
+    }
+
+    return found;
+}
+
+// The allowance names each option family accepts, in the order the family is documented.
+export const LOAD_OPTION_KEYS = ['wire', 'model'];
+export const VALIDATE_OPTION_KEYS = ['model', 'wire'];
+export const SERIALIZE_OPTION_KEYS = ['model', 'wire'];
+export const SNAPSHOT_OPTION_KEYS = ['limits', 'wire', 'maxDiagnostics', 'revision'];
+export const WALK_OPTION_KEYS = ['maxNodes'];
+export const WIRE_LIMIT_KEYS = ['maxEncodedBytes', 'maxNestingDepth', 'maxDiagnostics'];
+export const MODEL_LIMIT_KEYS = ['maxBlockDepth', 'maxListDepth', 'maxTableDepth', 'maxNodes', 'maxTextRunCodePoints', 'maxInlineExtensionBytes', 'maxResourceInlineBytes'];
+
+// The snapshot's own diagnostic budget and revision number. An omitted value keeps the approved
+// default; a supplied value must be an integer inside its approved range, exactly like a limit.
+// `revision` is metadata the caller asserts about the snapshot, so zero is meaningful and only
+// negative or non-integral revisions are refused.
+export const REVISION_CEILING = 2147483647;
+
+export function rejectInvalidSnapshotSettings(options: unknown): Finding[] {
+    const found = rejectInvalidAllowanceRecord(options, 'the snapshot options', SNAPSHOT_OPTION_KEYS, 'validation.settingsInvalid');
+
+    if (found.length > 0) {
+        return found;
+    }
+
+    if (options === null || options === undefined) {
+        return [];
+    }
+
+    const record = options as Record<string, unknown>;
+    const suppliedDiagnostics = record.maxDiagnostics;
+
+    if (suppliedDiagnostics === undefined) {
+        // omitted -> default
+    } else if (typeof suppliedDiagnostics !== 'number' || !Number.isSafeInteger(suppliedDiagnostics) || suppliedDiagnostics < 1 || suppliedDiagnostics > MAX_DIAGNOSTICS_CEILING) {
+        found.push({
+            code: 'validation.settingsInvalid',
+            severity: 'error',
+            message: 'maxDiagnostics must be an integer between 1 and ' + MAX_DIAGNOSTICS_CEILING + '; the supplied budget ' + describeAllowance(suppliedDiagnostics) + ' is refused rather than replaced by a default.',
+            path: null,
+        });
+    }
+
+    const suppliedRevision = record.revision;
+
+    if (suppliedRevision === null || suppliedRevision === undefined) {
+        // omitted -> default
+    } else if (typeof suppliedRevision !== 'number' || !Number.isSafeInteger(suppliedRevision) || suppliedRevision < 0 || suppliedRevision > REVISION_CEILING) {
+        found.push({
+            code: 'validation.settingsInvalid',
+            severity: 'error',
+            message: 'revision must be an integer between 0 and ' + REVISION_CEILING + '; the supplied revision ' + describeAllowance(suppliedRevision) + ' is refused rather than replaced by a default.',
+            path: null,
+        });
+    }
+
+    return found;
+}
+
+// A traversal budget. An omitted value inherits the snapshot's own node allowance; a supplied
+// value must be a positive integer and is still clamped down to the snapshot's limit, so a caller
+// can ask for a smaller walk but can never ask a snapshot to walk more than it was built to hold.
+export function rejectInvalidWalkOptions(options: unknown, maxNodes: number | null): Finding[] {
+    const found = rejectInvalidAllowanceRecord(options, 'the walk options', WALK_OPTION_KEYS, 'validation.settingsInvalid');
+
+    if (found.length > 0) {
+        return found;
+    }
+
+    if (options === null || options === undefined) {
+        return [];
+    }
+
+    if (maxNodes === null || maxNodes === undefined) {
+        return [];
+    }
+
+    if (typeof maxNodes !== 'number' || !Number.isSafeInteger(maxNodes) || maxNodes < 1) {
+        found.push({
+            code: 'validation.settingsInvalid',
+            severity: 'error',
+            message: 'maxNodes must be an integer of at least 1; the supplied budget ' + describeAllowance(maxNodes) + ' is refused rather than replaced by a default.',
+            path: null,
+        });
+    }
+
+    return found;
 }

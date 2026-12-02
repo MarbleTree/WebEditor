@@ -3,17 +3,17 @@
 // document format. A result is either a complete accepted document or a refusal with
 // structured diagnostics; a partially bound model is never handed out as valid.
 
-import { CLASSIFICATION, CODE, Finding, BindContext, decideClassification, classifyScan, boundedKey } from './validation/diagnostics';
-import { WireLimits, ModelLimits, defaultWireLimits, defaultModelLimits, wireLimitsOf, modelLimitsOf, rejectInvalidWireSettings, rejectInvalidModelSettings, WireLimitOverrides, ModelLimitOverrides } from './validation/limits';
+import { CLASSIFICATION, CODE, Finding, BindContext, decideClassification, classifyScan, boundedKey, SEVERITY_ERROR } from './validation/diagnostics';
+import { WireLimits, ModelLimits, defaultWireLimits, defaultModelLimits, wireLimitsOf, modelLimitsOf, rejectInvalidWireSettings, rejectInvalidModelSettings, rejectInvalidAllowanceRecord, rejectInvalidSnapshotSettings, rejectInvalidWalkOptions, LOAD_OPTION_KEYS, VALIDATE_OPTION_KEYS, SERIALIZE_OPTION_KEYS, WIRE_LIMIT_KEYS, MODEL_LIMIT_KEYS, SNAPSHOT_OPTION_KEYS, WALK_OPTION_KEYS, MAX_DIAGNOSTICS_CEILING, REVISION_CEILING, WireLimitOverrides, ModelLimitOverrides } from './validation/limits';
 import { scanWire, parseDom, DomObject, DomValue } from './serialization/wire';
 import { envelopeDecision, bindDocument } from './model/binder';
 import { validateDocument as validateModelShape } from './validation/validator';
 import { serializeDocument as writeCanonical } from './serialization/writer';
 import { DocumentModel } from './model/kinds';
-import { Snapshot, createSnapshot as createOwnedSnapshot, SnapshotResult } from './snapshot/snapshot';
+import { Snapshot, createSnapshot as createOwnedSnapshot, isOwnedSnapshot, SnapshotResult } from './snapshot/snapshot';
 import { SnapshotOptions } from './snapshot/types';
-import { WalkOptions, TraversalResult, StructuralAddress } from './traversal/types';
-import { LookupResult, AncestorResult, RegistryResult, ContentIndexHandle, RegistryIndexHandle } from './identity/types';
+import { WalkOptions, TraversalResult, SnapshotAddress, StructuralPath } from './traversal/types';
+import { LOOKUP_STATUS, LookupResult, AncestorResult, RegistryResult, ContentIndexHandle, RegistryIndexHandle } from './identity/types';
 import { AddressList } from './traversal/address';
 import { ReferenceResult } from './references/types';
 
@@ -62,8 +62,8 @@ export interface SerializeResult {
     truncated: boolean;
 }
 
-function optionsForLoad(options: LoadOptions | null): LoadOptions {
-    if (options === null) {
+function optionsForLoad(options: LoadOptions | null | undefined): LoadOptions {
+    if (options === null || options === undefined) {
         return { wire: null, model: null };
     }
 
@@ -133,22 +133,34 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
     const wire = wireLimitsOf(settings.wire);
     const modelLimits = modelLimitsOf(settings.model);
 
-    const refused = (diagnostics: Finding[], classification: string): LoadResult => {
+    // Every refusal funnels through here, so the diagnostic budget is enforced once
+    // and `truncated` is derived from whether a finding was actually dropped rather
+    // than being hard-coded. Callers may assert that a path already knows it dropped
+    // findings (the scanner does), which is OR-ed with the drop check below.
+    const refused = (diagnostics: Finding[], classification: string, knownTruncated: boolean = false, budget: number = wire.maxDiagnostics): LoadResult => {
+        const kept = diagnostics.length > budget ? diagnostics.slice(0, budget) : diagnostics;
+
         return {
             accepted: false,
             document: null,
             classification,
-            diagnostics,
-            truncated: false,
+            diagnostics: kept,
+            truncated: knownTruncated || diagnostics.length > kept.length,
             unrepresentable: false,
             nodeCount: 0,
         };
     };
 
-    const settingsFindings = rejectInvalidWireSettings(settings.wire, wire).concat(rejectInvalidModelSettings(settings.model, modelLimits));
+    const settingsFindings = rejectInvalidWireSettings(settings.wire, wire)
+        .concat(rejectInvalidModelSettings(settings.model, modelLimits))
+        .concat(rejectInvalidAllowanceRecord(options, 'the load options', LOAD_OPTION_KEYS, CODE.settingsInvalid))
+        .concat(rejectInvalidAllowanceRecord(settings.wire, 'the wire limit record', WIRE_LIMIT_KEYS, CODE.settingsInvalid))
+        .concat(rejectInvalidAllowanceRecord(settings.model, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'));
 
     if (settingsFindings.length > 0) {
-        return refused(settingsFindings, CLASSIFICATION.structural);
+        // A configured budget that is itself unusable cannot be honoured, so the configuration
+        // fault is reported at the approved default budget rather than being suppressed by it.
+        return refused(settingsFindings, CLASSIFICATION.structural, false, defaultWireLimits().maxDiagnostics);
     }
 
     let bytes: Uint8Array;
@@ -191,7 +203,7 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
     const scan = scanWire(bytes, wire);
 
     if (!scan.valid) {
-        return refused(scan.diagnostics, classifyScan(scan.diagnostics));
+        return refused(scan.diagnostics, classifyScan(scan.diagnostics), scan.truncated);
     }
 
     const parsed = parseDom(bytes, wire);
@@ -221,7 +233,7 @@ export function loadDocument(input: Uint8Array | string, options: LoadOptions | 
             });
         }
 
-        return refused(diagnostics, CLASSIFICATION.structural);
+        return refused(diagnostics, CLASSIFICATION.structural, parsed.duplicates.length > diagnostics.length);
     }
 
     if (parsed.root === null || parsed.root.kind !== 'object') {
@@ -305,10 +317,17 @@ export function validateDocument(model: DocumentModel, options: ValidateOptions 
     const wireOverrides = options === null ? null : options.wire;
     const limits = modelLimitsOf(modelOverrides);
     const wire = wireLimitsOf(wireOverrides);
-    const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits).concat(rejectInvalidWireSettings(wireOverrides, wire));
+    const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits)
+        .concat(rejectInvalidWireSettings(wireOverrides, wire))
+        .concat(rejectInvalidAllowanceRecord(options, 'the validation options', VALIDATE_OPTION_KEYS, CODE.settingsInvalid))
+        .concat(rejectInvalidAllowanceRecord(wireOverrides, 'the wire limit record', WIRE_LIMIT_KEYS, CODE.settingsInvalid))
+        .concat(rejectInvalidAllowanceRecord(modelOverrides, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'));
 
     if (settingsFindings.length > 0) {
-        return { valid: false, truncated: false, diagnostics: settingsFindings, nodeCount: 0 };
+        const budget = defaultWireLimits().maxDiagnostics;
+        const kept = settingsFindings.length > budget ? settingsFindings.slice(0, budget) : settingsFindings;
+
+        return { valid: false, truncated: settingsFindings.length > kept.length, diagnostics: kept, nodeCount: 0 };
     }
 
     const result = validateModelShape(model, limits, wire.maxDiagnostics);
@@ -321,10 +340,17 @@ export function serializeDocument(model: DocumentModel, options: SerializeOption
     const wireOverrides = options === null ? null : options.wire;
     const limits = modelLimitsOf(modelOverrides);
     const wire = wireLimitsOf(wireOverrides);
-    const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits).concat(rejectInvalidWireSettings(wireOverrides, wire));
+    const settingsFindings = rejectInvalidModelSettings(modelOverrides, limits)
+        .concat(rejectInvalidWireSettings(wireOverrides, wire))
+        .concat(rejectInvalidAllowanceRecord(options, 'the serialization options', SERIALIZE_OPTION_KEYS, CODE.settingsInvalid))
+        .concat(rejectInvalidAllowanceRecord(wireOverrides, 'the wire limit record', WIRE_LIMIT_KEYS, CODE.settingsInvalid))
+        .concat(rejectInvalidAllowanceRecord(modelOverrides, 'the model limit record', MODEL_LIMIT_KEYS, 'validation.settingsInvalid'));
 
     if (settingsFindings.length > 0) {
-        return { ok: false, text: '', diagnostics: settingsFindings, truncated: false };
+        const budget = defaultWireLimits().maxDiagnostics;
+        const kept = settingsFindings.length > budget ? settingsFindings.slice(0, budget) : settingsFindings;
+
+        return { ok: false, text: '', diagnostics: kept, truncated: settingsFindings.length > kept.length };
     }
 
     const result = writeCanonical(model, limits, wire);
@@ -333,57 +359,125 @@ export function serializeDocument(model: DocumentModel, options: SerializeOption
 }
 
 // ---------------------------------------------------------------------------
-// Snapshot ownership and derived queries (WE-M1.2).
+// Snapshot ownership and derived queries (WE-M1.2, corrected by WE-M1.2-R1).
 //
 // A snapshot owns an independent canonical model: nothing the caller kept can reach the snapshot's
 // content, and nothing the snapshot hands out can reach back into its own state. Indexes belong to
 // the snapshot that built them, so a handle from another snapshot is refused rather than answered
 // with the wrong document's data. Nothing here serializes derived editor state into DJSON.
+//
+// WE-M1.2-R1 adds two rules to this surface. Only an object the validated factory published is
+// accepted: a hand-built look-alike is refused with `validation.snapshotUnowned`, which is an
+// engine query diagnostic and not one of the document validation codes. And every address a caller
+// supplies is snapshot-qualified, so an address that came from another snapshot is refused with the
+// `snapshot-mismatch` status instead of resolving against this snapshot's model.
+const UNOWNED_MESSAGE = 'the snapshot was not published by the validated factory, so its state is unverified; the query is refused.';
+
+function unownedFinding(): Finding {
+    return { code: 'validation.snapshotUnowned', severity: SEVERITY_ERROR, message: UNOWNED_MESSAGE, path: null };
+}
+
 export function createSnapshot(model: DocumentModel, options: SnapshotOptions | null): SnapshotResult {
     return createOwnedSnapshot(model, options);
 }
 
 /** Deterministic document-order traversal of the snapshot's own model. */
 export function walk(snapshot: Snapshot, options: WalkOptions | null): TraversalResult {
-    return snapshot.walk(options);
+    if (!isOwnedSnapshot(snapshot)) {
+        return { ok: false, nodes: [], diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(snapshot.walk(options));
 }
 
 /** Look up an authored content id inside this snapshot. */
 export function findById(snapshot: Snapshot, id: string, foreign: ContentIndexHandle | null): LookupResult {
-    return snapshot.findById(id, foreign);
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, node: null, address: null };
+    }
+
+    return Object.freeze(snapshot.findById(id, foreign));
 }
 
-/** Resolve a structural address against this snapshot's own model. */
-export function resolveAddress(snapshot: Snapshot, address: StructuralAddress, foreign: ContentIndexHandle | null): LookupResult {
-    return snapshot.resolveAddressQuery(address, foreign);
+/** Resolve a snapshot-qualified address against this snapshot's own model. */
+export function resolveAddress(snapshot: Snapshot, address: SnapshotAddress, foreign: ContentIndexHandle | null): LookupResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, node: null, address: null };
+    }
+
+    return Object.freeze(snapshot.resolveAddressQuery(address, foreign));
 }
 
-/** The structural address one level above an occurrence. */
-export function getParent(snapshot: Snapshot, address: StructuralAddress): LookupResult {
-    return snapshot.getParent(address);
+/** The qualified address one level above an occurrence, under the same ownership rules. */
+export function getParent(snapshot: Snapshot, address: SnapshotAddress): LookupResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, node: null, address: null };
+    }
+
+    return Object.freeze(snapshot.getParent(address));
 }
 
-/** Every enclosing occurrence, outermost first. */
-export function getAncestors(snapshot: Snapshot, address: StructuralAddress): AncestorResult {
-    return snapshot.getAncestors(address);
+/** Every enclosing occurrence, outermost first, under the same ownership rules. */
+export function getAncestors(snapshot: Snapshot, address: SnapshotAddress): AncestorResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, ancestors: [] };
+    }
+
+    return Object.freeze(snapshot.getAncestors(address));
 }
 
-/** The addresses of an occurrence's children, in the documented traversal order. */
-export function getChildAddresses(snapshot: Snapshot, address: StructuralAddress): AddressList {
-    return snapshot.childrenOf(address);
+/** The qualified addresses of an occurrence's children, in the documented traversal order. */
+export function getChildAddresses(snapshot: Snapshot, address: SnapshotAddress): AddressList {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, addresses: [] };
+    }
+
+    return Object.freeze(snapshot.childrenOf(address));
 }
 
-/** The addresses of the collection the occurrence's own step indexes. */
-export function getSiblingAddresses(snapshot: Snapshot, address: StructuralAddress): AddressList {
-    return snapshot.siblingsOf(address);
+/** The qualified addresses of the collection the occurrence's own step indexes. */
+export function getSiblingAddresses(snapshot: Snapshot, address: SnapshotAddress): AddressList {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, addresses: [] };
+    }
+
+    return Object.freeze(snapshot.siblingsOf(address));
 }
 
 /** Find a registry entry by namespace and key. Namespaces stay distinct; keys are never merged. */
 export function findRegistryEntry(snapshot: Snapshot, namespace: string, key: string, foreign: RegistryIndexHandle | null): RegistryResult {
-    return snapshot.findRegistryEntry(namespace, key, foreign);
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: LOOKUP_STATUS.invalid, entry: null };
+    }
+
+    return Object.freeze(snapshot.findRegistryEntry(namespace, key, foreign));
 }
 
 /** Resolve every reference edge this snapshot holds, against this snapshot's registries only. */
 export function resolveReferences(snapshot: Snapshot): ReferenceResult {
-    return snapshot.resolveReferences();
+    if (!isOwnedSnapshot(snapshot)) {
+        return {
+            ok: false,
+            resolutions: [],
+            unresolved: 0,
+            mismatched: 0,
+            diagnostics: [unownedFinding()],
+            truncated: false,
+        };
+    }
+
+    return Object.freeze(snapshot.resolveReferences());
+}
+
+/**
+ * Qualify a raw structural path with this snapshot. A path is a shape on its own; this is the
+ * documented way to give it snapshot-qualified meaning. The caller's array is never mutated, and
+ * null is returned when the snapshot was not published by the validated factory.
+ */
+export function snapshotAddress(snapshot: Snapshot, path: StructuralPath): SnapshotAddress | null {
+    if (!isOwnedSnapshot(snapshot)) {
+        return null;
+    }
+
+    return snapshot.snapshotAddress(path);
 }

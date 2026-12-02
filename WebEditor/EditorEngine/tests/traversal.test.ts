@@ -7,7 +7,7 @@
 import { describe, test, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { loadDocument, createSnapshot, walk, getChildAddresses, getSiblingAddresses, getParent, getAncestors } from '../src/api';
+import { loadDocument, createSnapshot, walk, getChildAddresses, getSiblingAddresses, getParent, getAncestors, snapshotAddress } from '../src/api';
 import { NODE_KINDS, CONTAINER_CHILD, addressText, TraversalNode } from '../src/traversal/types';
 import { Snapshot } from '../src/snapshot/snapshot';
 import { DocumentModel } from '../src/model/kinds';
@@ -65,7 +65,7 @@ function walkShape(name: string): { kinds: string[]; addresses: string[]; ids: s
 
     return {
         kinds: traversal.nodes.map((node) => node.kind),
-        addresses: traversal.nodes.map((node) => addressText(node.address)),
+        addresses: traversal.nodes.map((node) => addressText(node.address.path)),
         ids: traversal.nodes.filter((node) => node.contentId.length > 0).map((node) => node.contentId),
         nodes: traversal.nodes,
     };
@@ -133,9 +133,9 @@ describe('WE-M1.2 deterministic traversal', () => {
 
     test('a table reads as columns, then rows, then the blocks inside each cell', () => {
         const shape = walkShape('accept-table-columns-spans');
-        const columns = shape.nodes.filter((node) => node.kind === 'table-column').map((node) => addressText(node.address));
-        const rows = shape.nodes.filter((node) => node.kind === 'table-row').map((node) => addressText(node.address));
-        const cells = shape.nodes.filter((node) => node.kind === 'table-cell').map((node) => addressText(node.address));
+        const columns = shape.nodes.filter((node) => node.kind === 'table-column').map((node) => addressText(node.address.path));
+        const rows = shape.nodes.filter((node) => node.kind === 'table-row').map((node) => addressText(node.address.path));
+        const cells = shape.nodes.filter((node) => node.kind === 'table-cell').map((node) => addressText(node.address.path));
 
         expect(columns.length).toBe(3);
         expect(rows.length).toBe(2);
@@ -164,7 +164,7 @@ describe('WE-M1.2 deterministic traversal', () => {
                 throw new Error('an inline occurrence always has a parent address');
             }
 
-            const key = addressText(parent);
+            const key = addressText(parent.path);
             const seen = parents.get(key);
 
             parents.set(key, seen === undefined ? [node.childIndex] : seen.concat([node.childIndex]));
@@ -182,7 +182,7 @@ describe('WE-M1.2 deterministic traversal', () => {
         }
 
         for (const node of marks) {
-            expect(addressText(node.address).includes('.marks[')).toBe(true);
+            expect(addressText(node.address.path).includes('.marks[')).toBe(true);
 
             const parent = node.parent;
 
@@ -190,7 +190,7 @@ describe('WE-M1.2 deterministic traversal', () => {
                 throw new Error('a mark occurrence always has a parent address');
             }
 
-            expect(parent.length).toBe(node.address.length - 1);
+            expect(parent.path.length).toBe(node.address.path.length - 1);
         }
     });
 
@@ -230,17 +230,23 @@ describe('WE-M1.2 deterministic traversal', () => {
         const traversal = walk(snapshot, null);
 
         for (const node of traversal.nodes) {
-            expect(node.depth).toBe(node.address.length);
+            expect(node.depth).toBe(node.address.path.length);
 
-            if (node.address.length === 0) {
+            if (node.address.path.length === 0) {
                 expect(node.parent).toBe(null);
 
                 continue;
             }
 
-            const expected = node.address.slice(0, node.address.length - 1);
+            const expected = node.address.path.slice(0, node.address.path.length - 1);
+            const ownParent = node.parent;
 
-            expect(JSON.stringify(node.parent)).toBe(JSON.stringify(expected));
+            if (ownParent === null) {
+                throw new Error('every non-root occurrence has a parent address');
+            }
+
+            expect(JSON.stringify(ownParent.path)).toBe(JSON.stringify(expected));
+            expect(ownParent.snapshotId).toBe(node.address.snapshotId);
 
             const parent = getParent(snapshot, node.address);
 
@@ -252,27 +258,34 @@ describe('WE-M1.2 deterministic traversal', () => {
                 throw new Error('every non-root occurrence has a resolvable parent');
             }
 
-            expect(addressText(parentAddress)).toBe(addressText(expected));
+            expect(addressText(parentAddress.path)).toBe(addressText(expected));
 
             const ancestors = getAncestors(snapshot, node.address);
 
             expect(ancestors.status).toBe('found');
-            expect(ancestors.ancestors.length).toBe(node.address.length);
-            expect(ancestors.ancestors[0].length).toBe(0);
+            expect(ancestors.ancestors.length).toBe(node.address.path.length);
+            expect(ancestors.ancestors[0].path.length).toBe(0);
         }
     });
 
     test('child and sibling lookup follows the documented container order', () => {
         const snapshot = snapshotOf('accept-table-columns-spans');
         const table = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }];
-        const children = getChildAddresses(snapshot, table);
+        const tableAddress = snapshotAddress(snapshot, table);
+
+        if (tableAddress === null) {
+            throw new Error('a snapshot always qualifies its own structural paths');
+        }
+
+        const children = getChildAddresses(snapshot, tableAddress);
 
         expect(children.status).toBe('found');
         expect(children.addresses.length).toBe(5);
-        expect(addressText(children.addresses[0])).toBe('sections[0].blocks[0].columns[0]');
-        expect(addressText(children.addresses[4])).toBe('sections[0].blocks[0].rows[1]');
+        expect(children.addresses[0].snapshotId).toBe(snapshot.identity);
+        expect(addressText(children.addresses[0].path)).toBe('sections[0].blocks[0].columns[0]');
+        expect(addressText(children.addresses[4].path)).toBe('sections[0].blocks[0].rows[1]');
 
-        const siblings = getSiblingAddresses(snapshot, [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }]);
+        const siblings = getSiblingAddresses(snapshot, tableAddress);
 
         expect(siblings.status).toBe('found');
         expect(siblings.addresses.length).toBe(1);
@@ -283,7 +296,7 @@ describe('WE-M1.2 deterministic traversal', () => {
         const containers = new Set<string>();
 
         for (const node of shape.nodes) {
-            for (const step of node.address) {
+            for (const step of node.address.path) {
                 containers.add(step.container);
             }
         }

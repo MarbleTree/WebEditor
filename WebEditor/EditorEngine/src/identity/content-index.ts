@@ -5,17 +5,18 @@
 // (an inline item, a mark) simply contributes nothing. A duplicate is reported with the existing
 // validation code and refused, which is the same rule the validator applies; the index exists to
 // make lookup deterministic, not to relax the contract.
-import { TraversalNode, StructuralAddress, addressText } from '../traversal/types';
+import { TraversalNode, SnapshotAddress, addressText } from '../traversal/types';
 import { DiagnosticSink, SEVERITY_ERROR, boundedKey, boundedPath } from '../validation/diagnostics';
 
 export interface ContentIndexOutcome {
-    index: Map<string, StructuralAddress>;
+    /** Authored id to the snapshot-qualified location of the occurrence that authored it. */
+    index: Map<string, SnapshotAddress>;
     duplicates: number;
     overBudget: boolean;
 }
 
 export function buildContentIndex(nodes: TraversalNode[], maxEntries: number, sink: DiagnosticSink): ContentIndexOutcome {
-    const index = new Map<string, StructuralAddress>();
+    const index = new Map<string, SnapshotAddress>();
     let duplicates = 0;
     let overBudget = false;
 
@@ -33,8 +34,8 @@ export function buildContentIndex(nodes: TraversalNode[], maxEntries: number, si
             sink.add(
                 'validation.duplicateId',
                 SEVERITY_ERROR,
-                'the content id ' + boundedKey(node.contentId) + ' is authored at ' + addressText(existing) + ' and again at ' + addressText(node.address) + '; no id is renumbered and no second entry is invented.',
-                boundedPath(addressText(node.address)),
+                'the content id ' + boundedKey(node.contentId) + ' is authored at ' + addressText(existing.path) + ' and again at ' + addressText(node.address.path) + '; no id is renumbered and no second entry is invented.',
+                boundedPath(addressText(node.address.path)),
             );
             continue;
         }
@@ -45,7 +46,7 @@ export function buildContentIndex(nodes: TraversalNode[], maxEntries: number, si
                 'validation.limit-exceeded',
                 SEVERITY_ERROR,
                 'the document authors more identity-bearing structures than the configured allowance permits; the content index stopped at ' + boundedKey(node.contentId) + '.',
-                boundedPath(addressText(node.address)),
+                boundedPath(addressText(node.address.path)),
             );
             break;
         }

@@ -8,11 +8,12 @@
 import { describe, test, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { loadDocument, serializeDocument, createSnapshot, walk, findById, resolveAddress, findRegistryEntry, resolveReferences } from '../src/api';
+import { loadDocument, serializeDocument, createSnapshot, walk, findById, resolveAddress, findRegistryEntry, resolveReferences, snapshotAddress } from '../src/api';
 import { Snapshot } from '../src/snapshot/snapshot';
 import { SnapshotOptions } from '../src/snapshot/types';
 import { DocumentModel } from '../src/model/kinds';
 import { defaultModelLimits, defaultWireLimits } from '../src/validation/limits';
+import { StructuralPath, SnapshotAddress } from '../src/traversal/types';
 
 const MIN_DOC = '{"schema":"djson","version":2,"layoutMode":"flow","sections":[{"id":"s1","blocks":[]}]}';
 
@@ -64,6 +65,17 @@ function own(model: DocumentModel, options: SnapshotOptions | null): Snapshot {
     }
 
     return outcome.snapshot;
+}
+
+// WE-M1.2-R1: a structural path only becomes queryable once a snapshot qualifies it.
+function qualified(snapshot: Snapshot, path: StructuralPath): SnapshotAddress {
+    const address = snapshotAddress(snapshot, path);
+
+    if (address === null) {
+        throw new Error('a snapshot always qualifies its own structural paths');
+    }
+
+    return address;
 }
 
 describe('WE-M1.2 snapshot ownership', () => {
@@ -223,7 +235,7 @@ describe('WE-M1.2 snapshot ownership', () => {
         let refused = 0;
 
         try {
-            (address as unknown as unknown[])[0] = { container: 'sections', index: 99 };
+            (address.path as unknown as unknown[])[0] = { container: 'sections', index: 99 };
             refused += 1;
         } catch (error) {
             expect(error).toBeInstanceOf(Error);
@@ -325,7 +337,7 @@ describe('WE-M1.2 snapshot identity', () => {
         const foreign = other.contentIndexHandle();
 
         expect(findById(mine, 'p1', foreign).status).toBe('snapshot-mismatch');
-        expect(resolveAddress(mine, [{ container: 'sections', index: 0 }], foreign).status).toBe('snapshot-mismatch');
+        expect(resolveAddress(mine, qualified(mine, [{ container: 'sections', index: 0 }]), foreign).status).toBe('snapshot-mismatch');
 
         const foreignRegistry = other.registryIndexHandle();
 
@@ -340,12 +352,15 @@ describe('WE-M1.2 snapshot identity', () => {
 
         const deep = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 5 }];
 
-        expect(resolveAddress(rich, deep, null).status).toBe('found');
-        expect(resolveAddress(spare, deep, null).status).toBe('not-found');
+        expect(resolveAddress(rich, qualified(rich, deep), null).status).toBe('found');
+        expect(resolveAddress(spare, qualified(spare, deep), null).status).toBe('not-found');
+
+        // WE-M1.2-R1: the same structural path in two snapshots is two different addresses.
+        expect(resolveAddress(spare, qualified(rich, deep), null).status).toBe('snapshot-mismatch');
 
         const malformed = [{ container: 'sections', index: 0 }, { container: 'items', index: 0 }];
 
-        expect(resolveAddress(rich, malformed, null).status).toBe('invalid');
+        expect(resolveAddress(rich, qualified(rich, malformed), null).status).toBe('invalid');
     });
 
     test('an older snapshot stays valid beside a newer one', () => {
@@ -355,7 +370,7 @@ describe('WE-M1.2 snapshot identity', () => {
         // The newer snapshot exists; the older one is still answerable with its own indexes.
         expect(first.identity === second.identity).toBe(false);
         expect(findById(first, 's1', null).status).toBe('found');
-        expect(resolveAddress(first, [{ container: 'sections', index: 0 }], null).status).toBe('found');
+        expect(resolveAddress(first, qualified(first, [{ container: 'sections', index: 0 }]), null).status).toBe('found');
         expect(walk(first, null).ok).toBe(true);
         expect(first.registryIndexHandle().token).toBe(first.identity);
         expect(first.canonicalText().ok).toBe(true);
