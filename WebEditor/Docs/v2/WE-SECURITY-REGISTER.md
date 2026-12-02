@@ -1,10 +1,11 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.3 | Date: 2026-12-14 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.4 | Date: 2026-12-14 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
 Revision 1.3 records the boundary strengthening delivered by WE-M1.2 (SEC-08 engine half: bounded snapshot copying and the model-shape entry gate).
+Revision 1.4 records the boundary strengthening delivered by WE-M1.2-R1 (SEC-11 extended from the limit families to every public option surface, SEC-08 engine half extended to snapshot encapsulation).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -21,7 +22,7 @@ only where the same boundary exists in v2. No finding below may be closed by wea
 | SEC-08 | Document transport and limits: SignalR frame limit 512 KiB vs `DotNetSyncMaxBytes` 256 KiB; no document-size limit enforced end-to-end | 🔴 HIGH | `WebEditor/Program.cs`, `WebEditor/wwwroot/js/editor/dotnet-sync.js`, `EditorEngine/src/interop` | Open (engine half resolved at WE-M1.1 and strengthened at WE-M1.1-R1 and WE-M1.2: encoded input size is bounded before allocation, the output limit is enforced while output is generated rather than after, invalid limit configuration is refused instead of silently defaulted, and snapshot copying refuses at `limits.maxNodes` and at a depth bound derived from the approved nesting limits instead of recursing unbounded) | WE-M5.3 (save/load and DP integration) | Single authoritative limit constant; oversize document refused with a diagnostic; both transports tested at the boundary |
 | SEC-09 | `"AllowedHosts": "*"` ships in the tracked default configuration | 🟡 LOW | `WebEditor/appsettings.json:18` | Open | WE-M5.3 (save/load and DP integration) | Host allow-list configured; test asserts a disallowed `Host` header is refused |
 | SEC-10 | Fixture provenance drift: vendored upstream fixtures must stay pinned to an upstream revision | 🟡 LOW | `WebEditor/EditorEngine/fixtures/upstream/`, `tools/fetch-upstream-fixtures.mjs` | **Guardrail active at WE-M1.1** (conformance runner re-verifies provenance before every run); re-verified at WE-M1.1-R1 against the same revision | WE-M1.1 (delivered) | `npm run fixtures:verify` must pass in CI; hash mismatch fails the build |
-| SEC-11 | Limit configuration was coerced silently: `wireLimitsOf()` replaced zero, negative, fractional and non-finite values with approved defaults, so a caller-supplied limit could be dropped without the caller learning, weakening the size/depth/diagnostic guards | 🟡 MEDIUM | `WebEditor/EditorEngine/src/validation/limits.ts`, `src/api.ts`, `tools/verify-upstream-fixtures.mjs` | **Resolved at WE-M1.1-R1:** omitted limits take the approved default; any other value must be an integer in 1…approved ceiling, otherwise the operation refuses with `settings.invalid` / `validation.settingsInvalid` before document processing and the writer returns no output | WE-M1.1-R1 (delivered) | Boundary tests for every limit at 0, negative, fractional, non-finite, above ceiling and wrong type; partial overrides still honoured; configuration faults carry a distinct diagnostic code from document faults |
+| SEC-11 | Limit configuration was coerced silently: `wireLimitsOf()` replaced zero, negative, fractional and non-finite values with approved defaults, so a caller-supplied limit could be dropped without the caller learning, weakening the size/depth/diagnostic guards | 🟡 MEDIUM | `WebEditor/EditorEngine/src/validation/limits.ts`, `src/api.ts`, `tools/verify-upstream-fixtures.mjs` | **Resolved at WE-M1.1-R1 for the limit families and extended at WE-M1.2-R1 to every public option surface (M12-F01):** omitted options take the approved default; any other supplied value must be an integer within its approved ceiling, otherwise the operation refuses with `settings.invalid` / `validation.settingsInvalid` before document processing and returns no output. WE-M1.2-R1 additionally refuses non-plain option records, arrays, off-prototype objects and unknown option keys, covers `SnapshotOptions` and `WalkOptions`, and always reports a configuration fault at the approved default diagnostic budget so an invalid `maxDiagnostics` cannot suppress the fault it caused | WE-M1.1-R1 (delivered), extended at WE-M1.2-R1 | Boundary tests for every limit at 0, negative, fractional, `NaN`, ±infinity, above ceiling and wrong type; partial overrides still honoured; configuration faults carry a distinct diagnostic code from document faults; `tests/r1-option-validation.test.ts` (41 tests) |
 
 ## Notes
 
@@ -57,3 +58,20 @@ only where the same boundary exists in v2. No finding below may be closed by wea
   `tests/snapshot-ownership.test.ts`, `tests/traversal.test.ts`, `tests/identity-addressing.test.ts`,
   `tests/registry-references.test.ts`, `tests/model-shape.test.ts`, `tests/preservation.test.ts` and the live Blazor
   interop test.
+- WE-M1.2-R1 adds no new security exposure. The corrective milestone changes no transport, authorization, lifecycle or
+  host surface: the engine still performs no network, filesystem or process access, still resolves resource references
+  to canonical descriptors only, never fetches `mark.href`, never touches `StorageService` and never decodes embedded
+  resources. It strengthens the engine boundary in three ways. (1) Every public option surface refuses invalid
+  configuration instead of coercing it, so a caller cannot widen a resource guard through a malformed value
+  (SEC-11 extension). (2) A published snapshot cannot be forged: the concrete implementation is module-private and
+  every public query refuses an object the validated factory did not publish, so a caller-built look-alike cannot
+  present another document's indexes (query diagnostic `validation.snapshotUnowned`). (3) Handed-out query results,
+  traversal nodes and resolved node wrappers are frozen, so a write into public state cannot corrupt an index.
+  The reference inventory grew to cover the contract-defined holders inside a registry entry; it inferred no semantics
+  for opaque payloads and introduced no upstream change. The published bundle is **238,161 bytes** (from 228,970 at
+  WE-M1.2), same-origin and fingerprinted, served with SHA-256 `3cf04cc977a0e8c9a494ea0bac0f19907c062b5e105881f3373baec17b59ecfe`
+  verified identical to the bundle built in the same run. Verified by
+  `tests/r1-option-validation.test.ts`, `tests/r1-diagnostic-truncation.test.ts`,
+  `tests/r1-snapshot-authenticity.test.ts`, `tests/r1-address-ownership.test.ts`,
+  `tests/r1-reference-coverage.test.ts`, `tests/r1-traversal-allocation.test.ts`, the migrated WE-M1.2 suites and the
+  live Blazor interop test.

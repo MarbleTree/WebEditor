@@ -183,3 +183,69 @@ with the document at all.
 It does not claim the implementation is optimal, that these numbers hold on other hardware or Node versions, or
 that any latency target is met or missed. It records the shape of the cost, so that WE-M1.7 writer work and any
 future incremental-indexing work can be compared against a fixed reference.
+
+---
+
+## 7. WE-M1.2-R1 addendum (2026-12-14, implementation commit `8f847831299883b7866b20f476dd294c6c2679d9`)
+
+The WE-M1.2-R1 corrective milestone changed the traversal walker (cursor-based incremental child enumeration), the
+snapshot publication surface (module-private implementation plus authenticity enforcement), the reference collector
+(twelve additional holder positions) and the option-validation core. This addendum re-measures the same harness so the
+reference is not stale.
+
+### 7.1 Environment difference
+
+This addendum was measured on **Node v26.14.0** on the Windows 11 x64 host; §3 above records Node 26.13.1. Operations
+WE-M1.2-R1 did not touch also moved (for example `loadDocument` 15,954.5 → 4,137.8 ns per wire node at the large size),
+which is an environment difference, not an optimization. **Absolute figures across the two sections are therefore not
+directly comparable.** The comparable claims are the within-run scaling ratios and the allocation measurements below.
+
+### 7.2 Same-harness figures against the WE-M1.2-R1 bundle
+
+`tools/measure-m1-2-baseline.mjs` re-run unchanged. Published bundle **238,161 bytes** (WE-M1.2: 228,970; +9,191).
+
+| Operation (large, 12,017 wire nodes / 20,817 occurrences) | WE-M1.2 §3 | WE-M1.2-R1 |
+|---|---|---|
+| `loadDocument` | 15,954.5 ns/wire node | 4,137.8 |
+| `validateDocument` | 8,436.3 | 2,235.1 |
+| `createSnapshot` | 36,798.2 | 8,466.0 |
+| `walk` | 3,155.4 ns/occurrence | 556.0 |
+| `findById` | 1.9 | 0.6 |
+| `resolveAddress` | 2.5 | 0.5 |
+| `getParent` | 2.5 | 0.6 |
+| `getAncestors` | 3.8 | 1.1 |
+| `findRegistryEntry` | 18.4 | 15.0 |
+| `resolveReferences` | 541.8 ns/edge | 187.7 |
+| `serializeDocument` | 14,912.8 | 4,241.0 |
+
+Heap at the large size: 52.6 MB before / 214.4 MB after five retained owned snapshots (WE-M1.2 §3: 61.8 / 240.3), so
+retained heap per snapshot is unchanged in shape. Repeated canonical serialization identical: `true`.
+
+Within-run scaling (medium → large): `loadDocument` 0.79, `validateDocument` 0.92, `createSnapshot` 1.04, `walk` 1.36,
+`findById` 1.00, `resolveAddress` 1.00, `getParent` 0.86, `getAncestors` 1.10, `findRegistryEntry` 0.28,
+`resolveReferences` 0.88, `serializeDocument` 1.18. Every whole-document operation stays near 1.0, which is the same
+linear signature §4 records; the `walk` ratio of 1.36 is the cursor bookkeeping being amortized at medium size, and the
+wide measurement below shows the per-occurrence cost still falls as the document grows.
+
+### 7.3 Traversal allocation (finding M12-F06), `tools/measure-traversal-allocation.mjs`
+
+| Shape | Full walk | Budget 8 walk | Eager child-frame list (WE-M1.2 strategy, reconstructed) |
+|---|---|---|---|
+| wide 1,000 blocks (2,002 occurrences) | 2.4 ms, 1,179.9 ns/occurrence | 0.1 ms, +0.01 MB | 0.3 ms, +0.84 MB, 1,000 frames |
+| wide 100,000 blocks (200,002 occurrences) | 94.9 ms, 474.3 ns/occurrence, +58.34 MB | 0.0 ms, +0.01 MB | 5.6 ms, +32.71 MB, 100,000 frames |
+| deep 16 nested groups (20 occurrences, deepest depth 19) | 0.1 ms, +0.02 MB | 0.0 ms, stopped mid-chain | - |
+| deep 63 nested groups (67 occurrences, deepest depth 66) | 0.1 ms, +0.07 MB | 0.0 ms, stopped mid-chain | - |
+
+The eager column is the temporary allocation the WE-M1.2 strategy required, reconstructed in the harness so the
+comparison is same-process; it is not a re-run of the superseded walker. The bounded walk of the same shape allocates
+0.01 MB instead of 32.71 MB, which is the measured closure of M12-F06. Deep traversal at the supported canonical limit
+(63 nested groups, the maximum under `maxBlockDepth = 64`) completes in 0.1 ms with 0.07 MB and no stack-related failure.
+Heap growth is an upper bound (forced GC unavailable); one row in the run reported negative growth because V8 collected
+during the measurement.
+
+### 7.4 What the addendum changes and does not change
+
+It changes nothing in §1–§6. The claims that survive are the same ones: snapshot creation remains the dominant cost,
+the writer remains second, lookup cost remains independent of document size, and nothing in the pipeline is
+non-linear. The new claim is that traversal's temporary allocation is now bounded by the allowance rather than by the
+width of the pending container.

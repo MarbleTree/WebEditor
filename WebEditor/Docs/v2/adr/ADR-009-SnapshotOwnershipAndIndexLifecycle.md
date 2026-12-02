@@ -1,7 +1,9 @@
 # ADR-009: Snapshot ownership and derived-index lifecycle
 
 - Status: Accepted (decided and implemented during WE-M1.2; owner authorization of WE-M1.2 is recorded in
-  `WebEditor/Docs/v2/milestones/WE-M1.2-Directive.md` revision 3.0)
+  `WebEditor/Docs/v2/milestones/WE-M1.2-Directive.md` revision 3.0). Strengthened, not re-decided, during
+  WE-M1.2-R1 (findings M12-F03 and M12-F04); the WE-M1.2-R1 record is
+  `WebEditor/Docs/v2/milestones/WE-M1.2-R1-Directive.md` revision 1.0.
 - Decides: how a document snapshot owns document content; how derived indexes (content-id index, structural
   addressing, registry index, reference-edge index) are bound to a snapshot; when indexes are rebuilt and when
   they are refused
@@ -90,6 +92,39 @@ wrong document's data. An older snapshot stays valid with its own indexes; being
 live only in the snapshot. Canonical output is unchanged by indexing — verified by re-serializing a snapshot's
 owned model and comparing bytes.
 
+## 3.1 WE-M1.2-R1 strengthening of this decision
+
+WE-M1.2-R1 does not change any decision above. It closes two gaps that the decision implied but did not enforce.
+
+**Encapsulation (M12-F03).** "Publication through a read-only query surface" was enforced only by TypeScript
+`interface` shape, which a JavaScript caller can bypass by building a look-alike object. WE-M1.2-R1 makes the
+concrete implementation module-private (`class OwnedSnapshot`), publishes only `interface Snapshot`, and records each
+published instance in a module-private `WeakSet`. Every public query - in `src/api.ts` and in the snapshot's own
+methods - refuses an object the factory did not publish with the query diagnostic `validation.snapshotUnowned`. The
+check is one hash lookup per query and is not a cloning mechanism; no additional deep copy was introduced.
+
+**Address qualification (M12-F04).** "Every index handle carries the snapshot's own token" was true of index handles but
+not of structural addresses, which were bare `AddressStep[]`. WE-M1.2-R1 separates the two concepts the decision had
+already assumed:
+
+```typescript
+type StructuralPath = readonly AddressStep[];              // a location shape, belongs to no snapshot
+
+type SnapshotAddress = { snapshotId: string; path: StructuralPath };  // a location in one snapshot
+```
+
+`TraversalNode.address`/`parent`, lookup results, child and sibling lists, `RegistryAddress`, `RegistryLocation`,
+`DocumentLocation` and reference edge addresses are `SnapshotAddress` values. Public location-consuming APIs accept
+only `SnapshotAddress`; a raw path returns `invalid`, an address from another snapshot returns `snapshot-mismatch`, and
+`snapshotAddress(snapshot, path)` is the exported qualifier for callers who hold a shape. Snapshot identity remains
+opaque and is never derived from revision, content, or path shape, which is the sentence this ADR already stated and
+which the R1 suite now enforces.
+
+**Result immutability (M12-F03).** Public query result wrappers, traversal nodes and resolved node wrappers are
+`Object.freeze`d so a write into handed-out state throws rather than corrupting an index. Registry entry payloads stay
+unfrozen on purpose: an existing ownership test asserts a caller write into an entry payload does not reach the
+snapshot, and freezing the payload would change that test's premise (recorded as TD-33).
+
 ## 4. Why the copy is table-driven and iterative
 
 The shape gate and the copy read the same descriptor table (`SHAPE_ENTRIES`, keyed by the 44 model kinds in
@@ -109,8 +144,9 @@ depthBound = (maxBlockDepth + maxListDepth + maxTableDepth) * MODEL_DEPTH_FACTOR
 - External aliases cannot change what a snapshot reports, at any depth, including registry `Map`s, unknown bags,
   extension carriers and opaque payloads. Verified by `tests/snapshot-ownership.test.ts`.
 - Public query results cannot reach private state: traversal entries describe occurrences, addresses are frozen
-  copies, registry entries are frozen, and `referenceEdges()` hands out frozen defensive copies. Attempts to write
-  into a public result throw in strict mode rather than corrupting an index.
+copies, registry entries are frozen, and `referenceEdges()` hands out frozen defensive copies. Attempts to write
+into a public result throw in strict mode rather than corrupting an index. WE-M1.2-R1 extends this to every public
+query wrapper and to traversal nodes, and adds runtime refusal of objects the factory did not publish.
 - Refusal is predictable and total: malformed or cyclic models, invalid configuration, and configured resource
   boundaries all refuse without publishing a partial snapshot.
 - The snapshot's own canonical text is byte-stable, so indexing cannot have introduced editor state into DJSON.
@@ -141,6 +177,11 @@ the writer allocation refinements deferred to WE-M1.7 (TD-29). None of those may
   refusal; snapshot creation at configured resource boundaries; failure without partial publication; two independent
   snapshots sharing revision 1 with distinct identities; foreign index and foreign address rejection; an older
   snapshot still valid with its own indexes; indexing cannot change canonical output.
+- WE-M1.2-R1 suites - `tests/r1-snapshot-authenticity.test.ts` (forged snapshot objects refused at every public
+  query, handed-out results refuse writes, snapshots independent) and `tests/r1-address-ownership.test.ts` (an address
+  from snapshot A refused against snapshot B, independently created snapshots of identical content remain distinct,
+  a raw structural path returns `invalid`, caller-provided address objects are not mutated). `tests/r1-option-validation.test.ts`
+  and `tests/r1-diagnostic-truncation.test.ts` cover the option and truncation contracts this decision depends on.
 - `WebEditor/EditorEngine/tests/traversal.test.ts`, `tests/identity-addressing.test.ts`,
   `tests/registry-references.test.ts` — traversal totality and order, parent/ancestor agreement, addressing,
   registry namespace separation, reference resolution kept separate from structural traversal, and no external
