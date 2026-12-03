@@ -1,10 +1,10 @@
 # Engine public API
 
-Revision: 1.1 | Date: 2026-12-14 | Status: current for WE-M1.2-R1
+Revision: 1.2 | Date: 2026-12-14 | Status: current for WE-M1.3
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
-Every operation is total: it returns a result object, never throws for malformed input, and never hands out a partially constructed document or snapshot. Revision 1.1 records the WE-M1.2-R1 contract corrections: explicit option validation, truthful diagnostic truncation, encapsulated snapshot construction, and snapshot-qualified addresses.
+Every operation is total: it returns a result object, never throws for malformed input, and never hands out a partially constructed document or snapshot. Revision 1.1 records the WE-M1.2-R1 contract corrections: explicit option validation, truthful diagnostic truncation, encapsulated snapshot construction, and snapshot-qualified addresses. Revision 1.2 records the WE-M1.3 logical editing surface: positions, story identity, grapheme caret movement and cross-block selections.
 
 ---
 
@@ -200,7 +200,7 @@ Style inheritance chains are followed with visited-state tracking through `follo
 
 ## 6. Deliberately absent from this surface
 
-Selection, cursors, text offsets and grapheme navigation (WE-M1.3); `replaceNode` / `insertNode` / `removeNode` and any mutation primitive or index-mutation API (WE-M1.4); undo/redo and history (WE-M1.5); incremental indexing; persistent data structures; DOM or Blazor dependencies; production rendering; resource fetching; DJSON v1 compatibility.
+Selection, cursors, text offsets and grapheme navigation are **delivered at WE-M1.3** and documented in §8. Still deliberately absent from this surface: `replaceNode` / `insertNode` / `removeNode` and any mutation primitive or index-mutation API (WE-M1.4); undo/redo and history (WE-M1.5); position rebasing across snapshots (WE-M1.4); incremental indexing; persistent data structures; DOM or Blazor dependencies; production rendering; resource fetching; DJSON v1 compatibility.
 
 ---
 
@@ -225,4 +225,113 @@ const snap = created.snapshot;
 const hits = snap.walk(null);
 const style = snap.findRegistryEntry('styles', 'Body', null);
 const refs = snap.resolveReferences();
+```
+
+---
+
+## 8. The logical editing surface (WE-M1.3)
+
+Nine entry points, all read-only, all snapshot-scoped, none DOM-dependent. Positions and selections are immutable
+values bound to the snapshot they were taken against; nothing here mutates a caller's object, the document, or the wire
+format. Shapes are declared in `WebEditor/EditorEngine/src/selection/types.ts`; only the runtime vocabularies
+(`SELECTION_STATUS`, `SELECTION_DIRECTION`, `COLLAPSE_TARGET`, `MOVE_DIRECTION`, `POSITION_AFFINITY`) are re-exported
+from `src/api.ts`, exactly as the address, identity and reference layers already do for their own shapes.
+
+```ts
+createPosition(snapshot, options: PositionOptions | null): PositionResult
+resolvePosition(snapshot, position: unknown): PositionContextResult
+comparePositions(snapshot, first, second): PositionComparisonResult
+normalizePosition(snapshot, position, options: NormalizeOptions | null): NormalizationResult
+moveCursor(snapshot, position, direction: string, options: MoveOptions | null): PositionResult
+createSelection(snapshot, anchor, focus): SelectionResult
+getSelectionRange(snapshot, selection): RangeResult
+collapseSelection(snapshot, selection, target: string, options: CollapseOptions | null): PositionResult
+selectRange(snapshot, selection, options: SelectRangeOptions | null): SelectionContentResult
+```
+
+### 8.1 Position values
+
+```ts
+interface DocumentPosition {
+    readonly container: SnapshotAddress; // snapshot-qualified; identity is inherited, never duplicated
+    readonly offset: number;             // code-point offset, 0 through the container's logical length inclusive
+    readonly affinity: string;           // 'upstream' | 'downstream'
+}
+
+interface DocumentSelection {
+    readonly anchor: DocumentPosition;   // exactly as supplied, never reordered
+    readonly focus: DocumentPosition;
+}
+```
+
+A position names a **boundary** between logical units, not a character. Offsets are nonnegative safe integers; a
+container of logical length N accepts 0…N. Only text-bearing containers take positions: `paragraph`, `heading` and
+`code` in the pinned profile. A section, a list, a table, a row and a cell are containers, not text positions, and a
+position into one refuses with `containerNotTextBearing`.
+
+### 8.2 Logical lengths (AD-04)
+
+| Inline category | Logical length |
+|---|---:|
+| `text` | Unicode code-point count |
+| `lineBreak` | 1 |
+| supported atomic non-text inline (`image`, `field`, `bookmark`, `tab`, ext: names) | 1 |
+| opaque inline occurrence | 1 |
+| formatting mark | 0 |
+
+An atomic occurrence has a before boundary and an after boundary and no interior position. Opaque content stays opaque.
+The full matrix over the pinned contract's inline and block kinds is in
+`milestones/WE-M1.3-StoryAndInlineCoverage.md`.
+
+### 8.3 Statuses and codes
+
+`SELECTION_STATUS` reuses the existing lookup statuses — `ok`, `invalid`, `not-found`, `snapshot-mismatch`,
+`refused` — plus one addition, `boundary`, for a caret that would leave the document. A foreign snapshot refuses with
+`snapshot-mismatch` exactly as the rest of the engine does; no new identity status was invented. Ownership is proved
+before anything is read, so a hand-built look-alike snapshot answers `validation.snapshotUnowned` and never answers
+with derived state. Query faults are named `selection.*` so they stay apart from document diagnostics:
+`selection.addressInvalid`, `selection.offsetInvalid`, `selection.affinityInvalid`,
+`selection.containerUnresolved`, `selection.containerNotTextBearing`, `selection.cursorNotCaret`,
+`selection.cursorBoundary`, `selection.segmenterUnavailable`, `selection.selectionInvalid`,
+`selection.endpointMismatch`, `selection.budgetExceeded`; malformed option records use the existing
+`settings.invalid`. Every option record is proved against its declared key list before any property is read, so a
+throwing accessor inside a rejected record never runs.
+
+### 8.4 Movement and normalization
+
+`moveCursor` moves by extended grapheme clusters (UAX #29) through the native `Intl.Segmenter`. It accepts only a
+position already on a caret boundary; an interior grapheme offset refuses with `selection.cursorNotCaret` rather than
+silently snapping, and `normalizePosition` is the explicit way to snap (`{ direction }` omitted means the position's
+own affinity decides, and the result reports `snappedDirection` so a caller can see which way an edge case went).
+`{ steps }` is bounded by `MAX_CURSOR_STEPS = 65536`. Movement crosses container boundaries in story order and steps
+over atomic occurrences as one unit. There is no visual left/right navigation, line wrapping, vertical movement or
+layout-dependent navigation.
+
+### 8.5 Selections
+
+`createSelection` keeps anchor and focus exactly as supplied and reports `direction` (`forward` / `backward` /
+`collapsed`) and `collapsed` separately. A selection is logically collapsed when its endpoints name the same boundary
+even if their affinities differ. `getSelectionRange` returns the derived ordered `start`/`end` without rewriting the
+endpoints. `collapseSelection` takes one of `anchor`, `focus`, `ordered-start`, `ordered-end` and preserves the
+endpoint's affinity unless `CollapseOptions.affinity` says otherwise. `selectRange` returns ordered
+`SelectionFragment`s — each carrying its own `address`, `blockType`, `contentId`, `storyIndex`, `ancestors`,
+`startOffset`, `endOffset` and its `OccurrenceSpan`s — plus `boundaries` naming every non-text-bearing block the range
+crossed, so a caller knows something was skipped rather than being silently flattened. `{ maxFragments }` bounds the
+enumeration and sets `truncated`.
+
+### 8.6 Ownership and immutability
+
+Every entry point checks `isOwnedSnapshot(snapshot)` first. Results are `Object.freeze`d before being handed out, and
+no canonical object owned by the snapshot escapes: the inline-content read the layer needs
+(`Snapshot.inlineContentOf`, implemented in `src/snapshot/inline-read.ts`) returns frozen derived records carrying
+snapshot-qualified addresses. The story index is a private `WeakMap` keyed by the snapshot object, built once per
+snapshot from the accepted traversal, never exposed, never serialized, and never a second document model.
+
+### 8.7 Minimal usage
+
+```ts
+const at = createPosition(snap, { container: { path: [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }] } });
+const moved = moveCursor(snap, at.position, 'forward', null);
+const sel = createSelection(snap, at.position, moved.position);
+const content = selectRange(snap, sel.selection, { maxFragments: 64 });
 ```

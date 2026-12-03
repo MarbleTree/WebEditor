@@ -1,11 +1,12 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.4 | Date: 2026-12-14 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.5 | Date: 2026-12-14 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
 Revision 1.3 records the boundary strengthening delivered by WE-M1.2 (SEC-08 engine half: bounded snapshot copying and the model-shape entry gate).
 Revision 1.4 records the boundary strengthening delivered by WE-M1.2-R1 (SEC-11 extended from the limit families to every public option surface, SEC-08 engine half extended to snapshot encapsulation).
+Revision 1.5 records the boundary strengthening delivered by WE-M1.3 (SEC-11 extended to the nine new position and selection entry points, SEC-08 engine half extended to the selection layer's snapshot-bound derived index and inline-content read).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -75,3 +76,24 @@ only where the same boundary exists in v2. No finding below may be closed by wea
   `tests/r1-snapshot-authenticity.test.ts`, `tests/r1-address-ownership.test.ts`,
   `tests/r1-reference-coverage.test.ts`, `tests/r1-traversal-allocation.test.ts`, the migrated WE-M1.2 suites and the
   live Blazor interop test.
+- WE-M1.3 adds no new security exposure. The selection layer performs no network, filesystem or process access, reads no
+  browser DOM, and derives only positions, selections and story spans from an already-owned snapshot. It strengthens two
+  existing boundaries without widening either. (1) **SEC-11:** all nine new public entry points (`createPosition`,
+  `resolvePosition`, `comparePositions`, `normalizePosition`, `moveCursor`, `createSelection`, `getSelectionRange`,
+  `collapseSelection`, `selectRange`) prove their option record before reading any allowance from it, refuse unknown
+  option keys, non-plain records, arrays and off-prototype objects with `selection.optionsInvalid`, and bound their own
+  work (`MAX_CURSOR_STEPS = 65536` for movement, `maxFragments` for enumeration) so a caller cannot widen a guard by
+  supplying a malformed value. The residual nested option-record limitation is recorded as TD-34, not closed here.
+  (2) **SEC-08 engine half:** the story index is a module-private `WeakMap` keyed by snapshot identity, so it cannot be
+  enumerated, retained past a snapshot's lifetime, or attached to a foreign snapshot; the single new read capability
+  `Snapshot.inlineContentOf(address)` is ownership-checked and returns frozen derived records with snapshot-qualified
+  addresses, so no mutable canonical object is handed out and a caller-built look-alike still refuses with
+  `validation.snapshotUnowned`. Positions, selections, fragments and boundaries are never serialized into DJSON and
+  canonical serialization is unchanged. The engine still never fetches `mark.href`, never touches `StorageService` and
+  never decodes embedded or opaque content, which stays opaque data that is never evaluated. The published bundle is
+  **270,667 bytes** (from 239,386 at WE-M1.2-R1), same-origin and fingerprinted, served with SHA-256
+  `319530620f942734e9c7dad926349171c97f8fd31479ea452e646548666a5cab` verified identical to the bundle built in the same
+  run. Verified by `tests/position-ownership.test.ts`, `tests/position-resolution.test.ts`,
+  `tests/grapheme-unicode.test.ts`, `tests/cursor-movement.test.ts`, `tests/selection-ranges.test.ts`,
+  `tests/story-order.test.ts`, `tests/selection-canonical-stability.test.ts`, `tests/snapshot-ownership.test.ts`,
+  `tests/r1-address-ownership.test.ts` and the live Blazor interop test.

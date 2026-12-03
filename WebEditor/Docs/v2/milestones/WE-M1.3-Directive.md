@@ -1,30 +1,41 @@
 # WE-M1.3 directive — Positions, story identity and selection
 
-**Directive revision:** 1.0
+**Directive revision:** 2.0
 **Date:** 2026-12-14
-**Status:** **proposed for architecture review and owner approval — planning only.**
-**Authorization:** **not authorized for implementation.** WE-M1.3 requires a separate owner authorization of this
-directive. WE-M1.2 does not authorize WE-M1.3.
-**Predecessor:** WE-M1.2 (see `WebEditor/Docs/v2/WE-M1.2-Completion.md`).
+**Status:** **approved for implementation.** Revision 2.0 amends and authorizes revision 1.0.
+**Authorization:** authorized by the WE-M1.3 amendment (this revision). WE-M1.2 still does not authorize WE-M1.3 on
+its own; the authorization is this revision.
+**Predecessor:** WE-M1.2-R1, including the architectural closure patch
+(`d4096c9c1b2697e12f8a4af765032e5a8f851ed6`; see `WebEditor/Docs/v2/WE-M1.2-R1-Completion.md`).
+**Successor:** WE-M1.4 (proposed in `milestones/WE-M1.4-Directive.md`; **not authorized** by this revision).
 **Scope:** WE-M1.3 only.
 
-This directive is a proposal produced by the WE-M1.2 implementation agent at the close of WE-M1.2. It exists so the
-next milestone can be reviewed against the delivered WE-M1.2 surface rather than written from scratch. Nothing in
-WE-M1.2 implements any capability proposed here.
+Revision 1.0 was a proposal produced by the WE-M1.2 implementation agent at the close of WE-M1.2. Revision 2.0 keeps
+every inherited architectural decision, work package A–G, scope exclusion and acceptance criterion of revision 1.0, and
+resolves the open architectural questions of §5.1, §6 and §15. **Where revision 2.0 resolves an open question, this
+amendment takes precedence over revision 1.0.** The eight authorized architecture decisions AD-01…AD-08 are recorded in
+§17 and in `adr/ADR-010-LogicalPositionsAndSelections.md`.
 
 ---
 
-## 1. Accepted baseline (to be re-verified at authorization)
+## 1. Accepted baseline (re-verified at authorization)
 
 | Item | Value |
 |---|---|
-| WebEditor repository revision | the WE-M1.2 resulting commit (see `WebEditor/Docs/v2/migration-log-v2.md` WE-M1.2 entry and `git log`) |
-| Linux CI evidence for that revision | the workflow run recorded in `Docs/v2/WE-M1.2-Completion.md` §5 |
-| Pinned upstream contract revision | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (re-verified unchanged during WE-M1.2; re-verify at authorization) |
-| Implemented profile | canonical flow profile `urn:djson:schema:v2:r0.4:profile:m1-flow` |
-| Published engine bundle at the WE-M1.2 baseline | 228,970 bytes |
+| Repository baseline | `e7a437cda49cb40a09dad8f2144152b0d4a9e279` (branch `master`) |
+| Closure implementation | `d4096c9c1b2697e12f8a4af765032e5a8f851ed6` (WE-M1.2-R1 architectural closure patch) |
+| Linux CI run for the baseline | `46953646706` (jobs `engine` `143721699146`, `host` `143722400276`) |
+| Pinned DocumentPlatform contract | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` |
+| Canonical profile | `urn:djson:schema:v2:r0.4:profile:m1-flow` |
+| Engine bundle at the baseline | 239,386 bytes |
+| TypeScript tests at the baseline | 406 (25 files) |
+| .NET tests at the baseline | 122 |
+| Upstream fixtures | 53 (19 accept / 34 refuse) |
 
-Do not silently update the pinned upstream revision; report and reconcile drift explicitly.
+**Re-verification at authorization (2026-12-14): no drift.** `git log -1` returned exactly
+`e7a437cda49cb40a09dad8f2144152b0d4a9e279` with a clean working tree, and `git ls-remote` on
+`MarbleTree/DocumentPlatform` returned `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` for both `HEAD` and `main`. The
+pinned upstream revision was not silently updated; nothing needed reconciling.
 
 ## 2. Inherited decisions (unchanged, do not re-open)
 
@@ -79,15 +90,20 @@ A document position is a model concept, not a DOM concept.
 - Positions must round-trip: address → position → address must be stable within one snapshot.
 - Positions are **not** persisted into DJSON.
 
-### 5.1 Open position semantics (must be resolved by architecture review, not by this implementation)
+### 5.1 Position semantics (resolved by revision 2.0; the amendment takes precedence)
 
-1. Whether a position offset is relative to the container start or to the containing block start. Both are
-   implementable; the choice affects cross-block selection cost and transaction position mapping.
-2. Whether a position inside a mark span carries the mark identity or only the offset. Carrying mark identity
-   duplicates information already resolvable from the model.
-3. Whether positions inside opaque unknown content are addressable at all. WE-M1.2 exposes unknown content as opaque
-   leaves; WE-M1.3 must not interpret their internals as canonical text.
-4. How line-break inline nodes contribute to offsets (`lineBreak` nodes are inline nodes, not characters).
+1. **Container-relative offsets.** A position offset is measured from the start of the container the position names,
+   in that container's logical units (AD-01). Cross-block selection is therefore an ordered list of per-container
+   spans, never a flattened global offset pair, and no global offset space is invented for transaction mapping.
+2. **Mark identity is not part of position identity** (AD-02). The owning block, the inline occurrence, the run-relative
+   offset, the adjacent occurrences and the applicable marks are resolved from the canonical snapshot on demand. At an
+   ambiguous formatting boundary, affinity decides which side's marks apply. Multiple applicable marks are supported;
+   no single-mark-span assumption exists.
+3. **Opaque content acquires no interior positions** (AD-04). An opaque inline occurrence and an opaque block
+   occurrence each contribute exactly one logical unit: a before boundary and an after boundary, with no interior
+   position. Their internals are never interpreted as canonical text.
+4. **`lineBreak` contributes one logical unit** (AD-04), like every other non-text inline occurrence. It is not a
+   character and it is not zero-width.
 
 ## 6. Work package C — Unicode code-point offsets and grapheme-safe movement
 
@@ -190,26 +206,52 @@ host resource authorization, transport and lifecycle (WE-M5.2/WE-M5.3); external
 DJSON v1 compatibility (withdrawn by ADR-007); incremental indexing and structural sharing (deferred by ADR-009);
 any modification of DocumentPlatform without separate authorization.
 
-## 15. Open questions for architecture review (must be answered before implementation)
+## 15. Open questions (all resolved by revision 2.0)
 
-1. §5.1 items 1–4 (position origin, mark identity in positions, addressability of opaque content, `lineBreak`
-   contribution to offsets).
-2. Whether grapheme clustering is defined upstream or is a WebEditor-side decision requiring approval (§6).
-3. Whether selection content is reported as ordered story items, as a set of positions, or both.
-4. Whether WE-M1.3 needs a position-normalization canonical form for later transaction mapping, and whether that form
-   is comparable without retaining the originating snapshot.
-5. Whether IME requirements change the position vocabulary (a composition cursor may need a distinct kind).
+1. §5.1 items 1–4 — resolved in §5.1 (container-relative code-point offsets; no mark identity in positions; opaque
+   content has no interior positions; `lineBreak` contributes 1).
+2. **Grapheme clustering is a WebEditor-side decision, not an inherited contract.** The pinned upstream contract defines
+   text as Unicode text and constrains encoding, but defines no caret or segmentation rule. The engine therefore records
+   segmentation as its own decision (AD-03), names the implementation and version, and refuses to run the movement
+   surface when no segmenter is available rather than silently substituting code-point movement.
+3. **Selection content is reported as ordered story spans**, each carrying its source address and logical boundaries
+   (AD-06). A set of positions is not the content model; the ordered range is derived separately from the endpoints.
+4. **A canonical comparable form is not required at WE-M1.3.** Positions are snapshot-scoped and are not comparable
+   without the snapshot they belong to; that is the documented contract, and rebasing across snapshots stays WE-M1.4
+   (out of scope). What WE-M1.3 must supply is enough structure for mapping to be a pure function of
+   (position, edit): the container address, the inline occurrence index and the run-relative offset give it that.
+5. **IME does not add a position kind** (AD-08). A composition session references an existing position; no composition
+   cursor type is introduced and composition sessions are not implemented at WE-M1.3.
 
-## 16. Acceptance criteria (to be completed at authorization)
+## 16. Acceptance criteria (evaluated in `WebEditor/Docs/v2/WE-M1.3-Completion.md` §6)
 
-- [ ] Positions are model-based and never DOM ranges.
-- [ ] Offsets are code points, not UTF-16 units.
-- [ ] Cursor movement is grapheme-safe and reversible.
-- [ ] Affinity is defined and tested at container boundaries.
-- [ ] Anchor and focus are unordered and snapshot-scoped.
-- [ ] Cross-block selection is expressible over multiple sections and nested containers.
-- [ ] Foreign-snapshot positions are rejected with existing typed statuses.
-- [ ] No mutation primitive, transaction, undo/redo or history is introduced.
-- [ ] All 53 upstream fixtures remain conformant; the 19 accepted round trips stay byte-stable.
-- [ ] Canonical output is unchanged by the selection layer.
-- [ ] Type check, Vitest, Playwright, live Blazor interop, .NET build and .NET tests pass in Linux CI.
+- [x] Positions are model-based and never DOM ranges.
+- [x] Offsets are code points, not UTF-16 units.
+- [x] Cursor movement is grapheme-safe and reversible over canonical caret positions.
+- [x] Affinity is defined and tested at container boundaries.
+- [x] Anchor and focus are unordered and snapshot-scoped.
+- [x] Cross-block selection is expressible over multiple sections and nested containers.
+- [x] Foreign-snapshot positions are rejected with existing typed statuses.
+- [x] No mutation primitive, transaction, undo/redo or history is introduced.
+- [x] All 53 upstream fixtures remain conformant; the 19 accepted round trips stay byte-stable.
+- [x] Canonical output is unchanged by the selection layer.
+- [x] Type check, Vitest, Playwright, live Blazor interop, .NET build and .NET tests pass in Linux CI.
+
+## 17. Amendment 2.0 — authorized architecture decisions
+
+The amendment authorizes eight decisions. Each is implemented in `WebEditor/EditorEngine/src/selection/` and recorded
+in `adr/ADR-010-LogicalPositionsAndSelections.md`.
+
+| AD | Decision | Delivered |
+|---|---|---|
+| AD-01 | Position representation: container-relative logical offsets inside a snapshot-qualified container, with affinity; offsets are nonnegative safe integers within the container's logical length, so a container of length N has offsets 0…N inclusive; positions name boundaries, not character identities | `src/selection/types.ts` (`DocumentPosition`), `src/selection/position.ts` |
+| AD-02 | Formatting context is resolved from the snapshot, never stored in position identity; multiple applicable marks are supported and affinity decides at ambiguous boundaries | `src/selection/position.ts` (`resolvePosition` context, `occurrenceSide`) |
+| AD-03 | Unicode semantics: text contributes code-point units; caret movement uses extended grapheme clusters (UAX #29) via the native `Intl.Segmenter`; clusters may span adjacent text runs when no semantic inline boundary interrupts them; logical validity is distinguished from interactive caret validity; no silent normalization | `src/selection/grapheme.ts`, `src/selection/story.ts` (`TextSegment`, `caretOffsets`) |
+| AD-04 | Inline logical lengths: text = code points, `lineBreak` = 1, supported atomic non-text inline = 1, opaque inline occurrence = 1, formatting mark = 0; the logical-unit vocabulary is derived state and never changes DJSON text or wire semantics | `src/selection/story.ts` (`inlineLogicalLength`), `milestones/WE-M1.3-StoryAndInlineCoverage.md` |
+| AD-05 | Affinity is logical upstream/downstream: it chooses attachment and formatting context, never ordering at the same container and offset; logical equality is separated from equality including affinity | `src/selection/position.ts` (`comparePositions`: `logicalEqual` vs `exactEqual`) |
+| AD-06 | Selection keeps anchor and focus exactly as supplied, derives an ordered range separately, defines forward/backward/collapsed, and offers four explicit collapse operations with affinity preserved by default | `src/selection/selection.ts`, `src/selection/types.ts` (`COLLAPSE_TARGET`) |
+| AD-07 | One main reading-order story across sections, derived from the accepted structural traversal; a story index is snapshot-bound derived state only, never a second model; structural addresses are container identity; empty paragraphs have one position at offset 0; empty sections create nothing | `src/selection/story.ts` (private `WeakMap` story index) |
+| AD-08 | IME requirements are documented only: composition is transient input state referencing an existing position, needs no new position kind, and inherits formatting from insertion context plus affinity at commit; replacing a selection with committed text belongs to the transaction layer | `milestones/WE-M1.3-PositionAndSelectionContract.md` §IME, `WE-M1.4` directive proposal |
+
+Work packages A–G map to the internal checkpoints WE-M1.3.1…WE-M1.3.5 and are all delivered; see
+`WebEditor/Docs/v2/WE-M1.3-Completion.md`.

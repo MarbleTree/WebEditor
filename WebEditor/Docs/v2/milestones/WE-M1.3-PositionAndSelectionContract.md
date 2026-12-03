@@ -1,0 +1,198 @@
+# WE-M1.3 — Position and selection contract
+
+**Date:** 2026-12-14 | **Status:** delivered by WE-M1.3, pending architectural acceptance
+**Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, profile
+`urn:djson:schema:v2:r0.4:profile:m1-flow` | **Implementation commit:** `198095d024212d27404ee6f2c83933432b2cc7df`
+**Source:** `WebEditor/EditorEngine/src/selection/{types,story,position,grapheme,movement,selection,index}.ts`,
+`src/snapshot/inline-read.ts` | **Public surface:** `src/api.ts` | **ADR:** `adr/ADR-010-LogicalPositionsAndSelections.md`
+
+This document is the operational contract: what each entry point accepts, returns and refuses. The reasoning behind the
+eight architecture decisions is in ADR-010; the kind coverage matrix is in
+`milestones/WE-M1.3-StoryAndInlineCoverage.md`; the measured costs are in `milestones/WE-M1.3-Performance-Baseline.md`.
+
+## 1. Value shapes
+
+```ts
+interface DocumentPosition {
+	readonly container: SnapshotAddress;   // snapshot-qualified structural address
+	readonly offset: number;               // code-point offset, 0 … logical length inclusive
+	readonly affinity: 'upstream' | 'downstream';
+}
+
+interface DocumentSelection {
+	readonly anchor: DocumentPosition;     // preserved exactly as supplied
+	readonly focus: DocumentPosition;      // preserved exactly as supplied
+}
+```
+
+Position identity is the pair `(container, offset)`; `affinity` selects attachment and formatting context but never
+changes logical ordering at the same container and offset. Snapshot identity is inherited from the `SnapshotAddress` —
+no snapshot id is duplicated in the position, so there is no second identity to keep consistent.
+
+Every returned position, selection, fragment, boundary and result object is `Object.freeze`d. Caller-owned option
+objects are never mutated.
+
+## 2. The nine entry points
+
+| Entry point | Inputs | Success payload |
+|---|---|---|
+| `createPosition(snapshot, options)` | `PositionOptions { container, offset?, affinity? }` | `position` |
+| `resolvePosition(snapshot, position)` | a candidate position (`unknown`, audited) | `position`, `context` |
+| `comparePositions(snapshot, first, second)` | two positions | `order`, `logicalEqual`, `exactEqual`, `sameContainer`, `firstStoryIndex`, `secondStoryIndex` |
+| `normalizePosition(snapshot, position, options)` | `NormalizeOptions { direction? }` | `position`, `alreadyCaret`, `snappedDirection` |
+| `moveCursor(snapshot, position, direction, options)` | `direction: 'forward' \| 'backward'`, `MoveOptions { steps? }` | `position` |
+| `createSelection(snapshot, anchor, focus)` | two positions | `selection`, `direction`, `collapsed` |
+| `getSelectionRange(snapshot, selection)` | a selection | `start`, `end`, `direction`, `collapsed` |
+| `collapseSelection(snapshot, selection, target, options)` | `target: 'anchor' \| 'focus' \| 'start' \| 'end'`, `CollapseOptions { affinity? }` | `position` |
+| `selectRange(snapshot, selection, options)` | `SelectRangeOptions { maxFragments? }` | `fragments`, `boundaries`, `truncated` |
+
+Omitted `affinity` means `downstream`. Omitted `steps` means 1. Omitted `direction` in `normalizePosition` means the
+position's own affinity. Omitted `maxFragments` means the document's own bound. Any other value is refused, never guessed.
+
+## 3. Statuses and codes
+
+`SELECTION_STATUS = 'ok' | 'invalid' | 'not-found' | 'snapshot-mismatch' | 'refused' | 'boundary'`
+
+`boundary` is the only new status and is returned by `comparePositions` when the two positions are logically equal but
+differ in affinity. Every other status is the existing engine vocabulary.
+
+| Code | Cause |
+|---|---|
+| `settings.invalid` | the snapshot's own settings reject the operation |
+| `validation.snapshotUnowned` | the snapshot is not owned by this engine instance |
+| `selection.optionsInvalid` | an option record is not a record, or carries an unknown key |
+| `selection.offsetInvalid` | offset negative, fractional, `NaN`, non-safe-integer, or above the container's logical length |
+| `selection.affinityInvalid` | affinity outside `upstream` / `downstream` |
+| `selection.addressInvalid` | malformed address, unknown step, or address outside the snapshot |
+| `selection.selectionInvalid` | a selection record is malformed or its endpoints are not positions |
+| `selection.containerUnresolved` | the address resolves to no block |
+| `selection.containerNotTextBearing` | the address names a container, not a text-bearing block |
+| `selection.cursorNotCaret` | `moveCursor` was given an interior code-point boundary |
+| `selection.cursorBoundary` | movement was requested past the first or last caret of the document |
+| `selection.segmenterUnavailable` | no grapheme segmenter in the runtime |
+| `selection.budgetExceeded` | movement exceeded `MAX_CURSOR_STEPS = 65536` |
+| `selection.endpointMismatch` | a selection's endpoints belong to different snapshots |
+
+Foreign-snapshot work always refuses with the existing `snapshot-mismatch` status; no new mismatch vocabulary was
+introduced. Malformed input refuses deterministically with a typed outcome — nothing throws, and diagnostics are
+bounded by the existing limits.
+
+## 4. Affinity behaviour
+
+Affinity is consulted at boundaries where two different pieces of content abut the same offset. It never reorders
+positions.
+
+| Boundary | `downstream` (default) | `upstream` |
+|---|---|---|
+| Start of a text-bearing container | attaches to the first occurrence / first caret | no preceding content in this container; context reports no previous inline content |
+| End of a text-bearing container | no following content in this container | attaches to the last occurrence / last caret |
+| Between two adjacent text runs | takes the following run's marks | takes the preceding run's marks |
+| At a formatting boundary (mark starts/ends) | the marks that apply to the content after the offset | the marks that apply to the content before the offset |
+| Before/after an atomic inline occurrence | the after boundary of the occurrence | the before boundary of the occurrence |
+| Empty paragraph (offset 0) | the single caret, no adjacent content either side | the same caret; the two positions are logically equal and differ only in affinity |
+| Transition between text-bearing containers | the caret is the first caret of the next container | the caret is the last caret of the previous container |
+
+Multiple applicable marks are returned as a set; the layer never assumes a single mark span. `comparePositions`
+separates the two equalities explicitly: `logicalEqual` ignores affinity, `exactEqual` includes it, and a
+`logicalEqual && !exactEqual` pair returns `status: 'boundary'`.
+
+## 5. Round-trip semantics
+
+A position round-trips through `(container address, inline occurrence, run-relative offset)`:
+
+- `resolvePosition` reports the owning block address, the inline occurrence (kind, its start and end offsets, and its
+  run-relative offset when the occurrence is text), the adjacent occurrences, and the applicable marks for the
+  position's affinity.
+- Feeding that address and offset back into `createPosition` yields the same logical position.
+- **A structural address alone does not identify a text offset.** The address names a container; the offset is
+  container-relative. Two paragraphs in different containers can both have offset 3 and be different positions.
+- Boundary ambiguity is explicit: at an offset where two occurrences abut, the same `(address, offset)` with different
+  affinity resolves to different adjacent content and different marks, and both resolutions are reported as valid.
+- Positions are never silently normalized: an interior code-point boundary is created and resolved successfully, and
+  only `normalizePosition` snaps it, reporting `alreadyCaret` and `snappedDirection`.
+
+Forward and backward movement is reversible for **canonical caret positions**: moving forward n graphemes then backward
+n graphemes from the result returns the original caret. No reversibility is claimed for normalization of arbitrary
+non-caret positions — snapping is directional and one-way.
+
+## 6. Selection contract
+
+- `anchor` and `focus` are preserved exactly as supplied after validation; nothing is reordered inside the selection.
+- Direction is `forward`, `backward` or `collapsed`, derived from the story order of the endpoints.
+- A selection is **logically collapsed** when its endpoints identify the same logical boundary, even if their affinities
+  differ. `collapsed` is therefore computed on logical equality, not on exact equality.
+- The ordered range is derived separately by `getSelectionRange`, so direction and normalized range are independently
+  represented.
+- Collapse targets are the four explicit operations `anchor`, `focus`, `start`, `end`. Endpoint affinity is preserved by
+  default; an override is only honoured when passed explicitly in `CollapseOptions`.
+- `selectRange` returns ordered story spans. Each fragment carries its own `address`, its ancestors, its start and end
+  offsets within that container, and a span kind of `textStart`, `textEnd` or `partial`. Non-text-bearing occurrences
+  crossed between fragments are reported in `boundaries` with their source addresses. Nothing is flattened into a
+  global offset space, and cross-block, cross-section, nested-list, block-container and cross-cell ranges are legal
+  logical ranges. A legal range does not authorize any future mutation.
+- Opaque content stays opaque: an opaque block or inline occurrence is reported as a boundary with its address; its
+  internals are never enumerated and never acquire interior text positions.
+- `maxFragments` bounds the enumeration and sets `truncated: true` rather than growing without limit.
+
+## 7. Ownership and immutability guarantees
+
+- Every entry point proves `isOwnedSnapshot(snapshot)` before touching the document; a foreign snapshot refuses with
+  `validation.snapshotUnowned` and `status: 'invalid'`.
+- Positions and selections taken from one snapshot refuse against another, including against an independently built but
+  structurally identical snapshot.
+- The single new read capability, `Snapshot.inlineContentOf(address)`, is ownership-checked and returns frozen derived
+  records with snapshot-qualified addresses. It never hands out a mutable canonical object, and no canonical object
+  leaks through any selection result.
+- The dependency direction remains `selection → snapshot/query infrastructure → canonical model`. The canonical model
+  and validation layers do not import the selection layer.
+- No position or selection value is ever serialized into DJSON, and canonical serialization is unchanged
+  (`tests/selection-canonical-stability.test.ts`, plus the 19 accepted fixtures' byte-stable round trips).
+
+## 8. IME composition requirements (documented, not implemented)
+
+Composition is transient input state, never canonical document content. A future composition session will reference:
+
+1. the originating snapshot,
+2. a replacement selection or an insertion position — both already expressible with the delivered types,
+3. candidate text held outside the document model,
+4. a transient composition cursor, which is a session-local index into the candidate text and **not** a new canonical
+   document position kind.
+
+Consequences fixed by this milestone:
+
+- No new position kind may be introduced for composition; the caret is a `DocumentPosition` and the composition cursor
+  is session state.
+- Formatting inheritance at composition commit is resolved from the insertion context plus the position's affinity —
+  exactly the context `resolvePosition` already returns for that affinity.
+- Replacing a selection with committed composition text belongs to the transaction layer and is out of scope here.
+
+## 9. Transaction position-mapping requirements (for WE-M1.4)
+
+Any WE-M1.4 transaction must satisfy these requirements against this contract; none of them is implemented in WE-M1.3:
+
+1. **Snapshot scoping.** Positions map from an origin snapshot to a result snapshot. The origin snapshot is the one the
+   position was created against; a mapping call must refuse a position whose address belongs to a different snapshot
+   with `snapshot-mismatch`.
+2. **Boundary semantics survive.** Mapping is defined on `(container, offset, affinity)`. Affinity must be preserved
+   through a mapping unless the transaction explicitly requests an override, so an insertion at an ambiguous boundary
+   cannot silently change which side's formatting applies.
+3. **Collapse equality survives.** Two positions that are logically equal before a transaction must remain logically
+   equal after it, so a collapsed selection stays collapsed across the mapping.
+4. **Caret validity is recomputed, not carried.** A mapped position is a logical position; caret validity must be
+   re-derived from the result snapshot's grapheme table rather than assumed from the origin snapshot.
+5. **Container identity may change.** Structural addresses are the identity, so an edit that moves a block must remap
+   the address as well as the offset. A structural address alone is not sufficient input to a mapping, per §5.
+6. **No global offset space.** Mapping must remain container-relative; introducing a document-wide offset space would
+   contradict AD-01 and the story-index design.
+7. **Budgets.** Mapping over a selection's fragments must respect the existing resource limits and report truncation
+   rather than expanding without bound.
+8. **Derived state stays derived.** Story indexes, caret tables and fragments must never be serialized into the result
+   document.
+
+## 10. Verification of this contract
+
+- `tests/position-ownership.test.ts`, `tests/position-resolution.test.ts`, `tests/grapheme-unicode.test.ts`,
+  `tests/cursor-movement.test.ts`, `tests/selection-ranges.test.ts`, `tests/story-order.test.ts`,
+  `tests/selection-canonical-stability.test.ts` — 157 new tests over the categories above.
+- Compiled-JS runtime tests exercise ownership and malformed-input handling through the published bundle.
+- Full suite at implementation time: 32 test files, 172 suites, 563 tests, 0 failures (406 inherited + 157 new).
