@@ -16,7 +16,10 @@ export interface AddressList {
     addresses: SnapshotAddress[];
 }
 
-interface ResolvedPath {
+// The located occurrence together with the value that carries it. This is internal query
+// infrastructure: the value is the snapshot's own canonical object, and every reader that uses it
+// copies what it needs into frozen derived records before anything reaches a caller.
+export interface ResolvedPath {
     status: string;
     value: unknown;
     kind: string;
@@ -80,6 +83,12 @@ function resolvePath(model: DocumentModel, address: StructuralPath, depthBound: 
     }
 
     return { status: 'found', value: current, kind, container, childIndex };
+}
+
+// The located occurrence together with the value that carries it. Only the snapshot layer reads it,
+// and it never hands the value out: the public queries answer with frozen derived records.
+export function resolvePathValue(model: DocumentModel, address: StructuralPath, depthBound: number): ResolvedPath {
+    return resolvePath(model, address, depthBound);
 }
 
 export function resolveAddress(model: DocumentModel, snapshotId: string, address: StructuralPath, depthBound: number): AddressOutcome {

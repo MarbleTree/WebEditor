@@ -24,7 +24,8 @@ import { buildRegistryIndex, RegistryIndexOutcome } from '../identity/registry-i
 import { ReferenceEdge, ReferenceResult } from '../references/types';
 import { collectReferenceEdges, ReferenceIndexOutcome } from '../references/reference-index';
 import { resolveReferenceEdges, ReferenceOutcome } from '../references/resolver';
-import { SnapshotOptions, SnapshotLimitSummary } from './types';
+import { SnapshotOptions, SnapshotLimitSummary, InlineContentOutcome } from './types';
+import { inlineContentOf } from './inline-read';
 import { validateDocument } from '../validation/validator';
 
 const DEFAULT_SNAPSHOT_DIAGNOSTICS = 64;
@@ -94,6 +95,7 @@ export interface Snapshot {
     referenceEdges(): ReferenceEdge[];
     structuralNodeCount(): number;
     snapshotAddress(path: StructuralPath): SnapshotAddress;
+    inlineContentOf(address: SnapshotAddress): InlineContentOutcome;
 }
 
 class OwnedSnapshot {
@@ -458,6 +460,22 @@ class OwnedSnapshot {
 
     structuralNodeCount(): number {
         return this.#nodes.length;
+    }
+
+    /**
+     * WE-M1.3: the inline occurrences of one container, as frozen derived records. Ownership is
+     * proved before the model is read, so an address from another snapshot answers with the
+     * snapshot-mismatch status rather than the other document's content. The records are the
+     * snapshot's own copies: no canonical object this snapshot owns is ever handed out.
+     */
+    inlineContentOf(address: SnapshotAddress): InlineContentOutcome {
+        const ownership = this.addressOwnership(address);
+
+        if (ownership !== 'ok') {
+            return { status: ownership, kind: '', blockType: '', blockKind: '', occurrences: [] };
+        }
+
+        return inlineContentOf(this.#model, this.#token, (address as unknown as SnapshotAddress).path, this.#depthBound);
     }
 }
 

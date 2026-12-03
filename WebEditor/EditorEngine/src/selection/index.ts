@@ -1,8 +1,8 @@
-import { DEFERRED } from '../deferred';
+import { IMPLEMENTED } from '../deferred';
 
 export const SELECTION_LAYER = {
     layer: 'selection',
-    status: DEFERRED,
+    status: IMPLEMENTED,
     milestone: 'WE-M1.3',
-    note: 'Positions, cursors and cross-block selection.',
+    note: 'Snapshot-scoped logical positions, caret movement and cross-block selections.',
 };

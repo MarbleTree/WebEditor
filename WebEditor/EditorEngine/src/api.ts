@@ -16,6 +16,36 @@ import { WalkOptions, TraversalResult, SnapshotAddress, StructuralPath } from '.
 import { LOOKUP_STATUS, LookupResult, AncestorResult, RegistryResult, ContentIndexHandle, RegistryIndexHandle } from './identity/types';
 import { AddressList } from './traversal/address';
 import { ReferenceResult } from './references/types';
+import {
+    COLLAPSE_TARGET,
+    COLLAPSE_OPTION_KEYS,
+    ContainerContext,
+    DocumentPosition,
+    DocumentSelection,
+    GraphemeContext,
+    InlineContext,
+    MOVE_DIRECTION,
+    NormalizationResult,
+    OccurrenceSpan,
+    POSITION_AFFINITY,
+    POSITION_OPTION_KEYS,
+    PositionComparisonResult,
+    PositionContext,
+    PositionContextResult,
+    PositionResult,
+    RangeResult,
+    SELECTION_CODE,
+    SELECTION_DIRECTION,
+    SELECTION_STATUS,
+    SelectionContentResult,
+    SelectionFragment,
+    SelectionResult,
+    SELECT_RANGE_OPTION_KEYS,
+    BoundaryRecord,
+} from './selection/types';
+import { createPosition as createPositionInEngine, normalizePosition as normalizePositionInEngine, resolvePosition as resolvePositionInEngine, comparePositions as comparePositionsInEngine } from './selection/position';
+import { moveCursor as moveCursorInEngine } from './selection/movement';
+import { collapseSelection as collapseSelectionInEngine, createSelection as createSelectionInEngine, getSelectionRange as getSelectionRangeInEngine, selectRange as selectRangeInEngine } from './selection/selection';
 
 // Every public operation takes the same two limit families. A limit may be omitted, which keeps
 // the approved default, or supplied, in which case it must be an integer within its approved
@@ -508,3 +538,139 @@ export function snapshotAddress(snapshot: Snapshot, path: StructuralPath): Snaps
 
     return snapshot.snapshotAddress(path);
 }
+
+// ---------------------------------------------------------------------------
+// WE-M1.3: the logical editing surface. Every entry point proves snapshot ownership before anything
+// is read, so a hand-built look-alike never answers with derived state, and each result is frozen
+// before it is handed out. Positions and selections are immutable, snapshot-scoped values: nothing
+// here mutates a caller's object, mutates the document, or touches the DOM.
+export interface PositionOptions {
+    /** The snapshot-qualified container the position is taken in. */
+    container: SnapshotAddress | null;
+    /** A code-point offset, 0 through the container's logical length. */
+    offset?: number | null;
+    /** Omitted means downstream. Any other value is refused rather than guessed. */
+    affinity?: string | null;
+}
+
+export interface NormalizeOptions {
+    /** The snap direction. Omitted, the position's own affinity decides. */
+    direction?: string | null;
+}
+
+export interface MoveOptions {
+    /** Grapheme units to move. Omitted means one. */
+    steps?: number | null;
+}
+
+export interface CollapseOptions {
+    /** An explicit affinity override. Omitted, the endpoint's own affinity is preserved. */
+    affinity?: string | null;
+}
+
+export interface SelectRangeOptions {
+    /** How many story fragments the enumeration may return. Omitted, the document bounds it. */
+    maxFragments?: number | null;
+}
+
+/** Take a logical position in one of this snapshot's text-bearing containers. */
+export function createPosition(snapshot: Snapshot, options: PositionOptions | null): PositionResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, position: null, diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(createPositionInEngine(snapshot, options));
+}
+
+/** Resolve a position into its owning block, inline occurrence, and affinity-resolved formatting context. */
+export function resolvePosition(snapshot: Snapshot, position: unknown): PositionContextResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, position: null, context: null, diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(resolvePositionInEngine(snapshot, position));
+}
+
+/** Order two positions in the story, separating logical equality from equality including affinity. */
+export function comparePositions(snapshot: Snapshot, first: DocumentPosition, second: DocumentPosition): PositionComparisonResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return {
+            status: SELECTION_STATUS.invalid,
+            order: 0,
+            logicalEqual: false,
+            exactEqual: false,
+            sameContainer: false,
+            firstStoryIndex: -1,
+            secondStoryIndex: -1,
+            diagnostics: [unownedFinding()],
+            truncated: false,
+        };
+    }
+
+    return Object.freeze(comparePositionsInEngine(snapshot, first, second));
+}
+
+/** Snap a logical position onto a caret boundary in an explicit direction. */
+export function normalizePosition(snapshot: Snapshot, position: DocumentPosition, options: NormalizeOptions | null): NormalizationResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, position: null, alreadyCaret: false, snappedDirection: '', diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(normalizePositionInEngine(snapshot, position, options));
+}
+
+/** Move the caret by grapheme clusters, across atomic occurrences and container boundaries. */
+export function moveCursor(snapshot: Snapshot, position: DocumentPosition, direction: string, options: MoveOptions | null): PositionResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, position: null, diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(moveCursorInEngine(snapshot, position, direction, options));
+}
+
+/** Build a selection, keeping the anchor and focus exactly as supplied. */
+export function createSelection(snapshot: Snapshot, anchor: DocumentPosition, focus: DocumentPosition): SelectionResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, selection: null, direction: '', collapsed: false, diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(createSelectionInEngine(snapshot, anchor, focus));
+}
+
+/** The derived ordered range: start and end, with direction and collapse kept separate. */
+export function getSelectionRange(snapshot: Snapshot, selection: DocumentSelection): RangeResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, start: null, end: null, direction: '', collapsed: false, diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(getSelectionRangeInEngine(snapshot, selection));
+}
+
+/** Collapse a selection to one of its four documented endpoints, preserving affinity by default. */
+export function collapseSelection(snapshot: Snapshot, selection: DocumentSelection, target: string, options: CollapseOptions | null): PositionResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, position: null, diagnostics: [unownedFinding()], truncated: false };
+    }
+
+    return Object.freeze(collapseSelectionInEngine(snapshot, selection, target, options));
+}
+
+/** The selection's content as ordered story spans, each keeping its source address. */
+export function selectRange(snapshot: Snapshot, selection: DocumentSelection, options: SelectRangeOptions | null): SelectionContentResult {
+    if (!isOwnedSnapshot(snapshot)) {
+        return { status: SELECTION_STATUS.invalid, fragments: [], boundaries: [], truncated: false, diagnostics: [unownedFinding()] };
+    }
+
+    return Object.freeze(selectRangeInEngine(snapshot, selection, options));
+}
+
+// Only the runtime vocabularies are re-exported. The result and position shapes are type-only
+// declarations, so callers name them through `src/selection/types`, exactly as the address,
+// identity and reference layers already do.
+export {
+    SELECTION_STATUS,
+    SELECTION_DIRECTION,
+    COLLAPSE_TARGET,
+    MOVE_DIRECTION,
+    POSITION_AFFINITY,
+};

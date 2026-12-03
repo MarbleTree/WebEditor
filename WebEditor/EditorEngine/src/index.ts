@@ -10,6 +10,7 @@ import { HISTORY_LAYER } from './history/index';
 import { RENDERING_LAYER } from './rendering/index';
 import { LAYOUT_LAYER } from './layout/index';
 import { loadDocument, validateDocument, serializeDocument, createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences, snapshotAddress } from './api';
+import { createPosition, resolvePosition, comparePositions, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, selectRange } from './api';
 import { isOwnedSnapshot } from './snapshot/snapshot';
 
 export const LAYERS = [
@@ -40,4 +41,5 @@ export function engineBuild(): string {
 export { ping, registerRoot, registeredRootCount, disposeRoot, INTEROP_LAYER };
 export { loadDocument, validateDocument, serializeDocument };
 export { createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences, snapshotAddress };
+export { createPosition, resolvePosition, comparePositions, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, selectRange };
 export { isOwnedSnapshot };

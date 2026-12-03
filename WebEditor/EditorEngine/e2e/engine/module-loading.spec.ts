@@ -76,9 +76,9 @@ test('compiled engine bundle loads as an ES module in a browser', async ({ page 
         const refused = await page.evaluate(() => (window as any).__engineRefused);
         const snapshot = await page.evaluate(() => (window as any).__engineSnapshot);
 
-        expect(ping).toMatch(/^@marbletree\/webeditor-engine@2\.0\.0\+WE-M1\.2$/);
+        expect(ping).toMatch(/^@marbletree\/webeditor-engine@2\.0\.0\+WE-M1\.3$/);
         expect(layerCount).toBe(10);
-        expect(implemented).toEqual(['interop', 'model', 'serialization', 'validation', 'identity']);
+        expect(implemented).toEqual(['interop', 'model', 'serialization', 'validation', 'identity', 'selection']);
         expect(accepted).toBe(true);
         expect(refused).toBe(false);
         expect(snapshot.ok).toBe(true);

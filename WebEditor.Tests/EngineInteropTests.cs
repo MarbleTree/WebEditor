@@ -8,7 +8,7 @@ namespace WebEditor.Tests;
 public class EngineInteropTests
 {
     private const string EngineModuleUrl = "http://localhost/js/engine/index.mjs";
-    private const string EnginePingResult = "@marbletree/webeditor-engine@2.0.0+WE-M1.2";
+    private const string EnginePingResult = "@marbletree/webeditor-engine@2.0.0+WE-M1.3";
 
     [Fact]
     public async Task Engine_module_is_served_from_the_Blazor_static_asset_root()
