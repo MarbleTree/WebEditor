@@ -24,10 +24,13 @@ import {
     COLLAPSE_OPTION_KEYS,
     BoundaryRecord,
     PositionResult,
+    MAX_SELECTION_FRAGMENTS,
+    MAX_SELECTION_SPANS,
+    MAX_SELECTION_BOUNDARIES,
 } from './types';
 import { StoryEntry, StoryIndex, storyIndexOf, textEntryForAddress } from './story';
 import { suppliedPosition } from './position';
-import { addressText, SnapshotAddress } from '../traversal/types';
+import { structuralPathsEqual, SnapshotAddress } from '../traversal/types';
 import { ancestorAddressesOf } from '../traversal/address';
 import { Finding, SEVERITY_ERROR } from '../validation/diagnostics';
 import { rejectInvalidAllowanceRecord } from '../validation/limits';
@@ -164,7 +167,7 @@ function orderedEnds(snapshot: Snapshot, selection: DocumentSelection): OrderedE
 
     const anchorEntry = located.anchor as StoryEntry;
     const focusEntry = located.focus as StoryEntry;
-    const sameContainer = addressText(anchorEntry.address.path) === addressText(focusEntry.address.path);
+    const sameContainer = structuralPathsEqual(anchorEntry.address.path, focusEntry.address.path);
     const collapsed = sameContainer && located.anchorOffset === located.focusOffset;
 
     if (collapsed) {
@@ -444,6 +447,69 @@ function occurrenceSpans(entry: StoryEntry, low: number, high: number): Occurren
     return spans;
 }
 
+/** One enumeration allowance, proved before the enumeration it guards is ever started. */
+interface Allowance {
+    /** The effective allowance, or -1 when the allowance is unusable and the fault explains why. */
+    allowed: number;
+    /** Why the allowance is unusable, or '' when it is usable. */
+    fault: string;
+}
+
+function readAllowance(record: Record<string, unknown>, key: string, ceiling: number): Allowance {
+    const requested = record[key];
+
+    // An omitted allowance is not no bound: the ceiling governs, so an enumeration that names nothing
+    // still stops instead of growing with the document (WE-M1.3-R1 M13-F03).
+    if (requested === null || requested === undefined) {
+        return { allowed: ceiling, fault: '' };
+    }
+
+    if (typeof requested !== 'number' || !Number.isSafeInteger(requested) || requested < 1 || requested > ceiling) {
+        return { allowed: -1, fault: 'a ' + key + ' allowance must be a safe integer between 1 and ' + ceiling + '.' };
+    }
+
+    return { allowed: requested as number, fault: '' };
+}
+
+/** How many inline occurrences a fragment window covers, counted without building any of them. */
+function occurrenceSpanCount(entry: StoryEntry, low: number, high: number): number {
+    const prefix = entry.prefix;
+
+    // An occurrence i is covered when prefix[i] < high and prefix[i + 1] > low. The prefix strictly
+    // increases, so each half of that test is one binary search.
+    let low1 = 0;
+    let high1 = prefix.length - 1;
+
+    while (low1 < high1) {
+        const middle = (low1 + high1) >> 1;
+
+        if (prefix[middle] < high) {
+            low1 = middle + 1;
+        } else {
+            high1 = middle;
+        }
+    }
+
+    const afterLast = low1;
+
+    let low2 = 0;
+    let high2 = prefix.length - 1;
+
+    while (low2 < high2) {
+        const middle = (low2 + high2) >> 1;
+
+        if (prefix[middle] <= low) {
+            low2 = middle + 1;
+        } else {
+            high2 = middle;
+        }
+    }
+
+    const firstCovered = low2 - 1 < 0 ? 0 : low2 - 1;
+
+    return afterLast > firstCovered ? afterLast - firstCovered : 0;
+}
+
 export function selectRange(snapshot: Snapshot, selection: unknown, options: unknown): SelectionContentResult {
     const recordFaults = rejectInvalidAllowanceRecord(options, 'the selection content options', SELECT_RANGE_OPTION_KEYS, SELECTION_CODE.optionsInvalid);
 
@@ -464,21 +530,19 @@ export function selectRange(snapshot: Snapshot, selection: unknown, options: unk
     }
 
     const record = options === null || options === undefined ? {} : options as Record<string, unknown>;
-    const requested = record.maxFragments;
-    let cap = -1;
+    const fragmentAllowance = readAllowance(record, 'maxFragments', MAX_SELECTION_FRAGMENTS);
+    const spanAllowance = readAllowance(record, 'maxSpans', MAX_SELECTION_SPANS);
+    const boundaryAllowance = readAllowance(record, 'maxBoundaries', MAX_SELECTION_BOUNDARIES);
+    const allowanceFault = fragmentAllowance.fault !== '' ? fragmentAllowance.fault : spanAllowance.fault !== '' ? spanAllowance.fault : boundaryAllowance.fault;
 
-    if (requested !== null && requested !== undefined) {
-        if (typeof requested !== 'number' || !Number.isSafeInteger(requested) || requested < 1) {
-            return {
-                status: SELECTION_STATUS.invalid,
-                fragments: [],
-                boundaries: [],
-                truncated: false,
-                diagnostics: [refusalFinding(SELECTION_CODE.budgetExceeded, 'a fragment allowance must be a positive safe integer.')],
-            };
-        }
-
-        cap = requested as number;
+    if (allowanceFault !== '') {
+        return {
+            status: SELECTION_STATUS.invalid,
+            fragments: [],
+            boundaries: [],
+            truncated: false,
+            diagnostics: [refusalFinding(SELECTION_CODE.budgetExceeded, allowanceFault)],
+        };
     }
 
     const ends = orderedEnds(snapshot, supplied);
@@ -497,18 +561,56 @@ export function selectRange(snapshot: Snapshot, selection: unknown, options: unk
     const startEntry = ends.startEntry as StoryEntry;
     const endEntry = ends.endEntry as StoryEntry;
 
-    // The story index is the ordinal among text-bearing containers, so the number of fragments a
-    // range yields is known before any of them is built: an allowance the range cannot fit refuses
-    // rather than answering with part of the range.
-    const spanCount = endEntry.textIndex - startEntry.textIndex + 1;
+    // Every record kind the enumeration would produce is counted before a single one is allocated:
+    // fragments come from the story ordinals, structural boundary records come from the cumulative
+    // non-text prefix, and occurrence spans come from two binary searches per fragment. An allowance
+    // the range cannot fit therefore refuses before an oversized result exists, and the enumeration
+    // stays all-or-nothing (WE-M1.3-R1 M13-F03).
+    const fragmentCount = endEntry.textIndex - startEntry.textIndex + 1;
+    const boundaryCount = index.nonTextPrefix[endEntry.entryIndex + 1] - index.nonTextPrefix[startEntry.entryIndex];
 
-    if (cap >= 0 && spanCount > cap) {
+    if (fragmentAllowance.allowed >= 0 && fragmentCount > fragmentAllowance.allowed) {
         return {
             status: SELECTION_STATUS.refused,
             fragments: [],
             boundaries: [],
             truncated: true,
-            diagnostics: [refusalFinding(SELECTION_CODE.budgetExceeded, 'the range holds ' + spanCount + ' fragments and the allowance is ' + cap + '; the enumeration refuses rather than answering with part of the range.')],
+            diagnostics: [refusalFinding(SELECTION_CODE.budgetExceeded, 'the range holds ' + fragmentCount + ' fragments and the allowance is ' + fragmentAllowance.allowed + '; the enumeration refuses rather than answering with part of the range.')],
+        };
+    }
+
+    if (boundaryAllowance.allowed >= 0 && boundaryCount > boundaryAllowance.allowed) {
+        return {
+            status: SELECTION_STATUS.refused,
+            fragments: [],
+            boundaries: [],
+            truncated: true,
+            diagnostics: [refusalFinding(SELECTION_CODE.budgetExceeded, 'the range holds ' + boundaryCount + ' structural boundary records and the allowance is ' + boundaryAllowance.allowed + '; the enumeration refuses rather than answering with part of the range.')],
+        };
+    }
+
+    let spanCount = 0;
+
+    for (let ordinal = startEntry.entryIndex; ordinal <= endEntry.entryIndex; ordinal += 1) {
+        const entry = index.entries[ordinal];
+
+        if (entry.textIndex < 0) {
+            continue;
+        }
+
+        const low = entry.entryIndex === startEntry.entryIndex ? ends.startOffset : 0;
+        const high = entry.entryIndex === endEntry.entryIndex ? ends.endOffset : entry.logicalLength;
+
+        spanCount += occurrenceSpanCount(entry, low, high);
+    }
+
+    if (spanAllowance.allowed >= 0 && spanCount > spanAllowance.allowed) {
+        return {
+            status: SELECTION_STATUS.refused,
+            fragments: [],
+            boundaries: [],
+            truncated: true,
+            diagnostics: [refusalFinding(SELECTION_CODE.budgetExceeded, 'the range holds ' + spanCount + ' occurrence spans and the allowance is ' + spanAllowance.allowed + '; the enumeration refuses rather than answering with part of the range.')],
         };
     }
 

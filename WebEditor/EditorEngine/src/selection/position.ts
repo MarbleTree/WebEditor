@@ -6,7 +6,7 @@
 // existing snapshot-mismatch status rather than resolving against this snapshot's content.
 import { Snapshot } from '../snapshot/snapshot';
 import { InlineContentOutcome } from '../snapshot/types';
-import { SnapshotAddress, addressText, frozenSnapshotAddress, isSnapshotAddress } from '../traversal/types';
+import { SnapshotAddress, structuralPathsEqual, frozenSnapshotAddress, isSnapshotAddress } from '../traversal/types';
 import { ancestorAddressesOf } from '../traversal/address';
 import {
     ContainerContext,
@@ -108,8 +108,10 @@ interface PositionTarget {
  * Prove a caller's position against this snapshot before any derived state is read. The answer says
  * which container the position names, or why it does not: an unusable address, an absent location, a
  * container the profile gives no text positions to, or an offset past the container's logical length.
+ * Every entry point that takes a position classifies through this one read, so a foreign address
+ * always answers with the existing snapshot-mismatch status (WE-M1.3-R1 M13-F04).
  */
-function locate(snapshot: Snapshot, position: DocumentPosition): PositionTarget {
+export function locate(snapshot: Snapshot, position: DocumentPosition): PositionTarget {
     const entry = textEntryForAddress(storyIndexOf(snapshot), position.container);
 
     if (entry !== null) {
@@ -412,7 +414,7 @@ export function comparePositions(snapshot: Snapshot, first: unknown, second: unk
 
     const firstEntry = firstLocated.entry as StoryEntry;
     const secondEntry = secondLocated.entry as StoryEntry;
-    const sameContainer = addressText(firstEntry.address.path) === addressText(secondEntry.address.path);
+    const sameContainer = structuralPathsEqual(firstEntry.address.path, secondEntry.address.path);
     const logicalEqual = sameContainer && firstLocated.offset === secondLocated.offset;
     let order = 0;
 

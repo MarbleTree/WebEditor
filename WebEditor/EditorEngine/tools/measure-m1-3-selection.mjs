@@ -91,6 +91,37 @@ function nestedBlocks(depth) {
     return [current];
 }
 
+function ruleBlocks(count) {
+    // WE-M1.3-R1 (M13-F03): a range whose cost is structural boundary records rather than text
+    // fragments. The enumeration budget has to account for these records, so the shape isolates
+    // them: two text-bearing containers separated by count non-text-bearing occurrences.
+    const blocks = [paragraph('p1', '[{"text":"first"}]')];
+
+    for (let index = 0; index < count; index += 1) {
+        blocks.push('{"id":"hr' + index + '","type":"horizontalRule"}');
+    }
+
+    blocks.push(paragraph('p2', '[{"text":"last"}]'));
+
+    return blocks;
+}
+
+function singleParagraphRuns(count) {
+    // WE-M1.3-R1 (M13-F03): every inline occurrence in one paragraph becomes its own story span,
+    // so this shape isolates the span budget inside a single container. A second container keeps
+    // the measured range non-collapsed.
+    const runs = [];
+
+    for (let index = 0; index < count; index += 1) {
+        runs.push('{"text":"r' + index + '","marks":["bold"]}');
+    }
+
+    return [
+        paragraph('p1', '[' + runs.join(',') + ']'),
+        paragraph('p2', '[{"text":"last"}]'),
+    ];
+}
+
 function longRunBlocks(count, runLength) {
     const blocks = [];
 
@@ -201,6 +232,16 @@ const SHAPES = [
         text: document([section('s1', nestedBlocks(16))]),
         unit: 16,
     },
+    {
+        name: 'many non-text-bearing blocks',
+        text: document([section('s1', ruleBlocks(2000))]),
+        unit: 2000,
+    },
+    {
+        name: 'many inline runs in one paragraph',
+        text: document([section('s1', singleParagraphRuns(2000))]),
+        unit: 2000,
+    },
 ];
 
 const results = [];
@@ -281,6 +322,16 @@ for (const shape of SHAPES) {
     const content = timed('selectRange', 20, () => engine.selectRange(snapshot, selection, null));
     const enumerated = engine.selectRange(snapshot, selection, null);
 
+    const spanCount = enumerated.fragments.reduce(
+        (total, fragment) => total + fragment.spans.length,
+        0,
+    );
+
+    // WE-M1.3-R1 (M13-F03): the budget is checked before any result is allocated, so an exhausted
+    // enumeration must cost far less than a full one.
+    const exhausted = timed('selectRange refusal', 200, () => engine.selectRange(snapshot, selection, { maxFragments: 1, maxSpans: 1, maxBoundaries: 1 }));
+    const refusal = engine.selectRange(snapshot, selection, { maxFragments: 1, maxSpans: 1, maxBoundaries: 1 });
+
     const heapAfter = heapMb();
 
     results.push({
@@ -300,10 +351,16 @@ for (const shape of SHAPES) {
             row('getSelectionRange', range, containerCount),
             row('collapseSelection', collapse, 1),
             row('selectRange fragments', content, enumerated.fragments.length),
+            row('selectRange spans', content, spanCount === 0 ? 1 : spanCount),
+            row('selectRange refusal', exhausted, 1),
         ],
         fragments: enumerated.fragments.length,
         boundaries: enumerated.boundaries.length,
+        spans: spanCount,
         truncated: enumerated.truncated,
+        refusalStatus: refusal.status,
+        refusalTruncated: refusal.truncated,
+        refusalAllocated: refusal.fragments.length + refusal.boundaries.length,
     });
 }
 
@@ -325,8 +382,8 @@ for (const entry of results) {
     }
 
     console.log('Text-bearing containers ' + entry.containerCount +
-        ' | fragments ' + entry.fragments + ' | boundaries ' + entry.boundaries +
-        ' | truncated ' + entry.truncated + '\n');
+        ' | fragments ' + entry.fragments + ' | spans ' + entry.spans +
+        ' | boundaries ' + entry.boundaries + ' | truncated ' + entry.truncated + '\n');
     console.log('Heap before ' + entry.heapBefore.toFixed(1) + ' MB | heap after ' + entry.heapAfter.toFixed(1) + ' MB\n');
     console.log('| operation | total ms | reps | ns/op | ns per unit |\n|---|---|---|---|---|');
 
@@ -350,10 +407,26 @@ for (const entry of results) {
     console.log('| ' + entry.name + ' | ' + coldNs + ' | ' + warmNs + ' | ' + (coldNs / warmNs).toFixed(1) + ' |');
 }
 
-console.log('\n| shape | text-bearing containers | fragments | boundaries |\n|---|---|---|---|');
+console.log('\n| shape | text-bearing containers | fragments | spans | boundaries |\n|---|---|---|---|');
 
 for (const entry of results) {
     if (entry.accepted) {
-        console.log('| ' + entry.name + ' | ' + entry.containerCount + ' | ' + entry.fragments + ' | ' + entry.boundaries + ' |');
+        console.log('| ' + entry.name + ' | ' + entry.containerCount + ' | ' + entry.fragments + ' | ' + entry.spans + ' | ' + entry.boundaries + ' |');
     }
+}
+
+// WE-M1.3-R1 (M13-F03): the budget is counted before allocation, so an exhausted enumeration
+// returns nothing and costs far less than the full enumeration it replaces.
+console.log('\n## Budget exhaustion (every allowance 1, counted before allocation)\n');
+console.log('| shape | full spans | refusal status | truncated | allocated records | full ms | refusal ms | ratio |\n|---|---|---|---|---|---|---|---|');
+
+for (const entry of results) {
+    if (!entry.accepted) {
+        continue;
+    }
+
+    const fullMs = entry.rows[9].split('|')[2].trim();
+    const refusalMs = entry.rows[11].split('|')[2].trim();
+
+    console.log('| ' + entry.name + ' | ' + entry.spans + ' | ' + entry.refusalStatus + ' | ' + entry.refusalTruncated + ' | ' + entry.refusalAllocated + ' | ' + fullMs + ' | ' + refusalMs + ' | ' + (Number(fullMs) / Number(refusalMs)).toFixed(1) + ' |');
 }

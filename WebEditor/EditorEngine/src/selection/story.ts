@@ -7,7 +7,7 @@
 // one logical position at offset zero, and empty sections create no synthetic paragraph.
 import { Snapshot } from '../snapshot/snapshot';
 import { TraversalNode } from '../traversal/types';
-import { SnapshotAddress, addressText } from '../traversal/types';
+import { SnapshotAddress, structuralPathKey, structuralPathsEqual } from '../traversal/types';
 import { InlineContentOutcome, InlineOccurrenceRecord } from '../snapshot/types';
 import { codePointCount, graphemeBoundaryOffsets } from './grapheme';
 
@@ -126,8 +126,12 @@ export interface StoryIndex {
     readonly identity: string;
     readonly entries: StoryEntry[];
     readonly textEntries: StoryEntry[];
-    /** Structural address text to entry ordinal, which is what makes a container lookup O(1). */
+    /** Collision-free structural path key to entry ordinal, which is what makes a container lookup O(1). */
     readonly byAddress: Map<string, number>;
+    /** Cumulative count of non-text-bearing entries, one longer than the entry list. A range's
+     * structural boundary records are the difference of two of these, which is what keeps the
+     * enumeration's boundary budget provable before anything is allocated (WE-M1.3-R1 M13-F03). */
+    readonly nonTextPrefix: number[];
     readonly blockCount: number;
     readonly textContainerCount: number;
     readonly inlineCount: number;
@@ -171,6 +175,7 @@ function buildStoryIndex(snapshot: Snapshot): StoryIndex {
     const entries: StoryEntry[] = [];
     const textEntries: StoryEntry[] = [];
     const byAddress = new Map<string, number>();
+    const nonTextPrefix: number[] = [0];
     let lastTextIndex = -1;
     let inlineCount = 0;
     let codePointTotal = 0;
@@ -234,7 +239,13 @@ function buildStoryIndex(snapshot: Snapshot): StoryIndex {
         };
 
         entries.push(entry);
-        byAddress.set(addressText(node.address.path), entryIndex);
+        const key = structuralPathKey(node.address.path);
+
+        if (key !== null) {
+            byAddress.set(key, entryIndex);
+        }
+
+        nonTextPrefix.push(nonTextPrefix[entryIndex] + (textBearing ? 0 : 1));
 
         if (textBearing) {
             textEntries.push(entry);
@@ -252,6 +263,7 @@ function buildStoryIndex(snapshot: Snapshot): StoryIndex {
         entries,
         textEntries,
         byAddress,
+        nonTextPrefix,
         blockCount: entries.length,
         textContainerCount: textEntries.length,
         inlineCount,
@@ -270,9 +282,26 @@ export function entryForAddress(index: StoryIndex, address: SnapshotAddress): St
         return null;
     }
 
-    const ordinal = index.byAddress.get(addressText(address.path));
+    // A path whose containers are not in the traversal vocabulary, or whose index is not a whole
+    // number, has no key at all: it is refused rather than allowed to name something (WE-M1.3-R1
+    // M13-F02).
+    const key = structuralPathKey(address.path);
 
-    return ordinal === undefined ? null : index.entries[ordinal];
+    if (key === null) {
+        return null;
+    }
+
+    const ordinal = index.byAddress.get(key);
+
+    if (ordinal === undefined) {
+        return null;
+    }
+
+    const entry = index.entries[ordinal];
+
+    // The key is injective, and the path is still proved step by step, so an address that only looks
+    // like a real one can never resolve to a different occurrence.
+    return structuralPathsEqual(entry.address.path, address.path) ? entry : null;
 }
 
 /** The text-bearing container a snapshot-qualified address names, or null. */
@@ -317,7 +346,9 @@ export function caretOffsetsOf(entry: StoryEntry): Uint32Array | null {
         return entry.caretOffsets;
     }
 
-    const collected: number[] = [];
+    // Cluster edges inside the text runs. Segments are built in occurrence order and each segment's
+    // own cluster-start offsets ascend, so this list is already numerically ascending.
+    const runEdges: number[] = [];
 
     for (const segment of entry.segments) {
         const boundaries = segmentBoundaries(entry, segment);
@@ -327,32 +358,68 @@ export function caretOffsetsOf(entry: StoryEntry): Uint32Array | null {
         }
 
         for (let index = 0; index < boundaries.length; index += 1) {
-            collected.push(boundaries[index]);
+            runEdges.push(boundaries[index]);
         }
     }
+
+    // Occurrence edges that are not inside a text run: an atomic occurrence or a line break
+    // contributes both of its boundaries. The prefix is strictly increasing, so these ascend too.
+    const runJoins: number[] = [];
 
     for (let edge = 0; edge <= entry.prefix.length - 1; edge += 1) {
         const offset = entry.prefix[edge];
 
         if (!strictlyInsideSegment(entry.segments, offset)) {
-            collected.push(offset);
+            runJoins.push(offset);
         }
     }
 
-    collected.sort();
-
-    const unique: number[] = [];
-
-    for (const value of collected) {
-        if (unique.length === 0 || unique[unique.length - 1] !== value) {
-            unique.push(value);
-        }
-    }
-
-    const caret = Uint32Array.from(unique);
+    // Both runs are numerically ascending, so they are merged rather than sorted. Sorting a number
+    // array without a comparator is lexicographical, which loses offsets above a single digit and
+    // makes the caret walk stop at a spurious boundary (WE-M1.3-R1 M13-F01).
+    const caret = Uint32Array.from(mergeAscendingUnique(runEdges, runJoins));
     entry.caretOffsets = caret;
 
     return caret;
+}
+
+/** Merge two numerically ascending offset runs into one ascending, duplicate-free array. */
+function mergeAscendingUnique(first: number[], second: number[]): number[] {
+    const merged: number[] = [];
+    let a = 0;
+    let b = 0;
+
+    while (a < first.length && b < second.length) {
+        const value = first[a] <= second[b] ? first[a] : second[b];
+
+        if (merged.length === 0 || merged[merged.length - 1] !== value) {
+            merged.push(value);
+        }
+
+        if (first[a] <= second[b]) {
+            a += 1;
+        } else {
+            b += 1;
+        }
+    }
+
+    while (a < first.length) {
+        if (merged.length === 0 || merged[merged.length - 1] !== first[a]) {
+            merged.push(first[a]);
+        }
+
+        a += 1;
+    }
+
+    while (b < second.length) {
+        if (merged.length === 0 || merged[merged.length - 1] !== second[b]) {
+            merged.push(second[b]);
+        }
+
+        b += 1;
+    }
+
+    return merged;
 }
 
 /** The segment an offset lies inside, or null when the offset is outside every text run. */

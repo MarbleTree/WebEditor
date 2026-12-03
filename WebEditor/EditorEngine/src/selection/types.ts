@@ -73,7 +73,17 @@ export const POSITION_OPTION_KEYS = ['container', 'offset', 'affinity'];
 export const NORMALIZE_OPTION_KEYS = ['direction'];
 export const MOVE_OPTION_KEYS = ['steps'];
 export const COLLAPSE_OPTION_KEYS = ['affinity'];
-export const SELECT_RANGE_OPTION_KEYS = ['maxFragments'];
+export const SELECT_RANGE_OPTION_KEYS = ['maxFragments', 'maxSpans', 'maxBoundaries'];
+
+/**
+ * The ceilings on one selection-content enumeration (WE-M1.3-R1 M13-F03). A range is counted in all
+ * three of its record kinds before any record is allocated, so an allowance is proved rather than
+ * discovered late, and an enumeration that names no allowance still stops at these ceilings instead
+ * of growing with the document.
+ */
+export const MAX_SELECTION_FRAGMENTS = 65536;
+export const MAX_SELECTION_SPANS = 65536;
+export const MAX_SELECTION_BOUNDARIES = 65536;
 
 /** The largest cursor jump a single call may request. */
 export const MAX_CURSOR_STEPS = 65536;

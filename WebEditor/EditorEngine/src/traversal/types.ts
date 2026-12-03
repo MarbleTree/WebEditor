@@ -165,7 +165,9 @@ export function contentIdOf(value: unknown, kind: string): string {
 
 // A human-readable rendering of a structural path, used in diagnostics. It is a rendering only:
 // parsing it back is not part of the contract, and it deliberately carries no snapshot identity,
-// which is why it cannot be mistaken for an address.
+// which is why it cannot be mistaken for an address. It is also not injective - a container name a
+// caller supplies can itself contain the separators the rendering uses - so nothing may use it as an
+// identity key (WE-M1.3-R1 M13-F02).
 export function addressText(path: StructuralPath): string {
     let text = '';
 
@@ -174,6 +176,51 @@ export function addressText(path: StructuralPath): string {
     }
 
     return text === '' ? 'document' : text.substring(1);
+}
+
+/** Exact structural path equality: the same length and the same container and index at every step. */
+export function structuralPathsEqual(first: StructuralPath, second: StructuralPath): boolean {
+    if (first.length !== second.length) {
+        return false;
+    }
+
+    for (let index = 0; index < first.length; index += 1) {
+        if (first[index].container !== second[index].container || first[index].index !== second[index].index) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * The collision-free internal key of a structural path, or null when the path is not a well-formed
+ * structural path. A container must be one of the containers the traversal can name and an index
+ * must be a whole number, which is the same rule the accepted structural resolver applies before it
+ * walks a path. Because the container half of every pair is drawn from that closed vocabulary, the
+ * `container:index;` rendering is injective: no container name can be written that makes two
+ * different paths share a key, which is what the human-readable rendering above cannot promise.
+ * The key carries no snapshot identity, exactly as a raw path does, so every reader proves the
+ * qualifier separately.
+ */
+export function structuralPathKey(path: StructuralPath): string | null {
+    let key = '';
+
+    for (let index = 0; index < path.length; index += 1) {
+        const step = path[index];
+
+        if (CONTAINER_CHILD[step.container] === undefined) {
+            return null;
+        }
+
+        if (!Number.isSafeInteger(step.index) || step.index < 0) {
+            return null;
+        }
+
+        key = key + step.container + ':' + step.index + ';';
+    }
+
+    return key;
 }
 
 export interface TraversalNode {

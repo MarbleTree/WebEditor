@@ -6,8 +6,8 @@
 // would leave the document is a typed boundary outcome, never a wrapped-around position.
 import { Snapshot } from '../snapshot/snapshot';
 import { DocumentPosition, MAX_CURSOR_STEPS, MOVE_DIRECTION, MOVE_OPTION_KEYS, POSITION_AFFINITY, PositionResult, SELECTION_CODE, SELECTION_STATUS } from './types';
-import { StoryEntry, caretAt, caretOffsetsOf, storyIndexOf, textEntryForAddress } from './story';
-import { suppliedPosition } from './position';
+import { StoryEntry, caretAt, caretOffsetsOf, storyIndexOf } from './story';
+import { suppliedPosition, locate } from './position';
 import { Finding, SEVERITY_ERROR } from '../validation/diagnostics';
 import { rejectInvalidAllowanceRecord } from '../validation/limits';
 import { frozenSnapshotAddress } from '../traversal/types';
@@ -102,25 +102,19 @@ export function moveCursor(snapshot: Snapshot, position: unknown, direction: unk
     }
 
     const index = storyIndexOf(snapshot);
-    const entry = textEntryForAddress(index, supplied.container);
 
-    if (entry === null) {
-        return {
-            status: SELECTION_STATUS.refused,
-            position: null,
-            diagnostics: [refusalFinding(SELECTION_CODE.containerNotTextBearing, 'a cursor only moves inside a text-bearing container.')],
-            truncated: false,
-        };
+    // The same classification every other position entry point takes: a container this snapshot does
+    // not hold answers with snapshot-mismatch, a container the profile gives no text positions to
+    // answers with refused, and an offset past the logical length answers with invalid. Deciding that
+    // here by hand is what let a foreign container be reported as a non-text container (WE-M1.3-R1
+    // M13-F04).
+    const target = locate(snapshot, supplied);
+
+    if (target.status !== SELECTION_STATUS.ok) {
+        return { status: target.status, position: null, diagnostics: target.diagnostics, truncated: false };
     }
 
-    if (supplied.offset > entry.logicalLength) {
-        return {
-            status: SELECTION_STATUS.invalid,
-            position: null,
-            diagnostics: [refusalFinding(SELECTION_CODE.offsetInvalid, 'the offset is past the container\'s logical length.')],
-            truncated: false,
-        };
-    }
+    const entry = target.entry as StoryEntry;
 
     const caret = caretOffsetsOf(entry);
 

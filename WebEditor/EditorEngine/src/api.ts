@@ -569,8 +569,12 @@ export interface CollapseOptions {
 }
 
 export interface SelectRangeOptions {
-    /** How many story fragments the enumeration may return. Omitted, the document bounds it. */
+    /** How many story fragments the enumeration may return. Omitted, the ceiling bounds it. */
     maxFragments?: number | null;
+    /** How many inline occurrence spans the enumeration may return. Omitted, the ceiling bounds it. */
+    maxSpans?: number | null;
+    /** How many structural boundary records the enumeration may return. Omitted, the ceiling bounds it. */
+    maxBoundaries?: number | null;
 }
 
 /** Take a logical position in one of this snapshot's text-bearing containers. */
