@@ -127,6 +127,14 @@ https://github.com/MarbleTree/WebEditor/actions/runs/47021002237 — branch `mas
 Earlier runs (`46953646706`, `46948552950`, `46851221989`, `46842164623`, `46800101138`, `46800812740`,
 `46728648994`, `46727808667`, `46685497358`) are evidence for earlier revisions only and are not reused here.
 
+Follow-up Linux run **`47025910012`** — https://github.com/MarbleTree/WebEditor/actions/runs/47025910012 — head
+`3bc956ebdfb4e8f49b7293ad104ef916c105eb72` (the documentation-only commit recording this evidence), status `completed`,
+conclusion **`success`** (jobs `engine` `143978643830`, `host` `143979134631`), reproducing the same measurements:
+typecheck clean, `vitest run` **32 files / 563 tests passed**, `playwright test` 1 passed, live Blazor interop 2 passed
+with the served asset at 270,667 chars and preflight SHA-256
+`319530620f942734e9c7dad926349171c97f8fd31479ea452e646548666a5cab` identical to the bundle built in the same run,
+`dotnet build WebEditor.slnx` 0 warnings / 0 errors, `dotnet test WebEditor.slnx` Failed 0 / Passed 122 / Total 122.
+
 ---
 
 ## 6. Acceptance criteria against the milestone exit gate
