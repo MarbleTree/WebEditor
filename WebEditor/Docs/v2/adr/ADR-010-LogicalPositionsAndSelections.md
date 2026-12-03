@@ -59,6 +59,12 @@ layer never assumes a single mark span.
   (`selection.cursorNotCaret`); `normalizePosition` is the explicit, deterministic snap with a reported direction.
   Nothing normalizes silently on creation or resolution.
 - Canonical text is never normalized or rewritten.
+- **WE-M1.3-R1:** the segmentation implementation is retained, not replaced. Tested versions are Node v26.14.0
+  (V8 14.6.202.34-node.58), ICU 78.3, `process.versions.unicode` = 17.0. No cross-runtime determinism is claimed;
+  the conformance evidence is scoped to that version. A version-pinned segmentation implementation is adopted only
+  when a table-driven UAX #29 segmenter (or a pinned ICU build) is vendored, the pinned version is recorded here and
+  in the contract document, and both grapheme suites pass against it without being weakened. That decision is not
+  authorized at WE-M1.3-R1 and stays registered as TD-35.
 
 ### AD-04 — Inline logical lengths
 
@@ -91,8 +97,11 @@ that normalizing arbitrary non-caret positions is reversible.
   same logical boundary even if their affinities differ.
 - Four explicit collapse operations: `anchor`, `focus`, `ordered-start`, `ordered-end`. Endpoint affinity is preserved
   by default; any override is an explicit option.
-- Selection content is **ordered story spans** (`SelectionFragment` with `OccurrenceSpan`s), each keeping its source
+- `selectRange` returns ordered story spans (`SelectionFragment` with `OccurrenceSpan`s), each keeping its source
   address and logical boundaries. The document is never flattened into a single global offset space.
+- **WE-M1.3-R1:** the enumeration is bounded per record class — `maxFragments`, `maxSpans` and `maxBoundaries`, each
+  ceilinged at 65536 — and every count is derived before any record is allocated, so resource exhaustion refuses
+  all-or-nothing with `truncated: true` and empty result arrays rather than answering with part of the range.
 
 ### AD-07 — Story identity
 
@@ -106,6 +115,24 @@ position; registry entries and mark sequences are not story containers. Structur
 sections, nested block containers, list items, table rows and cells. Entry, exit and movement behaviour around
 non-text-bearing block occurrences is defined by `previousTextEntry` / `nextTextEntry` links plus the `boundaries`
 records a range reports. Cross-container and cross-cell selection is a logical range and authorizes no future mutation.
+- **WE-M1.3-R1:** a structural path is the container identity, but the *lookup key* derived from it must be injective.
+  `structuralPathKey()` over the closed `CONTAINER_CHILD` vocabulary is that key, and `structuralPathsEqual()` confirms
+  the match exactly; `addressText()` remains a diagnostic rendering only. This closes M13-F02 without introducing a
+  second addressing model: `StructuralPath` and `SnapshotAddress` keep their approved shapes and ownership rules.
+
+### WE-M1.3-R1 amendments
+
+The corrective milestone does not change any decision above. It records four implementation-level corrections:
+
+1. **Caret boundaries are numerically ordered (M13-F01).** `caretOffsetsOf()` merges two already numerically ascending
+   runs (grapheme edges per text run, atomic-inline and line-break joins) instead of sorting with the default
+   lexicographical comparator. The caret array is ascending, duplicate-free, inside the container's logical length,
+   and inclusive of both container ends. Grapheme safety is unchanged.
+2. **Structural identity is collision-free (M13-F02).** See AD-07 above.
+3. **Selection enumeration is bounded per record class (M13-F03).** See AD-06 above.
+4. **Ownership is proved before the caret table is read (M13-F04).** The exported `moveCursor()` wrapper classifies
+   its origin position through the shared `locate()` path, so a foreign-snapshot position refuses with the existing
+   `snapshot-mismatch` status rather than reaching the movement implementation.
 
 ### AD-08 — IME requirements (documented, not implemented)
 
@@ -140,8 +167,14 @@ committed composition text belongs to the transaction layer (WE-M1.4). WE-M1.3 d
 
 ## Verification
 
-`WebEditor/EditorEngine/tests/position-ownership.test.ts`, `position-resolution.test.ts`,
+WE-M1.3: `WebEditor/EditorEngine/tests/position-ownership.test.ts`, `position-resolution.test.ts`,
 `grapheme-unicode.test.ts`, `cursor-movement.test.ts`, `selection-ranges.test.ts`, `story-order.test.ts`,
 `selection-canonical-stability.test.ts` — 157 new tests over the delivered contracts, plus the 406 pre-existing
 TypeScript tests, the 53 pinned upstream fixtures, the 19 byte-stable accepted round trips, and the compiled-JavaScript
 runtime suites for ownership and malformed-input handling.
+
+WE-M1.3-R1 adds `tests/m13-r1-caret-ordering.test.ts` (19), `m13-r1-address-integrity.test.ts` (19),
+`m13-r1-api-audit.test.ts` (31), `m13-r1-grapheme-conformance.test.ts` (19) and
+`m13-r1-selection-budgets.test.ts` (20) — 108 corrective regression tests, and `e2e/engine/selection-runtime.spec.ts`
+exercises the same guarantees against the compiled bundle. The TypeScript suite is now **37 files / 671 tests** with no
+pre-existing test removed or weakened.

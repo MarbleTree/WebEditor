@@ -1,10 +1,13 @@
 # Engine public API
 
-Revision: 1.2 | Date: 2026-12-14 | Status: current for WE-M1.3
+Revision: 1.3 | Date: 2026-12-03 | Status: current for WE-M1.3-R1
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
 Every operation is total: it returns a result object, never throws for malformed input, and never hands out a partially constructed document or snapshot. Revision 1.1 records the WE-M1.2-R1 contract corrections: explicit option validation, truthful diagnostic truncation, encapsulated snapshot construction, and snapshot-qualified addresses. Revision 1.2 records the WE-M1.3 logical editing surface: positions, story identity, grapheme caret movement and cross-block selections.
+Revision 1.3 records the WE-M1.3-R1 correctness hardening of that surface: numerically ordered caret boundaries, collision-free
+structural address identity, three independently bounded selection enumerations, and the corrected `moveCursor` ownership
+check. The nine entry points, their shapes and their statuses are unchanged.
 
 ---
 
@@ -269,6 +272,12 @@ container of logical length N accepts 0…N. Only text-bearing containers take p
 `code` in the pinned profile. A section, a list, a table, a row and a cell are containers, not text positions, and a
 position into one refuses with `containerNotTextBearing`.
 
+The container's structural path is proved, not printed: `structuralPathKey()` in `src/traversal/types.ts` is the
+lookup identity (one `container:index;` segment per step, unknown container names and non-safe-integer or negative
+indexes rejected), and membership is then confirmed with `structuralPathsEqual()`. `addressText()` is a diagnostic
+display string only and is never an identity key, so `[{container:'sections',index:0},{container:'blocks',index:0}]`
+and `[{container:'sections[0].blocks',index:0}]` cannot resolve to the same occurrence.
+
 ### 8.2 Logical lengths (AD-04)
 
 | Inline category | Logical length |
@@ -299,10 +308,12 @@ throwing accessor inside a rejected record never runs.
 
 ### 8.4 Movement and normalization
 
-`moveCursor` moves by extended grapheme clusters (UAX #29) through the native `Intl.Segmenter`. It accepts only a
-position already on a caret boundary; an interior grapheme offset refuses with `selection.cursorNotCaret` rather than
-silently snapping, and `normalizePosition` is the explicit way to snap (`{ direction }` omitted means the position's
-own affinity decides, and the result reports `snappedDirection` so a caller can see which way an edge case went).
+`moveCursor` moves by extended grapheme clusters (UAX #29) through the native `Intl.Segmenter`. It classifies the
+origin position through the same ownership path as every other entry point, so a foreign-snapshot position refuses with
+`snapshot-mismatch` before any caret table is read. It accepts only a position already on a caret boundary; an interior
+grapheme offset refuses with `selection.cursorNotCaret` rather than silently snapping, and `normalizePosition` is the
+explicit way to snap (`{ direction }` omitted means the position's own affinity decides, and the result reports
+`snappedDirection` so a caller can see which way an edge case went).
 `{ steps }` is bounded by `MAX_CURSOR_STEPS = 65536`. Movement crosses container boundaries in story order and steps
 over atomic occurrences as one unit. There is no visual left/right navigation, line wrapping, vertical movement or
 layout-dependent navigation.
@@ -316,8 +327,15 @@ endpoints. `collapseSelection` takes one of `anchor`, `focus`, `ordered-start`, 
 endpoint's affinity unless `CollapseOptions.affinity` says otherwise. `selectRange` returns ordered
 `SelectionFragment`s — each carrying its own `address`, `blockType`, `contentId`, `storyIndex`, `ancestors`,
 `startOffset`, `endOffset` and its `OccurrenceSpan`s — plus `boundaries` naming every non-text-bearing block the range
-crossed, so a caller knows something was skipped rather than being silently flattened. `{ maxFragments }` bounds the
-enumeration and sets `truncated`.
+crossed, so a caller knows something was skipped rather than being silently flattened.
+
+`SelectRangeOptions { maxFragments?, maxSpans?, maxBoundaries? }` bounds the three record classes the enumeration can
+produce, each with its own ceiling (`MAX_SELECTION_FRAGMENTS`, `MAX_SELECTION_SPANS`, `MAX_SELECTION_BOUNDARIES`, all
+65536). An omitted allowance is that ceiling, not an unbound; a supplied allowance must be a safe integer between 1 and
+its ceiling. Every count is derived **before** any record is allocated — fragments from the story ordinals, boundaries
+from the cumulative non-text prefix, spans from two binary searches per fragment — so an over-allowance range refuses
+with status `refused`, `truncated: true`, empty `fragments` and `boundaries`, and a diagnostic naming the actual count
+and the allowance. The enumeration stays all-or-nothing: a partial range is never returned.
 
 ### 8.6 Ownership and immutability
 

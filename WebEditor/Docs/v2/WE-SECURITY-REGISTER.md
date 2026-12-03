@@ -1,12 +1,13 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.5 | Date: 2026-12-14 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.6 | Date: 2026-12-03 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
 Revision 1.3 records the boundary strengthening delivered by WE-M1.2 (SEC-08 engine half: bounded snapshot copying and the model-shape entry gate).
 Revision 1.4 records the boundary strengthening delivered by WE-M1.2-R1 (SEC-11 extended from the limit families to every public option surface, SEC-08 engine half extended to snapshot encapsulation).
 Revision 1.5 records the boundary strengthening delivered by WE-M1.3 (SEC-11 extended to the nine new position and selection entry points, SEC-08 engine half extended to the selection layer's snapshot-bound derived index and inline-content read).
+Revision 1.6 records the boundary strengthening delivered by WE-M1.3-R1 (SEC-11 extended to the three selection enumeration allowances and the structural address parser, SEC-08 engine half extended to the corrected `moveCursor` ownership path and the collision-free structural identity key).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -97,3 +98,25 @@ only where the same boundary exists in v2. No finding below may be closed by wea
   `tests/grapheme-unicode.test.ts`, `tests/cursor-movement.test.ts`, `tests/selection-ranges.test.ts`,
   `tests/story-order.test.ts`, `tests/selection-canonical-stability.test.ts`, `tests/snapshot-ownership.test.ts`,
   `tests/r1-address-ownership.test.ts` and the live Blazor interop test.
+- WE-M1.3-R1 adds no new security exposure and closes no new vulnerability; it strengthens three existing boundaries
+  without widening any. (1) **SEC-11 (limit and option surfaces):** `selectRange` now proves three allowance records
+  (`maxFragments`, `maxSpans`, `maxBoundaries`) before any enumeration begins, rejects values outside 1 … 65536, and
+  treats an **omitted** allowance as the ceiling rather than as unbounded, so a caller cannot obtain an enumeration
+  whose allocation grows with the document. All three record counts are derived before a single record is allocated,
+  so budget exhaustion consumes a bounded amount of work and allocates nothing. (2) **SEC-11 (address parsing):**
+  `structuralPathKey()` rejects unknown container names and any index that is not a nonnegative safe integer before a
+  lookup is attempted, so a malformed address cannot borrow an unrelated story entry; the previous ambiguity in the
+  `addressText()` rendering (M13-F02) was an identity-collision hazard that made one occurrence answer for another. (3)
+  **SEC-08 (state hand-out):** the exported `moveCursor()` wrapper now classifies its origin position through the shared
+  `locate()` path, so a foreign-snapshot position refuses with `snapshot-mismatch` **before** the target snapshot's
+  caret table is consulted - the confirmed discrepancy in WE-M1.3 where a foreign position could reach the movement
+  implementation. The story index remains a module-private `WeakMap` keyed by snapshot identity, `Snapshot.inlineContentOf`
+  still returns only frozen derived records, and no mutable canonical object is handed out. Positions, selections,
+  fragments and boundary records are still never serialized into DJSON and canonical serialization is unchanged.
+  The published bundle is **273,043 bytes** (270,667 at WE-M1.3), same-origin and fingerprinted, served with SHA-256
+  `0a4d61b031000975346be5ec9f5f81515ab11b5daa5cbfe224ffe120c0f590c4` verified identical to the bundle built in the same
+  run. Verified by `tests/m13-r1-caret-ordering.test.ts`, `tests/m13-r1-address-integrity.test.ts`,
+  `tests/m13-r1-api-audit.test.ts`, `tests/m13-r1-grapheme-conformance.test.ts`,
+  `tests/m13-r1-selection-budgets.test.ts`, `e2e/engine/selection-runtime.spec.ts`, `tests/position-ownership.test.ts`,
+  `tests/snapshot-ownership.test.ts`, `tests/r1-address-ownership.test.ts`, `tests/selection-canonical-stability.test.ts`
+  and the live Blazor interop test.

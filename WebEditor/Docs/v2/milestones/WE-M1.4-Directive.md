@@ -7,7 +7,8 @@ the close of WE-M1.3. It is **not** an authorization. WE-M1.4 must not begin unt
 acceptance and this revision is separately reviewed and authorized.
 **Authorization:** none. No predecessor revision authorizes WE-M1.4. Authorization, if it happens, is a later revision
 of this document or an owner directive.
-**Predecessor:** WE-M1.3 (`198095d024212d27404ee6f2c83933432b2cc7df`; see
+**Predecessor:** WE-M1.3-R1 (`4f82853b51ee63d3aa0ff180b136ee8e2dd31d83`, the corrective hardening of WE-M1.3
+`198095d024212d27404ee6f2c83933432b2cc7df`; see `WebEditor/Docs/v2/WE-M1.3-R1-Completion.md` and
 `WebEditor/Docs/v2/WE-M1.3-Completion.md`).
 **Successor:** WE-M1.5 (undo/redo; not proposed here).
 **Scope:** WE-M1.4 only. Nothing in this proposal has been implemented.
@@ -18,14 +19,14 @@ of this document or an owner directive.
 
 | Item | Value |
 |---|---|
-| Repository baseline | `198095d024212d27404ee6f2c83933432b2cc7df` (branch `master`) — the WE-M1.3 implementation commit |
+| Repository baseline | `4f82853b51ee63d3aa0ff180b136ee8e2dd31d83` (branch `master`) — the WE-M1.3-R1 corrective implementation commit |
 | Pinned DocumentPlatform contract | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (unchanged; re-verify at authorization) |
 | Canonical profile | `urn:djson:schema:v2:r0.4:profile:m1-flow` |
-| Engine bundle at the WE-M1.3 baseline | 270,667 bytes (gzip 58.17 kB) |
-| TypeScript tests at the WE-M1.3 baseline | 563 (32 files) — 406 inherited plus 157 position/selection tests |
+| Engine bundle at the WE-M1.3-R1 baseline | 273,043 bytes (gzip 58.69 kB) |
+| TypeScript tests at the WE-M1.3-R1 baseline | 671 (37 files) — 406 inherited, 157 WE-M1.3 position/selection tests, 108 WE-M1.3-R1 corrective regression tests |
 | .NET tests | 122 |
 | Upstream fixtures | 53 (19 accept / 34 refuse) |
-| Linux CI run for the baseline | `47021002237` (jobs `engine` `143962374194`, `host` `143962774394`) |
+| Linux CI run for the baseline | `47049987522` (jobs `engine` `144059200335`, `host` `144059734538`) |
 
 ---
 
@@ -179,4 +180,34 @@ documented; (8) no WE-M1.5 undo/history mechanism was introduced.
 4. Is mark application (`setMarks`/`clearMarks`) in scope for WE-M1.4 at all, or does advanced formatting authoring
    defer it to a later milestone?
 5. Does WE-M1.4 need a command-level result identity (a transaction ID) for WE-M1.5 history, or must WE-M1.5 introduce
-   it without WE-M1.4 pre-committing to a shape?
+    it without WE-M1.4 pre-committing to a shape?
+6. Do the three selection enumeration ceilings (`MAX_SELECTION_FRAGMENTS`/`SPANS`/`BOUNDARIES`, TD-40) become settings-
+    derived allowances in WE-M1.4, and does that change land together with the nested option-record validation fix
+    registered as TD-34?
+
+---
+
+## 9. WE-M1.3-R1 compatibility review
+
+This proposal was reviewed against the corrected WE-M1.3-R1 contracts (directive §9 of WE-M1.3-R1). The position and
+selection model was not redesigned at WE-M1.3-R1, so every requirement in this proposal still applies; four items
+change the way WE-M1.4 must consume the contracts:
+
+1. **M13-F01 (caret ordering).** The caret boundary representation is now numerically ascending, duplicate-free and
+   inclusive of container endpoints. `mapPosition` inputs and any caret-snapping inside a transaction must be written
+   against that invariant rather than the previous lexicographical order; no requirement in this proposal depends on the
+   old ordering, so no requirement changes.
+2. **M13-F02 (structural identity).** Structural lookup is keyed by `structuralPathKey()` and membership is proved
+   through `structuralPathsEqual()`. WE-M1.4 must validate container addresses through the same path, and must not use
+   `addressText()` as identity anywhere — it remains a diagnostic display representation. This closes the ambiguous
+   `sections`/`blocks` collision for transaction inputs at no additional cost.
+3. **M13-F03 (bounded enumeration).** `selectRange()` now budgets fragments, occurrence spans and structural boundary
+   records independently against fixed ceilings and refuses with `selection.budgetExceeded` while allocating nothing.
+   Any WE-M1.4 command whose input is a selection range must treat that refusal as an expected input condition rather
+   than assuming a complete fragment list, and must not pre-allocate an oversized result before checking budgets.
+4. **M13-F04 (ownership audit).** All nine public entry points now classify positions and selections through the shared
+   `locate()` path and return the existing `snapshot-mismatch` status. A WE-M1.4 position-mapping entry point must be
+   audited the same way; the proposal must not add a tenth path that bypasses `locate()`.
+
+Nothing in this section authorizes WE-M1.4. Authorization remains a later revision of this document or an owner directive,
+after WE-M1.3 receives architectural acceptance.

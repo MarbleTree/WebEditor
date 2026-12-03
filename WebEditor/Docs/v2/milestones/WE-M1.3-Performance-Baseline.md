@@ -1,6 +1,7 @@
 # WE-M1.3 — Position and selection performance baseline
 
 **Date:** 2026-12-14 | **Implementation commit:** `198095d024212d27404ee6f2c83933432b2cc7df`
+**Addendum:** 2026-12-03, WE-M1.3-R1 implementation commit `4f82853b51ee63d3aa0ff180b136ee8e2dd31d83` (§6)
 **Harness:** `WebEditor/EditorEngine/tools/measure-m1-3-selection.mjs` (plain JavaScript, run against the published
 bundle sources through the engine's own public entry points)
 
@@ -157,3 +158,56 @@ O(depth) for the structural context.
 - The published bundle grew from 239,386 bytes (WE-M1.2-R1) to 270,667 bytes (+31,281 bytes, +13.1%) for the selection
   layer, the inline-content read, and the nine new entry points.
 - Re-measurement command: `node tools/measure-m1-3-selection.mjs` from `WebEditor/EditorEngine`.
+
+## 6. WE-M1.3-R1 addendum (2026-12-03, bundle 273,043 bytes)
+
+```text
+Engine build: WE-M1.3 | published bundle: 273043 bytes | node 26.14.0 | unicode 17.0 | Intl.Segmenter: true
+```
+
+The R1 harness adds two shapes (`many non-text-bearing blocks`, `many inline runs in one paragraph`), reports the
+`spans` count alongside `fragments` and `boundaries`, and adds a budget-exhaustion section. The five original shapes
+keep their asymptotics: cold-versus-warm ratios are 402.5, 5727.4, 3848.7, 16953.9 and 47.4, against 599.0, 5852.6,
+4467.3, 4106.5 and 42.4 at WE-M1.3 — the same order of magnitude, so the corrections changed constants, not complexity.
+
+| shape | text-bearing containers | fragments | spans | boundaries |
+|---|---:|---:|---:|---:|
+| long text runs | 8 | 8 | 7 | 0 |
+| many adjacent formatted runs | 8 | 8 | 3584 | 0 |
+| grapheme-heavy unicode text | 8 | 8 | 1792 | 0 |
+| wide document | 4000 | 4000 | 3999 | 0 |
+| deeply nested containers | 1 | 1 | 0 | 0 |
+| many non-text-bearing blocks | 2 | 2 | 1 | 2000 |
+| many inline runs in one paragraph | 2 | 2 | 2000 | 0 |
+
+### Caret ordering cost
+
+`caretOffsetsOf()` now merges two numerically ascending runs instead of sorting one array. The merge is O(e) over the
+existing O(e log e) sort, so the one-time per-container caret build is cheaper; measured `resolvePosition` stays
+2,285–24,552 ns/op across the shapes and `moveCursor step` stays 29,625 ns in long text runs, i.e. within the WE-M1.3
+band. No regression in repeated cursor work was observed.
+
+### Budget exhaustion (every allowance set to 1, counted before allocation)
+
+| shape | full spans | refusal status | truncated | allocated records | full ms | refusal ms | ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| long text runs | 7 | refused | true | 0 | 0.4 | 0.3 | 1.3 |
+| many adjacent formatted runs | 3584 | refused | true | 0 | 3.5 | 0.2 | 17.5 |
+| grapheme-heavy unicode text | 1792 | refused | true | 0 | 2.5 | 0.5 | 5.0 |
+| wide document | 3999 | refused | true | 0 | 97.0 | 0.3 | 323.3 |
+| deeply nested containers | 0 | ok | false | 1 | 0.3 | 3.0 | 0.1 |
+| many non-text-bearing blocks | 1 | refused | true | 0 | 3.2 | 0.2 | 16.0 |
+| many inline runs in one paragraph | 2000 | refused | true | 0 | 2.7 | 0.2 | 13.5 |
+
+Six of the seven shapes refuse with **zero allocated records**, which is the M13-F03 guarantee: the budget is checked
+before allocation. The `deeply nested containers` row is **not** a refusal — that range holds a single fragment and
+therefore fits the allowances, so the row measures a successful enumeration (`status: ok`, `truncated: false`,
+1 allocated record) and its ratio is inverted by construction. It is reported as measured rather than filtered out.
+
+The wide-document row is the resource-bound evidence for M13-F03: a 4,000-fragment enumeration costs 97.0 ms per call
+and 1,212 ns per fragment, while the refusal for the same range costs 0.3 ms (323.3× less) and allocates nothing.
+
+### Bundle growth
+
+The published bundle grew from 270,667 bytes (WE-M1.3) to **273,043 bytes** (+2,376, +0.9%) for the caret merge, the
+structural path key and comparison, the three allowance readers and the span counter. gzip size 58.69 kB.

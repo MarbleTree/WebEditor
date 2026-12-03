@@ -1,8 +1,9 @@
 # WE-M1.3 — Position and selection contract
 
-**Date:** 2026-12-14 | **Status:** delivered by WE-M1.3, pending architectural acceptance
+**Date:** 2026-12-14 | **Status:** amended by WE-M1.3-R1, pending architectural acceptance
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow` | **Implementation commit:** `198095d024212d27404ee6f2c83933432b2cc7df`
+(WE-M1.3), hardened by `4f82853b51ee63d3aa0ff180b136ee8e2dd31d83` (WE-M1.3-R1)
 **Source:** `WebEditor/EditorEngine/src/selection/{types,story,position,grapheme,movement,selection,index}.ts`,
 `src/snapshot/inline-read.ts` | **Public surface:** `src/api.ts` | **ADR:** `adr/ADR-010-LogicalPositionsAndSelections.md`
 
@@ -44,10 +45,11 @@ objects are never mutated.
 | `createSelection(snapshot, anchor, focus)` | two positions | `selection`, `direction`, `collapsed` |
 | `getSelectionRange(snapshot, selection)` | a selection | `start`, `end`, `direction`, `collapsed` |
 | `collapseSelection(snapshot, selection, target, options)` | `target: 'anchor' \| 'focus' \| 'start' \| 'end'`, `CollapseOptions { affinity? }` | `position` |
-| `selectRange(snapshot, selection, options)` | `SelectRangeOptions { maxFragments? }` | `fragments`, `boundaries`, `truncated` |
+| `selectRange(snapshot, selection, options)` | `SelectRangeOptions { maxFragments?, maxSpans?, maxBoundaries? }` | `fragments`, `boundaries`, `truncated` |
 
 Omitted `affinity` means `downstream`. Omitted `steps` means 1. Omitted `direction` in `normalizePosition` means the
-position's own affinity. Omitted `maxFragments` means the document's own bound. Any other value is refused, never guessed.
+position's own affinity. An omitted allowance in `selectRange` means that record class's **ceiling** (65536), not an
+unbound. Any other value is refused, never guessed.
 
 ## 3. Statuses and codes
 
@@ -70,7 +72,7 @@ differ in affinity. Every other status is the existing engine vocabulary.
 | `selection.cursorNotCaret` | `moveCursor` was given an interior code-point boundary |
 | `selection.cursorBoundary` | movement was requested past the first or last caret of the document |
 | `selection.segmenterUnavailable` | no grapheme segmenter in the runtime |
-| `selection.budgetExceeded` | movement exceeded `MAX_CURSOR_STEPS = 65536` |
+| `selection.budgetExceeded` | a selection enumeration exceeded `maxFragments`, `maxSpans` or `maxBoundaries` (each ceilinged at 65536) |
 | `selection.endpointMismatch` | a selection's endpoints belong to different snapshots |
 
 Foreign-snapshot work always refuses with the existing `snapshot-mismatch` status; no new mismatch vocabulary was
@@ -132,14 +134,22 @@ non-caret positions — snapping is directional and one-way.
   logical ranges. A legal range does not authorize any future mutation.
 - Opaque content stays opaque: an opaque block or inline occurrence is reported as a boundary with its address; its
   internals are never enumerated and never acquire interior text positions.
-- `maxFragments` bounds the enumeration and sets `truncated: true` rather than growing without limit.
+- **WE-M1.3-R1 (M13-F03):** the enumeration is bounded per record class. `maxFragments` bounds text-bearing fragments,
+  `maxSpans` bounds `OccurrenceSpan`s across all of them, and `maxBoundaries` bounds non-text-bearing boundary records;
+  each ceiling is 65536 and an omitted allowance is that ceiling. All three counts are derived **before** any record is
+  allocated (fragments from the story ordinals, boundaries from the cumulative non-text prefix, spans from two binary
+  searches per fragment), so exhaustion refuses with `status: 'refused'`, `truncated: true`, empty `fragments` and
+  `boundaries`, and one diagnostic naming the actual count and the allowance. The enumeration stays all-or-nothing:
+  a partial range is never returned, and reading order is unchanged.
 
 ## 7. Ownership and immutability guarantees
 
 - Every entry point proves `isOwnedSnapshot(snapshot)` before touching the document; a foreign snapshot refuses with
   `validation.snapshotUnowned` and `status: 'invalid'`.
 - Positions and selections taken from one snapshot refuse against another, including against an independently built but
-  structurally identical snapshot.
+  structurally identical snapshot. The exported `moveCursor()` wrapper classifies its origin position through the same
+  path as the other entry points, so a foreign position refuses with `snapshot-mismatch` before any caret table is read
+  (WE-M1.3-R1 M13-F04).
 - The single new read capability, `Snapshot.inlineContentOf(address)`, is ownership-checked and returns frozen derived
   records with snapshot-qualified addresses. It never hands out a mutable canonical object, and no canonical object
   leaks through any selection result.
@@ -191,8 +201,14 @@ Any WE-M1.4 transaction must satisfy these requirements against this contract; n
 
 ## 10. Verification of this contract
 
-- `tests/position-ownership.test.ts`, `tests/position-resolution.test.ts`, `tests/grapheme-unicode.test.ts`,
+- WE-M1.3: `tests/position-ownership.test.ts`, `tests/position-resolution.test.ts`, `tests/grapheme-unicode.test.ts`,
   `tests/cursor-movement.test.ts`, `tests/selection-ranges.test.ts`, `tests/story-order.test.ts`,
   `tests/selection-canonical-stability.test.ts` — 157 new tests over the categories above.
+- WE-M1.3-R1: `tests/m13-r1-caret-ordering.test.ts` (19), `tests/m13-r1-address-integrity.test.ts` (19),
+  `tests/m13-r1-api-audit.test.ts` (31), `tests/m13-r1-grapheme-conformance.test.ts` (19),
+  `tests/m13-r1-selection-budgets.test.ts` (20) — 108 corrective regression tests, plus
+  `e2e/engine/selection-runtime.spec.ts` against the compiled bundle.
 - Compiled-JS runtime tests exercise ownership and malformed-input handling through the published bundle.
-- Full suite at implementation time: 32 test files, 172 suites, 563 tests, 0 failures (406 inherited + 157 new).
+- Full suite at WE-M1.3 implementation time: 32 test files, 563 tests, 0 failures (406 inherited + 157 new).
+- Full suite at WE-M1.3-R1 implementation time: **37 test files, 671 tests, 0 failures** (563 inherited + 108 new);
+  no pre-existing test removed or weakened.
