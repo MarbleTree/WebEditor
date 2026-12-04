@@ -1,5 +1,11 @@
 # WE-M1.4 completion report — WE-M1.4.1 transaction and position-mapping contracts
 
+> **Corrective addendum (WE-M1.4.1-R1).** The accepted WE-M1.4.1 checkpoint required a corrective foundation patch, implemented
+> and recorded separately in `WE-M1.4.1-R1-Completion.md` (directive `milestones/WE-M1.4.1-R1-Directive.md`). Six findings
+> (M14.1-F01…F06) were corrected with source-level evidence and 87 permanent regression tests; the suite moved from 41 files /
+> 872 tests to 47 files / 959 tests and the published bundle from 301,974 to 306,267 bytes. Nothing in this report was edited
+> retroactively; the numbers below are the WE-M1.4.1 measurements.
+
 ## 1. Revisions and authority
 
 | Item | Value |

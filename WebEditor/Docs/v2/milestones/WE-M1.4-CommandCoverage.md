@@ -105,3 +105,14 @@ transformation. Where that mapping collapses (both endpoints land on the same bo
 the second command's content), the second command's preconditions are re-checked against the mapped target and it refuses
 rather than editing an unrelated range. Overlap is therefore observable and deterministic, never order-dependent by
 accident.
+
+## 7. WE-M1.4.1-R1 malformed-input coverage
+
+The corrective patch WE-M1.4.1-R1 changes no row above and authorizes no new command. It makes the refusal conditions of
+§5 total for malformed ordinary caller data: a null command, a null command-list element, a null selection, a null selection
+endpoint, a null mark request and a null nested mark value answer the typed refusal statuses and codes of §5 rather than an
+exception, because `isPlainRecord()` rejects `null` before any prototype read. Non-data objects are refused (class instances,
+arrays where a record is required, `Proxy`-backed objects) while null-prototype records are accepted as data records, since
+they carry no inherited behaviour. Nested mark requests are capped per command and diagnostic vectors are sliced with a
+`producerTruncated` marker, so a malformed command cannot accumulate an unbounded temporary record set. Regression coverage:
+`tests/m14-1-r1-null-validation.test.ts` (16 tests) and `tests/m14-1-r1-resource-budget.test.ts` (20 tests).

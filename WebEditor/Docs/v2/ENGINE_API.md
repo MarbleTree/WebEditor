@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.4 | Date: 2026-12-06 | Status: current for WE-M1.4.1
+Revision: 1.5 | Date: 2026-12-04 | Status: current for WE-M1.4.1-R1
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -11,6 +11,11 @@ check. The nine entry points, their shapes and their statuses are unchanged.
 Revision 1.4 records the WE-M1.4.1 transaction and position-mapping foundation: `applyTransaction`, `mapPosition`,
 `mapSelection` and `isOwnedMapping` join the surface, the mutation primitives themselves remain deferred, and the
 transaction layer depends on selection and snapshot infrastructure in one direction only.
+Revision 1.5 records the WE-M1.4.1-R1 corrective hardening of that surface: null-safe runtime record proof, transaction
+settings normalized into engine-owned frozen records before any allowance is consumed, engine-owned frozen addresses and
+structural path steps in mapped output, collapsed-selection normalization against the result snapshot with full-position
+change metadata, bounded preflight measurement and diagnostic slicing, and the empty-command no-change branch ahead of the
+working-copy charge. The four transaction entry points, their shapes and their statuses are unchanged.
 
 ---
 
@@ -372,6 +377,11 @@ mapSelection(mapping, selection: unknown, options: unknown): MappedSelectionResu
 isOwnedMapping(mapping: unknown): boolean
 ```
 
+These four are the supported module boundary: `src/transactions/index.ts` re-exports nothing else, and `src/index.ts`
+re-exports those four. `publishMapping`, `createIdentityMapping`, `applySteps` and the command/step/correction
+constructors are internal to the transaction layer; they are imported by that layer's own tests only and are not part of
+the engine's public surface.
+
 ### 9.1 Command vocabulary
 
 Seven command kinds, each a closed record (`insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`,
@@ -409,11 +419,17 @@ Transaction-specific faults are named `transaction.*` and stay apart from upstre
 `TransactionOptions { limits?, wire?, maxDiagnostics?, revision? }` carries eight allowances — `maxCommands`,
 `maxInsertedCodePoints`, `maxAffectedOccurrences`, `maxStructuralChanges`, `maxMappingSteps`,
 `maxAddressCorrections`, `maxWorkingCopyNodes`, `maxResultNodes` — each proved before use (same rule as every other
-option record) and each with its own ceiling. Defaults inherit the snapshot's own node budgets. Counts are charged
-**before** allocation: an over-budget command list is refused before the command records are copied, and the working-copy
-node pre-check runs before `canonicalText()` is ever called, so an oversized document never allocates a working copy.
-Selection budget refusal remains an expected transaction failure and the three selection enumeration ceilings are never
-bypassed.
+option record) and each with its own ceiling. Unit, default, maximum, enforcement location, current enforcement status
+and the checkpoint responsible for the deferred allowances are tabulated in `milestones/WE-M1.4-TransactionContract.md`
+§6. Settings are normalized before use: the outer record shape is proved, then the nested `limits` and `wire` shapes,
+then the field values, and only the accepted values are copied into engine-owned frozen records that the rest of the
+lifecycle consumes — a malformed nested record is never read for its values. Counts are charged **before** allocation:
+an over-budget command list is refused before the command records are copied, the inserted-text allowance is charged
+while the list walks and stops as soon as the allowance is passed, and the working-copy node pre-check runs before
+`canonicalText()` is ever called, so an oversized document never allocates a working copy. An **empty** command list is
+committed as `no-change` before the working-copy pre-check, so an empty transaction never needs an allowance large
+enough to duplicate its document. Selection budget refusal remains an expected transaction failure and the three
+selection enumeration ceilings are never bypassed.
 
 ### 9.5 Mapping
 
@@ -423,8 +439,12 @@ whose origin snapshot is not the one supplied refuses with `transaction.mappingF
 executed steps, never from comparing two documents. `mapPosition` recomputes caret validity against the **result**
 snapshot and answers `unmappable` when a position has no valid destination rather than snapping elsewhere. `mapSelection`
 maps a logically collapsed selection as one caret at focus affinity by default and re-derives a non-collapsed range
-through the accepted selection contract; `normalize` is applied only when explicitly requested. See
-`milestones/WE-M1.4-PositionMappingContract.md`.
+through the accepted selection contract; `normalize` is applied only when explicitly requested, and for a collapsed
+selection normalization applies to the single caret against the result snapshot. Nothing a caller can reach is published
+inside a mapping: addresses, structural path steps, step and correction records and nested mark values are engine-owned
+frozen copies, and caller records stay writable and unmodified. `changed`, `anchorChanged` and `focusChanged` are
+full-position comparisons (path, offset or affinity) taken after explicit normalization. See
+`milestones/WE-M1.4-PositionMappingContract.md` §2, §7 and §10.
 
 ### 9.6 What WE-M1.4.1 does not do
 

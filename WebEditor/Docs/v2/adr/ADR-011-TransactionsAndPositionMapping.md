@@ -219,3 +219,27 @@ caller independence, budget boundaries, origin-coordinate validation, no-change 
 mapping, affinity override, foreign-snapshot refusal, collapsed-selection mapping, direction preservation, explicit
 normalization and the `unmappable` step outcome. The full TypeScript suite is **41 files / 872 tests** (770 inherited +
 102 new), with no pre-existing test removed or weakened.
+
+## WE-M1.4.1-R1 amendments
+
+WE-M1.4.1-R1 is a corrective patch over this checkpoint. Every decision AD-01…AD-12 above remains in force; three are
+amended at the implementation level and no decision was reversed:
+
+- **AD-03 (mapping ownership)** is strengthened: the internal publication path proves that both the origin and the result
+  snapshot are engine-owned before a mapping is constructed, and every mapped position, selection, mapping step and address
+  correction carries an engine-owned frozen address and frozen structural path steps rather than a caller-owned reference.
+  The supported module boundary is documented: `src/transactions/index.ts` re-exports only `applyTransaction`,
+  `isOwnedMapping`, `mapPosition` and `mapSelection`.
+- **AD-05 (selection mapping)** gains explicit normalization for a logically collapsed selection: with `normalize === true`
+  the collapsed selection maps as one caret, that caret is normalized against the result snapshot, both endpoints use the
+  normalized position, direction and collapse metadata are recomputed and logical collapse is preserved; with `normalize`
+  omitted or `false` the logical mapped position is returned with no implicit snapping.
+- **AD-12 (resource budgets)** gains bounded preflight work: inserted-text code-point length is measured only up to the
+  remaining allowance, nested mark requests are capped, and diagnostic vectors are sliced with a `producerTruncated` marker.
+  The working-copy pre-check is documented as a **conservative structural upper bound** (`structuralNodeCount() + 1`) and
+  not as a canonical model-node guarantee; the difference is registered as TD-44.
+
+`changed`, `anchorChanged` and `focusChanged` are defined as **full position comparisons** — container path, offset and
+affinity — evaluated after explicit normalization, and `positionChanged()` implements exactly that definition.
+
+Verification: six new suites `tests/m14-1-r1-{null-validation,settings-normalization,deep-ownership,selection-normalization,resource-budget,empty-lifecycle}.test.ts` (87 new tests), full suite **47 files / 959 tests**, no pre-existing test removed or weakened.

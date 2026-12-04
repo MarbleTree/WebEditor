@@ -1,7 +1,8 @@
 # WE-M1.4 — Transaction contract
 
 **Status:** delivered at WE-M1.4.1 (contracts, ownership, budgets, identity mapping); mutation primitives are WE-M1.4.2–WE-M1.4.5
-**Date:** 2026-12-06
+**Corrective amendments:** applied at WE-M1.4.1-R1 (see §10) — null-safe runtime validation, settings normalization before use, deep ownership of mapped records, selection normalization and change metadata, resource-budget preflight, empty-transaction lifecycle ordering
+**Date:** 2026-12-06 (WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. See `adr/ADR-011-TransactionsAndPositionMapping.md` for the decisions and
 `WE-M1.4-CommandCoverage.md` for the vocabulary matrix.
@@ -31,18 +32,20 @@ interface TransactionResult {
 | # | Step | Refusal if it fails | Why it sits there |
 |---:|---|---|---|
 | 1 | Prove `isOwnedSnapshot(snapshot)` | `invalid` / `validation.snapshotUnowned` | nothing is read from an unproven snapshot |
-| 2 | Prove the option record before reading any allowance | `invalid` / `validation.settingsInvalid` | a malformed record cannot widen or default a budget |
+| 2 | Prove the option record, then normalize the accepted values into engine-owned records | `invalid` / `settings.invalid` (outer shape), `validation.settingsInvalid` (nested shape or field value) | a malformed record cannot widen or default a budget, and no later step re-reads the caller's record |
 | 3 | Resolve budgets (node allowances inherit the snapshot's own) | — | later steps charge against the resolved values |
-| 4 | Charge the command-list length | `refused` / `transaction.budgetExceeded` | an over-budget list never allocates its normalized form |
+| 4 | Charge the command-list length and the inserted-text allowance while the list walks | `refused` / `transaction.budgetExceeded` | an over-budget list never allocates its normalized form |
 | 5 | Normalize every command into engine-owned frozen copies | `invalid` / `transaction.commandInvalid`, `transaction.commandKindUnknown` | the whole list is refused, never partially run |
-| 6 | Charge inserted code points | `refused` / `transaction.budgetExceeded` | before any working copy exists |
-| 7 | Validate every command against the **origin** snapshot, in supplied order | the selection contract's own status/code | a command cannot be reinterpreted as a working-copy address |
+| 6 | Validate every command against the **origin** snapshot, in supplied order | the selection contract's own status/code | a command cannot be reinterpreted as a working-copy address |
+| 7 | Commit an empty command list as `no-change` | — | an empty transaction copies nothing, so it is decided before the working-copy budget |
 | 8 | Charge the working-copy node budget | `refused` / `transaction.workingCopyUnavailable` | before serializing or re-reading anything |
 | 9 | Acquire the private working copy | `refused` / `transaction.workingCopyUnavailable` | bounded by the resolved allowance |
 | 10 | Execute, validate finally, construct the snapshot, publish the mapping | `transaction.resultInvalid` | WE-M1.4.2–WE-M1.4.5 |
 
-An empty command list is committed at step 8 as `no-change` and never reaches step 9: no snapshot is manufactured
-because a transaction was requested.
+An empty command list is committed at step 7 as `no-change` and never reaches steps 8 or 9: no snapshot is manufactured
+because a transaction was requested, and no working-copy allowance has to be large enough to duplicate the origin
+document for an empty transaction to succeed (M14.1-F06). Ownership, settings proof and command-list proof all run
+before that outcome is returned.
 
 ## 3. Statuses
 
@@ -81,21 +84,30 @@ transaction that did not run does **not** answer `no-change`, because that would
 
 ## 6. Resource budgets
 
-| Allowance | Default | Ceiling | Charged before |
-|---|---:|---:|---|
-| `maxCommands` | 256 | 4096 | command normalization |
-| `maxInsertedCodePoints` | 65 536 | 1 048 576 | working-copy acquisition |
-| `maxAffectedOccurrences` | 65 536 | 65 536 | mutation work (WE-M1.4.2) |
-| `maxStructuralChanges` | 1 024 | 65 536 | structural mutation (WE-M1.4.3) |
-| `maxMappingSteps` | 1 024 | 65 536 | mapping publication (WE-M1.4.5) |
-| `maxAddressCorrections` | 1 024 | 65 536 | mapping publication (WE-M1.4.5) |
-| `maxWorkingCopyNodes` | the snapshot's own `limits.maxNodes` | `MODEL_NODE_CEILING` | working-copy acquisition |
-| `maxResultNodes` | the snapshot's own `limits.maxNodes` | `MODEL_NODE_CEILING` | result construction |
+Every allowance is documented with its unit, default, maximum, where it is enforced, whether it is enforced today, and
+the checkpoint responsible for the ones that are not. Nothing here is enforced by a mutation primitive, because WE-M1.4.1
+authorizes no mutation primitive.
+
+| Allowance | Unit | Default | Maximum | Enforced at | Status | Checkpoint that owns it |
+|---|---|---:|---:|---|---|---|
+| `maxCommands` | command records | 256 | 4096 | `normalizeCommands`, on the list length before any command copy | enforced now | — |
+| `maxInsertedCodePoints` | Unicode code points the transaction would insert | 65 536 | 1 048 576 | `normalizeCommands`, charged while the list walks; the count stops as soon as the allowance is passed, so an over-budget insertion never scans its whole input | enforced now | — |
+| `maxWorkingCopyNodes` | model nodes the private working copy may hold | the snapshot's own `limits.maxNodes` (a caller may narrow, never widen) | `MODEL_NODE_CEILING` 100 000 000 | charged twice: the `applyTransaction` preflight (`workingCopyNodeBound`) before any copy exists, and the accepted reader while acquiring the copy | enforced now (conservative bound — see §8 and TD-44) | — |
+| `maxResultNodes` | model nodes the result snapshot may hold | as for `maxWorkingCopyNodes` | `MODEL_NODE_CEILING` 100 000 000 | the snapshot publication path | deferred | WE-M1.4.2–WE-M1.4.5 (no result snapshot exists yet) |
+| `maxAffectedOccurrences` | occurrences the transaction may touch | 1 024 | 65 536 | the mutation primitives | deferred | WE-M1.4.2–WE-M1.4.5 |
+| `maxStructuralChanges` | structural nodes the transaction may change | 1 024 | 65 536 | the mutation primitives | deferred | WE-M1.4.2–WE-M1.4.5 |
+| `maxMappingSteps` | mapping steps published | 1 024 | 65 536 | `publishMapping`, which refuses an over-budget step list | enforced now | — |
+| `maxAddressCorrections` | address corrections published | 1 024 | 65 536 | `publishMapping`, which refuses an over-budget correction list | enforced now | — |
+
+Two internal ceilings bound temporary work without being caller-tunable: mark-request normalization accumulates at most
+`MAX_MARK_REQUESTS_CEILING` (1 024) requests per command, and the diagnostics run is bounded by `maxDiagnostics`
+(default and ceiling 1 024) with `truncated` set when findings had to be dropped. Neither can grow without bound while
+a malformed command is being normalized (M14.1-F05).
 
 An allowance must be an integer between 1 and its ceiling; anything else is a configuration fault refused with
-`validation.settingsInvalid` rather than a default. An omitted allowance means the default, never unbounded. The two
-node allowances are clamped **down** to the origin snapshot's allowance, so a transaction can be told to work in a
-smaller space than its snapshot but never a wider one. The three selection enumeration ceilings
+`validation.settingsInvalid` rather than a default. An omitted or explicitly `null` allowance means the default, never
+unbounded. The two node allowances are clamped **down** to the origin snapshot's allowance, so a transaction can be told
+to work in a smaller space than its snapshot but never a wider one. The three selection enumeration ceilings
 (`maxFragments`, `maxSpans`, `maxBoundaries`) are reused and never bypassed; selection budget refusal is an expected
 transaction failure condition.
 
@@ -114,12 +126,35 @@ interface TransactionOptions {
 revision: revision management belongs to WE-M1.5 and a revision is not an identity. An omitted revision inherits the
 origin snapshot's revision.
 
+### Settings normalization order (M14.1-F02)
+
+`normalizeTransactionSettings` is the single authority for the option record, and it runs in one required order:
+
+1. prove the outer option record shape (`settings.invalid` for an unknown key or a non-record);
+2. prove the nested `limits` and `wire` record shapes (`validation.settingsInvalid`) **before a single allowance is read
+   out of either of them**;
+3. prove the permitted field values (`maxDiagnostics`, `revision`, and every nested allowance);
+4. copy the accepted values into engine-owned frozen records (`frozenTransactionLimitCopy`, `frozenWireLimitCopy`);
+5. resolve the effective allowances once, from the normalized record (`transactionLimitsOf`).
+
+A record whose shape failed is never read again, so a malformed nested record cannot widen, default or bypass a budget
+and cannot be re-read later under a different reading of itself. `applyTransaction` consumes only the normalized record:
+a getter or accessor on a caller-owned settings record is read at most once, and the caller's records stay writable and
+unmodified. The same principle applies to the mapping option records (`mapPosition`/`mapSelection` options), which carry
+only primitive fields and are proved before use.
+
 ## 8. Working copy
 
 The only authorized route to a mutable canonical model is `Snapshot.canonicalText()` → `loadDocument` with the resolved
 node allowance (ADR-011 AD-01). The copy is module-private and never handed out; `acquireWorkingCopy` reports only
 whether the copy exists and how many nodes it holds. The copy holds every structural node **plus the document node**,
-so the pre-check is `structuralNodeCount() + 1`.
+so the pre-check charges `workingCopyNodeBound(snapshot)`, which is `structuralNodeCount() + 1`.
+
+That bound is conservative, not exact: the canonical reader counts one document node plus one node per section and per
+structural walk entry, while `structuralNodeCount()` also accounts for inline, mark and table-column entries, so the
+preflight can refuse a transaction whose allowance sits between the canonical count and the bound. Computing the exact
+canonical count would mean printing and re-reading the document, which is the cost this preflight exists to avoid paying
+(TD-42), so the bound is retained and the gap is recorded as technical debt (TD-44) rather than closed by a print.
 
 ## 9. What WE-M1.4.1 does not do
 
@@ -127,3 +162,19 @@ No mutation primitive executes yet, so no `applied` result exists at WE-M1.4.1. 
 command, inverse transaction, persistent command log, replay service, persistent transaction ID or history coalescing
 (AD-11). There is no DOM, browser-input, rendering or Blazor dependency, and no transaction or mapping state is ever
 serialized into DJSON.
+
+## 10. WE-M1.4.1-R1 corrective amendments
+
+The transaction architecture is unchanged; these are corrections to the foundation, each with a permanent regression suite.
+
+| Finding | Contract change | Regression suite |
+|---|---|---|
+| M14.1-F01 null-safe runtime validation | every runtime record check rejects `null` before consulting its prototype, so malformed caller data answers a typed refusal (`transaction.commandInvalid`, `transaction.selectionInvalid`, …) instead of throwing; accessor-bearing and other non-data objects are accepted only where the accepted policy says a record is a record (see `isPlainRecord` in `src/transactions/validation.ts`) | `tests/m14-1-r1-null-validation.test.ts` |
+| M14.1-F02 normalize settings before use | `normalizeTransactionSettings` proves shapes before values and hands back engine-owned frozen records; `applyTransaction` consumes only those (§7) | `tests/m14-1-r1-settings-normalization.test.ts` |
+| M14.1-F03 deep ownership | mapped positions, mapped selections, published steps, corrections and nested mark values are engine-owned frozen copies, never caller records; caller records stay writable and unmodified (see `WE-M1.4-PositionMappingContract.md` §ownership) | `tests/m14-1-r1-deep-ownership.test.ts` |
+| M14.1-F04 selection normalization | the collapsed branch normalizes one caret against the result snapshot when `normalize` is explicitly true; `changed`, `anchorChanged`, `focusChanged` are defined as full-position comparisons (§ mapping contract) | `tests/m14-1-r1-selection-normalization.test.ts` |
+| M14.1-F05 resource-budget foundation | the inserted-text allowance is charged while the list walks and stops past the allowance; mark-request normalization and diagnostic accumulation are bounded; the working-copy preflight bound is documented (§6, §8) | `tests/m14-1-r1-resource-budget.test.ts` |
+| M14.1-F06 empty-transaction lifecycle | the empty-command `no-change` branch moved before the working-copy allocation precheck (§2 step 7) | `tests/m14-1-r1-empty-lifecycle.test.ts` |
+
+Nothing in this corrective patch implements a mutation primitive, and no allowance that needs one was demonstrated:
+`maxResultNodes`, `maxAffectedOccurrences` and `maxStructuralChanges` remain deferred to WE-M1.4.2–WE-M1.4.5.

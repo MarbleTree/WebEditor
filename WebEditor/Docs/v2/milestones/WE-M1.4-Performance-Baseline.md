@@ -151,3 +151,12 @@ and 13.5 for seven shapes. Those ratios are **not** a speedup guarantee and were
 The published engine bundle grew from **273,577 bytes** (WE-M1.3-R1 closure) to **301,974 bytes** (+28,397 bytes,
 +10.4%) for the transaction and mapping contracts, validation, limits, mapping ownership and the identity-mapping path.
 Gzip size 65.51 kB. The WE-M1.4.1 tests are not part of the bundle.
+
+## 10. WE-M1.4.1-R1 bundle note
+
+The corrective patch WE-M1.4.1-R1 grew the published bundle from **301,974 bytes** (WE-M1.4.1) to **306,267 bytes**
+(+4,293 bytes, +1.4%) for null-safe record proof, normalized engine-owned settings records, engine-owned frozen addresses
+and structural path steps in mapped output, bounded code-point measurement and diagnostic slicing. Gzip size 66.37 kB.
+No phase timing in the tables above was re-measured at WE-M1.4.1-R1: the patch changes preflight work only — inserted-text
+code-point measurement now stops once the remaining allowance is exceeded, so the over-budget band is expected to be flat or
+lower — and that expectation is **not** claimed as a measurement here.

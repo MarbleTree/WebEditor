@@ -2,7 +2,8 @@
 
 **Status:** contract authorized and mapping representation, ownership and identity mapping delivered at WE-M1.4.1;
 step replay is implemented by the mutation primitives of WE-M1.4.2–WE-M1.4.5
-**Date:** 2026-12-06
+**Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
+**Date:** 2026-12-06 (WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
 §9; the amendments are recorded there too. See `adr/ADR-011-TransactionsAndPositionMapping.md` AD-03/AD-04/AD-05.
@@ -29,6 +30,21 @@ A mapping is created only through the module-private `publishMapping` path, whic
 and its corrections, records it in a `WeakSet`, and binds its internal state (origin snapshot, result snapshot, steps,
 corrections) in a `WeakMap`. `isOwnedMapping` is the runtime proof; a hand-built look-alike refuses with
 `transaction.mappingInvalid`.
+
+### Deep ownership (M14.1-F03)
+
+Nothing a caller can reach is ever published inside a mapping. `publishMapping` proves both snapshots with `isOwnedSnapshot`
+and throws for an unproven snapshot — it is an internal constructor, not a caller-facing API, and the throw is a
+programmer fault inside the engine, not a refusal a caller can trigger. Every address it accepts is copied: the address
+record, every structural path step inside it, and the nested array itself. `mapPosition` and `mapSelection` likewise copy
+the container address of every position and endpoint they return, so a mapped position never retains a caller-owned
+address. Freezing a caller record in place is not accepted as a substitute for copying it: the caller's records stay
+writable and unmodified, and mutating them after the fact cannot change what was already mapped.
+
+**Module boundary.** `src/transactions/index.ts` re-exports only `applyTransaction`, `isOwnedMapping`, `mapPosition` and
+`mapSelection`. `publishMapping`, `createIdentityMapping`, `applySteps` and the step/correction constructors are internal
+to the transaction layer and are imported only by that layer's own tests; they are not part of the engine's public surface
+and no caller is expected to build a mapping from them.
 
 ```ts
 TransactionMapping { kind: 'transaction-mapping', identity, originSnapshotId, resultSnapshotId, steps, addressCorrections }
@@ -119,7 +135,12 @@ Unaffected containers retain their logical content positions and receive correct
    `context` reports the result's own grapheme boundaries. A position that is not valid in the result snapshot refuses
    with `unmappable` rather than being snapped somewhere else.
 5. **Normalization is never silent.** `mapSelection` applies `normalizePosition` to both endpoints only when the caller
-   supplies `normalize: true`, and only through the accepted selection contract against the result snapshot.
+   supplies `normalize: true`, and only through the accepted selection contract against the result snapshot. When
+   `normalize` is omitted or `false`, the logical mapped position is returned as mapped, with no implicit snapping.
+   For a **collapsed** selection the rule is one caret, not two endpoints (M14.1-F04): the collapsed selection is mapped
+   as a single caret, that caret is normalized against the result snapshot when `normalize: true`, the normalized value
+   is used for **both** anchor and focus, and direction and `collapsed` are recomputed from those endpoints, so a caret
+   inside a grapheme cluster lands on a boundary in the result snapshot while the selection stays logically collapsed.
 6. **Budgets.** Mapping over a selection's fragments respects the existing resource limits and reports truncation
    rather than expanding without bound.
 
@@ -136,3 +157,28 @@ by `tests/m14-1-mapping-contract.test.ts`. `applyTransaction` publishes only ide
 `applySteps` returns the same position for an empty step list and refuses `unmappable` for a step list it cannot yet
 replay — no destination is guessed. The step replay rules in §3–§6 are implemented by the mutation primitives of
 WE-M1.4.2–WE-M1.4.5, which must implement the contract written here rather than invent one.
+
+## 10. Change metadata
+
+`changed`, `anchorChanged` and `focusChanged` are **full-position comparisons**, not logical-location comparisons and not
+"the offset moved": a position counts as changed when its container address (snapshot identity plus structural path),
+its offset **or** its affinity differ between the mapped input and the mapped output. The comparison is taken after any
+explicit normalization has been applied, so an affinity override alone, or a normalization that snaps a caret to a
+boundary, reports `changed: true`. A mapping that preserves offset and path but resolves a different affinity reports
+`changed: true` because the position the caller holds is not the position the result carries.
+
+| Field | Definition |
+|---|---|
+| `changed` | the mapped position differs from the supplied position in path, offset or affinity (collapsed selections compare the caret) |
+| `anchorChanged` | the mapped anchor differs from the supplied anchor under the same comparison |
+| `focusChanged` | the mapped focus differs from the supplied focus under the same comparison |
+
+`direction` and `collapsed` are always re-derived from the mapped endpoints through the accepted selection contract, never
+inherited from the supplied selection.
+
+## 11. WE-M1.4.1-R1 corrective amendments
+
+| Finding | Contract change | Regression suite |
+|---|---|---|
+| M14.1-F03 deep ownership | mapped positions, selections, published steps and corrections hold engine-owned frozen addresses and path copies (§2) | `tests/m14-1-r1-deep-ownership.test.ts` |
+| M14.1-F04 selection normalization | the collapsed branch normalizes one caret against the result snapshot when `normalize` is explicitly true, keeps both endpoints equal, and recomputes direction, collapse and change metadata (§7, §10) | `tests/m14-1-r1-selection-normalization.test.ts` |
