@@ -25,10 +25,14 @@ import {
     TransactionCommand,
 } from './types';
 import { Finding, SEVERITY_ERROR, boundedKey } from '../validation/diagnostics';
-import { SnapshotAddress, isSnapshotAddress, frozenSnapshotAddress } from '../traversal/types';
 import { DocumentPosition, DocumentSelection, POSITION_AFFINITY } from '../selection/types';
 import { ColorValue } from '../model/kinds';
-import { suppliedPosition } from '../selection/position';
+import {
+    captureFields,
+    captureOwnKeys,
+    normalizeAddress,
+    normalizePositionField,
+} from './capture';
 
 /**
  * A record the vocabulary can be read from: a plain object, never an array, never null, never a
@@ -45,11 +49,18 @@ import { suppliedPosition } from '../selection/position';
  *    same shape an object literal has once frozen, and the accepted CP-04 policy already allows it.
  *  - accepted, with a documented caveat: accessor-bearing plain records. The prototype rule is about
  *    inheritance, not about own properties, so a record whose own property is an accessor is still a
- *    plain record. The engine reads each own property exactly once during normalization and copies
- *    the value into an engine-owned record, so an accessor runs during normalization and the value it
- *    returned then is the value the transaction used. A getter that answers differently on a later
- *    read cannot be detected and cannot change the outcome, because the engine never re-reads a
- *    caller record after normalization (M14.1-F02, M14.1-F03).
+ *    plain record. The engine reads each supported own property exactly once during normalization and
+ *    copies the value it captured into an engine-owned record (M14.1-R1 follow-up: the values are
+ *    captured into an engine-owned record BEFORE any of them is proved), so an accessor runs during
+ *    that single capture and the value it returned then is the value the transaction proved AND used.
+ *    A getter that answers differently on a later read cannot be detected and cannot change the
+ *    outcome, because the engine never re-reads a caller record afterwards.
+ *  - accepted, with a documented caveat: a Proxy over a plain record. Its prototype is
+ *    Object.prototype, so the shape rule accepts it and every read of it goes through its traps. A
+ *    trap that faults - a throwing get, ownKeys or has trap - is contained by the capture helpers
+ *    below and refuses with the typed code of the record that could not be read, so malformed caller
+ *    data still produces a typed refusal result rather than an unexpected exception. A trap that
+ *    answers normally is read once, exactly like an accessor.
  *  - refused: `null`, `undefined`, booleans, numbers, strings, symbols, bigints, functions, arrays,
  *    class instances, and built-ins such as `Date`, `Map`, `Set`, `RegExp` or `WeakMap`, whose
  *    prototype is neither `Object.prototype` nor `null`.
@@ -151,33 +162,39 @@ function commandFinding(index: number, code: string, message: string): Finding {
     return { code, severity: SEVERITY_ERROR, message: 'command ' + index + ': ' + message, path: null };
 }
 
-/** The engine's own frozen copy of a caller address, so a caller cannot reach into a command. */
-function frozenAddressCopy(address: SnapshotAddress): SnapshotAddress {
-    return frozenSnapshotAddress(address.snapshotId, address.path);
+/**
+ * One read of a caller color record, captured into engine-owned values (M14.1-R1 follow-up). The
+ * nested mark value is proved and copied from this capture, so the kind the proof accepted is always
+ * the kind the engine stores.
+ */
+interface CapturedColor {
+    kind: unknown;
+    hex: unknown;
+    theme: unknown;
+    tint: unknown;
 }
 
-function frozenPositionCopy(position: DocumentPosition): DocumentPosition {
-    return Object.freeze({
-        container: frozenAddressCopy(position.container),
-        offset: position.offset,
-        affinity: position.affinity,
-    }) as unknown as DocumentPosition;
-}
-
-function frozenSelectionCopy(selection: DocumentSelection): DocumentSelection {
-    return Object.freeze({
-        anchor: frozenPositionCopy(selection.anchor),
-        focus: frozenPositionCopy(selection.focus),
-    }) as unknown as DocumentSelection;
+function captureColorFields(record: Record<string, unknown>): CapturedColor | null {
+    try {
+        return {
+            kind: record.kind,
+            hex: record.hex,
+            theme: record.theme,
+            tint: record.tint,
+        };
+    } catch {
+        return null;
+    }
 }
 
 /**
- * The engine's own frozen copy of a caller color record (M14.1-F03). A nested mark value is copied,
- * never frozen in place: freezing the caller's object would leave the caller holding a frozen record
- * it can no longer write into, and would let the caller keep a live reference to state the
- * transaction already decided on.
+ * The engine's own frozen color record, built from the capture above rather than from a second read
+ * of the caller's record (M14.1-F03, M14.1-R1 follow-up). A nested mark value is copied, never frozen
+ * in place: freezing the caller's object would leave the caller holding a frozen record it can no
+ * longer write into, and would let the caller keep a live reference to state the transaction already
+ * decided on.
  */
-function frozenColorCopy(color: Record<string, unknown>): ColorValue {
+function frozenColorFromCapture(color: CapturedColor): ColorValue {
     return Object.freeze({
         kind: color.kind,
         hex: color.hex,
@@ -213,7 +230,15 @@ function normalizeMarkRequest(record: unknown, index: number, maxFindings: numbe
 
     const supplied = record as Record<string, unknown>;
 
-    for (const key of Object.keys(supplied)) {
+    const keys = captureOwnKeys(supplied);
+
+    if (keys === null) {
+        add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark request could not be read; an accessor or proxy trap that faults is refused rather than read again.'));
+
+        return { mark: null, diagnostics: found, truncated };
+    }
+
+    for (const key of keys) {
         if (MARK_COMMAND_KEYS.indexOf(key) < 0) {
             add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark vocabulary defines no attribute named ' + boundedKey(key) + '.'));
         }
@@ -223,15 +248,23 @@ function normalizeMarkRequest(record: unknown, index: number, maxFindings: numbe
         return { mark: null, diagnostics: found, truncated };
     }
 
-    const type = supplied.type;
-    const style = supplied.style;
-    const double = supplied.double;
-    const href = supplied.href;
-    const title = supplied.title;
-    const target = supplied.target;
-    const value = supplied.value;
-    const styleId = supplied.styleId;
-    const description = supplied.description;
+    const captured = captureFields(supplied, MARK_COMMAND_KEYS);
+
+    if (captured === null) {
+        add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark request could not be read; an accessor or proxy trap that faults is refused rather than read again.'));
+
+        return { mark: null, diagnostics: found, truncated };
+    }
+
+    const type = captured.type;
+    const style = captured.style;
+    const double = captured.double;
+    const href = captured.href;
+    const title = captured.title;
+    const target = captured.target;
+    const value = captured.value;
+    const styleId = captured.styleId;
+    const description = captured.description;
 
     if (typeof type !== 'string' || type.length === 0) {
         add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'a mark request must name the canonical mark type it changes.'));
@@ -240,7 +273,7 @@ function normalizeMarkRequest(record: unknown, index: number, maxFindings: numbe
     }
 
     for (const name of ['style', 'href', 'title', 'target', 'description']) {
-        const field = supplied[name];
+        const field = captured[name];
 
         if (field !== null && field !== undefined && typeof field !== 'string') {
             add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark attribute ' + name + ' must be a string.'));
@@ -255,18 +288,26 @@ function normalizeMarkRequest(record: unknown, index: number, maxFindings: numbe
         add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark attribute styleId must be a string or null.'));
     }
 
+    let color: CapturedColor | null = null;
+
     if (value !== null && value !== undefined) {
         if (!isPlainRecord(value)) {
             add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark attribute value must be a color record or null.'));
         } else {
-            const color = value as Record<string, unknown>;
+            const capturedColor = captureColorFields(value as Record<string, unknown>);
 
-            if (color.kind !== 'auto' && color.kind !== 'hex' && color.kind !== 'theme') {
-                add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'a color must be auto, hex or theme.'));
-            }
+            if (capturedColor === null) {
+                add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'the color record could not be read; an accessor or proxy trap that faults is refused rather than read again.'));
+            } else {
+                color = capturedColor;
 
-            if (typeof color.hex !== 'string' || typeof color.theme !== 'string' || typeof color.tint !== 'number') {
-                add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'a color record must carry hex, theme and tint.'));
+                if (color.kind !== 'auto' && color.kind !== 'hex' && color.kind !== 'theme') {
+                    add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'a color must be auto, hex or theme.'));
+                }
+
+                if (typeof color.hex !== 'string' || typeof color.theme !== 'string' || typeof color.tint !== 'number') {
+                    add(commandFinding(index, TRANSACTION_CODE.markInvalid, 'a color record must carry hex, theme and tint.'));
+                }
             }
         }
     }
@@ -283,7 +324,7 @@ function normalizeMarkRequest(record: unknown, index: number, maxFindings: numbe
             href: typeof href === 'string' ? href : '',
             title: typeof title === 'string' ? title : '',
             target: typeof target === 'string' ? target : '',
-            value: value === null || value === undefined ? null : frozenColorCopy(value as Record<string, unknown>),
+            value: color === null ? null : frozenColorFromCapture(color),
             styleId: styleId === null || styleId === undefined ? null : styleId as unknown as string,
             description: typeof description === 'string' ? description : '',
         }) as unknown as MarkRequest,
@@ -298,7 +339,7 @@ function normalizeMarkRequest(record: unknown, index: number, maxFindings: numbe
  * command cannot allocate an unbounded run of temporary mark records (M14.1-F05).
  */
 function normalizeMarkList(marks: unknown, index: number, maxMarkRequests: number, maxFindings: number): { marks: MarkRequest[]; diagnostics: Finding[]; truncated: boolean } {
-    if (!Array.isArray(marks) || marks.length === 0) {
+    if (!Array.isArray(marks)) {
         return {
             marks: [],
             diagnostics: [commandFinding(index, TRANSACTION_CODE.markInvalid, 'a mark command must name at least one mark request; an empty mark list is refused rather than treated as a no-op.')],
@@ -306,10 +347,30 @@ function normalizeMarkList(marks: unknown, index: number, maxMarkRequests: numbe
         };
     }
 
-    if (marks.length > maxMarkRequests) {
+    let suppliedCount: number;
+
+    try {
+        suppliedCount = marks.length;
+    } catch {
         return {
             marks: [],
-            diagnostics: [commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark request list names ' + marks.length + ' marks, more than the ' + maxMarkRequests + ' a command may carry; the list is refused before any mark is copied.')],
+            diagnostics: [commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark list could not be read; a proxy trap that faults is refused rather than read again.')],
+            truncated: false,
+        };
+    }
+
+    if (suppliedCount === 0) {
+        return {
+            marks: [],
+            diagnostics: [commandFinding(index, TRANSACTION_CODE.markInvalid, 'a mark command must name at least one mark request; an empty mark list is refused rather than treated as a no-op.')],
+            truncated: false,
+        };
+    }
+
+    if (suppliedCount > maxMarkRequests) {
+        return {
+            marks: [],
+            diagnostics: [commandFinding(index, TRANSACTION_CODE.markInvalid, 'the mark request list names ' + suppliedCount + ' marks, more than the ' + maxMarkRequests + ' a command may carry; the list is refused before any mark is copied.')],
             truncated: false,
         };
     }
@@ -318,7 +379,7 @@ function normalizeMarkList(marks: unknown, index: number, maxMarkRequests: numbe
     const found: Finding[] = [];
     let truncated = false;
 
-    for (let position = 0; position < marks.length; position += 1) {
+    for (let position = 0; position < suppliedCount; position += 1) {
         const made = normalizeMarkRequest(marks[position], index, maxFindings);
 
         if (made.truncated) {
@@ -343,17 +404,25 @@ function normalizeMarkList(marks: unknown, index: number, maxMarkRequests: numbe
     return { marks: marks_, diagnostics: found, truncated };
 }
 
-/** A selection field proved and copied, or the reasons it refused. */
-function normalizeSelectionField(record: Record<string, unknown>, index: number, maxFindings: number): { selection: DocumentSelection | null; diagnostics: Finding[]; truncated: boolean } {
-    const supplied = record.selection;
-
-    if (!isPlainRecord(supplied)) {
+/**
+ * A selection field proved and copied, or the reasons it refused. The anchor and focus are captured
+ * out of the selection record once and each endpoint is proved from that capture (M14.1-R1 follow-up),
+ * so the returned selection is built from the same values the proof saw.
+ */
+function normalizeSelectionField(selection: unknown, index: number, maxFindings: number): { selection: DocumentSelection | null; diagnostics: Finding[]; truncated: boolean } {
+    if (!isPlainRecord(selection)) {
         return { selection: null, diagnostics: [commandFinding(index, TRANSACTION_CODE.selectionInvalid, 'a selection-bearing command must carry a selection record of an anchor and a focus.')], truncated: false };
     }
 
-    const selection = supplied as Record<string, unknown>;
-    const anchor = suppliedPosition(selection.anchor);
-    const focus = suppliedPosition(selection.focus);
+    const record = selection as Record<string, unknown>;
+    const endpoints = captureFields(record, ['anchor', 'focus']);
+
+    if (endpoints === null) {
+        return { selection: null, diagnostics: [commandFinding(index, TRANSACTION_CODE.selectionInvalid, 'the selection record could not be read; an accessor or proxy trap that faults is refused rather than read again.')], truncated: false };
+    }
+
+    const anchor = normalizePositionField(endpoints.anchor);
+    const focus = normalizePositionField(endpoints.focus);
     const found: Finding[] = [];
     let truncated = false;
 
@@ -377,7 +446,14 @@ function normalizeSelectionField(record: Record<string, unknown>, index: number,
         return { selection: null, diagnostics: found, truncated };
     }
 
-    return { selection: frozenSelectionCopy({ anchor: anchor as DocumentPosition, focus: focus as DocumentPosition }), diagnostics: found, truncated };
+    return {
+        selection: Object.freeze({
+            anchor: anchor as DocumentPosition,
+            focus: focus as DocumentPosition,
+        }) as unknown as DocumentSelection,
+        diagnostics: found,
+        truncated,
+    };
 }
 
 /**
@@ -417,7 +493,20 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
     }
 
     const record = command as Record<string, unknown>;
-    const kind = record.kind;
+    let kind: unknown;
+
+    // The kind names the field family the rest of the proof uses, so it is read here - once, and inside a
+    // guard, so an accessor or proxy trap that faults answers with the typed refusal rather than a
+    // TypeError (M14.1-R1 follow-up).
+    try {
+        kind = record.kind;
+    } catch {
+        return {
+            command: null,
+            diagnostics: [commandFinding(index, TRANSACTION_CODE.commandInvalid, 'the command record could not be read; an accessor or proxy trap that faults is refused rather than read again.')],
+            truncated: false,
+        };
+    }
 
     if (typeof kind !== 'string' || Object.keys(COMMAND_KIND).indexOf(kind) < 0) {
         return { command: null, diagnostics: [commandFinding(index, TRANSACTION_CODE.commandKindUnknown, 'the command kind ' + boundedKey(String(kind)) + ' is outside the authorized command vocabulary.')], truncated: false };
@@ -425,7 +514,17 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
 
     const allowed = COMMAND_KEYS[kind];
 
-    for (const key of Object.keys(record)) {
+    const keys = captureOwnKeys(record);
+
+    if (keys === null) {
+        return {
+            command: null,
+            diagnostics: [commandFinding(index, TRANSACTION_CODE.commandInvalid, 'the command record could not be read; an accessor or proxy trap that faults is refused rather than read again.')],
+            truncated: false,
+        };
+    }
+
+    for (const key of keys) {
         if (allowed.indexOf(key) < 0) {
             add(commandFinding(index, TRANSACTION_CODE.commandInvalid, 'the command vocabulary defines no field named ' + boundedKey(key) + ' for ' + kind + '.'));
         }
@@ -435,12 +534,24 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
         return { command: null, diagnostics: found, truncated };
     }
 
-    if (kind === COMMAND_KIND.insertText || kind === COMMAND_KIND.splitBlock) {
-        const container = record.container;
-        const offset = record.offset;
-        const affinity = record.affinity;
+    // `kind` is already proved above, so the capture covers the remaining fields the vocabulary allows
+    // for this command: every later proof and every engine-owned copy works on these values.
+    const captured = captureFields(record, allowed.filter((key) => key !== 'kind'));
 
-        if (!isSnapshotAddress(container)) {
+    if (captured === null) {
+        return {
+            command: null,
+            diagnostics: [commandFinding(index, TRANSACTION_CODE.commandInvalid, 'the command record could not be read; an accessor or proxy trap that faults is refused rather than read again.')],
+            truncated: false,
+        };
+    }
+
+    if (kind === COMMAND_KIND.insertText || kind === COMMAND_KIND.splitBlock) {
+        const container = normalizeAddress(captured.container);
+        const offset = captured.offset;
+        const affinity = captured.affinity;
+
+        if (container === null) {
             add(commandFinding(index, TRANSACTION_CODE.addressInvalid, 'the command must name a snapshot-qualified structural address.'));
         }
 
@@ -453,7 +564,7 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
         }
 
         if (kind === COMMAND_KIND.insertText) {
-            const text = record.text;
+            const text = captured.text;
 
             if (typeof text !== 'string') {
                 add(commandFinding(index, TRANSACTION_CODE.textInvalid, 'inserted text must be a string.'));
@@ -471,7 +582,7 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
             return {
                 command: Object.freeze({
                     kind: COMMAND_KIND.insertText,
-                    container: frozenAddressCopy(container as SnapshotAddress),
+                    container,
                     offset: offset as number,
                     affinity: affinity as string,
                     text: text as string,
@@ -481,7 +592,7 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
             };
         }
 
-        const newId = record.newId;
+        const newId = captured.newId;
 
         if (typeof newId !== 'string' || newId.length === 0) {
             add(commandFinding(index, TRANSACTION_CODE.identityInvalid, 'a split must supply the explicit new authored identity; the engine never invents one.'));
@@ -494,7 +605,7 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
         return {
             command: Object.freeze({
                 kind: COMMAND_KIND.splitBlock,
-                container: frozenAddressCopy(container as SnapshotAddress),
+                container,
                 offset: offset as number,
                 affinity: affinity as string,
                 newId: newId as string,
@@ -505,7 +616,7 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
     }
 
     if (kind === COMMAND_KIND.deleteSelection || kind === COMMAND_KIND.replaceSelection) {
-        const made = normalizeSelectionField(record, index, budget.maxFindings);
+        const made = normalizeSelectionField(captured.selection, index, budget.maxFindings);
 
         if (made.diagnostics.length > 0) {
             return { command: null, diagnostics: made.diagnostics, truncated: made.truncated };
@@ -515,7 +626,7 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
             return { command: Object.freeze({ kind: COMMAND_KIND.deleteSelection, selection: made.selection }) as unknown as DeleteSelectionCommand, diagnostics: found, truncated };
         }
 
-        const text = record.text;
+        const text = captured.text;
 
         if (typeof text !== 'string') {
             return { command: null, diagnostics: [commandFinding(index, TRANSACTION_CODE.textInvalid, 'replacement text must be a string; an empty replacement follows deletion semantics.')], truncated: false };
@@ -537,10 +648,10 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
     }
 
     if (kind === COMMAND_KIND.mergeBlocks) {
-        const first = record.first;
-        const second = record.second;
+        const first = normalizeAddress(captured.first);
+        const second = normalizeAddress(captured.second);
 
-        if (!isSnapshotAddress(first) || !isSnapshotAddress(second)) {
+        if (first === null || second === null) {
             add(commandFinding(index, TRANSACTION_CODE.addressInvalid, 'a merge names two snapshot-qualified structural addresses.'));
         }
 
@@ -551,16 +662,16 @@ function normalizeCommand(command: unknown, index: number, budget: CommandBudget
         return {
             command: Object.freeze({
                 kind: COMMAND_KIND.mergeBlocks,
-                first: frozenAddressCopy(first as SnapshotAddress),
-                second: frozenAddressCopy(second as SnapshotAddress),
+                first,
+                second,
             }) as unknown as MergeBlocksCommand,
             diagnostics: found,
             truncated,
         };
     }
 
-    const madeSelection = normalizeSelectionField(record, index, budget.maxFindings);
-    const madeMarks = normalizeMarkList(record.marks, index, budget.maxMarkRequests, budget.maxFindings);
+    const madeSelection = normalizeSelectionField(captured.selection, index, budget.maxFindings);
+    const madeMarks = normalizeMarkList(captured.marks, index, budget.maxMarkRequests, budget.maxFindings);
 
     if (madeSelection.truncated || madeMarks.truncated) {
         truncated = true;
@@ -641,14 +752,36 @@ export function normalizeCommands(commands: unknown, budget: CommandBudget): Com
         };
     }
 
-    if (commands.length > budget.maxCommands) {
+    let suppliedCount: number;
+
+    try {
+        suppliedCount = commands.length;
+    } catch {
+        return {
+            commands: [],
+            diagnostics: [
+                {
+                    code: TRANSACTION_CODE.commandListInvalid,
+                    severity: SEVERITY_ERROR,
+                    message: 'the command list could not be read; a proxy trap that faults is refused rather than read again.',
+                    path: null,
+                },
+            ],
+            truncated: false,
+            overBudget: false,
+            insertedCodePoints: 0,
+            insertedCodePointsOverBudget: false,
+        };
+    }
+
+    if (suppliedCount > budget.maxCommands) {
         return {
             commands: [],
             diagnostics: [
                 {
                     code: TRANSACTION_CODE.budgetExceeded,
                     severity: SEVERITY_ERROR,
-                    message: 'the transaction names ' + commands.length + ' commands, more than the ' + budget.maxCommands + ' allowed; the list is refused before any command is copied.',
+                    message: 'the transaction names ' + suppliedCount + ' commands, more than the ' + budget.maxCommands + ' allowed; the list is refused before any command is copied.',
                     path: null,
                 },
             ],
@@ -665,15 +798,35 @@ export function normalizeCommands(commands: unknown, budget: CommandBudget): Com
     let insertedCodePoints = 0;
     let insertedCodePointsOverBudget = false;
 
-    for (let index = 0; index < commands.length; index += 1) {
+    for (let index = 0; index < suppliedCount; index += 1) {
         const remaining = budget.maxInsertedCodePoints - insertedCodePoints;
-        const made = normalizeCommand(commands[index], index, {
-            maxCommands: budget.maxCommands,
-            maxInsertedCodePoints: budget.maxInsertedCodePoints,
-            insertedCodePointsRemaining: remaining,
-            maxMarkRequests: budget.maxMarkRequests,
-            maxFindings: budget.maxFindings,
-        });
+
+        // The element is read inside a guard, so a Proxy over the command list whose get trap faults
+        // answers the typed command refusal rather than a TypeError (M14.1-R1 follow-up).
+        let element: unknown;
+        let elementFaulted = false;
+
+        try {
+            element = commands[index];
+        } catch {
+            elementFaulted = true;
+        }
+
+        const made: { command: TransactionCommand | null; diagnostics: Finding[]; truncated: boolean } = elementFaulted
+            ? {
+                command: null,
+                diagnostics: [
+                    commandFinding(index, TRANSACTION_CODE.commandInvalid, 'the command could not be read; a proxy trap over the command list that faults is refused rather than read again.'),
+                ],
+                truncated: false,
+            }
+            : normalizeCommand(element, index, {
+                maxCommands: budget.maxCommands,
+                maxInsertedCodePoints: budget.maxInsertedCodePoints,
+                insertedCodePointsRemaining: remaining,
+                maxMarkRequests: budget.maxMarkRequests,
+                maxFindings: budget.maxFindings,
+            });
 
         if (made.truncated) {
             truncated = true;

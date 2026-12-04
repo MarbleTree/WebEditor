@@ -35,9 +35,9 @@ import {
     SELECTION_DIRECTION,
     SELECTION_STATUS,
 } from '../selection/types';
-import { suppliedPosition, resolvePosition, normalizePosition } from '../selection/position';
+import { resolvePosition, normalizePosition } from '../selection/position';
 import { createSelection, getSelectionRange, collapseSelection } from '../selection/selection';
-import { SnapshotAddress, frozenSnapshotAddress, isSnapshotAddress, structuralPathsEqual } from '../traversal/types';
+import { SnapshotAddress, structuralPathsEqual } from '../traversal/types';
 import {
     AddressCorrection,
     DEFAULT_COLLAPSE_TARGET,
@@ -51,7 +51,14 @@ import {
     TransactionMapping,
 } from './types';
 import { Finding, SEVERITY_ERROR } from '../validation/diagnostics';
-import { rejectInvalidAllowanceRecord } from '../validation/limits';
+import {
+    allowanceRecordShapeFaults,
+    captureFields,
+    capturePositionFields,
+    normalizeCapturedPosition,
+    normalizeAddress,
+    CapturedPositionFields,
+} from './capture';
 
 // Opaque, unique, per-process mapping identity. It is never derived from a revision.
 let mappingSequence = 0;
@@ -143,23 +150,17 @@ function mappingFinding(code: string, message: string): Finding {
     return { code, severity: SEVERITY_ERROR, message, path: null };
 }
 
-/** Which half of a malformed position faulted, so the refusal names the accepted precondition. */
-function positionFaultCode(candidate: unknown): string {
-    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+/** Which half of a malformed position faulted, read from the single capture of that position. */
+function positionFaultCode(captured: CapturedPositionFields | null): string {
+    if (captured === null || captured.container === null) {
         return SELECTION_CODE.addressInvalid;
     }
 
-    const record = candidate as Record<string, unknown>;
-
-    if (!isSnapshotAddress(record.container)) {
-        return SELECTION_CODE.addressInvalid;
-    }
-
-    if (typeof record.offset !== 'number' || !Number.isSafeInteger(record.offset) || record.offset < 0) {
+    if (typeof captured.offset !== 'number' || !Number.isSafeInteger(captured.offset) || captured.offset < 0) {
         return SELECTION_CODE.offsetInvalid;
     }
 
-    if (record.affinity !== POSITION_AFFINITY.upstream && record.affinity !== POSITION_AFFINITY.downstream) {
+    if (captured.affinity !== POSITION_AFFINITY.upstream && captured.affinity !== POSITION_AFFINITY.downstream) {
         return SELECTION_CODE.affinityInvalid;
     }
 
@@ -179,11 +180,13 @@ function ownedAddress(address: SnapshotAddress | null): SnapshotAddress | null {
         return null;
     }
 
-    if (!isSnapshotAddress(address)) {
+    const owned = normalizeAddress(address);
+
+    if (owned === null) {
         throw new TypeError('a mapping may only carry a snapshot-qualified address; the supplied value is not one.');
     }
 
-    return frozenSnapshotAddress(address.snapshotId, address.path);
+    return owned;
 }
 
 /** The engine's own frozen position, with the engine's own copy of the container address. */
@@ -248,7 +251,7 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         return refuse(TRANSACTION_CODE.mappingInvalid, 'the mapping carries no bound snapshots; a mapping is only usable through the transaction layer that published it.');
     }
 
-    const optionFaults = rejectInvalidAllowanceRecord(options, 'the mapping options', MAP_POSITION_OPTION_KEYS, 'settings.invalid');
+    const optionFaults = allowanceRecordShapeFaults(options, 'the mapping options', MAP_POSITION_OPTION_KEYS, 'settings.invalid');
 
     if (optionFaults.length > 0) {
         return {
@@ -261,7 +264,18 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         };
     }
 
-    const suppliedAffinity = options === null || options === undefined ? null : (options as Record<string, unknown>).affinity;
+    let suppliedAffinity: unknown = null;
+
+    if (options !== null && options !== undefined) {
+        const optionFields = captureFields(options as Record<string, unknown>, MAP_POSITION_OPTION_KEYS);
+
+        if (optionFields === null) {
+            return refuse(TRANSACTION_CODE.optionsInvalid, 'the mapping options could not be read; an accessor or proxy trap that faults is refused rather than read again.');
+        }
+
+        suppliedAffinity = optionFields.affinity;
+    }
+
     let affinityOverride: string | null = null;
 
     if (suppliedAffinity !== null && suppliedAffinity !== undefined) {
@@ -272,10 +286,12 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         affinityOverride = suppliedAffinity as string;
     }
 
-    const originPosition = suppliedPosition(position);
+    // One read of the position: the fault code and the engine's own position both use this capture.
+    const capturedPosition = capturePositionFields(position);
+    const originPosition = capturedPosition === null ? null : normalizeCapturedPosition(capturedPosition);
 
     if (originPosition === null) {
-        return refuse(positionFaultCode(position), 'a mapped position must name a snapshot-qualified container, a code-point offset and a supported affinity.');
+        return refuse(positionFaultCode(capturedPosition), 'a mapped position must name a snapshot-qualified container, a code-point offset and a supported affinity.');
     }
 
     if (originPosition.container.snapshotId !== state.origin.identity) {
@@ -369,7 +385,7 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
         return refuse(MAPPING_STATUS.invalid, TRANSACTION_CODE.mappingInvalid, 'the mapping carries no bound snapshots; a mapping is only usable through the transaction layer that published it.');
     }
 
-    const optionFaults = rejectInvalidAllowanceRecord(options, 'the mapping options', MAP_SELECTION_OPTION_KEYS, 'settings.invalid');
+    const optionFaults = allowanceRecordShapeFaults(options, 'the mapping options', MAP_SELECTION_OPTION_KEYS, 'settings.invalid');
 
     if (optionFaults.length > 0) {
         return {
@@ -384,8 +400,20 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
         };
     }
 
-    const record = options === null || options === undefined ? null : (options as Record<string, unknown>);
-    const suppliedTarget = record === null ? null : record.collapse;
+    let suppliedTarget: unknown = null;
+    let suppliedNormalize: unknown = null;
+
+    if (options !== null && options !== undefined) {
+        const optionFields = captureFields(options as Record<string, unknown>, MAP_SELECTION_OPTION_KEYS);
+
+        if (optionFields === null) {
+            return refuse(MAPPING_STATUS.invalid, TRANSACTION_CODE.optionsInvalid, 'the mapping options could not be read; an accessor or proxy trap that faults is refused rather than read again.');
+        }
+
+        suppliedTarget = optionFields.collapse;
+        suppliedNormalize = optionFields.normalize;
+    }
+
     let target = DEFAULT_COLLAPSE_TARGET;
 
     if (suppliedTarget !== null && suppliedTarget !== undefined) {
@@ -399,8 +427,6 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
         target = suppliedTarget as string;
     }
 
-    const suppliedNormalize = record === null ? null : record.normalize;
-
     if (suppliedNormalize !== null && suppliedNormalize !== undefined && typeof suppliedNormalize !== 'boolean') {
         return refuse(MAPPING_STATUS.invalid, 'settings.invalid', 'caret normalization is requested explicitly with a boolean; the supplied value is refused rather than assumed.');
     }
@@ -410,11 +436,15 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
     }
 
     const supplied = selection as Record<string, unknown>;
-    const anchor = suppliedPosition(supplied.anchor);
-    const focus = suppliedPosition(supplied.focus);
+
+    // One read of each endpoint: the fault code and the engine's own endpoints both use these captures.
+    const anchorCapture = capturePositionFields(supplied.anchor);
+    const focusCapture = capturePositionFields(supplied.focus);
+    const anchor = anchorCapture === null ? null : normalizeCapturedPosition(anchorCapture);
+    const focus = focusCapture === null ? null : normalizeCapturedPosition(focusCapture);
 
     if (anchor === null || focus === null) {
-        const faulty = anchor === null ? supplied.anchor : supplied.focus;
+        const faulty = anchor === null ? anchorCapture : focusCapture;
 
         return refuse(MAPPING_STATUS.invalid, positionFaultCode(faulty), 'a mapped selection endpoint must name a snapshot-qualified container, a code-point offset and a supported affinity.');
     }
