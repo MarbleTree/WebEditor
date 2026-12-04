@@ -119,3 +119,15 @@ properties, so an own accessor runs once during normalization and the value it r
 used. Nested mark requests are capped per command and diagnostic vectors are sliced with a
 `producerTruncated` marker, so a malformed command cannot accumulate an unbounded temporary record set. Regression coverage:
 `tests/m14-1-r1-null-validation.test.ts` (16 tests) and `tests/m14-1-r1-resource-budget.test.ts` (20 tests).
+
+## 8. WE-M1.4.1-R1 corrective follow-up (M14.1-F07)
+
+The follow-up changes no row above and authorizes no new command. It strengthens the accessor caveat of §7 into a guarantee:
+each **supported** field of a caller record is read exactly once into an engine-owned capture, and the value proof and the
+defensive copy both consume that capture, so a getter, an accessor or a Proxy trap can no longer answer one value to the
+proof and a different value to the copy — the value the transaction uses is the value that was proved. The read itself is
+contained: a throwing accessor or a Proxy trap over a command record answers `transaction.commandInvalid`, over a nested
+allowance record answers `validation.settingsInvalid`, over a structural address answers `transaction.addressInvalid`, and
+over the command list itself answers `transaction.commandInvalid` (faulting element trap) or `transaction.commandListInvalid`
+(faulting `length` trap). No caller-owned object is frozen, so caller records stay writable and unmodified. Regression
+coverage: `tests/m14-1-r1-caller-capture.test.ts` (42 tests).

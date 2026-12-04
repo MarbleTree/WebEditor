@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.5 | Date: 2026-12-04 | Status: current for WE-M1.4.1-R1
+Revision: 1.6 | Date: 2026-12-04 | Status: current for WE-M1.4.1-R1 (including the corrective follow-up)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -16,6 +16,11 @@ settings normalized into engine-owned frozen records before any allowance is con
 structural path steps in mapped output, collapsed-selection normalization against the result snapshot with full-position
 change metadata, bounded preflight measurement and diagnostic slicing, and the empty-command no-change branch ahead of the
 working-copy charge. The four transaction entry points, their shapes and their statuses are unchanged.
+Revision 1.6 records the WE-M1.4.1-R1 corrective follow-up on the same surface: every supported field of a caller record is
+read exactly once into an engine-owned capture that both the value proof and the defensive copy consume, so a getter,
+an accessor or a Proxy trap can no longer answer one value to the proof and a different value to the copy; a faulting
+accessor or Proxy trap over a command record, a nested allowance record, a structural address, a position endpoint or
+the command list itself answers a typed refusal instead of escaping as an exception; and no caller-owned object is frozen.
 
 ---
 
@@ -390,6 +395,19 @@ positions, selections, mark requests and new identities are refused with a named
 before any working copy is built. Every public position and selection is expressed in the **origin** snapshot's
 coordinate space; a command never reinterprets an origin address as a working-copy address. The supported kinds and
 refusal conditions are tabulated in `milestones/WE-M1.4-CommandCoverage.md`.
+
+### 9.1.1 Runtime input policy for caller records
+
+A supplied record must be a plain data record: `null`, primitives, arrays and class instances are refused with a typed
+code. Records whose prototype is `Object.prototype` **or** `null` are accepted, so a record created with
+`Object.getPrototypeOf(x) === null` is data; a Proxy whose target is a plain object is accepted because its own prototype
+is `Object.prototype`, and the engine reads only the supported fields, each **exactly once**, through a containment guard.
+An accessor-bearing plain record is accepted as a data record, and a getter, an accessor or a Proxy trap that throws is
+contained: the read is attempted inside a guard and a fault answers the typed refusal for that position
+(`transaction.commandInvalid`, `transaction.addressInvalid`, `validation.settingsInvalid`,
+`transaction.primitiveUnavailable`, …) rather than an exception out of the entry point. The engine never re-reads a
+supported field after the proof, so the value that is proved is the value that is copied, and no caller-owned object is
+frozen — caller records stay writable and unmodified, while engine-owned normalized values are immutable.
 
 ### 9.2 Results
 
