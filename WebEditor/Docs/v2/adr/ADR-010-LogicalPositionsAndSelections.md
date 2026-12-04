@@ -51,7 +51,9 @@ layer never assumes a single mark span.
   Compatibility policy: the engine **refuses** the movement surface with `selection.segmenterUnavailable` when no
   segmenter exists. Code-point movement is never silently substituted. A version-dependent native segmenter is
   therefore acceptable only under that refusal policy, and conformance is pinned by tests over combining sequences,
-  ZWJ emoji families, regional-indicator sequences, variation selectors, Indic viraha forms and Hangul jamo.
+  ZWJ emoji families, regional-indicator sequences, variation selectors, Indic viraha forms and Hangul jamo. That
+  evidence is **targeted**, not exhaustive: no official Unicode `GraphemeBreakTest` corpus is vendored, fetched or executed
+  in this repository, so no complete official-corpus verification is claimed.
 - Clusters **span adjacent text runs** when no semantic inline boundary interrupts the text; a formatting change between
   runs does not split a cluster.
 - Logical validity and interactive caret validity are **distinguished**: an interior code-point boundary is a valid
@@ -64,7 +66,12 @@ layer never assumes a single mark span.
   the conformance evidence is scoped to that version. A version-pinned segmentation implementation is adopted only
   when a table-driven UAX #29 segmenter (or a pinned ICU build) is vendored, the pinned version is recorded here and
   in the contract document, and both grapheme suites pass against it without being weakened. That decision is not
-  authorized at WE-M1.3-R1 and stays registered as TD-35.
+  authorized at  WE-M1.3-R1 and stays registered as TD-35.
+- **WE-M1.3-R1 closure:** the conformance evidence is restated as *targeted* UAX #29 coverage. `tests/grapheme-unicode.test.ts`
+  (21 tests) and `tests/m13-r1-grapheme-conformance.test.ts` (19 tests) pin the shapes the engine meets in the flow profile;
+  the official Unicode `GraphemeBreakTest` corpus is not vendored, fetched or executed anywhere in this repository, so no
+  complete official-corpus verification has been performed and none is claimed. Running that corpus stays an open step under
+  the adoption criteria above and under TD-35.
 
 ### AD-04 — Inline logical lengths
 
@@ -102,6 +109,12 @@ that normalizing arbitrary non-caret positions is reversible.
 - **WE-M1.3-R1:** the enumeration is bounded per record class — `maxFragments`, `maxSpans` and `maxBoundaries`, each
   ceilinged at 65536 — and every count is derived before any record is allocated, so resource exhaustion refuses
   all-or-nothing with `truncated: true` and empty result arrays rather than answering with part of the range.
+- **WE-M1.3-R1 closure (CP-01):** a fragment window is a half-open logical range, so an **empty** window (`start === end`,
+  i.e. a collapsed selection) selects **zero** inline occurrence spans, and a zero-length occurrence (an empty text run,
+  which the pinned contract forbids but the reader preserves with a `validation.textEmpty` warning) is never selected content.
+  The preflight span count and the emitted spans share one window derivation and one overlap predicate, so a counted span
+  can never name something the enumeration declines to emit. Fragment `empty` metadata is unchanged, so an empty paragraph
+  and empty endpoint fragments in cross-container selections still report their fragment records with zero spans.
 
 ### AD-07 — Story identity
 
@@ -178,3 +191,7 @@ WE-M1.3-R1 adds `tests/m13-r1-caret-ordering.test.ts` (19), `m13-r1-address-inte
 `m13-r1-selection-budgets.test.ts` (20) — 108 corrective regression tests, and `e2e/engine/selection-runtime.spec.ts`
 exercises the same guarantees against the compiled bundle. The TypeScript suite is now **37 files / 671 tests** with no
 pre-existing test removed or weakened.
+
+The WE-M1.3-R1 closure patch adds `tests/m13-r1-empty-range-consistency.test.ts` (63) and
+`tests/m13-r1-structural-vocabulary.test.ts` (36) — 99 further corrective regression tests - and the TypeScript suite is
+therefore **39 files / 770 tests**, with no pre-existing test removed or weakened.

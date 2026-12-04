@@ -141,6 +141,14 @@ non-caret positions — snapping is directional and one-way.
   searches per fragment), so exhaustion refuses with `status: 'refused'`, `truncated: true`, empty `fragments` and
   `boundaries`, and one diagnostic naming the actual count and the allowance. The enumeration stays all-or-nothing:
   a partial range is never returned, and reading order is unchanged.
+- **WE-M1.3-R1 closure (CP-01):** a fragment window is a half-open logical range, so an **empty** window (`start === end`,
+  i.e. a collapsed selection) selects **zero** `OccurrenceSpan`s, wherever it sits: container start, inside a text run,
+  container end, an inline boundary or an atomic `lineBreak` boundary. A zero-length occurrence - an empty text run, which
+  §5.1 of the pinned specification forbids but the reader preserves with a `validation.textEmpty` warning, repeating a prefix
+  offset - is never selected content. The preflight span count and the emitted spans share one window derivation and one
+  overlap predicate, so a counted span can never name something the enumeration declines to emit. Fragment `empty` metadata
+  is unchanged, so an empty paragraph and empty endpoint fragments in cross-container selections still report their fragment
+  records with zero spans.
 
 ## 7. Ownership and immutability guarantees
 
@@ -212,3 +220,7 @@ Any WE-M1.4 transaction must satisfy these requirements against this contract; n
 - Full suite at WE-M1.3 implementation time: 32 test files, 563 tests, 0 failures (406 inherited + 157 new).
 - Full suite at WE-M1.3-R1 implementation time: **37 test files, 671 tests, 0 failures** (563 inherited + 108 new);
   no pre-existing test removed or weakened.
+- WE-M1.3-R1 closure: `tests/m13-r1-empty-range-consistency.test.ts` (63) and `tests/m13-r1-structural-vocabulary.test.ts`
+  (36) — 99 further corrective regression tests for the empty-window rule and the closed structural vocabulary.
+- Full suite at the WE-M1.3-R1 closure: **39 test files, 770 tests, 0 failures** (563 inherited + 108 WE-M1.3-R1 + 99
+  closure); no pre-existing test removed or weakened.
