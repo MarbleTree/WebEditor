@@ -335,6 +335,12 @@ Step measurements recorded in that run's logs:
 Runs `47049987522`, `47053668017` and `47055474467` are evidence for the WE-M1.3-R1 implementation head, the
 WE-M1.3-R1 documentation head and the closure baseline head respectively; none of them covers the closure commit.
 
+The closure documentation commit `935da8afe82a3a7a2f0f750c03e1dc21a7e86e54` triggered run
+[47257398718](https://github.com/MarbleTree/WebEditor/actions/runs/47257398718) (run number 32, event `push`, branch
+`master`, created `2026-12-04T03:12:18Z`), status completed / **success**, jobs `engine` `144788054494` and `host`
+`144788720030`, both completed / success. The addendum commit that records this run is pushed immediately afterwards;
+its own run is reported in the closure submission notes.
+
 ---
 
 ## 5. Performance observations (measured, `tools/measure-m1-3-selection.mjs`, bundle 273,577 bytes)
