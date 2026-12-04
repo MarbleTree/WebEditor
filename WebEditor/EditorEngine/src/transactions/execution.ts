@@ -16,21 +16,74 @@
 //   5. command normalization       - the engine owns frozen copies, the caller's records stay untouched
 //   6. semantic validation         - every address is proved against the ORIGIN snapshot, so a command
 //                                    can never be reinterpreted as a working-copy address
-//   7. working-copy budget         - charged before the copy is allocated
-//   8. working-copy acquisition    - bounded by the resolved node allowance
-//   9. execution + final validation, then snapshot construction and mapping publication
+//   7. empty-transaction outcome   - a committed no-change, decided before the working-copy budget
+//   8. working-copy budget         - charged before the copy is allocated
+//   9. working-copy acquisition    - bounded by the resolved node allowance
+//  10. execution + final validation, then snapshot construction and mapping publication
 //
-// WE-M1.4.1 authorizes steps 1-8 and the identity mapping. The mutation primitives that would fill step
-// 9 are WE-M1.4.2-WE-M1.4.5, so a validated non-empty command list refuses with a typed outcome rather
+// WE-M1.4.1 authorizes steps 1-9 and the identity mapping. The mutation primitives that would fill step
+// 10 are WE-M1.4.2-WE-M1.4.5, so a validated non-empty command list refuses with a typed outcome rather
 // than publishing an unexecuted result. An empty command list is a committed no-change outcome, which is
 // fully specified here and never manufactures a new snapshot.
 //
 // Nothing in this layer touches the DOM, browser input, rendering or Blazor (AD-02 architectural
 // constraint), and no transaction or mapping state is ever serialized into DJSON.
+//
+// The eight transaction allowances, with unit, default, maximum, where they are enforced, whether they
+// are enforced today, and the checkpoint that owns the ones that are not:
+//
+//   maxCommands           unit: command records
+//                         default 256, maximum 4096
+//                         enforced in normalizeCommands, on the list length before any command copy
+//                         status: enforced now
+//
+//   maxInsertedCodePoints unit: Unicode code points the transaction would insert
+//                         default 65536, maximum 1048576
+//                         enforced in normalizeCommands while the list walks, and the count stops as
+//                         soon as the allowance is passed, so an over-budget insertion never scans
+//                         its whole input
+//                         status: enforced now
+//
+//   maxWorkingCopyNodes   unit: model nodes the private working copy may hold
+//                         default: the snapshot's own allowance; a caller may narrow it, never widen
+//                         it past the snapshot allowance; ceiling 100000000
+//                         enforced twice - the applyTransaction preflight charges workingCopyNodeBound
+//                         before any copy exists, and the accepted reader charges its own node
+//                         allowance while acquiring the copy
+//                         status: enforced now
+//
+//   maxResultNodes        unit: model nodes the result snapshot may hold
+//                         default and ceiling as for maxWorkingCopyNodes
+//                         enforced in the snapshot publication path
+//                         status: deferred - WE-M1.4.2-WE-M1.4.5, because no result snapshot is
+//                         published before the mutation primitives exist
+//
+//   maxStructuralChanges  unit: structural nodes the transaction may change
+//                         default 1024, maximum 65536
+//                         enforced in the mutation primitives
+//                         status: deferred - WE-M1.4.2-WE-M1.4.5
+//
+//   maxAffectedOccurrences unit: occurrences the transaction may touch
+//                         default 1024, maximum 65536
+//                         enforced in the mutation primitives
+//                         status: deferred - WE-M1.4.2-WE-M1.4.5
+//
+//   maxMappingSteps       unit: mapping steps published
+//                         default 1024, maximum 65536
+//                         enforced in publishMapping, which refuses an over-budget step list
+//                         status: enforced now (the identity mapping is one step)
+//
+//   maxAddressCorrections unit: address corrections published
+//                         default 1024, maximum 65536
+//                         enforced in publishMapping, which refuses an over-budget correction list
+//                         status: enforced now
+//
+// The diagnostics run is bounded too: maxDiagnostics defaults to 1024, is capped at 1024, and every
+// refusal emits at most that many findings with `truncated` set when findings had to be dropped.
 
 import { Snapshot, isOwnedSnapshot } from '../snapshot/snapshot';
 import { loadDocument, LoadOptions, LoadResult } from '../api';
-import { ModelLimitOverrides, WireLimitOverrides } from '../validation/limits';
+import { ModelLimitOverrides, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
 import { Finding } from '../validation/diagnostics';
 import { LOOKUP_STATUS } from '../identity/types';
 import { SnapshotAddress, structuralPathsEqual } from '../traversal/types';
@@ -53,19 +106,26 @@ import {
     DeleteSelectionCommand,
     refusalFinding,
 } from './types';
-import { TransactionLimits, transactionLimitsOf, rejectInvalidTransactionSettings } from './limits';
-import { CommandNormalization, normalizeCommands } from './validation';
+import { TransactionLimits, TransactionSettings, transactionLimitsOf, normalizeTransactionSettings, MAX_MARK_REQUESTS_CEILING } from './limits';
+import { CommandBudget, CommandNormalization, normalizeCommands } from './validation';
 import { createIdentityMapping } from './mapping';
 
-/** One refusal, so every exit of the entry point carries the reason it stopped. */
-function refuse(status: string, code: string, message: string, diagnostics: Finding[] = []): TransactionResult {
+/**
+ * One refusal, so every exit of the entry point carries the reason it stopped. The run of findings
+ * is bounded by the resolved `maxDiagnostics` allowance, and `truncated` says when findings had to
+ * be dropped - either because a producer already dropped them while walking a malformed command, or
+ * because this boundary sliced the run down to the allowance (M14.1-F05).
+ */
+function refuse(status: string, code: string, message: string, diagnostics: Finding[] = [], maxDiagnostics: number = MAX_DIAGNOSTICS_CEILING, producerTruncated: boolean = false): TransactionResult {
+    const kept = diagnostics.length > maxDiagnostics ? diagnostics.slice(0, maxDiagnostics) : diagnostics;
+
     return {
         status,
         snapshot: null,
         mapping: null,
         commandsApplied: 0,
-        diagnostics: diagnostics.length > 0 ? diagnostics : [refusalFinding(code, message)],
-        truncated: false,
+        diagnostics: kept.length > 0 ? kept : [refusalFinding(code, message)],
+        truncated: producerTruncated || diagnostics.length > maxDiagnostics,
     };
 }
 
@@ -178,6 +238,29 @@ function validateCommand(snapshot: Snapshot, command: TransactionCommand): { ok:
 }
 
 /**
+ * The node bound the working-copy preflight charges (M14.1-F05).
+ *
+ * This is NOT the canonical model-node count the accepted reader charges, and the difference is
+ * documented rather than claimed away. The snapshot's own `structuralNodeCount()` comes from the
+ * structural walk, which visits every occurrence kind the traversal can name: document, section,
+ * block, inline, mark, list-item, table-row, table-column and table-cell. The reader's allowance
+ * charges the document node, one node per section, and one node per structural walk entry whose kind
+ * is block, list-item, table-row or table-cell - it charges neither inline runs nor marks. A
+ * one-section document holding two paragraphs therefore accounts to 3 canonical model nodes while
+ * this bound reports 6, so `structuralNodeCount() + 1` is always at or above the canonical count.
+ *
+ * The preflight is therefore a conservative upper bound: it never under-charges, so a transaction it
+ * refuses is one that genuinely could not afford its copy, but a transaction whose allowance sits
+ * between the canonical count and this bound is refused earlier than the reader would have refused
+ * it. Computing the exact canonical count would mean printing and re-reading the document, which is
+ * the very cost this preflight exists to avoid paying (TD-42), so the bound is retained and the gap
+ * is recorded as technical debt rather than closed by a print.
+ */
+function workingCopyNodeBound(snapshot: Snapshot): number {
+    return snapshot.structuralNodeCount() + 1;
+}
+
+/**
  * The private canonical working copy. The only authorized route to one is the accepted pipeline: print
  * the snapshot's own canonical text and read it back through the accepted reader with the resolved node
  * allowance, which keeps the snapshot layer's read-only query surface intact and bounds the copy. The
@@ -211,34 +294,43 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
 
     const origin = snapshot as Snapshot;
 
-    // 2. Option proof, before any allowance is read out of the record (CP-04).
-    const settingsFaults = rejectInvalidTransactionSettings(options);
+    // 2. Option proof and normalization. The caller's record is proved, then the accepted values are
+    // copied into engine-owned records; nothing below reads the caller's record again (M14.1-F02).
+    const normalizedSettings = normalizeTransactionSettings(options);
 
-    if (settingsFaults.length > 0) {
-        return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.settingsInvalid, 'the transaction settings were refused.', settingsFaults);
+    if (normalizedSettings.diagnostics.length > 0) {
+        return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.settingsInvalid, 'the transaction settings were refused.', normalizedSettings.diagnostics);
     }
 
-    const optionRecord = options as TransactionOptions | null;
-    const limitOverrides = optionRecord === null || optionRecord === undefined ? null : optionRecord.limits;
-    const wire = optionRecord === null || optionRecord === undefined ? null : optionRecord.wire;
+    const settings = normalizedSettings.settings as TransactionSettings;
+    const maxFindings = settings.maxDiagnostics === null ? MAX_DIAGNOSTICS_CEILING : settings.maxDiagnostics;
 
     // 3. Budgets. The node allowances inherit the snapshot's own allowance, so a transaction can be told
     // to work in a smaller space than its snapshot but never a wider one.
-    const limits: TransactionLimits = transactionLimitsOf(limitOverrides, origin.limits.maxNodes);
+    const limits: TransactionLimits = transactionLimitsOf(settings.limits, origin.limits.maxNodes);
+    const wire = settings.wire;
 
     // 4-5. The command list is proved and charged before any command copy exists (AD-12).
-    const normalized = normalizeCommands(commands, limits.maxCommands);
+    const normalized = normalizeCommands(commands, {
+        maxCommands: limits.maxCommands,
+        maxInsertedCodePoints: limits.maxInsertedCodePoints,
+        insertedCodePointsRemaining: limits.maxInsertedCodePoints,
+        maxMarkRequests: MAX_MARK_REQUESTS_CEILING,
+        maxFindings,
+    });
 
     if (normalized.overBudget) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the command list is longer than the command budget; it is refused before any command is copied.', normalized.diagnostics);
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the command list is longer than the command budget; it is refused before any command is copied.', normalized.diagnostics, maxFindings);
     }
 
     if (normalized.diagnostics.length > 0) {
-        return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.commandInvalid, 'a command record is outside the authorized command vocabulary; the whole transaction is refused rather than partially run.', normalized.diagnostics);
+        return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.commandInvalid, 'a command record is outside the authorized command vocabulary; the whole transaction is refused rather than partially run.', normalized.diagnostics, maxFindings, normalized.truncated);
     }
 
-    if (normalized.insertedCodePoints > limits.maxInsertedCodePoints) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the transaction would insert ' + normalized.insertedCodePoints + ' code points, more than the ' + limits.maxInsertedCodePoints + ' allowed; the refusal happens before any working copy exists.');
+    // The inserted-text allowance is charged while the list walks, and the walk stops as soon as the
+    // allowance is passed, so an over-budget insertion never scans its whole input (M14.1-F05).
+    if (normalized.insertedCodePointsOverBudget) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the transaction would insert more code points than the inserted-text allowance permits; the refusal happens before any working copy exists.', normalized.diagnostics, maxFindings);
     }
 
     // 6. Semantic validation against the origin snapshot, in supplied order.
@@ -246,21 +338,14 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         const checked = validateCommand(origin, command);
 
         if (!checked.ok) {
-            return refuse(checked.status, '', 'a command target does not satisfy its preconditions in the origin snapshot.', checked.diagnostics);
+            return refuse(checked.status, '', 'a command target does not satisfy its preconditions in the origin snapshot.', checked.diagnostics, maxFindings);
         }
     }
 
-    // 7. The working-copy budget is charged before the copy is allocated. The copy holds every
-    // structural node plus the document node itself, so a copy that cannot even hold the origin
-    // content is refused without serialising or re-reading anything.
-    const originNodes = origin.structuralNodeCount() + 1;
-
-    if (originNodes > limits.maxWorkingCopyNodes) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the document holds ' + originNodes + ' nodes, more than the ' + limits.maxWorkingCopyNodes + ' the transaction may copy; the refusal happens before any copy is allocated.');
-    }
-
-    // 8. An empty command list is a committed no-change: the origin snapshot's own identity is handed back
-    // with an identity mapping, and no snapshot is manufactured because a transaction was requested.
+    // 7. An empty command list is a committed no-change, decided BEFORE the working-copy budget.
+    // Ownership, settings proof and command-list proof have all run by this point, and an empty
+    // transaction copies nothing, so it must not be refused for a budget too small to duplicate the
+    // origin document (M14.1-F06).
     if (normalized.commands.length === 0) {
         return {
             status: TRANSACTION_STATUS.noChange,
@@ -272,10 +357,19 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         };
     }
 
+    // 8. The working-copy budget is charged before the copy is allocated. The bound is the conservative
+    // preflight bound documented at workingCopyNodeBound, so a copy that cannot even hold the origin
+    // content is refused without serialising or re-reading anything.
+    const originNodes = workingCopyNodeBound(origin);
+
+    if (originNodes > limits.maxWorkingCopyNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the origin snapshot accounts to at least ' + originNodes + ' structural nodes, more than the ' + limits.maxWorkingCopyNodes + ' the transaction may copy; the refusal happens before any copy is allocated.', [], maxFindings);
+    }
+
     const copy = acquireWorkingCopy(origin, limits, wire);
 
     if (!copy.ok) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the private working copy could not be built within the resolved allowances; nothing about the attempt escapes the transaction.', copy.diagnostics);
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the private working copy could not be built within the resolved allowances; nothing about the attempt escapes the transaction.', copy.diagnostics, maxFindings);
     }
 
     // 9. WE-M1.4.1 authorizes the contracts, budgets and identity mapping; the mutation primitives that

@@ -12,8 +12,20 @@
 // Caret validity is never carried across a mapping (AD-05): the mapped position is re-read against
 // the result snapshot through the accepted selection contract, so a caller sees the result's own
 // grapheme boundaries rather than the origin's.
+//
+// The module boundary. `src/transactions/index.ts` re-exports only applyTransaction, isOwnedMapping,
+// mapPosition and mapSelection - those are the entry points a caller uses. `publishMapping` and
+// `createIdentityMapping` are exported from this file so the transaction layer can build mappings and
+// the tests can build one directly, but they are internal constructors: they take engine-typed records
+// rather than caller-proven ones, and a mapping they build is only usable through the entry points
+// above. Nothing else in this file is reachable from outside the transaction layer.
+//
+// Mapping identity is an opaque per-process token, a sequence counter plus randomness. Its purpose is
+// to keep two mappings distinguishable in memory while a transaction runs: it is derived runtime state,
+// it is never serialized into DJSON, it is never derived from a revision, and it is never persisted as
+// a transaction identifier.
 
-import { Snapshot } from '../snapshot/snapshot';
+import { Snapshot, isOwnedSnapshot } from '../snapshot/snapshot';
 import {
     COLLAPSE_TARGET,
     DocumentPosition,
@@ -25,7 +37,7 @@ import {
 } from '../selection/types';
 import { suppliedPosition, resolvePosition, normalizePosition } from '../selection/position';
 import { createSelection, getSelectionRange, collapseSelection } from '../selection/selection';
-import { SnapshotAddress, isSnapshotAddress, structuralPathsEqual } from '../traversal/types';
+import { SnapshotAddress, frozenSnapshotAddress, isSnapshotAddress, structuralPathsEqual } from '../traversal/types';
 import {
     AddressCorrection,
     DEFAULT_COLLAPSE_TARGET,
@@ -67,19 +79,30 @@ export function isOwnedMapping(candidate: unknown): boolean {
     return candidate !== null && typeof candidate === 'object' && OWNED_MAPPINGS.has(candidate);
 }
 
-/** The authorized construction path: an engine-owned mapping bound to two published snapshots. */
+/**
+ * The authorized construction path: an engine-owned mapping bound to two published snapshots. Every
+ * record the mapping will hold is copied here - the step records, their container and target addresses,
+ * the address corrections and their two addresses, and the path steps inside each of them - so no
+ * caller-owned object is ever reachable from a published mapping (M14.1-F03). The origin and result
+ * snapshots are proved owned before publication, because a mapping is only ever built from snapshots
+ * the snapshot layer published.
+ */
 export function publishMapping(origin: Snapshot, result: Snapshot, steps: MappingStepRecord[], corrections: AddressCorrection[]): TransactionMapping {
+    if (!isOwnedSnapshot(origin) || !isOwnedSnapshot(result)) {
+        throw new TypeError('publishMapping binds a snapshot the snapshot layer never published; a mapping may only bind snapshots whose content and limits are verified.');
+    }
+
     const frozenSteps: MappingStepRecord[] = [];
 
     for (const step of steps) {
         frozenSteps.push(Object.freeze({
             kind: step.kind,
-            container: step.container,
+            container: ownedAddress(step.container),
             startOffset: step.startOffset,
             endOffset: step.endOffset,
             removedLength: step.removedLength,
             insertedLength: step.insertedLength,
-            targetContainer: step.targetContainer,
+            targetContainer: ownedAddress(step.targetContainer),
             affinity: step.affinity,
         }) as unknown as MappingStepRecord);
     }
@@ -88,8 +111,8 @@ export function publishMapping(origin: Snapshot, result: Snapshot, steps: Mappin
 
     for (const correction of corrections) {
         frozenCorrections.push(Object.freeze({
-            origin: correction.origin,
-            result: correction.result,
+            origin: ownedAddress(correction.origin),
+            result: ownedAddress(correction.result),
         }) as unknown as AddressCorrection);
     }
 
@@ -143,13 +166,52 @@ function positionFaultCode(candidate: unknown): string {
     return SELECTION_CODE.selectionInvalid;
 }
 
-/** The engine's own frozen position, never the caller's object. */
+/**
+ * The engine's own copy of a snapshot address, or the null a step's target address may carry. The
+ * address record and every path step inside it are copied and frozen, so a caller that keeps the
+ * record it supplied cannot reach anything a published mapping or a mapped position holds (M14.1-F03).
+ * A value that is neither null nor a well-formed address is an internal invariant violation: this
+ * helper is reached from the internal constructors and from positions the entry points already proved,
+ * so it fails loudly rather than publishing a mapping that carries unreadable data.
+ */
+function ownedAddress(address: SnapshotAddress | null): SnapshotAddress | null {
+    if (address === null || address === undefined) {
+        return null;
+    }
+
+    if (!isSnapshotAddress(address)) {
+        throw new TypeError('a mapping may only carry a snapshot-qualified address; the supplied value is not one.');
+    }
+
+    return frozenSnapshotAddress(address.snapshotId, address.path);
+}
+
+/** The engine's own frozen position, with the engine's own copy of the container address. */
 function frozenPosition(address: SnapshotAddress, offset: number, affinity: string): DocumentPosition {
     return Object.freeze({
-        container: address,
+        container: ownedAddress(address),
         offset,
         affinity,
     }) as unknown as DocumentPosition;
+}
+
+/**
+ * The documented meaning of the change flags (M14.1-F04). A flag is true only when the returned position
+ * differs from the supplied one in its FULL position: container path, code-point offset and caret
+ * affinity. A mapping that preserves where the position sits but answers with a different affinity -
+ * because the caller asked for an affinity override, or because normalization snapped the caret -
+ * reports the change; a mapping that moves nothing reports false.
+ */
+function positionChanged(supplied: DocumentPosition, returned: DocumentPosition): boolean {
+    if (returned.offset !== supplied.offset) {
+        return true;
+    }
+
+    if (returned.affinity !== supplied.affinity) {
+        return true;
+    }
+
+    return !structuralPathsEqual(returned.container.path, supplied.container.path);
 }
 
 /**
@@ -273,7 +335,7 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         };
     }
 
-    const changed = mapped.offset !== originPosition.offset || !structuralPathsEqual(mapped.container.path, originPosition.container.path);
+    const changed = positionChanged(originPosition, mapped);
 
     return {
         status: MAPPING_STATUS.ok,
@@ -410,7 +472,32 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
             };
         }
 
-        const caret = mapped.position as DocumentPosition;
+        let caret = mapped.position as DocumentPosition;
+
+        // M14.1-F04: normalization is explicit and never silent. When the caller asks for it, the
+        // collapsed selection maps as ONE caret, that caret is normalized against the RESULT snapshot,
+        // and both endpoints take the normalized position, so the selection stays logically collapsed
+        // at the caret normalization chose. When normalize is omitted or false, the logical mapped
+        // position is returned without implicit snapping.
+        if (suppliedNormalize === true) {
+            const normalized = normalizePosition(state.result, caret, null);
+
+            if (normalized.status !== SELECTION_STATUS.ok) {
+                return {
+                    status: normalized.status,
+                    selection: null,
+                    direction: '',
+                    collapsed: false,
+                    anchorChanged: false,
+                    focusChanged: false,
+                    diagnostics: normalized.diagnostics,
+                    truncated: normalized.truncated,
+                };
+            }
+
+            caret = normalized.position as DocumentPosition;
+        }
+
         const resultSelection = frozenSelection(caret, caret);
         const range = getSelectionRange(state.result, resultSelection);
 
@@ -419,8 +506,8 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
             selection: resultSelection,
             direction: range.collapsed ? SELECTION_DIRECTION.collapsed : range.direction,
             collapsed: range.collapsed,
-            anchorChanged: mapped.changed,
-            focusChanged: mapped.changed,
+            anchorChanged: positionChanged(anchor, caret),
+            focusChanged: positionChanged(focus, caret),
             diagnostics: [],
             truncated: false,
         };
@@ -488,13 +575,15 @@ export function mapSelection(mapping: unknown, selection: unknown, options: unkn
         };
     }
 
+    // The change flags compare the SUPPLIED endpoint with the endpoint the mapping answers, after
+    // normalization has run, so a caret normalization that moves an endpoint is reported as a change.
     return {
         status: MAPPING_STATUS.ok,
         selection: resultSelection,
         direction: derived.direction,
         collapsed: derived.collapsed,
-        anchorChanged: mappedAnchor.changed,
-        focusChanged: mappedFocus.changed,
+        anchorChanged: positionChanged(anchor, anchorMapped),
+        focusChanged: positionChanged(focus, focusMapped),
         diagnostics: [],
         truncated: false,
     };
@@ -510,17 +599,22 @@ function isPlainSelection(candidate: unknown): boolean {
     return prototype === Object.prototype || prototype === null;
 }
 
+/**
+ * A mapped selection, with the engine's own copies of both endpoints and their container addresses
+ * (M14.1-F03). Nothing the returned selection holds is a caller-owned object.
+ */
 function frozenSelection(anchor: DocumentPosition, focus: DocumentPosition): DocumentSelection {
     return Object.freeze({
-        anchor: Object.freeze({
-            container: (anchor as DocumentPosition).container,
-            offset: (anchor as DocumentPosition).offset,
-            affinity: (anchor as DocumentPosition).affinity,
-        }) as unknown as DocumentPosition,
-        focus: Object.freeze({
-            container: (focus as DocumentPosition).container,
-            offset: (focus as DocumentPosition).offset,
-            affinity: (focus as DocumentPosition).affinity,
-        }) as unknown as DocumentPosition,
+        anchor: frozenEndpoint(anchor),
+        focus: frozenEndpoint(focus),
     }) as unknown as DocumentSelection;
+}
+
+/** One endpoint of a mapped selection, with the engine's own copy of its container address. */
+function frozenEndpoint(position: DocumentPosition): DocumentPosition {
+    return Object.freeze({
+        container: ownedAddress(position.container),
+        offset: position.offset,
+        affinity: position.affinity,
+    }) as unknown as DocumentPosition;
 }

@@ -260,7 +260,11 @@ export interface MappedPositionResult {
      * mapping (AD-05), so this is a fresh read of the result's own grapheme boundaries.
      */
     context: PositionContext | null;
-    /** True when the mapped position differs from the supplied one in container or offset. */
+    /**
+     * True when the mapped position differs from the SUPPLIED one in its full position: container path,
+     * code-point offset or caret affinity. An affinity override or a caret normalization that changes
+     * affinity counts as a change; a mapping that moves nothing reports false (M14.1-F04).
+     */
     changed: boolean;
     diagnostics: Finding[];
     truncated: boolean;
@@ -271,7 +275,14 @@ export interface MappedSelectionResult {
     selection: DocumentSelection | null;
     direction: string;
     collapsed: boolean;
+    /**
+     * True when the returned anchor differs from the supplied anchor in its full position, using the
+     * same definition as MappedPositionResult.changed and evaluated after any explicit normalization.
+     * For a logically collapsed selection both flags compare the supplied endpoints with the one caret
+     * the selection mapped to (M14.1-F04).
+     */
     anchorChanged: boolean;
+    /** True when the returned focus differs from the supplied focus, as for anchorChanged. */
     focusChanged: boolean;
     diagnostics: Finding[];
     truncated: boolean;

@@ -35,6 +35,12 @@ export const MAX_STRUCTURAL_CHANGES_CEILING = 65536;
 export const MAX_MAPPING_STEPS_CEILING = 65536;
 export const MAX_ADDRESS_CORRECTIONS_CEILING = 65536;
 
+// A mark request is caller data nested inside a command, so its list length is bounded by a fixed
+// module ceiling rather than by a ninth caller allowance: the transaction allowance family stays
+// exactly the eight documented allowances, and a malformed command cannot allocate an unbounded
+// number of temporary mark records (M14.1-F05).
+export const MAX_MARK_REQUESTS_CEILING = 1024;
+
 export interface TransactionLimits {
     maxCommands: number;
     maxInsertedCodePoints: number;
@@ -134,7 +140,10 @@ function describeAllowance(value: unknown): string {
     return typeof value;
 }
 
-function rejectInvalidTransactionLimit(overrides: TransactionLimitOverrides | null, resolved: TransactionLimits): Finding[] {
+// The supplied allowance values are proved against the documented ceilings. The resolved record is
+// not needed here, and taking it would mean resolving a nested allowance record before its shape had
+// been proved, which is exactly the ordering M14.1-F02 removes.
+function rejectInvalidTransactionLimit(overrides: TransactionLimitOverrides | null): Finding[] {
     if (overrides === null || overrides === undefined) {
         return [];
     }
@@ -171,21 +180,107 @@ function rejectInvalidTransactionLimit(overrides: TransactionLimitOverrides | nu
     return found;
 }
 
-// The option record `applyTransaction` accepts. The record is proved before any allowance is read
-// out of it, then each allowance is proved, so no budget in this family can be widened by a record
-// the vocabulary never defines.
-export function rejectInvalidTransactionSettings(options: unknown): Finding[] {
-    const found = rejectInvalidAllowanceRecord(options, 'the transaction options', TRANSACTION_OPTION_KEYS, 'settings.invalid');
+/**
+ * The settings a transaction runs with, once proved. Every field is an engine-owned value: the
+ * caller's record is never kept, and the execution layer consumes only what this returns, so it
+ * cannot re-read caller data after validation (M14.1-F02).
+ */
+export interface TransactionSettings {
+    limits: TransactionLimitOverrides | null;
+    wire: WireLimitOverrides | null;
+    maxDiagnostics: number | null;
+    revision: number | null;
+}
 
-    if (found.length > 0) {
-        return found;
+export interface TransactionSettingsResult {
+    /** Null when the settings were refused; the reasons are in `diagnostics`. */
+    settings: TransactionSettings | null;
+    diagnostics: Finding[];
+}
+
+/** The engine's own copy of a proved transaction-limit record, so a caller cannot reach into it. */
+function frozenTransactionLimitCopy(overrides: TransactionLimitOverrides | null): TransactionLimitOverrides | null {
+    if (overrides === null || overrides === undefined) {
+        return null;
+    }
+
+    const supplied = overrides as unknown as Record<string, unknown>;
+
+    return Object.freeze({
+        maxCommands: supplied.maxCommands,
+        maxInsertedCodePoints: supplied.maxInsertedCodePoints,
+        maxAffectedOccurrences: supplied.maxAffectedOccurrences,
+        maxStructuralChanges: supplied.maxStructuralChanges,
+        maxMappingSteps: supplied.maxMappingSteps,
+        maxAddressCorrections: supplied.maxAddressCorrections,
+        maxWorkingCopyNodes: supplied.maxWorkingCopyNodes,
+        maxResultNodes: supplied.maxResultNodes,
+    }) as unknown as TransactionLimitOverrides;
+}
+
+/** The engine's own copy of a proved wire-limit record. */
+function frozenWireLimitCopy(overrides: WireLimitOverrides | null): WireLimitOverrides | null {
+    if (overrides === null || overrides === undefined) {
+        return null;
+    }
+
+    const supplied = overrides as unknown as Record<string, unknown>;
+
+    return Object.freeze({
+        maxEncodedBytes: supplied.maxEncodedBytes,
+        maxNestingDepth: supplied.maxNestingDepth,
+        maxDiagnostics: supplied.maxDiagnostics,
+    }) as unknown as WireLimitOverrides;
+}
+
+/**
+ * Prove and normalize the option record `applyTransaction` accepts, in the one required order:
+ *
+ *   1. the outer option record shape,
+ *   2. the nested wire and transaction-limit record shapes,
+ *   3. the permitted field values,
+ *   4. normalization of the accepted values into engine-owned records,
+ *   5. resolution of the effective allowances (which the caller does, once, from the normalized record).
+ *
+ * No nested allowance is read out of a record whose shape has not yet been proved, and a record whose
+ * shape failed is never read afterwards, so a malformed nested record cannot widen, default or bypass
+ * a budget and cannot be re-read later under a different reading of itself (M14.1-F02).
+ */
+export function normalizeTransactionSettings(options: unknown): TransactionSettingsResult {
+    const defaulted: TransactionSettings = { limits: null, wire: null, maxDiagnostics: null, revision: null };
+
+    // 1. Outer option record shape.
+    const outerFaults = rejectInvalidAllowanceRecord(options, 'the transaction options', TRANSACTION_OPTION_KEYS, 'settings.invalid');
+
+    if (outerFaults.length > 0) {
+        return { settings: null, diagnostics: outerFaults };
     }
 
     if (options === null || options === undefined) {
-        return [];
+        return { settings: defaulted, diagnostics: [] };
     }
 
     const record = options as Record<string, unknown>;
+    const suppliedLimits = record.limits;
+    const suppliedWire = record.wire;
+
+    // 2. Nested record shapes, before a single allowance is read out of either of them.
+    const shapeFaults: Finding[] = [];
+
+    shapeFaults.push(...rejectInvalidAllowanceRecord(suppliedLimits, 'the transaction limit record', TRANSACTION_LIMIT_KEYS, 'validation.settingsInvalid'));
+    shapeFaults.push(...rejectInvalidAllowanceRecord(suppliedWire, 'the wire limit record', WIRE_LIMIT_KEYS, 'validation.settingsInvalid'));
+
+    if (shapeFaults.length > 0) {
+        return { settings: null, diagnostics: shapeFaults };
+    }
+
+    // 4. The engine-owned copies exist before the values are proved, so every later read is of
+    // engine state rather than of a caller record an accessor could answer differently from.
+    const limitsCopy = frozenTransactionLimitCopy(suppliedLimits as TransactionLimitOverrides | null);
+    const wireCopy = frozenWireLimitCopy(suppliedWire as WireLimitOverrides | null);
+
+    // 3. Permitted field values.
+    const found: Finding[] = [];
     const suppliedDiagnostics = record.maxDiagnostics;
 
     if (suppliedDiagnostics === null || suppliedDiagnostics === undefined) {
@@ -212,12 +307,20 @@ export function rejectInvalidTransactionSettings(options: unknown): Finding[] {
         });
     }
 
-    const wire = record.wire as WireLimitOverrides | null | undefined;
+    found.push(...rejectInvalidWireSettings(wireCopy, wireLimitsOf(wireCopy)));
+    found.push(...rejectInvalidTransactionLimit(limitsCopy));
 
-    found.push(...rejectInvalidWireSettings(wire, wireLimitsOf(wire)));
-    found.push(...rejectInvalidAllowanceRecord(wire, 'the wire limit record', WIRE_LIMIT_KEYS, 'validation.settingsInvalid'));
-    found.push(...rejectInvalidAllowanceRecord(record.limits, 'the transaction limit record', TRANSACTION_LIMIT_KEYS, 'validation.settingsInvalid'));
-    found.push(...rejectInvalidTransactionLimit(record.limits as TransactionLimitOverrides | null, transactionLimitsOf(record.limits as TransactionLimitOverrides | null, 0)));
+    if (found.length > 0) {
+        return { settings: null, diagnostics: found };
+    }
 
-    return found;
+    return {
+        settings: {
+            limits: limitsCopy,
+            wire: wireCopy,
+            maxDiagnostics: suppliedDiagnostics === null || suppliedDiagnostics === undefined ? null : suppliedDiagnostics as number,
+            revision: suppliedRevision === null || suppliedRevision === undefined ? null : suppliedRevision as number,
+        },
+        diagnostics: [],
+    };
 }
