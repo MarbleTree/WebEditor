@@ -102,6 +102,7 @@ The implementation commit `9812e14d36315cd20dbf43e0c1aa13101f734c2c` was pushed 
 |---|---|
 | Run | [47277696208](https://github.com/MarbleTree/WebEditor/actions/runs/47277696208) (event `push`, branch `master`) |
 | Head SHA | `9812e14d36315cd20dbf43e0c1aa13101f734c2c` |
+| Created | `2026-12-04T05:57:56Z` (UTC; the Windows host ran the same verification at 2026-12-03 local) |
 | Status / conclusion | completed / **success** |
 | Job `engine` (`144855376077`) | completed / success |
 | Job `host` (`144855786948`) | completed / success |
@@ -124,8 +125,14 @@ Linux CI runtime: node v26.13.1. Windows host runtime: node v26.14.0.
 
 ### 4.3 Documentation head CI evidence
 
-The documentation commit that carries this report was pushed immediately after the implementation commit; its run is
-recorded in the addendum commit that follows (see `migration-log-v2.md`, WE-M1.4.1 entry).
+The documentation commit `8149b8cf70f1e32c2abb6990bed9ffd7db697655` (this report plus the `migration-log-v2.md` WE-M1.4.1
+entry) was pushed immediately after the implementation commit and triggered run
+[47280815123](https://github.com/MarbleTree/WebEditor/actions/runs/47280815123) (event `push`, branch `master`, created
+`2026-12-04T06:22:30Z` UTC), status completed / **success**, jobs `engine` `144865685385` and `host` `144866113276`, both
+completed / success. That run re-ran the whole suite against the unchanged engine: 41 files / 872 tests, 53 fixtures
+(19 accept / 34 refuse), bundle 301,974 bytes, 2 Playwright specs, 2 live Blazor interop specs, .NET build 0 warnings /
+0 errors and 122 .NET tests. The addendum commit that records this run is pushed immediately afterwards; its own run is
+reported in the WE-M1.4.1 submission notes to the reviewer.
 
 ---
 
