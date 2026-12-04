@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.3 | Date: 2026-12-03 | Status: current for WE-M1.3-R1
+Revision: 1.4 | Date: 2026-12-06 | Status: current for WE-M1.4.1
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -8,6 +8,9 @@ Every operation is total: it returns a result object, never throws for malformed
 Revision 1.3 records the WE-M1.3-R1 correctness hardening of that surface: numerically ordered caret boundaries, collision-free
 structural address identity, three independently bounded selection enumerations, and the corrected `moveCursor` ownership
 check. The nine entry points, their shapes and their statuses are unchanged.
+Revision 1.4 records the WE-M1.4.1 transaction and position-mapping foundation: `applyTransaction`, `mapPosition`,
+`mapSelection` and `isOwnedMapping` join the surface, the mutation primitives themselves remain deferred, and the
+transaction layer depends on selection and snapshot infrastructure in one direction only.
 
 ---
 
@@ -352,4 +355,90 @@ const at = createPosition(snap, { container: { path: [{ container: 'sections', i
 const moved = moveCursor(snap, at.position, 'forward', null);
 const sel = createSelection(snap, at.position, moved.position);
 const content = selectRange(snap, sel.selection, { maxFragments: 64 });
+```
+
+---
+
+## 9. Transactions and position mapping (WE-M1.4.1)
+
+The transaction layer sits above selection and snapshot infrastructure and nothing below it depends on it: `transaction ->
+selection -> snapshot/query infrastructure -> canonical model and validation`. Nothing in the layer touches the DOM,
+browser input, rendering or Blazor (ADR-011).
+
+```ts
+applyTransaction(snapshot, commands: unknown, options: unknown): TransactionResult
+mapPosition(mapping, position: unknown, options: unknown): MappedPositionResult
+mapSelection(mapping, selection: unknown, options: unknown): MappedSelectionResult
+isOwnedMapping(mapping: unknown): boolean
+```
+
+### 9.1 Command vocabulary
+
+Seven command kinds, each a closed record (`insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`,
+`mergeBlocks`, `setMarks`, `clearMarks`). Unknown kinds, unknown keys inside a command record, malformed addresses,
+positions, selections, mark requests and new identities are refused with a named `transaction.*` or reused engine code
+before any working copy is built. Every public position and selection is expressed in the **origin** snapshot's
+coordinate space; a command never reinterprets an origin address as a working-copy address. The supported kinds and
+refusal conditions are tabulated in `milestones/WE-M1.4-CommandCoverage.md`.
+
+### 9.2 Results
+
+| `TransactionResult` | Fields |
+|---|---|
+| always | `status`, `transaction: TransactionResult \| null`, `mapping: TransactionMapping \| null`, `diagnostics: Finding[]`, `truncated: boolean` |
+| statuses | `applied`, `no-change`, `refused`, `snapshot-mismatch` (the existing identity status, reused not invented) |
+| `TransactionResult` | `originSnapshotId`, `resultSnapshotId`, `commandsApplied`, `steps: MappingStepRecord[]`, `addressCorrections: AddressCorrection[]`, `budget: TransactionBudgetUsed` |
+
+`applied` carries a new validated snapshot and a usable mapping; `no-change` returns the **original snapshot identity**
+with an identity mapping and `commandsApplied: 0`; `refused` publishes neither. A failed command or a failed final
+validation aborts the whole transaction, so no partial snapshot, partial mapping or mutable working copy can escape.
+
+### 9.3 Codes
+
+Transaction-specific faults are named `transaction.*` and stay apart from upstream validation semantics:
+`transaction.commandListInvalid`, `transaction.commandInvalid`, `transaction.commandKindUnknown`,
+`transaction.addressForeign`, `transaction.budgetExceeded`, `transaction.workingCopyUnavailable`,
+`transaction.crossContainerUnsupported`, `transaction.primitiveUnavailable`, `transaction.mappingInvalid`,
+`transaction.mappingForeign`, `transaction.resultInvalid`. Reused engine codes keep their existing meaning:
+`validation.snapshotUnowned`, `settings.invalid`, `validation.settingsInvalid`, `validation.limit-exceeded`,
+`selection.addressInvalid`, `selection.offsetInvalid`, `selection.affinityInvalid`, `selection.containerUnresolved`,
+`selection.containerNotTextBearing`, `selection.selectionInvalid`, `textInvalid`, `markInvalid`, `identityInvalid`.
+
+### 9.4 Budgets
+
+`TransactionOptions { limits?, wire?, maxDiagnostics?, revision? }` carries eight allowances — `maxCommands`,
+`maxInsertedCodePoints`, `maxAffectedOccurrences`, `maxStructuralChanges`, `maxMappingSteps`,
+`maxAddressCorrections`, `maxWorkingCopyNodes`, `maxResultNodes` — each proved before use (same rule as every other
+option record) and each with its own ceiling. Defaults inherit the snapshot's own node budgets. Counts are charged
+**before** allocation: an over-budget command list is refused before the command records are copied, and the working-copy
+node pre-check runs before `canonicalText()` is ever called, so an oversized document never allocates a working copy.
+Selection budget refusal remains an expected transaction failure and the three selection enumeration ceilings are never
+bypassed.
+
+### 9.5 Mapping
+
+A `TransactionMapping` is immutable, module-private in construction, and bound to the exact origin and result snapshots.
+`isOwnedMapping` is the runtime proof; a hand-built look-alike refuses with `transaction.mappingInvalid`, and a mapping
+whose origin snapshot is not the one supplied refuses with `transaction.mappingForeign`. Mapping is derived from the
+executed steps, never from comparing two documents. `mapPosition` recomputes caret validity against the **result**
+snapshot and answers `unmappable` when a position has no valid destination rather than snapping elsewhere. `mapSelection`
+maps a logically collapsed selection as one caret at focus affinity by default and re-derives a non-collapsed range
+through the accepted selection contract; `normalize` is applied only when explicitly requested. See
+`milestones/WE-M1.4-PositionMappingContract.md`.
+
+### 9.6 What WE-M1.4.1 does not do
+
+`applyTransaction` validates, budgets and acquires the private working copy, then refuses with
+`transaction.primitiveUnavailable` because the mutation primitives belong to WE-M1.4.2–WE-M1.4.5. `mapPosition`
+replays an empty step list faithfully and refuses `unmappable` for steps it cannot yet replay. Undo/redo, history,
+inverse transactions, persistent command logs, cross-container editing, table/list/section structural editing, opaque
+content mutation, registry authoring and pending typing marks are out of this milestone.
+
+### 9.7 Minimal usage
+
+```ts
+const tx = applyTransaction(snap, [{ kind: 'insertText', container: at.container, offset: 3, text: 'hi\uD83D\uD83E\uD83D' }], null);
+if (tx.status === 'no-change') {
+  const at2 = mapPosition(tx.mapping, at.position, { affinity: 'downstream' });
+}
 ```

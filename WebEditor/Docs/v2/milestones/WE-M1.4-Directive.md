@@ -1,17 +1,168 @@
 # WE-M1.4 directive — Transactions, mutation commands and position mapping
 
-**Directive revision:** 1.0
-**Date:** 2026-12-03
-**Status:** **proposed, not authorized.** This document is a proposal produced by the WE-M1.3 implementation agent at
-the close of WE-M1.3. It is **not** an authorization. WE-M1.4 must not begin until WE-M1.3 receives architectural
-acceptance and this revision is separately reviewed and authorized.
-**Authorization:** none. No predecessor revision authorizes WE-M1.4. Authorization, if it happens, is a later revision
-of this document or an owner directive.
-**Predecessor:** WE-M1.3-R1 (`4f82853b51ee63d3aa0ff180b136ee8e2dd31d83`, the corrective hardening of WE-M1.3
-`198095d024212d27404ee6f2c83933432b2cc7df`; see `WebEditor/Docs/v2/WE-M1.3-R1-Completion.md` and
-`WebEditor/Docs/v2/WE-M1.3-Completion.md`).
-**Successor:** WE-M1.5 (undo/redo; not proposed here).
-**Scope:** WE-M1.4 only. Nothing in this proposal has been implemented.
+**Directive revision:** 2.0
+**Date:** 2026-12-06
+**Status:** **approved for implementation.** Revision 2.0 amends the revision 1.0 proposal below. Where revision 2.0
+resolves or changes a proposed decision, revision 2.0 takes precedence; the revision 1.0 text is retained below for
+history only.
+**Authorization:** WE-M1.4.1 is authorized immediately. WE-M1.4.2 – WE-M1.4.6 are planned checkpoints subject to
+acceptance of the WE-M1.4.1 foundation. WE-M1.5 must not begin until WE-M1.4 receives final architectural acceptance.
+**Predecessor:** WE-M1.3-R1, including its architectural closure (`7d732104aeb86dd126ac5e4d6d045625020dca3d`).
+**Successor:** WE-M1.5 — undo/redo and history.
+**Scope:** WE-M1.4 only.
+
+---
+
+## 1. Accepted baseline (re-verified before implementation)
+
+| Item | Value |
+|---|---|
+| Repository baseline | `7d732104aeb86dd126ac5e4d6d045625020dca3d` (branch `master`) |
+| Closure implementation | `73d37cf2f8144ae7e8bfcf5c425c6153cb613369` |
+| Pinned DocumentPlatform contract | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (unchanged) |
+| Canonical profile | `urn:djson:schema:v2:r0.4:profile:m1-flow` |
+| TypeScript tests at the baseline | 770 across 39 files |
+| .NET tests | 122 |
+| Upstream fixtures | 53 (19 accept / 34 refuse) |
+| Production engine bundle | 273,577 bytes |
+| Closure implementation Linux CI | `47253204885` |
+| Closure documentation Linux CI | `47257398718` |
+
+---
+
+## 2. Architectural constraints
+
+- Canonical DJSON v2 remains the sole document model; existing snapshots remain immutable and no parallel editable
+  document tree may exist. A temporary canonical working copy is permitted during transaction execution only.
+- Every successful changed result must pass the accepted canonical validation and snapshot construction path.
+- No intermediate transaction state may be published; derived transaction and mapping state is never serialized into DJSON.
+- The transaction layer carries no DOM, browser-input, rendering or Blazor dependency.
+- The accepted position, selection, traversal and ownership contracts are not weakened; DocumentPlatform and the pinned
+  upstream contract are not modified; previously accepted technical debt is preserved.
+
+---
+
+## 3. Authorized architecture decisions
+
+| AD | Decision | Contract document |
+|---|---|---|
+| AD-01 / PT-01 | `applyTransaction(snapshot, commands, options): TransactionResult`; atomic execution, private working copy, `applied` / `no-change` / `refused` outcomes, `snapshot-mismatch` preserved | `milestones/WE-M1.4-TransactionContract.md` |
+| AD-02 / PT-02 | Command vocabulary (`insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`) with origin-coordinate semantics and a coverage matrix | `milestones/WE-M1.4-CommandCoverage.md` |
+| AD-03 / PT-03 | Transaction-bound mapping owned by the transaction layer; `mapPosition` and `mapSelection`; mapping derived from executed operations, never from snapshot comparison | `milestones/WE-M1.4-PositionMappingContract.md` |
+| AD-04 | Insertion, deletion, replacement, split and merge mapping rules, including boundary affinity and the explicit `unmappable` outcome | `milestones/WE-M1.4-PositionMappingContract.md` |
+| AD-05 | Selection mapping and caret validity: collapsed selections map as one caret at focus affinity by default; caret validity is recomputed against the result snapshot; normalization is explicit only | `milestones/WE-M1.4-PositionMappingContract.md` |
+| AD-06 | Text mutation and formatting semantics: grapheme-safe endpoints, code-point offsets, no Unicode normalization, affinity-aware formatting inheritance, refusal on interior-grapheme endpoints | `milestones/WE-M1.4-TransactionContract.md` |
+| AD-07 | Structural editing and authored identities: explicit new identity for splits, first-paragraph identity for merges, reference safety, no implicit restructuring | `milestones/WE-M1.4-CommandCoverage.md` |
+| AD-08 | Mark application: non-collapsed selection inside one text-bearing container only; collapsed formatting commands refused; no pending typing marks | `milestones/WE-M1.4-CommandCoverage.md` |
+| AD-09 / PT-04 | Canonical validity and preservation: existing warning policy, no new contract violations, opaque content never mutated | `milestones/WE-M1.4-TransactionContract.md` |
+| AD-10 / PT-05 | Determinism: identical inputs produce byte-identical canonical output; no wall-clock, randomness or unordered iteration in canonical output | `milestones/WE-M1.4-Performance-Baseline.md` |
+| AD-11 / PT-06 | WE-M1.4 returns the result and forward mapping only; no history, undo/redo, inverse transactions, command logs, replay or persistent transaction ids | `milestones/WE-M1.4-TransactionContract.md` |
+| AD-12 / PT-05 | Runtime validation and resource management: normalized engine-owned records, documented budgets, no oversized allocation before budget checks, TD-34 and TD-40 preserved | `milestones/WE-M1.4-TransactionContract.md` |
+
+---
+
+## 4. Implementation checkpoints
+
+| Checkpoint | Deliverables |
+|---|---|
+| WE-M1.4.1 | Command and mapping contracts, ownership model, typed refusal vocabulary, option normalization, resource-budget contract, identity mapping, origin-coordinate semantics, working-copy lifecycle design, contract documents, initial tests. **Submitted for architectural review before WE-M1.4.2.** |
+| WE-M1.4.2 | Text mutation primitives, local run splitting/merging, formatting inheritance, grapheme-safe endpoint validation, single-container transforms |
+| WE-M1.4.3 | Structural mutation primitives, address transformation, explicit identity, reference safety, empty-paragraph behaviour |
+| WE-M1.4.4 | Basic mark mutation and identity position mapping for formatting-only changes |
+| WE-M1.4.5 | Atomic multi-command execution, sequential origin-coordinate mapping, failure atomicity, final canonical validation, mapping composition |
+| WE-M1.4.6 | Public API integration, runtime tests, browser interop, fixture verification, performance measurements, architecture documentation, completion report, proposed WE-M1.5 directive |
+
+---
+
+## 5. Source organization and dependency direction
+
+```text
+EditorEngine/src/transactions/
+  index.ts        layer record and public surface
+  types.ts        command, result, refusal and mapping vocabulary
+  validation.ts   runtime proof and normalization of caller command records
+  limits.ts       transaction resource budgets
+  execution.ts    atomic transaction execution
+  mapping.ts      transaction-bound position and selection mapping
+```
+
+Dependency direction: `transaction` → `selection` → snapshot/query infrastructure → canonical model and validation.
+The selection, snapshot and canonical model layers must not depend on transaction implementation details.
+
+---
+
+## 6. Required regression coverage
+
+The checkpoint coverage lists are recorded in `milestones/WE-M1.4-CommandCoverage.md` and
+`milestones/WE-M1.4-PositionMappingContract.md`: transaction lifecycle, text editing, structural editing, mark editing,
+position and selection mapping, and resource/canonical preservation, plus all inherited suites (770 TypeScript tests,
+122 .NET tests, 53 pinned fixtures, byte-stable round trips for the 19 accepted fixtures). No existing test may be
+removed or weakened.
+
+---
+
+## 7. Performance requirements
+
+Measure separately: command validation, working-copy construction, mutation execution, canonical validation, result
+snapshot construction, mapping construction, repeated position mapping and total transaction latency, across the
+document shapes listed in `milestones/WE-M1.4-Performance-Baseline.md`. Record actual times, memory, runtime versions
+and methodology; distinguish cold from warm measurements. Full snapshot copying must not be claimed as suitable for
+interactive editing at every document size without evidence. The inconsistent selection-refusal speedup ratios from the
+WE-M1.3-R1 closure review must be clarified.
+
+---
+
+## 8. Documentation deliverables
+
+Updated: this directive (revision 2.0), `ENGINE_API.md`, `migration-log-v2.md`, `WE-SECURITY-REGISTER.md`,
+`WE-TECHNICAL-DEBT.md`, `milestones/WE-M1.3-PositionAndSelectionContract.md` (mapping amendments).
+Created: `adr/ADR-011-TransactionsAndPositionMapping.md`, `milestones/WE-M1.4-TransactionContract.md`,
+`milestones/WE-M1.4-CommandCoverage.md`, `milestones/WE-M1.4-PositionMappingContract.md`,
+`milestones/WE-M1.4-Performance-Baseline.md`, `WE-M1.4-Completion.md`, and a proposed WE-M1.5 directive that does not
+authorize implementation.
+
+---
+
+## 9. Verification
+
+TypeScript strict type checking, the complete TypeScript suite, upstream fixture provenance, canonical byte-stability,
+production engine build, Playwright tests, live Blazor integration, .NET solution build, .NET publish, the complete .NET
+suite, Linux CI, and the transaction/mapping performance measurements. Record actual test counts, implementation SHA,
+upstream SHA, CI run ids, bundle size and known limitations; report failed runs and the corrections that followed.
+
+---
+
+## 10. Explicitly out of scope
+
+Undo/redo and history, inverse transactions, persistent command logs, arbitrary snapshot rebasing, collaboration and
+CRDT/OT, cross-container deletion and replacement, cross-cell editing, table/list/section structural editing, opaque-
+content mutation, registry authoring, advanced formatting, pending typing marks, clipboard integration, DOM
+synchronization, IME sessions, production Blazor editing integration, rendering and layout changes, incremental
+validation, structural sharing, DJSON specification changes and DocumentPlatform modifications.
+
+---
+
+## 11. Exit gate
+
+WE-M1.4 is ready for final architectural review when every authorized command has explicit scope and refusal behaviour;
+all changed results come from the accepted validation and construction path; failed transactions leave the origin
+snapshot unchanged and publish no partial result; mappings are transaction-bound, immutable and deterministic;
+multi-command coordinate semantics are implemented and tested; canonical identity, references, formatting and opaque
+content are preserved; no-change transactions preserve the original snapshot identity; all inherited and new suites pass;
+resource behaviour and performance are documented; no WE-M1.5 functionality exists; and the completion report matches
+the implementation.
+
+---
+
+## 12. Revision 1.0 proposal (superseded by revision 2.0 — retained for history)
+
+**Directive revision:** 1.0 · **Date:** 2026-12-03 · **Status:** proposed, not authorized.
+**Authorization:** none. **Predecessor:** WE-M1.3-R1 (`4f82853b51ee63d3aa0ff180b136ee8e2dd31d83`).
+**Baseline at proposal time:** 671 TypeScript tests (37 files), 122 .NET tests, 53 fixtures, bundle 273,043 bytes,
+Linux CI `47049987522`.
+
+The sections below are the revision 1.0 proposal as written at the close of WE-M1.3. They are kept so the reasoning
+behind the PT-nnn numbering remains readable; every decision they propose is superseded by the AD-nnn decisions above.
 
 ---
 

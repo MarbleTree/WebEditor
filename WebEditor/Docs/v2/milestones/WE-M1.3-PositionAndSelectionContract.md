@@ -207,6 +207,34 @@ Any WE-M1.4 transaction must satisfy these requirements against this contract; n
 8. **Derived state stays derived.** Story indexes, caret tables and fragments must never be serialized into the result
    document.
 
+### 9.1 Authorized amendments (WE-M1.4, ADR-011)
+
+WE-M1.4 directive revision 2.0 amends two of the requirements above and adds three. The amendments are authoritative for
+WE-M1.4 and later; the full semantics are in `milestones/WE-M1.4-PositionMappingContract.md`.
+
+- **Amendment to requirement 3 (collapse equality).** The original logical-equality requirement is too strong for
+  individual positions: two positions at the same logical boundary **may** map to different offsets when their affinities
+  differ, because insertion and deletion boundaries are affinity-sensitive by design. Equality is instead required of a
+  **logically collapsed selection**: it maps as one caret, focus affinity by default, and its mapped anchor and focus
+  remain logically collapsed. Endpoint roles (anchor stays anchor, focus stays focus) are preserved even when affinity
+  changes the ordered ordering, which may flip the reported `direction`.
+- **Amendment to requirement 4 (caret validity).** Recomputation is now observable: `mapPosition` re-reads the mapped
+  position against the result snapshot and reports the result's own `context`, and a position that is not valid there
+  answers `unmappable` rather than being snapped to a neighbouring boundary. Logical mapping never silently snaps to a
+  different grapheme boundary; normalization is applied only when a caller explicitly asks for it, and only through the
+  accepted selection contract against the result snapshot.
+- **Addition — mapping is transaction-bound.** A mapping belongs to the transaction layer, is immutable, is created only
+  through an authorized engine construction path, binds the exact origin and result snapshots, enforces snapshot
+  ownership, rejects fabricated mapping records, and is derived from the operations that actually executed — never from
+  comparing an origin document with a result document. The selection layer must not depend on transaction
+  implementation details.
+- **Addition — an explicit unmappable outcome.** When no valid destination exists (for example a merge or a structural
+  move with no compatible container), the mapping answers `unmappable`; an unrelated container is never silently chosen.
+- **Addition — origin coordinates.** Every public command position and selection is expressed in the origin snapshot's
+  coordinate space and is validated against the origin snapshot; a command's address is mapped through the preceding
+  successful commands' transformations before execution, and an origin address is never reinterpreted as a working-copy
+  address.
+
 ## 10. Verification of this contract
 
 - WE-M1.3: `tests/position-ownership.test.ts`, `tests/position-resolution.test.ts`, `tests/grapheme-unicode.test.ts`,
@@ -224,3 +252,9 @@ Any WE-M1.4 transaction must satisfy these requirements against this contract; n
   (36) — 99 further corrective regression tests for the empty-window rule and the closed structural vocabulary.
 - Full suite at the WE-M1.3-R1 closure: **39 test files, 770 tests, 0 failures** (563 inherited + 108 WE-M1.3-R1 + 99
   closure); no pre-existing test removed or weakened.
+- WE-M1.4.1 mapping foundation: `tests/m14-1-mapping-contract.test.ts` (33) pins the amendments in §9.1 — snapshot
+  scoping, affinity preservation, collapsed-selection focus default, recomputed caret validity, `unmappable` refusal,
+  fabricated-mapping and foreign-snapshot refusal, and explicit normalization only on request — and
+  `tests/m14-1-transaction-lifecycle.test.ts` (69) pins the transaction lifecycle around it.
+- Full suite at WE-M1.4.1: **41 test files, 872 tests, 0 failures** (563 inherited + 108 WE-M1.3-R1 + 99 closure +
+  102 WE-M1.4.1); no pre-existing test removed or weakened.

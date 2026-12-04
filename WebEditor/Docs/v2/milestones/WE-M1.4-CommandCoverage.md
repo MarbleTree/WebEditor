@@ -1,0 +1,107 @@
+# WE-M1.4 — Command coverage matrix
+
+**Status:** vocabulary authorized at WE-M1.4.1; per-command implementation status recorded per row
+**Date:** 2026-12-06
+**Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
+`urn:djson:schema:v2:r0.4:profile:m1-flow`. No canonical inline, block or mark kind is invented here; the kind tables
+are the pinned ones (`src/validation/validator.ts` `BLOCK_TYPES`, `INLINE_TYPES`, `KNOWN_MARK_TYPES`).
+
+## 1. The authorized command vocabulary
+
+| Command | Record keys (closed) | Initial scope | Implemented at |
+|---|---|---|---|
+| `insertText` | `kind, container, offset, affinity, text` | one supported text-bearing container | WE-M1.4.2 |
+| `deleteSelection` | `kind, selection` | one supported text-bearing container | WE-M1.4.2 |
+| `replaceSelection` | `kind, selection, text` | one supported text-bearing container, one atomic operation | WE-M1.4.2 |
+| `splitBlock` | `kind, container, offset, affinity, newId` | a supported paragraph under its existing parent | WE-M1.4.3 |
+| `mergeBlocks` | `kind, first, second` | adjacent compatible paragraphs under the same parent | WE-M1.4.3 |
+| `setMarks` | `kind, selection, marks` | supported existing inline mark vocabulary | WE-M1.4.4 |
+| `clearMarks` | `kind, selection, marks` | explicit removal of supported inline marks | WE-M1.4.4 |
+
+There is no other command kind. A command record carrying a field outside its row is refused with
+`transaction.commandInvalid`; an unknown `kind` is refused with `transaction.commandKindUnknown`.
+
+## 2. Canonical block kinds and command reach
+
+Pinned block kinds: `paragraph`, `heading`, `list`, `blockquote`, `code`, `table`, `image`, `horizontalRule`,
+`pageBreak`, `group`, `opaque`. Text-bearing kinds in the flow profile: `paragraph`, `heading`, `code`.
+
+| Block kind | `insertText` / `deleteSelection` / `replaceSelection` | `splitBlock` | `mergeBlocks` | `setMarks` / `clearMarks` |
+|---|---|---|---|---|
+| `paragraph` | supported | supported (authored identity preserved, explicit `newId`) | supported when adjacent, same parent, compatible metadata | supported |
+| `heading` | supported (text-bearing) | refused — splitting a heading is a structural restructure, not authorized | refused | supported |
+| `code` | supported (text-bearing) | refused | refused | supported |
+| `list`, `blockquote`, `group`, `table` | refused — not text-bearing | refused | refused | refused |
+| `image`, `horizontalRule`, `pageBreak` | refused — atomic, no interior position | refused | refused | refused |
+| `opaque` | refused — opaque content is never mutated | refused | refused | refused |
+| unknown / extension kind | refused — not a supported canonical kind | refused | refused | refused |
+
+A non-text-bearing container named by a text command refuses through the selection contract with
+`selection.containerNotTextBearing`; a container that does not exist refuses with `selection.containerUnresolved`; an
+address belonging to another snapshot refuses with `snapshot-mismatch` and the transaction status `snapshot-mismatch`.
+
+## 3. Inline occurrence categories and mutation reach
+
+Pinned inline kinds: `text`, `lineBreak`, `image`, `field`, `bookmark`, `tab`, `formula`, `symbol`, `link`, `av:`,
+`ext:`.
+
+| Inline category | Mutation authorized | Refusal condition |
+|---|---|---|
+| `text` | edited by text commands; runs split locally, merged only when full formatting and semantic metadata are equivalent | interior-grapheme endpoint refuses rather than snapping |
+| `lineBreak` | logical length 1; deleted only when the whole occurrence is selected | partial selection of one occurrence refuses |
+| supported atomic non-text (`image`, `field`, `bookmark`, `tab`, `ext:` names) | deletion only when the complete occurrence is selected and removal is canonically valid | partial selection refuses |
+| opaque inline occurrence (`av:` and opaque payloads) | **none** — inspectable, never mutated | any mutation refuses |
+| formatting mark | logical length 0 | never a mutation target on its own |
+
+## 4. Mark vocabulary
+
+`setMarks` and `clearMarks` name the canonical mark types from the pinned kind table:
+`bold`, `italic`, `underline`, `strike`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`, `hidden`,
+`link`, `color`, `highlight`, `font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`,
+`style`, `comment`, `insertion`, `deletion`, `formatChange`.
+
+A `MarkRequest` may name only the canonical mark attributes `type, style, double, href, title, target, value, styleId,
+description`. There is no extension carrier in a mark request, so a command cannot author extension data, a new style,
+font or other registry definition, or an opaque payload. `setMarks` adds or updates only the explicitly requested kinds
+and preserves unrelated marks; `clearMarks` removes only the explicitly named kinds. Conflicting or unsupported
+combinations refuse; partial modification of an opaque mark or opaque inline payload refuses.
+
+**Implementation status at WE-M1.4.1:** the record shape and every attribute type are proved (`transaction.markInvalid`),
+and an empty mark list is refused rather than treated as a no-op. Membership of `type` in the canonical kind table is
+enforced by the existing mark validation at WE-M1.4.4, when the mark primitives exist.
+
+## 5. Refusal conditions common to every command
+
+| Condition | Status | Code |
+|---|---|---|
+| snapshot not published by the snapshot layer | `invalid` | `validation.snapshotUnowned` |
+| option record malformed or unknown allowance | `invalid` | `validation.settingsInvalid` |
+| command list not an array | `invalid` | `transaction.commandListInvalid` |
+| list longer than `maxCommands` | `refused` | `transaction.budgetExceeded` |
+| command record malformed / unknown field | `invalid` | `transaction.commandInvalid` |
+| unknown command kind | `invalid` | `transaction.commandKindUnknown` |
+| inserted text not a string, or carries an unpaired surrogate | `invalid` | `transaction.textInvalid` |
+| total inserted code points above `maxInsertedCodePoints` | `refused` | `transaction.budgetExceeded` |
+| selection spans more than one container | `refused` | `transaction.crossContainerUnsupported` |
+| mark command with a collapsed selection | `refused` | `selection.selectionInvalid` |
+| `mergeBlocks` naming the same paragraph twice | `refused` | `selection.selectionInvalid` |
+| `splitBlock` without an explicit non-empty `newId` | `invalid` | `transaction.identityInvalid` |
+| working copy above `maxWorkingCopyNodes` | `refused` | `transaction.workingCopyUnavailable` |
+| validated non-empty list at WE-M1.4.1 | `refused` | `transaction.primitiveUnavailable` |
+
+## 6. Coordinate semantics for multi-command transactions
+
+1. Every supplied address is validated against the **origin** snapshot before anything executes.
+2. Each command's coordinates are then mapped through the preceding successful commands' recorded transformations.
+3. Commands execute in supplied order.
+4. A command whose mapped target no longer satisfies its preconditions refuses; the whole transaction is refused.
+5. An origin address is never reinterpreted as a working-copy address, and a command may not implicitly target a newly
+   created container through a fabricated origin address. Content created by one command is targeted by a later
+   transaction; transaction-local target handles are deferred.
+
+**Overlapping targets.** Two commands whose ranges overlap are executed in supplied order against the working copy, and
+the second command's coordinates are the mapping of its origin coordinates through the first command's recorded
+transformation. Where that mapping collapses (both endpoints land on the same boundary because the first command deleted
+the second command's content), the second command's preconditions are re-checked against the mapped target and it refuses
+rather than editing an unrelated range. Overlap is therefore observable and deterministic, never order-dependent by
+accident.

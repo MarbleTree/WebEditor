@@ -1,0 +1,221 @@
+# ADR-011 — Transactions, mutation commands and transaction-bound position mapping
+
+**Status:** accepted foundation (implemented at WE-M1.4.1, authorized by WE-M1.4 directive revision 2.0; submitted for
+architectural review before WE-M1.4.2 begins)
+**Date:** 2026-12-06
+**Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
+referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
+this ADR adds the mapping requirements that build on it.
+**Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
+`urn:djson:schema:v2:r0.4:profile:m1-flow`. The pinned upstream contract, its fixtures and its expectations are not
+modified by this decision.
+
+## Context
+
+WE-M1.3-R1 delivered immutable snapshots, structural addresses, ownership-checked queries, container-relative logical
+positions and cross-container selections, and closed four corrective findings plus an architectural closure patch. None
+of it mutates: there is no way to change a document, and a position created against one snapshot cannot be used against
+another. WE-M1.4 must add mutation and the mapping that connects an origin snapshot to a result snapshot without
+weakening any of that, and without becoming WE-M1.5 (undo/redo) or a collaborative editor.
+
+The open questions raised by WE-M1.4 directive revision 1.0 are resolved by revision 2.0 and recorded here: how a
+transaction obtains a mutable document at all when every published model is immutable, where position mapping lives,
+which coordinate space a multi-command transaction uses, what a mapping is allowed to remember, how formatting is
+inherited, and where the undo/redo boundary sits.
+
+## Decision
+
+### AD-01 — Transaction execution and the private working copy
+
+One pure entry point:
+
+```ts
+applyTransaction(snapshot, commands, options): TransactionResult
+```
+
+**The working copy route (the decision that could not be deferred).** A transaction that changes content needs a
+mutable canonical model, because the accepted mutation surface is ordinary model mutation. The only authorized route to
+one is the accepted pipeline: print the origin snapshot's own canonical text (`Snapshot.canonicalText()`) and read it
+back through the accepted reader (`loadDocument`) with the transaction's resolved node allowance. Three alternatives
+were considered and rejected:
+
+1. *Hand the snapshot's owned model to the transaction.* Rejected: `Snapshot`'s model field is private and the snapshot
+   layer's query surface is read-only by design (ADR-009). Widening that surface to expose an owned model would turn
+   the snapshot into a mutable object and break the guarantee that a published snapshot never changes.
+2. *Deep-copy the owned model inside the snapshot layer.* Rejected for this milestone: the copy would have to live in
+   the snapshot factory to reach the owned model, which puts transaction state in the snapshot layer and makes the
+   snapshot layer depend on the transaction layer — the dependency direction this milestone is required to keep
+   `transaction → selection → snapshot/query → canonical model`.
+3. *Round-trip through canonical text.* Chosen: it uses only published capabilities, keeps the snapshot layer untouched,
+   and the reader re-validates the copy, so an unvalidated model cannot be produced by accident. The cost is O(document)
+   per changed transaction, which is recorded as TD-42 rather than hidden; structural sharing and incremental
+   validation stay out of scope (ADR-009, directive §10).
+
+The copy is module-private: `acquireWorkingCopy` returns only whether the copy exists and how many nodes it holds. No
+model, and no partially mutated model, is ever handed to a caller.
+
+**Execution order is the contract.** Ownership → option proof → budget resolution → command-list proof and charge →
+command normalization → semantic validation against the **origin** snapshot → working-copy budget → working-copy
+acquisition → execution, final canonical validation, snapshot construction, mapping publication. Each step is placed so
+that a refusal at that step has allocated nothing the next step would have allocated.
+
+**Atomicity.** Any failed command or failed final validation aborts the whole transaction. Nothing escapes it: no
+partial snapshot, no partial mapping, no working copy, and the origin snapshot is unchanged in every outcome.
+
+**Outcomes.** `applied` (new validated snapshot plus mapping), `no-change` (the origin snapshot's own identity plus an
+identity mapping), and refusal (`refused`, `invalid`, `snapshot-mismatch`). `snapshot-mismatch` is the existing lookup
+status, kept verbatim, so a command naming another snapshot's container refuses exactly as the rest of the engine does.
+A no-op never manufactures a new snapshot: an empty command list returns the origin snapshot itself.
+
+### AD-02 — Command vocabulary and coordinate space
+
+Seven command kinds exist and nothing else: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`,
+`mergeBlocks`, `setMarks`, `clearMarks`. Each command record is proved against a closed key list before any field is
+read, so a caller typo refuses the command rather than being ignored. No canonical inline, block or mark kind is
+invented; the supported kinds and refusal conditions are tabulated in
+`milestones/WE-M1.4-CommandCoverage.md`.
+
+**All public command coordinates are in the origin snapshot's space.** For a multi-command transaction each supplied
+address is validated against the origin snapshot, then mapped through the preceding successful commands'
+transformations before that command executes; commands run in supplied order. An origin address is never reinterpreted
+as a working-copy address, and a command may not implicitly target a newly created container through a fabricated
+origin address — content created by one command is targeted by a later transaction. Transaction-local target handles
+are deferred, not introduced.
+
+`replaceSelection` is one atomic semantic operation, not a deletion and an insertion observed separately.
+
+### AD-03 — Mapping lives in the transaction layer
+
+Position mapping belongs to the transaction layer, not the selection layer:
+
+```ts
+mapPosition(mapping, position, options): MappedPositionResult
+mapSelection(mapping, selection, options): MappedSelectionResult
+```
+
+The selection layer keeps no transaction dependency. A mapping is **derived from the commands that actually executed**
+(one `MappingStepRecord` per executed command, plus `AddressCorrection` pairs for containers that moved), never from
+comparing a before document with an after document.
+
+**Ownership.** A mapping is published only through the module-private `publishMapping` path, which records it in a
+`WeakSet` and binds its internal state (origin snapshot, result snapshot, steps, corrections) in a `WeakMap`.
+`isOwnedMapping` is the runtime proof; a hand-built look-alike refuses with `transaction.mappingInvalid`. The published
+record is frozen, its steps and corrections are frozen, and its identity is an opaque per-process token that is never
+derived from a revision.
+
+### AD-04 — Transformation semantics (specified now, implemented at WE-M1.4.2+)
+
+The rules are fixed in `milestones/WE-M1.4-PositionMappingContract.md` before any mutation exists, so the primitives
+implement a written contract rather than inventing one: insertion at P of L units (before/at/after, upstream maps
+before the inserted content, downstream maps after it), deletion of `[A, B)` (inside collapses to A, both boundaries map
+to the resulting boundary), replacement as one atomic transformation (empty replacement text follows deletion, empty
+replacement range follows insertion), split (affinity chooses the original paragraph's end or the new paragraph's start)
+and merge (second paragraph offsets shift by the first paragraph's pre-merge logical length). Unaffected containers keep
+their logical content positions and receive corrected structural addresses. When no valid destination exists the
+outcome is explicitly `unmappable`; an unrelated container is never silently chosen.
+
+### AD-05 — Selection mapping and caret validity
+
+Individual positions at the same logical boundary may map differently when their affinities differ, so logical equality
+is no longer required to be preserved endpoint-by-endpoint. A **logically collapsed** selection maps as **one caret**,
+using focus affinity by default, and its mapped anchor and focus stay logically collapsed. A non-collapsed selection
+maps its endpoints independently, keeps endpoint roles, and re-derives the ordered range and direction through the
+accepted selection contract on the result snapshot; the range may collapse when selected content is removed.
+
+Cached grapheme validity is never carried across a mapping: the mapped position is re-read against the **result**
+snapshot, so caret validity is the result's own. Logical mapping never snaps to a different grapheme boundary;
+normalization happens only when the caller asks for it, explicitly, through the accepted selection contract.
+
+### AD-06 — Formatting inheritance (specified, not implemented)
+
+Insertion formatting comes from the accepted affinity-aware position context, preserving every applicable supported
+mark rather than one. Inheritance at container start/end, adjacent runs, empty paragraphs, atomic and opaque inline
+boundaries and replacement ranges is enumerated in the contract document; replacement formatting context is resolved
+from the original replacement range **before** deletion, so deletion cannot expose unrelated content to inherit from.
+If applicable formatting or metadata cannot be preserved safely, the operation refuses.
+
+### AD-07 — Authored identity
+
+Splitting preserves the original paragraph's identity and requires an explicit new ID for the tail; the engine never
+invents one, so random IDs, timestamps and counters are not used. Merging keeps the first paragraph's identity and
+refuses when removing the second would invalidate or ambiguously change an inbound reference; references are never
+rewritten automatically.
+
+### AD-08 — Mark mutation scope
+
+`setMarks` and `clearMarks` require a non-collapsed selection inside one supported text-bearing container. `setMarks`
+adds or updates only the explicitly requested supported mark kinds and preserves unrelated marks; `clearMarks` removes
+only the explicitly named kinds. A collapsed formatting command is refused in this milestone — it is not persistent
+typing state, and pending typing marks belong to future input integration.
+
+### AD-09 — Canonical validity and preservation
+
+Every changed result passes the accepted canonical validation and snapshot construction path, reusing existing
+diagnostics. Transaction-specific codes are named `transaction.*`; a fault that is really a selection precondition
+keeps the selection layer's own code, so the transaction layer never redefines an address, an offset or an affinity.
+The reader's tolerated-warning policy (including empty text runs) is preserved, no new violation is introduced, no
+unrelated content is repaired, and no new empty text run is generated. Opaque inline and block occurrences are never
+mutated; a selection containing them may be inspected but mutation refuses.
+
+### AD-10 — Determinism
+
+Identical origin content, commands and effective options produce byte-identical canonical result serialization.
+Snapshot identity is runtime-specific and is not required to match between runs. No wall-clock time, random number,
+global mutable counter or unordered iteration determines canonical output. The one random value in the layer — the
+mapping identity token — is runtime identity only and never reaches canonical output.
+
+### AD-11 — Undo/redo boundary
+
+WE-M1.4 returns the transaction result and the forward mapping only. No history stack, undo/redo command, inverse
+transaction, persistent command log, replay service, persistent transaction ID or history coalescing is introduced;
+WE-M1.5 defines those against this foundation.
+
+### AD-12 — Runtime validation and resource management
+
+Every new public record (command, selection, position, options, mapping, mapping options) is proved at runtime before
+any field is read, and normalized into engine-owned frozen copies; caller-owned inputs are never mutated or frozen.
+Eight transaction allowances are defined (`maxCommands`, `maxInsertedCodePoints`, `maxAffectedOccurrences`,
+`maxStructuralChanges`, `maxMappingSteps`, `maxAddressCorrections`, `maxWorkingCopyNodes`, `maxResultNodes`) with
+documented ceilings; the two node allowances inherit and are clamped to the origin snapshot's own node allowance, so a
+transaction may work in a smaller space than its snapshot but never a wider one. The three selection enumeration
+ceilings are reused and never bypassed. TD-34 and TD-40 stay registered; the transaction option record is new but is
+built to the accepted prove-before-read rule, so it does not reproduce the known validation-before-use defect.
+
+## Public surface placement
+
+The transaction entry points are exported from `src/transactions/index.ts` and re-exported by `src/index.ts`; they are
+**not** added to `src/api.ts`. `execution.ts` already imports `loadDocument` from `../api`, so putting `applyTransaction`
+in `api.ts` would create a module cycle (`api → transactions → api`). `publishMapping` and `createIdentityMapping` stay
+module-private exports: they are the construction path, reachable by callers only through `applyTransaction`'s result.
+
+## Consequences
+
+**Positive**
+
+- Snapshots stay immutable and the snapshot layer stays untouched, so ADR-009 and ADR-010 keep holding unchanged.
+- Dependency direction is enforced by construction: nothing in the snapshot, selection or canonical layers imports the
+  transaction layer.
+- Origin-coordinate commands plus recorded transformations make multi-command transactions deterministic and make the
+  mapping independent of any document comparison.
+- Proving budgets before allocation means a refusal costs a bounded amount of work and allocates nothing oversized.
+
+**Negative / accepted costs**
+
+- A changed transaction pays a full canonical print-and-re-read of the document (TD-42). Nothing in this milestone
+  claims that full copying is suitable for interactive editing at every document size; the measured numbers in
+  `milestones/WE-M1.4-Performance-Baseline.md` are the evidence, and structural sharing is deferred.
+- Mapping is transaction-bound only. Mapping across unrelated snapshots, revision rebasing and collaborative
+  transformation are out of scope and refuse.
+- Commands cannot target content created earlier in the same transaction, so some authoring sequences need two
+  transactions. Handles are deferred, not invented.
+- Cross-container deletion, replacement and mark editing refuse, so a selection spanning containers is inspectable but
+  not editable in this milestone.
+
+## Verification
+
+WE-M1.4.1: `tests/m14-1-transaction-lifecycle.test.ts` (69 tests) and `tests/m14-1-mapping-contract.test.ts` (33 tests)
+— 102 new tests over the delivered contracts: ownership and fabrication refusal, option proof, command normalization and
+caller independence, budget boundaries, origin-coordinate validation, no-change identity, mapping ownership, identity
+mapping, affinity override, foreign-snapshot refusal, collapsed-selection mapping, direction preservation, explicit
+normalization and the `unmappable` step outcome. The full TypeScript suite is **41 files / 872 tests** (770 inherited +
+102 new), with no pre-existing test removed or weakened.

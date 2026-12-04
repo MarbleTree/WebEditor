@@ -1,0 +1,526 @@
+// WE-M1.4.1 (AD-03, AD-04, AD-05): transaction-bound position and selection mapping.
+//
+// A mapping belongs to the transaction layer, never to the selection layer: it records what the
+// executed commands actually did, so a later position is remapped by replaying those records rather
+// than by comparing a before document with an after document. A mapping is immutable, is published
+// only through the construction path below, and binds the exact origin and result snapshots, so a
+// position from an unrelated snapshot is refused with the existing snapshot-mismatch status.
+//
+// WE-M1.4.1 authorizes the representation, the ownership model and identity mapping. The steps that
+// non-identity mappings will carry are produced by the mutation primitives of WE-M1.4.2-WE-M1.4.5.
+//
+// Caret validity is never carried across a mapping (AD-05): the mapped position is re-read against
+// the result snapshot through the accepted selection contract, so a caller sees the result's own
+// grapheme boundaries rather than the origin's.
+
+import { Snapshot } from '../snapshot/snapshot';
+import {
+    COLLAPSE_TARGET,
+    DocumentPosition,
+    DocumentSelection,
+    POSITION_AFFINITY,
+    SELECTION_CODE,
+    SELECTION_DIRECTION,
+    SELECTION_STATUS,
+} from '../selection/types';
+import { suppliedPosition, resolvePosition, normalizePosition } from '../selection/position';
+import { createSelection, getSelectionRange, collapseSelection } from '../selection/selection';
+import { SnapshotAddress, isSnapshotAddress, structuralPathsEqual } from '../traversal/types';
+import {
+    AddressCorrection,
+    DEFAULT_COLLAPSE_TARGET,
+    MAP_POSITION_OPTION_KEYS,
+    MAP_SELECTION_OPTION_KEYS,
+    MAPPING_STATUS,
+    MappingStepRecord,
+    MappedPositionResult,
+    MappedSelectionResult,
+    TRANSACTION_CODE,
+    TransactionMapping,
+} from './types';
+import { Finding, SEVERITY_ERROR } from '../validation/diagnostics';
+import { rejectInvalidAllowanceRecord } from '../validation/limits';
+
+// Opaque, unique, per-process mapping identity. It is never derived from a revision.
+let mappingSequence = 0;
+
+function nextMappingToken(): string {
+    mappingSequence += 1;
+
+    return 'mapping:' + mappingSequence.toString(36) + ':' + Math.random().toString(36).substring(2, 10);
+}
+
+// The ownership model, mirroring the accepted snapshot model. A mapping is published only through
+// `publishMapping`, which records it here; the WeakSet is what proves authenticity at runtime, so a
+// hand-built look-alike is refused rather than answered with whatever state it happens to carry.
+const OWNED_MAPPINGS = new WeakSet<object>();
+const MAPPING_STATE = new WeakMap<object, MappingInternalState>();
+
+interface MappingInternalState {
+    origin: Snapshot;
+    result: Snapshot;
+    steps: MappingStepRecord[];
+    corrections: AddressCorrection[];
+}
+
+export function isOwnedMapping(candidate: unknown): boolean {
+    return candidate !== null && typeof candidate === 'object' && OWNED_MAPPINGS.has(candidate);
+}
+
+/** The authorized construction path: an engine-owned mapping bound to two published snapshots. */
+export function publishMapping(origin: Snapshot, result: Snapshot, steps: MappingStepRecord[], corrections: AddressCorrection[]): TransactionMapping {
+    const frozenSteps: MappingStepRecord[] = [];
+
+    for (const step of steps) {
+        frozenSteps.push(Object.freeze({
+            kind: step.kind,
+            container: step.container,
+            startOffset: step.startOffset,
+            endOffset: step.endOffset,
+            removedLength: step.removedLength,
+            insertedLength: step.insertedLength,
+            targetContainer: step.targetContainer,
+            affinity: step.affinity,
+        }) as unknown as MappingStepRecord);
+    }
+
+    const frozenCorrections: AddressCorrection[] = [];
+
+    for (const correction of corrections) {
+        frozenCorrections.push(Object.freeze({
+            origin: correction.origin,
+            result: correction.result,
+        }) as unknown as AddressCorrection);
+    }
+
+    Object.freeze(frozenSteps);
+    Object.freeze(frozenCorrections);
+
+    const published = Object.freeze({
+        kind: 'transaction-mapping',
+        identity: nextMappingToken(),
+        originSnapshotId: origin.identity,
+        resultSnapshotId: result.identity,
+        steps: frozenSteps,
+        addressCorrections: frozenCorrections,
+    }) as unknown as TransactionMapping;
+
+    OWNED_MAPPINGS.add(published);
+    MAPPING_STATE.set(published, { origin, result, steps: frozenSteps, corrections: frozenCorrections });
+
+    return published;
+}
+
+/** The identity mapping: the origin snapshot is the result snapshot, so nothing moved. */
+export function createIdentityMapping(snapshot: Snapshot): TransactionMapping {
+    return publishMapping(snapshot, snapshot, [], []);
+}
+
+function mappingFinding(code: string, message: string): Finding {
+    return { code, severity: SEVERITY_ERROR, message, path: null };
+}
+
+/** Which half of a malformed position faulted, so the refusal names the accepted precondition. */
+function positionFaultCode(candidate: unknown): string {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        return SELECTION_CODE.addressInvalid;
+    }
+
+    const record = candidate as Record<string, unknown>;
+
+    if (!isSnapshotAddress(record.container)) {
+        return SELECTION_CODE.addressInvalid;
+    }
+
+    if (typeof record.offset !== 'number' || !Number.isSafeInteger(record.offset) || record.offset < 0) {
+        return SELECTION_CODE.offsetInvalid;
+    }
+
+    if (record.affinity !== POSITION_AFFINITY.upstream && record.affinity !== POSITION_AFFINITY.downstream) {
+        return SELECTION_CODE.affinityInvalid;
+    }
+
+    return SELECTION_CODE.selectionInvalid;
+}
+
+/** The engine's own frozen position, never the caller's object. */
+function frozenPosition(address: SnapshotAddress, offset: number, affinity: string): DocumentPosition {
+    return Object.freeze({
+        container: address,
+        offset,
+        affinity,
+    }) as unknown as DocumentPosition;
+}
+
+/**
+ * Replay the mapping's steps over one origin position. WE-M1.4.1 publishes only identity mappings,
+ * whose step list is empty, so the answer is the same position in the result snapshot. A mapping that
+ * carries steps is replayed by the mutation primitives of WE-M1.4.2+, which is where each step kind
+ * is defined; until then no destination is claimed, rather than a guessed one.
+ */
+function applySteps(steps: MappingStepRecord[], position: DocumentPosition): DocumentPosition | null {
+    if (steps.length > 0) {
+        return null;
+    }
+
+    return position;
+}
+
+export function mapPosition(mapping: unknown, position: unknown, options: unknown): MappedPositionResult {
+    const refuse = (code: string, message: string): MappedPositionResult => ({
+        status: MAPPING_STATUS.invalid,
+        position: null,
+        context: null,
+        changed: false,
+        diagnostics: [mappingFinding(code, message)],
+        truncated: false,
+    });
+
+    if (!isOwnedMapping(mapping)) {
+        return refuse(TRANSACTION_CODE.mappingInvalid, 'the mapping was not published by the transaction layer, so the positions it binds are unverified; the mapping is refused rather than applied.');
+    }
+
+    const state = MAPPING_STATE.get(mapping as Record<string, unknown>);
+
+    if (state === undefined) {
+        return refuse(TRANSACTION_CODE.mappingInvalid, 'the mapping carries no bound snapshots; a mapping is only usable through the transaction layer that published it.');
+    }
+
+    const optionFaults = rejectInvalidAllowanceRecord(options, 'the mapping options', MAP_POSITION_OPTION_KEYS, 'settings.invalid');
+
+    if (optionFaults.length > 0) {
+        return {
+            status: MAPPING_STATUS.invalid,
+            position: null,
+            context: null,
+            changed: false,
+            diagnostics: optionFaults,
+            truncated: false,
+        };
+    }
+
+    const suppliedAffinity = options === null || options === undefined ? null : (options as Record<string, unknown>).affinity;
+    let affinityOverride: string | null = null;
+
+    if (suppliedAffinity !== null && suppliedAffinity !== undefined) {
+        if (suppliedAffinity !== POSITION_AFFINITY.upstream && suppliedAffinity !== POSITION_AFFINITY.downstream) {
+            return refuse(TRANSACTION_CODE.affinityInvalid, 'an affinity override must be upstream or downstream; the supplied value is refused rather than ignored.');
+        }
+
+        affinityOverride = suppliedAffinity as string;
+    }
+
+    const originPosition = suppliedPosition(position);
+
+    if (originPosition === null) {
+        return refuse(positionFaultCode(position), 'a mapped position must name a snapshot-qualified container, a code-point offset and a supported affinity.');
+    }
+
+    if (originPosition.container.snapshotId !== state.origin.identity) {
+        return {
+            status: MAPPING_STATUS.mismatch,
+            position: null,
+            context: null,
+            changed: false,
+            diagnostics: [mappingFinding(TRANSACTION_CODE.addressForeign, 'the position belongs to a different snapshot than the one this mapping was built from; it is refused rather than rebased.')],
+            truncated: false,
+        };
+    }
+
+    const originRead = resolvePosition(state.origin, originPosition);
+
+    if (originRead.status !== SELECTION_STATUS.ok) {
+        return {
+            status: originRead.status,
+            position: null,
+            context: null,
+            changed: false,
+            diagnostics: originRead.diagnostics,
+            truncated: originRead.truncated,
+        };
+    }
+
+    const applied = applySteps(state.steps, originPosition);
+
+    if (applied === null) {
+        return {
+            status: MAPPING_STATUS.unmappable,
+            position: null,
+            context: null,
+            changed: false,
+            diagnostics: [mappingFinding(TRANSACTION_CODE.mappingForeign, 'the mapping records a transformation this layer cannot yet apply, so no destination is claimed for the position.')],
+            truncated: false,
+        };
+    }
+
+    const mapped = frozenPosition(
+        applied.container,
+        applied.offset,
+        affinityOverride === null ? applied.affinity : affinityOverride,
+    );
+
+    // Caret validity is recomputed against the result snapshot, never carried from the origin read.
+    const resultRead = resolvePosition(state.result, mapped);
+
+    if (resultRead.status !== SELECTION_STATUS.ok) {
+        return {
+            status: MAPPING_STATUS.unmappable,
+            position: null,
+            context: null,
+            changed: false,
+            diagnostics: resultRead.diagnostics,
+            truncated: resultRead.truncated,
+        };
+    }
+
+    const changed = mapped.offset !== originPosition.offset || !structuralPathsEqual(mapped.container.path, originPosition.container.path);
+
+    return {
+        status: MAPPING_STATUS.ok,
+        position: mapped,
+        context: resultRead.context,
+        changed,
+        diagnostics: [],
+        truncated: false,
+    };
+}
+
+export function mapSelection(mapping: unknown, selection: unknown, options: unknown): MappedSelectionResult {
+    const refuse = (status: string, code: string, message: string): MappedSelectionResult => ({
+        status,
+        selection: null,
+        direction: '',
+        collapsed: false,
+        anchorChanged: false,
+        focusChanged: false,
+        diagnostics: [mappingFinding(code, message)],
+        truncated: false,
+    });
+
+    if (!isOwnedMapping(mapping)) {
+        return refuse(MAPPING_STATUS.invalid, TRANSACTION_CODE.mappingInvalid, 'the mapping was not published by the transaction layer, so the positions it binds are unverified; the mapping is refused rather than applied.');
+    }
+
+    const state = MAPPING_STATE.get(mapping as Record<string, unknown>);
+
+    if (state === undefined) {
+        return refuse(MAPPING_STATUS.invalid, TRANSACTION_CODE.mappingInvalid, 'the mapping carries no bound snapshots; a mapping is only usable through the transaction layer that published it.');
+    }
+
+    const optionFaults = rejectInvalidAllowanceRecord(options, 'the mapping options', MAP_SELECTION_OPTION_KEYS, 'settings.invalid');
+
+    if (optionFaults.length > 0) {
+        return {
+            status: MAPPING_STATUS.invalid,
+            selection: null,
+            direction: '',
+            collapsed: false,
+            anchorChanged: false,
+            focusChanged: false,
+            diagnostics: optionFaults,
+            truncated: false,
+        };
+    }
+
+    const record = options === null || options === undefined ? null : (options as Record<string, unknown>);
+    const suppliedTarget = record === null ? null : record.collapse;
+    let target = DEFAULT_COLLAPSE_TARGET;
+
+    if (suppliedTarget !== null && suppliedTarget !== undefined) {
+        if (suppliedTarget !== COLLAPSE_TARGET.anchor &&
+            suppliedTarget !== COLLAPSE_TARGET.focus &&
+            suppliedTarget !== COLLAPSE_TARGET.orderedStart &&
+            suppliedTarget !== COLLAPSE_TARGET.orderedEnd) {
+            return refuse(MAPPING_STATUS.invalid, TRANSACTION_CODE.selectionInvalid, 'a collapse target must be one of the four documented collapse operations; the supplied value is refused rather than ignored.');
+        }
+
+        target = suppliedTarget as string;
+    }
+
+    const suppliedNormalize = record === null ? null : record.normalize;
+
+    if (suppliedNormalize !== null && suppliedNormalize !== undefined && typeof suppliedNormalize !== 'boolean') {
+        return refuse(MAPPING_STATUS.invalid, 'settings.invalid', 'caret normalization is requested explicitly with a boolean; the supplied value is refused rather than assumed.');
+    }
+
+    if (!isPlainSelection(selection)) {
+        return refuse(MAPPING_STATUS.invalid, TRANSACTION_CODE.selectionInvalid, 'a mapped selection must carry an anchor and a focus, each a snapshot-qualified position.');
+    }
+
+    const supplied = selection as Record<string, unknown>;
+    const anchor = suppliedPosition(supplied.anchor);
+    const focus = suppliedPosition(supplied.focus);
+
+    if (anchor === null || focus === null) {
+        const faulty = anchor === null ? supplied.anchor : supplied.focus;
+
+        return refuse(MAPPING_STATUS.invalid, positionFaultCode(faulty), 'a mapped selection endpoint must name a snapshot-qualified container, a code-point offset and a supported affinity.');
+    }
+
+    if (anchor.container.snapshotId !== state.origin.identity || focus.container.snapshotId !== state.origin.identity) {
+        return refuse(MAPPING_STATUS.mismatch, TRANSACTION_CODE.addressForeign, 'the selection belongs to a different snapshot than the one this mapping was built from; it is refused rather than rebased.');
+    }
+
+    const originSelection = frozenSelection(anchor, focus);
+    const provenance = createSelection(state.origin, originSelection.anchor, originSelection.focus);
+
+    if (provenance.status !== SELECTION_STATUS.ok) {
+        return {
+            status: provenance.status,
+            selection: null,
+            direction: '',
+            collapsed: false,
+            anchorChanged: false,
+            focusChanged: false,
+            diagnostics: provenance.diagnostics,
+            truncated: provenance.truncated,
+        };
+    }
+
+    // AD-05: a logically collapsed selection maps as one caret, using focus affinity by default, and
+    // its mapped endpoints stay logically collapsed.
+    if (provenance.collapsed) {
+        const collapsed = collapseSelection(state.origin, originSelection, target, null);
+
+        if (collapsed.status !== SELECTION_STATUS.ok) {
+            return {
+                status: collapsed.status,
+                selection: null,
+                direction: '',
+                collapsed: false,
+                anchorChanged: false,
+                focusChanged: false,
+                diagnostics: collapsed.diagnostics,
+                truncated: collapsed.truncated,
+            };
+        }
+
+        const mapped = mapPosition(mapping, collapsed.position, null);
+
+        if (mapped.status !== MAPPING_STATUS.ok) {
+            return {
+                status: mapped.status,
+                selection: null,
+                direction: '',
+                collapsed: false,
+                anchorChanged: false,
+                focusChanged: false,
+                diagnostics: mapped.diagnostics,
+                truncated: mapped.truncated,
+            };
+        }
+
+        const caret = mapped.position as DocumentPosition;
+        const resultSelection = frozenSelection(caret, caret);
+        const range = getSelectionRange(state.result, resultSelection);
+
+        return {
+            status: MAPPING_STATUS.ok,
+            selection: resultSelection,
+            direction: range.collapsed ? SELECTION_DIRECTION.collapsed : range.direction,
+            collapsed: range.collapsed,
+            anchorChanged: mapped.changed,
+            focusChanged: mapped.changed,
+            diagnostics: [],
+            truncated: false,
+        };
+    }
+
+    const mappedAnchor = mapPosition(mapping, originSelection.anchor, null);
+    const mappedFocus = mapPosition(mapping, originSelection.focus, null);
+
+    if (mappedAnchor.status !== MAPPING_STATUS.ok || mappedFocus.status !== MAPPING_STATUS.ok) {
+        const failed = mappedAnchor.status !== MAPPING_STATUS.ok ? mappedAnchor : mappedFocus;
+
+        return {
+            status: failed.status,
+            selection: null,
+            direction: '',
+            collapsed: false,
+            anchorChanged: false,
+            focusChanged: false,
+            diagnostics: failed.diagnostics,
+            truncated: failed.truncated,
+        };
+    }
+
+    let anchorMapped = mappedAnchor.position as DocumentPosition;
+    let focusMapped = mappedFocus.position as DocumentPosition;
+
+    // AD-05: normalization is never silent. It is applied only when the caller asks for it, through
+    // the accepted selection contract, against the result snapshot.
+    if (suppliedNormalize === true) {
+        const anchorNormalized = normalizePosition(state.result, anchorMapped, null);
+        const focusNormalized = normalizePosition(state.result, focusMapped, null);
+
+        if (anchorNormalized.status !== SELECTION_STATUS.ok || focusNormalized.status !== SELECTION_STATUS.ok) {
+            const failed = anchorNormalized.status !== SELECTION_STATUS.ok ? anchorNormalized : focusNormalized;
+
+            return {
+                status: failed.status,
+                selection: null,
+                direction: '',
+                collapsed: false,
+                anchorChanged: false,
+                focusChanged: false,
+                diagnostics: failed.diagnostics,
+                truncated: failed.truncated,
+            };
+        }
+
+        anchorMapped = anchorNormalized.position as DocumentPosition;
+        focusMapped = focusNormalized.position as DocumentPosition;
+    }
+
+    const resultSelection = frozenSelection(anchorMapped, focusMapped);
+    const derived = createSelection(state.result, resultSelection.anchor, resultSelection.focus);
+
+    if (derived.status !== SELECTION_STATUS.ok) {
+        return {
+            status: derived.status,
+            selection: null,
+            direction: '',
+            collapsed: false,
+            anchorChanged: false,
+            focusChanged: false,
+            diagnostics: derived.diagnostics,
+            truncated: derived.truncated,
+        };
+    }
+
+    return {
+        status: MAPPING_STATUS.ok,
+        selection: resultSelection,
+        direction: derived.direction,
+        collapsed: derived.collapsed,
+        anchorChanged: mappedAnchor.changed,
+        focusChanged: mappedFocus.changed,
+        diagnostics: [],
+        truncated: false,
+    };
+}
+
+function isPlainSelection(candidate: unknown): boolean {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(candidate);
+
+    return prototype === Object.prototype || prototype === null;
+}
+
+function frozenSelection(anchor: DocumentPosition, focus: DocumentPosition): DocumentSelection {
+    return Object.freeze({
+        anchor: Object.freeze({
+            container: (anchor as DocumentPosition).container,
+            offset: (anchor as DocumentPosition).offset,
+            affinity: (anchor as DocumentPosition).affinity,
+        }) as unknown as DocumentPosition,
+        focus: Object.freeze({
+            container: (focus as DocumentPosition).container,
+            offset: (focus as DocumentPosition).offset,
+            affinity: (focus as DocumentPosition).affinity,
+        }) as unknown as DocumentPosition,
+    }) as unknown as DocumentSelection;
+}
