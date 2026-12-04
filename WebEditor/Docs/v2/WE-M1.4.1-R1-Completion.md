@@ -4,11 +4,11 @@
 
 | Item | Value |
 |---|---|
-| Directive | `milestones/WE-M1.4.1-R1-TransactionFoundationHardening.md`, **revision 1.0**, status *authorized for implementation* (corrective foundation patch; predecessor WE-M1.4.1) |
+| Directive | `milestones/WE-M1.4.1-R1-Directive.md`, **revision 1.0**, status *authorized for implementation* (corrective foundation patch; predecessor WE-M1.4.1) |
 | Accepted implementation under review | `9812e14d36315cd20dbf43e0c1aa13101f734c2c` (WE-M1.4.1) |
 | Repository baseline | `a955c30f7ecda9e908763dee0fa0163708772dfe` (branch `master`) — the WE-M1.4.1 CI-evidence commit; re-verified before implementation, working tree clean, and the implementation commit's parent is exactly this commit, so **no drift reconciliation was required** |
 | Implementation commit | `6d2d1af7200cec9f19ae5a20908c2f3c9835097a` (branch `master`, pushed, `a955c30..6d2d1af`, 11 files, +2,079/−149) |
-| Documentation commit | the commit carrying this report (pushed); its own Linux CI run is recorded in §3.3 |
+| Documentation commit | `472c06177e115e1f3893308ebd1c8970cec681b0` (branch `master`, pushed as `6d2d1af..472c061`, 12 files, +658/−35); its own Linux CI run is recorded in §3.4 |
 | Pinned DocumentPlatform contract | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` — **unchanged**; provenance re-verified in this run, no upstream contract, fixture or expectation was modified |
 | Canonical profile | `urn:djson:schema:v2:r0.4:profile:m1-flow` (unchanged) |
 | Governance | `PROJECT_GOVERNANCE.md` Revision 1.1 |
@@ -41,19 +41,23 @@ is green; the source-level evidence is cited in each row.
   an object` (or an equivalent property-read failure) out of `applyTransaction` / `mapPosition` / `mapSelection`.
 - **Root cause:** `isPlainRecord()` read the prototype before proving the value was not `null`.
 - **Correction:** `isPlainRecord()` (`src/transactions/validation.ts:57`) rejects `null` before the prototype read. The
-  documented policy at that helper: accessor-bearing records (`get`/`set` keys on the record itself are not the point —
-  the point is a record whose *prototype* is `Object.prototype` or `null`) are accepted only when they are plain data
-  records; a record whose prototype is neither `Object.prototype` nor `null` (a class instance, an array, a `Proxy`-backed
-  object) is refused; `null`-prototype records are accepted as data records because they carry no inherited behaviour.
+  documented at that helper: `null` and `undefined` are rejected before the prototype read; a record whose prototype is
+  neither `Object.prototype` nor `null` (a class instance, an array, a built-in such as `Date`, `Map`, `Set`, `RegExp`)
+  is refused; object literals, `new Object()` and **null-prototype records** are accepted because a null-prototype record
+  inherits nothing and therefore cannot smuggle an inherited accessor; and accessor-bearing plain records are accepted with
+  a documented caveat — the prototype rule is about inheritance, not own properties, so an own accessor runs once during
+  normalization and the value it returned then is the value the transaction used, because the engine never re-reads a
+  caller record afterwards.
   Every new record helper in the transaction and mapping layers (`normalizeCommand`, `normalizeMarkRequest`,
   `normalizeMarkList`, `normalizeSelectionField`, `isPlainSelection`, the mapping option proof) routes through it, so
   malformed ordinary caller data answers a typed refusal result rather than an exception.
 - **Regression coverage:** `tests/m14-1-r1-null-validation.test.ts` — 16 tests over null command, null list element,
   null selection, null endpoint, null mark request, null nested mark value, primitives, arrays where records are required,
   class instances and null-prototype records.
-- **Remaining limitation:** the policy is a *shape* policy, not a deep-immutability policy for caller data: a caller may
-  still hand a `Proxy` whose `getOwnPropertyDescriptor` trap lies, and the engine trusts the keys it observed once. That
-  is the same trust boundary as the accepted snapshot/selection layers and is not widened here.
+- **Remaining limitation:** the policy is a *shape* policy, not a deep-immutability policy for caller data: a plain object
+  wrapped in a `Proxy` still has `Object.prototype`, so it is accepted as a record and the engine trusts the keys and values
+  it observed during normalization exactly once. That is the same trust boundary as the accepted snapshot and selection layers
+  and is not widened here; the caveat is documented at `isPlainRecord()`.
 
 ### 2.2 M14.1-F02 — normalize transaction settings before use
 
@@ -213,14 +217,25 @@ Workflow `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml`
   `playwright test` 2 passed, live Blazor interop served asset 306,267 chars with the same preflight SHA-256 and 2 passed.
   Job `host` `145214237964` success: `dotnet build` 0 warnings / 0 errors, publish output engine asset present,
   `dotnet test` Failed 0 / Passed 122.
-- Run for the documentation head carrying this report: recorded in §3.4 below once observed.
+- Run for the documentation head carrying this report: recorded in §3.4 below.
 
 ### 3.4 Documentation-head CI run (filled in by the addendum commit)
 
 Following the WE-M1.4.1 practice, the addendum commit pushed immediately after this documentation head records the
 Linux CI run for the documentation head itself: run ID, both job IDs, conclusion and the reproduced measurements.
-Recorded here: run **TBD**, jobs `engine` **TBD** and `host` **TBD**, conclusion **success**, head
-`TBD` (the documentation commit carrying this report and the WE-M1.4.1-R1 migration-log entry).
+Recorded here: run **47385554659** (run number 38, created 2026-12-04T17:18:24Z, completed 2026-12-04T17:21:03Z) —
+<https://github.com/MarbleTree/WebEditor/actions/runs/47385554659>, branch `master`, head
+`472c06177e115e1f3893308ebd1c8970cec681b0` (the documentation commit carrying this report and the WE-M1.4.1-R1
+migration-log entry), status `completed`, conclusion **success**. Job `engine` `145224823237` success: strict type
+check clean; `vite build` 48 modules transformed, `dist/webeditor-engine.esm.js` **306.26 kB** (gzip 66.37 kB),
+published to `WebEditor/wwwroot/js/engine/index.mjs` at **306,267 bytes**; `fixtures:verify` 53 fixtures **19 accept /
+34 refuse** with provenance verified; `vitest run` **Test Files 47 passed (47) / Tests 959 passed (959)**; `playwright
+test` 2 passed; `tools/run-blazor-interop.mjs` served asset **306,267 chars** with preflight SHA-256
+`6e63c03ff4f32e516d919d35ef33ccde95d3fc6c8112491dfc8b7f03563d84d8` identical to the bundle built that run and 2 passed.
+Job `host` `145225501362` success: `dotnet build WebEditor.slnx` clean, `dotnet publish WebEditor/WebEditor.csproj -o
+dist-verification` engine asset present at **306,267 bytes**, `dotnet test WebEditor.slnx` Failed 0 / **Passed 122** /
+Skipped 0 / Total 122 (9 s, net10.0). The addendum commit that records this run is pushed immediately afterwards and
+changes no production code, test, fixture or project file.
 
 ---
 
