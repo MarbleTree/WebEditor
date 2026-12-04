@@ -117,6 +117,11 @@ export interface StoryEntry {
     readonly occurrences: InlineOccurrenceRecord[];
     /** Cumulative logical offsets, one longer than the occurrence list. */
     readonly prefix: number[];
+    /** False when the prefix repeats an offset, which only an occurrence contributing no logical
+     * unit can do. The pinned contract requires a text run to be a non-empty string, but the reader
+     * preserves an empty run with a `validation.textEmpty` warning, so nothing downstream may assume
+     * the prefix strictly increases (WE-M1.3-R1 CP-01). */
+    readonly prefixStrictlyIncreasing: boolean;
     readonly segments: TextSegment[];
     /** Computed on demand; null until a caller needs caret positions. */
     caretOffsets: Uint32Array | null;
@@ -187,12 +192,17 @@ function buildStoryIndex(snapshot: Snapshot): StoryIndex {
         const textBearing = category === 'text-bearing';
         const occurrences = read.occurrences;
         const prefix: number[] = [0];
+        let prefixStrictlyIncreasing = true;
 
         for (let index = 0; index < occurrences.length; index += 1) {
             const unit = inlineLogicalLength(occurrences[index]);
 
             prefix.push(prefix[index] + unit);
             codePointTotal += unit;
+
+            if (unit === 0) {
+                prefixStrictlyIncreasing = false;
+            }
         }
 
         inlineCount += occurrences.length;
@@ -234,6 +244,7 @@ function buildStoryIndex(snapshot: Snapshot): StoryIndex {
             logicalLength: prefix[occurrences.length],
             occurrences,
             prefix,
+            prefixStrictlyIncreasing,
             segments,
             caretOffsets: null,
         };

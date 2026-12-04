@@ -197,11 +197,13 @@ export function structuralPathsEqual(first: StructuralPath, second: StructuralPa
  * The collision-free internal key of a structural path, or null when the path is not a well-formed
  * structural path. A container must be one of the containers the traversal can name and an index
  * must be a whole number, which is the same rule the accepted structural resolver applies before it
- * walks a path. Because the container half of every pair is drawn from that closed vocabulary, the
- * `container:index;` rendering is injective: no container name can be written that makes two
- * different paths share a key, which is what the human-readable rendering above cannot promise.
- * The key carries no snapshot identity, exactly as a raw path does, so every reader proves the
- * qualifier separately.
+ * walks a path. Membership is an own-property test, so an inherited JavaScript property name such as
+ * `constructor`, `toString` or `__proto__` is not in the vocabulary and is refused rather than
+ * borrowed from the prototype chain. Because the container half of every pair is drawn from that
+ * closed vocabulary, the `container:index;` rendering is injective: no container name can be written
+ * that makes two different paths share a key, which is what the human-readable rendering above
+ * cannot promise. The key carries no snapshot identity, exactly as a raw path does, so every reader
+ * proves the qualifier separately.
  */
 export function structuralPathKey(path: StructuralPath): string | null {
     let key = '';
@@ -209,7 +211,7 @@ export function structuralPathKey(path: StructuralPath): string | null {
     for (let index = 0; index < path.length; index += 1) {
         const step = path[index];
 
-        if (CONTAINER_CHILD[step.container] === undefined) {
+        if (!Object.hasOwn(CONTAINER_CHILD, step.container)) {
             return null;
         }
 

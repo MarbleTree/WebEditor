@@ -414,15 +414,89 @@ function suppliedFocusEntry(snapshot: Snapshot, selection: DocumentSelection): S
     return textEntryForAddress(storyIndexOf(snapshot), selection.focus.container) as StoryEntry;
 }
 
+/** The first prefix index whose value is at least `value`, or the last index when none reaches it. */
+function prefixIndexAtOrAbove(prefix: number[], value: number): number {
+    let low = 0;
+    let high = prefix.length - 1;
+
+    while (low < high) {
+        const middle = (low + high) >> 1;
+
+        if (prefix[middle] < value) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low;
+}
+
+/** The first prefix index whose value is strictly above `value`, or the last index when none does. */
+function prefixIndexAbove(prefix: number[], value: number): number {
+    let low = 0;
+    let high = prefix.length - 1;
+
+    while (low < high) {
+        const middle = (low + high) >> 1;
+
+        if (prefix[middle] <= value) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low;
+}
+
+interface SpanWindow {
+    /** First occurrence index the window can name, inclusive. */
+    first: number;
+    /** One past the last occurrence index the window can name, exclusive. */
+    last: number;
+}
+
+/**
+ * The occurrence-index range a fragment window can possibly name. The prefix is non-decreasing, so
+ * each half of the coverage test is one binary search over it. Both the preflight count and the
+ * enumeration traverse this same range with the same predicate, which is what keeps a counted span
+ * from naming something the enumeration then declines to emit (WE-M1.3-R1 CP-01).
+ */
+function spanWindow(entry: StoryEntry, low: number, high: number): SpanWindow {
+    if (high <= low) {
+        return { first: 0, last: 0 };
+    }
+
+    const prefix = entry.prefix;
+    const last = prefixIndexAtOrAbove(prefix, high);
+    const aboveLow = prefixIndexAbove(prefix, low);
+
+    return { first: aboveLow > 0 ? aboveLow - 1 : 0, last };
+}
+
+/**
+ * The one range-boundary rule the count and the enumeration share (WE-M1.3-R1 CP-01). An occurrence
+ * contributes selected content only when the fragment window holds content, the occurrence itself
+ * holds content, and the two overlap. A collapsed selection has an empty window, so it selects
+ * nothing at all, and an empty text run - which the pinned contract forbids but the reader preserves
+ * with a `validation.textEmpty` warning, repeating a prefix offset - is never selected content.
+ */
+function occurrenceSelected(start: number, end: number, low: number, high: number): boolean {
+    return high > low && end > start && end > low && start < high;
+}
+
 /** One inline occurrence inside a fragment, with container-relative and run-relative bounds. */
 function occurrenceSpans(entry: StoryEntry, low: number, high: number): OccurrenceSpan[] {
     const spans: OccurrenceSpan[] = [];
+    const window = spanWindow(entry, low, high);
+    const prefix = entry.prefix;
 
-    for (let index = 0; index < entry.occurrences.length; index += 1) {
-        const start = entry.prefix[index];
-        const end = entry.prefix[index + 1];
+    for (let index = window.first; index < window.last; index += 1) {
+        const start = prefix[index];
+        const end = prefix[index + 1];
 
-        if (end <= low || start >= high) {
+        if (!occurrenceSelected(start, end, low, high)) {
             continue;
         }
 
@@ -473,41 +547,29 @@ function readAllowance(record: Record<string, unknown>, key: string, ceiling: nu
 
 /** How many inline occurrences a fragment window covers, counted without building any of them. */
 function occurrenceSpanCount(entry: StoryEntry, low: number, high: number): number {
-    const prefix = entry.prefix;
+    const window = spanWindow(entry, low, high);
 
-    // An occurrence i is covered when prefix[i] < high and prefix[i + 1] > low. The prefix strictly
-    // increases, so each half of that test is one binary search.
-    let low1 = 0;
-    let high1 = prefix.length - 1;
+    if (window.last <= window.first) {
+        return 0;
+    }
 
-    while (low1 < high1) {
-        const middle = (low1 + high1) >> 1;
+    // A strictly increasing prefix means every index in the window is a non-empty occurrence that
+    // overlaps the window, so the window size is the count. A repeated prefix offset comes from an
+    // empty text run, so that window is walked with the same predicate the enumeration uses and an
+    // empty occurrence is counted exactly as it is (never as) emitted (WE-M1.3-R1 CP-01).
+    if (entry.prefixStrictlyIncreasing) {
+        return window.last - window.first;
+    }
 
-        if (prefix[middle] < high) {
-            low1 = middle + 1;
-        } else {
-            high1 = middle;
+    let count = 0;
+
+    for (let index = window.first; index < window.last; index += 1) {
+        if (occurrenceSelected(entry.prefix[index], entry.prefix[index + 1], low, high)) {
+            count += 1;
         }
     }
 
-    const afterLast = low1;
-
-    let low2 = 0;
-    let high2 = prefix.length - 1;
-
-    while (low2 < high2) {
-        const middle = (low2 + high2) >> 1;
-
-        if (prefix[middle] <= low) {
-            low2 = middle + 1;
-        } else {
-            high2 = middle;
-        }
-    }
-
-    const firstCovered = low2 - 1 < 0 ? 0 : low2 - 1;
-
-    return afterLast > firstCovered ? afterLast - firstCovered : 0;
+    return count;
 }
 
 export function selectRange(snapshot: Snapshot, selection: unknown, options: unknown): SelectionContentResult {
