@@ -282,6 +282,7 @@ Workflow `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml`
   `dotnet test` Failed 0 / Passed 122.
 - Run for the documentation head carrying this report: recorded in §3.4 below.
 - Run for the corrective follow-up implementation head `15f64bddc301d1bb5f44615954aeaafd81a9b40a`: recorded in §3.5 below.
+- Run for the corrective documentation head `1dffd793773b1079f3bf355ef01e39a50f81ae63`: recorded in §3.6 below.
 
 ### 3.5 Corrective follow-up CI run (M14.1-F07 implementation head)
 
@@ -301,7 +302,6 @@ recorded upstream SHA-256"; `vitest run` **Test Files 48 passed (48) / Tests 100
 Job `host` `145332856734` conclusion **success**: `dotnet build WebEditor.slnx` `0 Warning(s) 0 Error(s)`; publish output
 `dist-verification/wwwroot/js/engine/index.mjs` at **311,711 bytes**; `dotnet test WebEditor.slnx`
 `Passed! - Failed: 0, Passed: 122, Skipped: 0, Total: 122, Duration: 9 s` (`net10.0`).
-- Run for the corrective follow-up implementation head `15f64bddc301d1bb5f44615954aeaafd81a9b40a`: recorded in §3.5 below.
 
 ### 3.4 Documentation-head CI run (filled in by the addendum commit)
 
@@ -320,6 +320,29 @@ Job `host` `145225501362` success: `dotnet build WebEditor.slnx` clean, `dotnet 
 dist-verification` engine asset present at **306,267 bytes**, `dotnet test WebEditor.slnx` Failed 0 / **Passed 122** /
 Skipped 0 / Total 122 (9 s, net10.0). The addendum commit that records this run is pushed immediately afterwards and
 changes no production code, test, fixture or project file.
+
+### 3.6 Corrective documentation-head CI run (filled in by the addendum commit)
+
+Run **47420651557** (run number 41, created 2026-12-04T20:38:33Z, `engine` job completed 2026-12-04T20:39:43Z,
+`host` job completed 2026-12-04T20:41:17Z) — <https://github.com/MarbleTree/WebEditor/actions/runs/47420651557>,
+branch `master`, head `1dffd793773b1079f3bf355ef01e39a50f81ae63` (the corrective documentation commit carrying this
+report, the M14.1-F07 register updates and the migration-log follow-up entry), status `completed`, conclusion
+**success**.
+
+Job `engine` `145347971371` conclusion **success** (Linux, Node v26.13.1): strict type check clean; `vite build`
+**49 modules transformed**, `dist/webeditor-engine.esm.js` **311.71 kB** │ gzip **67.19 kB**, published to
+`WebEditor/wwwroot/js/engine/index.mjs` at **311,711 bytes**; `fixtures:verify` **53 fixtures, 19 accept / 34 refuse**,
+"provenance verified: every committed fixture matches its recorded upstream SHA-256"; `vitest run` **Test Files 48
+passed (48) / Tests 1001 passed (1001)** (13.88 s); `playwright test` **2 passed** (1.1 s); `tools/run-blazor-interop.mjs`
+served asset **311,711 chars** with preflight SHA-256
+`c7adee821594c46cdbb26829366043a2eec5ab3acc5de48e79be9e76356af0e1` reported identical to the bundle built that run and
+**2 passed** (2.0 s).
+
+Job `host` `145348652408` conclusion **success**: `dotnet build WebEditor.slnx` `0 Warning(s)` / `0 Error(s)`;
+`dotnet publish WebEditor/WebEditor.csproj -o dist-verification` engine asset present at **311,711 bytes**;
+`dotnet test WebEditor.slnx` `Passed! - Failed: 0, Passed: 122, Skipped: 0, Total: 122, Duration: 10 s` (`net10.0`).
+The addendum commit that records this run is pushed immediately afterwards and changes no production code, test,
+fixture or project file.
 
 ---
 
