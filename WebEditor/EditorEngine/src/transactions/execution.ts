@@ -87,7 +87,7 @@ import { Snapshot, createSnapshot, isOwnedSnapshot } from '../snapshot/snapshot'
 import { SnapshotOptions } from '../snapshot/types';
 import { SHAPE_LIMIT_CODE } from '../validation/model-shape';
 import { loadDocument, LoadOptions, LoadResult } from '../api';
-import { ModelLimitOverrides, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
+import { ModelLimitOverrides, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING, MODEL_DEPTH_CEILING } from '../validation/limits';
 import { Finding } from '../validation/diagnostics';
 import { LOOKUP_STATUS } from '../identity/types';
 import { SnapshotAddress, structuralPathsEqual } from '../traversal/types';
@@ -113,7 +113,7 @@ import {
 import { TransactionLimits, TransactionSettings, transactionLimitsOf, normalizeTransactionSettings, MAX_MARK_REQUESTS_CEILING } from './limits';
 import { CommandBudget, CommandNormalization, normalizeCommands } from './validation';
 import { createIdentityMapping, publishMapping } from './mapping';
-import { applyTextMutationCommand } from './textMutation';
+import { applyTextMutationCommand, isLogicallyEmptyTextEdit } from './textMutation';
 import { DocumentModel } from '../model/kinds';
 import { MappingStepRecord } from './types';
 
@@ -364,6 +364,24 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         };
     }
 
+    // 7b. A single supported text command that is provably a logical no-change is decided here, BEFORE the
+    // working-copy budget and before any copy is allocated (M14.2-F03). Ownership, settings proof, command-list
+    // proof and every semantic precondition in the origin snapshot have all run by this point, and the command
+    // shape itself proves the edit cannot alter canonical content: an empty insertion sitting on a caret, a
+    // collapsed deletion, or a collapsed replacement whose text is empty. Deciding here means no working copy
+    // is acquired, no text run is reconstructed or normalised, and the original snapshot identity is preserved
+    // exactly. commandsApplied counts commands that actually changed the document, so it stays 0.
+    if (normalized.commands.length === 1 && isLogicallyEmptyTextEdit(origin, normalized.commands[0])) {
+        return {
+            status: TRANSACTION_STATUS.noChange,
+            snapshot: origin,
+            mapping: createIdentityMapping(origin),
+            commandsApplied: 0,
+            diagnostics: [],
+            truncated: false,
+        };
+    }
+
     // 8. The working-copy budget is charged before the copy is allocated. The bound is the conservative
     // preflight bound documented at workingCopyNodeBound, so a copy that cannot even hold the origin
     // content is refused without serialising or re-reading anything.
@@ -433,10 +451,36 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // The result-node allowance is handed to the canonical walk bound, so an over-budget result refuses
     // rather than publishing an oversized snapshot. The revision follows the accepted option semantics:
     // an explicit setting wins, otherwise the origin revision is retained.
+    // M14.2-F05. The model allowances the origin snapshot was built under are inherited instead of left to
+    // the global defaults, so a mutation cannot silently widen a constraint the origin satisfied. A published
+    // snapshot reports the depth family only through its combined depthBound, so the family is rebuilt from
+    // that sum and the published depthBound is therefore identical to the origin's, which is the bound the
+    // canonical walk enforces. The split of the sum, and the text-run, inline-extension and resource-inline
+    // allowances, are not recoverable from a published snapshot; when the reconstruction would fall outside
+    // the accepted depth ceilings the family is left at the defaults, which is the inherited behaviour and is
+    // recorded as technical debt rather than widened here without review.
+    const originDepthSum = (origin.limits.depthBound - 16) / 4;
+    const inheritedTableDepth = Math.min(8, Math.max(1, originDepthSum - 2));
+    const inheritedListDepth = Math.min(16, Math.max(1, originDepthSum - 1 - inheritedTableDepth));
+    const inheritedBlockDepth = originDepthSum - inheritedListDepth - inheritedTableDepth;
+    const depthIsInheritable =
+        Number.isSafeInteger(originDepthSum) &&
+        inheritedBlockDepth >= 1 &&
+        inheritedBlockDepth <= MODEL_DEPTH_CEILING &&
+        inheritedListDepth <= MODEL_DEPTH_CEILING &&
+        inheritedTableDepth <= MODEL_DEPTH_CEILING;
+    const resultModelLimits: ModelLimitOverrides = { maxNodes: limits.maxResultNodes };
+
+    if (depthIsInheritable) {
+        resultModelLimits.maxBlockDepth = inheritedBlockDepth;
+        resultModelLimits.maxListDepth = inheritedListDepth;
+        resultModelLimits.maxTableDepth = inheritedTableDepth;
+    }
+
     const built = createSnapshot(copy.model as DocumentModel, {
-        limits: { maxNodes: limits.maxResultNodes },
+        limits: resultModelLimits,
         wire,
-        maxDiagnostics: maxFindings,
+        maxDiagnostics: settings.maxDiagnostics === null ? origin.limits.maxDiagnostics : settings.maxDiagnostics,
         revision: settings.revision ?? origin.revision,
     });
 
