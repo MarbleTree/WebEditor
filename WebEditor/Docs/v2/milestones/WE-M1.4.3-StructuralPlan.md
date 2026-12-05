@@ -1,8 +1,9 @@
 # WE-M1.4.3 — Structural Mutation Implementation Plan
 
-**Status:** Proposed plan awaiting architectural review. **Not authorized for
-implementation.** No `splitBlock` or `mergeBlocks` code exists in the engine, and none will be written until this plan
-receives architectural acceptance.
+**Status:** **Architecturally accepted and authorized for implementation** (WE-M1.4.3 directive, 2026-12-06). The
+directive's amendments supersede any conflicting statement in this plan; §20 records the amendments as applied and §21
+records the implemented coverage. WE-M1.4.4 and every later checkpoint remains unauthorized pending architectural
+acceptance of WE-M1.4.3.
 
 **Prepared from:** WE-M1.4 directive revision 2.0 (AD-07), the pinned WE-M1.4.2-R1 implementation baseline
 `6be9da4ab24a58e35970a4cfdb5b5e7fdc27d907`, and the accepted contracts (transaction contract, command coverage,
@@ -10,7 +11,9 @@ position-mapping contract §6, position and selection contract, ADR-011).
 
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
 
-**Baseline for implementation:** the WE-M1.4.3-CP0 head (this plan's §19 records the SHA once CP0 lands).
+**Repository baseline for implementation:** `6ab300d5aec7822bc5a03a12bf90466d90bed0a6` (the WE-M1.4.3-CP0 acceptance
+head). **Accepted CP0 implementation:** `033214db9a03068b652603d1b350ebcf6a715481`. **Pinned upstream:**
+`78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
 
 ---
 
@@ -273,11 +276,23 @@ inherited model, wire and diagnostic allowances (CP01 and CP03). Nothing publish
 - No result snapshot, no mapping, no partial tree on any refusal.
 - Origin snapshot identity is unchanged on every refusal path (already proven for text mutations; the structural
   primitives must not acquire a working copy before a predictable budget refusal).
-- Warning safety: the CP04 approach extends to structural mutation. The plan proves the invariant at source level —
-  structural mutation never creates a text run, never copies a mark set, and never modifies an inline item — so no
-  warning-bearing occurrence can be duplicated or partitioned. The zero-length occurrence invariant is asserted
-  before publication. If the architect finds a structural path that does copy marks or runs, the CP04 warning
-  comparison through the canonical validation path becomes mandatory instead.
+- **Warning safety (corrected per AD-S04).** The statement above that structural mutation "never creates a text run,
+  never copies a mark set, and never modifies an inline item" is **contradictory** and was corrected before
+  implementation: splitting **does** reconstruct the ordinary text run that straddles the split boundary, and merging
+  **does** copy whole inline occurrences (each carrying its own mark set) into the surviving paragraph. The implemented
+  invariant is therefore the narrower one that actually holds: **structural mutation never partitions, duplicates or
+  drops a protected or warning-bearing occurrence.** Every run that would be cut at the boundary is first tested with
+  the accepted CP0 predicates `markSetSemanticallySafe()` and `protectedTextRun()`; a protected run straddling the
+  boundary refuses with `transaction.resultInvalid` before any working copy is acquired, so the run is either moved
+  whole (into the head or the tail) or the operation refuses. Reconstructed straddle runs carry a **copy** of the
+  origin run's mark set only in the semantically-safe case, which cannot introduce a tolerated canonical violation.
+  Paragraph `format` and `layout` records are copied only after the pinned validator's `formatFindings` and
+  `blockLayoutFindings` checks have been confirmed to emit **only** `SEVERITY_ERROR` diagnostics, so copying an
+  understood paragraph record cannot introduce or worsen a tolerated warning. Zero-length occurrences are preserved
+  whole under AD-S01 and are never duplicated or removed. Diagnostic truncation is never used to establish warning
+  safety: the origin's own diagnostic allowance is inherited (CP01/CP03) and final canonical validation of the result
+  remains mandatory, so any new violation is reported as an error that refuses publication. A source-level invariant
+  with permanent regression evidence is the accepted form; no general warning-tracking subsystem was introduced.
 
 ---
 
@@ -293,25 +308,46 @@ inherited model, wire and diagnostic allowances (CP01 and CP03). Nothing publish
 
 ---
 
-## 18. Open questions for the architect
+## 18. Open questions for the architect — now answered
 
-These are reported, not answered. Implementation must not proceed on an assumption for any of them:
+The WE-M1.4.3 directive answers every question below. The answers are recorded here as the implemented policy; the
+original wording is retained so the resolution is traceable.
 
-1. **Empty-paragraph outcome.** Is a split at offset 0 or at the container end (producing an empty paragraph)
-   authorized, or must it refuse? The pinned validator accepts empty paragraphs, but the coverage matrix does not state
-   the boundary rule.
-2. **Tail metadata copy set.** Which paragraph metadata fields may the tail of a split carry, given that copying `list`
-   or `comment` records changes numbering and comment-attachment semantics? The conservative default in §10 refuses
-   splits of paragraphs carrying those records.
-3. **Reference rewriting.** Are inbound references into the tail half of a split, or to the retired block of a merge,
-   ever rewritable, or always refused? §8 assumes refusal.
-4. **Mapped cross-container selections.** §14: publish or refuse a selection whose mapped endpoints land in different
-   containers?
-5. **Split inside an unsupported atomic occurrence.** §12 assumes refusal; confirm the diagnostic code.
-6. **Sibling correction cost.** Is a full sibling-chain address correction set acceptable for a deep document, or does
-   the architect want a bounded representation for the common case (single-parent insertion)?
-7. **Structural merge of runs at the join.** §4 keeps the M14.2-F02 barrier rule; confirm that no structural
-   normalization is authorized at the join.
+1. **Empty-paragraph outcome — authorized (Q1).** Splitting at the start, middle and end of a paragraph is authorized,
+   as is splitting an empty paragraph into two empty paragraphs. The original paragraph retains its authored identity
+   and the tail receives the explicitly supplied `newId`. No empty text run is created to represent an empty paragraph:
+   an empty paragraph's inline collection stays empty.
+2. **Tail metadata copy set — field-by-field matrix from the pinned canonical BlockModel (Q2).** Understood paragraph
+   formatting (`format`, `layout`) and style references (`styleId`) are copied to the tail. Authored identity, list/numbering
+   attachments, comment/annotation attachments and unknown extension metadata are **never** copied through a generic clone.
+   Splitting a paragraph carrying an unsupported semantic attachment refuses. For merging, understood paragraph metadata
+   must be equivalent; equality of unsupported semantic attachments does **not** establish safe merging, and no metadata
+   precedence or conflict-resolution rule was invented.
+3. **Reference rewriting — never authorized (Q3).** No reference rewriting or relocation is authorized. References to the
+   original retained identity are preserved where their semantics remain valid. Removal of a paragraph identity with inbound
+   references refuses, and any operation that would require reference relocation or rewriting refuses. The pinned reference
+   target vocabulary was verified against the actual contract (§8.1 records the finding): the reference index is registry-keyed
+   (namespaces `styles`, `numbering`, `numberingInstances`, `resources`) and edges are keyed by **source** node address, so
+   there is no representation of an inbound reference to a document node and no text-range references exist. The ambiguity is
+   documented rather than resolved by inventing a text-range reference form.
+4. **Mapped cross-container selections — published (Q4).** A valid mapped cross-container selection is published; endpoint
+   roles, direction and affinity follow the accepted mapping contract. Cross-container selection **representation** is distinct
+   from cross-container **mutation** authorization, and a valid mapped selection is never collapsed or refused merely because a
+   text mutation cannot currently consume it.
+5. **Split inside an unsupported atomic occurrence — refused, code confirmed (Q5).** Atomic inline occurrences occupy one
+   logical unit, so there is no representable integer logical position inside one. Splitting at a valid boundary before or after
+   an explicitly supported atomic occurrence is authorized and preserves each occurrence whole. Malformed or out-of-range offsets
+   use the existing position-validation diagnostics; interior-grapheme text positions use `selection.cursorNotCaret`. Relocation of
+   opaque or unsupported inline content whose contextual semantics are not established refuses. §21 records the actual supported-kind
+   coverage.
+6. **Sibling correction cost — full explicit correction set authorized (Q6).** Bounded address corrections are authorized for
+   this checkpoint. Every materialized correction, including required descendant corrections, is charged. Preflight enumeration
+   and budget checks run **before** allocating correction records, all affected structural addresses are corrected while logical
+   offsets are preserved, and allowance exhaustion refuses atomically. Compact prefix transformations may be recorded as a future
+   optimization but are not required now (§13.1 records it as deferred).
+7. **Structural merge of runs at the join — no normalization authorized (Q7).** Adjacent text runs are never coalesced during
+   structural mutation. Merging concatenates the supported inline collections in logical order without normalizing; splitting
+   reconstructs only the ordinary text run that straddles the boundary. Existing run boundaries and zero-length barriers are preserved.
 
 ---
 
@@ -332,3 +368,39 @@ Planned permanent suites, to be added when implementation is authorized:
 Verification pipeline unchanged from CP0: strict type-check, full TypeScript suite, 53 upstream fixtures plus
 provenance, canonical byte stability, production build and asset publication, Playwright, live Blazor interop, .NET
 build and 122 tests, Linux CI.
+
+---
+
+## 20. Amendments applied by the WE-M1.4.3 directive
+
+| ID | Amendment as implemented |
+|---|---|
+| AD-S01 | **Zero-length occurrence ownership.** For a split at logical offset `P`: empty occurrences before `P` remain in the head; empty occurrences exactly at `P` move to the tail; empty occurrences after `P` move to the tail. The partition is independent of affinity. Relative occurrence ordering and complete metadata are preserved, and tolerated empty occurrences are never duplicated or removed. |
+| AD-S02 | **Grapheme validity after merging.** A merge can create a grapheme cluster across the former paragraph boundary. The mapped logical offset is preserved, caret validity is recomputed against the result snapshot, and no mapped position is implicitly normalized or snapped. Callers use the existing explicit normalization API. Permanent tests cover combining characters and other Unicode boundary cases at the join. |
+| AD-S03 | **Complete resource accounting.** All applicable origin and newly created occurrences are accounted for: reconstructed text runs, copied supported formatting records, mark records, structural corrections and all applicable canonical nodes. Result-node growth is not derived from the number of created paragraphs alone; the accepted `createSnapshot` walk bound enforces `maxResultNodes`. The structural plan's resource table (§15) is reconciled with the implementation in §21. Engine-controlled enumeration and allocation stay bounded, exact inherited model/wire/diagnostic constraints are retained, and final canonical validation remains mandatory. |
+| AD-S04 | **Warning safety.** The contradictory statement in §16 is corrected (see the corrected bullet). Structural splitting can create reconstructed text runs and copy safe mark sets, so the accepted predicates `markSetSemanticallySafe()` and `protectedTextRun()` are reused; protected or warning-bearing content is never partitioned or duplicated. Paragraph formatting copies were verified unable to introduce or worsen a tolerated canonical violation. Zero-length occurrences are preserved. Diagnostic truncation never establishes false warning safety. |
+| Vocabulary | The exported validator mark vocabulary `KNOWN_MARK_TYPES` is now runtime-immutable (`Object.freeze`), so the transaction layer's safety predicate cannot be silently mutated at runtime. |
+| Helpers | Obsolete private helpers were removed where appropriate without expanding the public engine API; the public surface stays `applyTransaction`, `isOwnedMapping`, `mapPosition`, `mapSelection`. |
+
+## 21. Implemented coverage record
+
+1. **Module:** `src/transactions/structuralMutation.ts` (new, narrowly scoped). Dispatched from `execution.ts` beside the
+   text-mutation step; structural step records and address corrections are published through `mapping.ts`. No parallel editable
+   document model, no intermediate snapshot publication, no multi-command execution.
+2. **Supported parents for split:** paragraphs whose parent is the document root, a `section`, a `group`, a `listItem`, or a
+   table cell — i.e. every canonically valid paragraph position. The tail is inserted immediately after the origin under the
+   same parent with no reparenting or restructuring. Structural path lengths are never assumed (the section step is included).
+3. **Supported paragraph metadata copied to the tail:** `format`, `layout` and `styleId` (deep-copied for understood plain
+   values). Refused paragraph attachments: `list`, `comment`, `annotation`, any `ext:` extension carrier on the block, and any
+   unknown block-level extension bag. A paragraph can never canonically carry `format.numbering` (`validation.numberingFieldMisplaced`),
+   so numbering attachment is refused at the block `list` record level.
+4. **Supported inline kinds relocated whole:** every non-opaque, non-`ext:` inline kind in the pinned vocabulary (text runs,
+   marks-bearing runs, images, links, footnotes, inline extensions with well-formed carriers, zero-length barriers). Refused
+   relocation: `opaque` items and `ext:`-prefixed inline types, whose contextual semantics are not established.
+5. **Reference vocabulary finding (ambiguity reported, not invented):** the pinned contract's reference index is registry-keyed
+   only, edges are keyed by source node address, no edge targets a document node, and no text-range reference exists. Therefore
+   "inbound references to a paragraph identity" has no representation in the pinned contract. The implemented refusal covers the
+   representable case — block-level `styleId` edges of the retired paragraph — and the limitation is recorded in
+   `WE-TECHNICAL-DEBT.md` rather than resolved by inventing a reference form.
+6. **Deferred optimization:** compact prefix transformations for sibling-chain corrections (Q6 note) remain a future optimization;
+   full explicit correction enumeration with preflight budget pricing is implemented.

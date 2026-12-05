@@ -1,7 +1,7 @@
 # WE-M1.4 Performance Baseline
 
-**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11)
-**Date:** 2026-12-05 (WE-M1.4.2 measurements)
+**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11); re-measured for the structural mutation primitives at WE-M1.4.3 (see §15)
+**Date:** 2026-12-06 (WE-M1.4.3 structural measurements)
 **Engine build:** WE-M1.4.2 | published bundle: 322,910 bytes | node 26.14.0 | unicode 17.0 | Intl.Segmenter: true
 
 ```text
@@ -390,3 +390,91 @@ The published engine bundle grew from **325,855 bytes** (WE-M1.4.2-R1 corrective
 +0.88%) for the protected-metadata guards, the caret proof, the effective-constraint accessor and the zero-length
 occurrence invariant. Gzip size 71.40 kB, 50 modules. The WE-M1.4.2-R1 tests and the measurement tool are not part of
 the bundle.
+
+## 15. WE-M1.4.3 targeted structural measurements
+
+Tool: `tools/measure-m1-4-3-structural-mutations.mjs` (new for this checkpoint), run from `WebEditor/EditorEngine` against
+the **published** `dist/webeditor-engine.esm.js` bundle. Environment: Windows 11, **node v24.22.1**, bundle **346,044 bytes**.
+Node version note: the WE-M1.4.2 and WE-M1.4.2-R1 rows above were taken with node v26.14.0; the node available on this
+session's PATH is v24.22.1, so the WE-M1.4.3 rows are **not directly comparable** with the earlier rows and are reported
+as their own environment. Total latency and isolated phase timings are reported separately, as required.
+
+### 15.1 Shapes measured
+
+| Shape | Source bytes | Structural nodes | Notes |
+|---|---|---|---|
+| small paragraph | 338 | 8 | one section, two paragraphs, plain text runs |
+| wide sibling run (2,000 paragraphs) | 153,899 | 4,002 | the address-correction and affected-occurrence pressure case |
+| run-heavy paragraph (1,200 runs) | 36,325 | 1,205 | one paragraph carrying 1,200 ordinary text runs |
+| deeply nested parents (12 levels) | 2,688 | 62 | alternating `group` and `listItem` wrappers down to a leaf paragraph pair |
+
+### 15.2 Total transaction latency (warm, ms per operation)
+
+| Shape | `splitBlock` | `mergeBlocks` | correction-refusal path |
+|---|---|---|---|
+| small (8 nodes) | **0.8274** | **0.6429** | 0.5474 |
+| wide (4,002 nodes, widened allowances) | **162.7388** | **162.7184** | 66.1785 |
+| run-heavy (1,205 nodes, widened allowances) | **19.5972** | **19.726** | 0.0051 |
+| deeply nested (62 nodes) | **4.0581** | **3.3037** | 1.5928 |
+
+Cold first operation on each shape is reported separately in the tool output; on the small shape the cold split is the
+first measured row and the warm rows above are the 100-op steady state.
+
+### 15.3 Isolated phase timings (wide shape, ms per operation)
+
+Taken through the public API around the structural transaction so the total is decomposable:
+
+| Phase | ms/op (wide) | ms/op (run-heavy) | ms/op (deep) |
+|---|---|---|---|
+| origin load + snapshot creation (for contrast) | 107.4914 | 14.4691 | 2.0605 |
+| canonical validation of the result model | 17.0901 | 2.1685 | 0.3124 |
+| result snapshot publication | 74.6163 | 8.5404 | 1.3779 |
+| canonical serialization of the result | 0.0001 | 0 | 0.0001 |
+| `mapPosition` through the published split mapping | 0.028 | 0.0043 | 0.0028 |
+
+The wide shape's 162.7 ms/op total is therefore dominated by result snapshot publication (74.6 ms) plus canonical
+validation (17.1 ms) plus the working-copy acquisition and structural planning/execution remainder; the mapping consumption
+itself is 0.028 ms/op, i.e. mapping cost is **not** the structural bottleneck at this size.
+
+### 15.4 Structural growth and correction counts
+
+| Shape | split node growth | merge node growth | split corrections | merge corrections |
+|---|---|---|---|---|
+| small | 8 → 10 | 8 → 7 | 2 | 1 |
+| wide | 4,002 → 4,004 | 4,002 → 4,001 | 1,999 | 1,998 |
+| run-heavy | 1,205 → 1,207 | 1,205 → 1,204 | 1 | 0 |
+| deeply nested | 62 → 64 | 62 → 61 | 12 | 11 |
+
+### 15.5 Address-correction budget pricing (binary search over the allowance)
+
+| Shape | exact charge applied | one beyond the charge | outcome |
+|---|---|---|---|
+| small | 2 | 1 | applied / refused `transaction.budgetExceeded` |
+| wide | 1,999 | 1,998 | applied / refused `transaction.budgetExceeded` |
+| run-heavy | 1 | 0 | applied / `invalid` `validation.settingsInvalid` (zero is a configuration fault, not a budget refusal) |
+| deeply nested | 12 | 11 | applied / refused `transaction.budgetExceeded` |
+
+### 15.6 Default-allowance refusals
+
+Under the **default** transaction allowances both structural commands refuse on the wide shape (affected occurrences
+1,999 > 1,024) and on the run-heavy shape (1,202 > 1,024) with `transaction.budgetExceeded`; the wide shape additionally
+needs `maxAddressCorrections` ≥ 1,999 and `maxAffectedOccurrences` widened (the tool uses 8,192 and 65,536). The refusal
+path itself costs 66.2 ms/op on the wide shape, i.e. refusal is not free — it still pays origin load and snapshot cost —
+but it allocates no correction records and no result structure.
+
+### 15.7 Bundle growth at WE-M1.4.3
+
+The published engine bundle grew from **328,929 bytes** (WE-M1.4.3-CP0 head) to **346,044 bytes** (+17,115 bytes, +5.20%)
+for the new `src/transactions/structuralMutation.ts` module, the structural dispatch and publication in `execution.ts`, and
+the structural step/correction replay in `mapping.ts`. Gzip 75,135 bytes, brotli 61,100 bytes, 50 modules. The published
+asset `WebEditor/wwwroot/js/engine/index.mjs` is byte-identical to the bundle (SHA-256
+`7033aa89d1222e7ede5a7693f5282beef5631da96820bea040ceada5c8d5b658`), and the .NET publish output carries the same size.
+
+### 15.8 What these numbers do and do not support
+
+They support: structural mutation is O(affected container + shifted siblings) with the correction enumeration priced before
+allocation; small and deeply nested documents complete structural edits in single-digit milliseconds; the wide shape's cost
+is dominated by snapshot publication, not by mapping. They do not support: any claim about browser performance, any claim
+about statistical equivalence between node versions (v24.22.1 here versus v26.14.0 earlier), any claim that the default
+allowances are sized for wide documents (they refuse, TD-52/TD-53 record the consequence), or any incremental/incremental
+validation claim — the result is validated whole.

@@ -1,10 +1,10 @@
 # WE-M1.4 — Position and selection mapping contract
 
 **Status:** contract authorized and mapping representation, ownership and identity mapping delivered at WE-M1.4.1;
-step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; structural replay
-(§6) remains WE-M1.4.3–WE-M1.4.5
+step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; **structural replay
+(§6) is implemented at WE-M1.4.3**; mark replay remains WE-M1.4.4–WE-M1.4.5
 **Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
-**Date:** 2026-12-05 (WE-M1.4.2 step replay; WE-M1.4.1-R1 amendments 2026-12-04)
+**Date:** 2026-12-06 (WE-M1.4.3 structural replay; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
 §9; the amendments are recorded there too. See `adr/ADR-011-TransactionsAndPositionMapping.md` AD-03/AD-04/AD-05.
@@ -229,3 +229,22 @@ records that no mapping rule changed.
 | CP02 — caret proof before no-change | the M14.2-F03 empty-edit short circuit above §5 requires an explicit **caret proof** for all three text commands, not merely a logically collapsed selection. An interior-grapheme caret offset answers `selection.cursorNotCaret` and an offset beyond the container answers `selection.offsetInvalid` before any `no-change` is committed, so no empty edit can be published over an endpoint that is not a valid caret. Because a proven empty edit maps every position to itself, the endpoint rules in §3–§5 remain the only transformations a published mapping can carry | `tests/m14-2-r1-empty-edits.test.ts` (combining-character grapheme, emoji ZWJ sequence, differing anchor/focus affinities) |
 | CP03 — effective constraint inheritance | mapping behavior is unchanged, but the origin snapshot's effective constraints are now read exactly rather than re-derived, so a mapped result cannot be built under a widened allowance; `changed`, `anchorChanged` and `focusChanged` remain full-position comparisons taken after explicit normalization | `tests/m14-2-r1-effective-constraints.test.ts` |
 | CP04 — warning safety | unchanged: a successful mutation publishes no new or worsened canonical violation, so a mapped position is never produced over a result whose canonical violations grew | `tests/m14-2-r1-warning-safety.test.ts` |
+
+## 15. WE-M1.4.3 implementation status (structural replay)
+
+The §6 tables are the pinned rules and were **not** changed by this checkpoint; the implementation realizes them exactly.
+
+| Item | Status after WE-M1.4.3 |
+|---|---|
+| Step kinds | `split` and `merge` mapping-step records are published beside the existing insertion/deletion/replacement records. `split`: container = the origin paragraph, `startOffset = endOffset = P`, `removedLength = insertedLength = 0`, `targetContainer` = the **result-qualified** tail, `affinity` = the command affinity. `merge`: container = the first paragraph (origin-qualified), `targetContainer` = the second (retired) paragraph, `startOffset = endOffset = L` (first's pre-merge logical length), `affinity` empty |
+| Split replay | offset < P stays in the original at the same offset; offset > P moves to the tail at offset − P; at offset = P, `upstream` affinity remains at the original paragraph end (offset P) and `downstream` affinity moves to the tail start (offset 0) |
+| Merge replay | a position whose container matches the retired paragraph moves onto the survivor with offset increased by `startOffset` (= L); positions in the survivor keep their logical offsets |
+| Address corrections | `applySteps(steps, corrections, position, resultSnapshotId)` replays the `AddressCorrection` pairs after the step rules, and a `rebound` guard prevents a correction being applied twice to a position the step rules already re-hosted. Unaffected positions keep their logical offsets and receive corrected structural addresses, so a reader proves both halves of every correction |
+| Selection mapping | endpoint roles, direction and affinity follow the accepted §7 rules; logically collapsed selections keep their focus-affinity behavior; a valid mapped **cross-container** selection is published rather than collapsed or refused (representation is distinct from mutation authorization) |
+| Caret validity | caret validity is recomputed against the **result** snapshot (`AD-S02`): a merge may create a grapheme cluster across the former paragraph boundary, so a mapped position can report `caret: false` where the origin caret was valid. No mapped position is implicitly normalized or snapped; callers use the existing explicit normalization API |
+| Ownership | foreign or fabricated mappings remain unmappable (`mappingForeign`), and exact origin/result ownership is unchanged |
+
+WE-M1.4.3 mapping regression coverage: `tests/m14-3-structural-mapping.test.ts` (25) — both split-boundary affinities,
+merge offsets, unaffected siblings and descendants, forward and backward selections, logically collapsed selections with
+differing affinities, valid mapped cross-container selections, grapheme changes at merge joins, foreign/fabricated mappings
+and exact origin/result ownership.

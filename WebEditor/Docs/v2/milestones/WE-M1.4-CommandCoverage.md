@@ -1,8 +1,9 @@
 # WE-M1.4 — Command coverage matrix
 
 **Status:** vocabulary authorized at WE-M1.4.1; per-command implementation status recorded per row.
-**The three text commands are implemented at WE-M1.4.2** (§1 rows and §9); the structural and mark commands remain
-unimplemented (WE-M1.4.3, WE-M1.4.4) and multi-command execution remains deferred (WE-M1.4.5).
+**The three text commands are implemented at WE-M1.4.2** (§1 rows and §9); **the two structural commands `splitBlock`
+and `mergeBlocks` are implemented at WE-M1.4.3** (§1 rows and §13); the mark commands remain unimplemented (WE-M1.4.4)
+and multi-command execution remains deferred (WE-M1.4.5).
 **Date:** 2026-12-06
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. No canonical inline, block or mark kind is invented here; the kind tables
@@ -90,7 +91,8 @@ enforced by the existing mark validation at WE-M1.4.4, when the mark primitives 
 | `splitBlock` without an explicit non-empty `newId` | `invalid` | `transaction.identityInvalid` |
 | working copy above `maxWorkingCopyNodes` | `refused` | `transaction.workingCopyUnavailable` |
 | validated command list holding more than one command (the WE-M1.4.5 boundary) | `refused` | `transaction.primitiveUnavailable` |
-| validated structural or mark command (`splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`) | `refused` | `transaction.primitiveUnavailable` |
+| validated mark command (`setMarks`, `clearMarks`) | `refused` | `transaction.primitiveUnavailable` |
+| validated structural command of an unsupported block kind (`splitBlock`/`mergeBlocks` on heading, code, list, blockquote, table, image, horizontal rule, page break, group, opaque) | `refused` | `transaction.resultInvalid` |
 | text command endpoint inside a grapheme cluster | `refused` | `selection.cursorNotCaret` |
 | text command target container is not text-bearing (`list`, `blockquote`, `group`, `table`) | `refused` | `selection.containerNotTextBearing` |
 | text command container cannot be resolved in the origin snapshot | `refused` | `selection.containerUnresolved` |
@@ -222,3 +224,27 @@ diagnostic-allowance guarantee.
 
 CP0 regression coverage: `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13), `tests/m14-3-cp0-warning-bearing-marks.test.ts`
 (20).
+
+## 13. WE-M1.4.3 — structural command coverage
+
+The vocabulary, the block-kind reach table in §2 and every row above §5 are unchanged: WE-M1.4.3 implements the two
+structural commands already authorized by the matrix, it does not widen the vocabulary and it adds no command.
+
+| Item | Coverage after WE-M1.4.3 |
+|---|---|
+| `splitBlock` implemented scope | paragraph blocks only, at a grapheme-safe container-relative logical offset, tail inserted immediately after the origin under the same parent. Supported parents: document root, `section`, `group`, `listItem`, table cell (every canonically valid paragraph position). Empty-paragraph splitting (start, middle, end and empty → two empty) is authorized; no empty text run is manufactured |
+| `mergeBlocks` implemented scope | compatible adjacent paragraphs under the same parent where `second` is the immediate next sibling of `first`. Empty/nonempty combinations, two empty paragraphs, survivor identity and retired-identity removal are all covered. Cross-parent merge, reversed order, nonadjacency and identical addresses refuse |
+| Explicit `newId` | command-shape validation (non-empty string, pinned node-id shape) refuses `transaction.identityInvalid` with status `invalid`; a well-formed id colliding with an applicable existing identity in the origin document refuses `transaction.resultInvalid`. No automatic ID generation |
+| Metadata copy/refusal | copied to the tail: `format`, `layout`, `styleId`. Refused attachments: block `x`/`unknown` bags, `numberingId`, `numberingInstanceId`, `listFormat`, `ordered`, `start`, `restart`, `format.numbering`, `tableFormat`, `image`, child collections. Merge requires equivalent `type`, `kind`, `styleId` and deep-equal `format`/`layout` |
+| Inline relocation coverage | relocated whole: `text`, `lineBreak`, `tab`, `image`, `noteRef`, `field`, `bookmark`, `symbol`, `math`, `contentControl`. Refused relocation: `opaque` and any `ext:`-prefixed kind (contextual semantics not established) |
+| Protected/warning-bearing content | a text run straddling a split boundary that is protected (`x`/unknown payload present) or carries an unsafe mark set (unknown mark type, `ext:` mark, `color` + `highlight` pair) refuses `transaction.resultInvalid`; occurrences are otherwise moved whole and never partitioned or duplicated |
+| Zero-length occurrences | AD-S01 partition (before `P` stays in the head; at and after `P` moves to the tail), independent of affinity; ordering, metadata and tolerated duplicates preserved; zero-length barriers survive merges because no normalization runs at the join |
+| Address corrections | every ID-bearing address of the shifted siblings and their ID-bearing descendants is corrected and charged; preflight enumeration is priced before allocation; exhaustion refuses `transaction.budgetExceeded` atomically |
+| Budget coverage | `affectedOccurrences` (split `content.length + createdRuns`, merge `first.length + second.length`), `structuralChanges` = 3, `maxAddressCorrections`, `maxResultNodes` enforced by the accepted snapshot walk bound, `maxWorkingCopyNodes`, and the inherited model/wire/diagnostic constraints |
+| Mapping | split and merge step kinds replay per PositionMappingContract §6; both split-boundary affinities, merge offsets, unaffected siblings/descendants, forward and backward selections, logically collapsed selections with differing affinities, valid mapped cross-container selections, grapheme changes at merge joins, foreign/fabricated mappings and exact origin/result ownership are pinned |
+| Still refused | `setMarks`, `clearMarks` (`primitiveUnavailable`); multi-command lists; heading/code splitting; list restructuring; table-row/cell structural editing; cross-parent merge; cross-container deletion or replacement; mark mutation; history/undo/redo; UI and Developer Playground integration |
+
+WE-M1.4.3 regression coverage: `tests/m14-3-split-block.test.ts` (47), `tests/m14-3-merge-blocks.test.ts` (25),
+`tests/m14-3-structural-mapping.test.ts` (25), `tests/m14-3-structural-address-correction.test.ts` (20),
+`tests/m14-3-reference-safety.test.ts` (15), `tests/m14-3-structural-atomicity.test.ts` (36) — 168 new tests, no inherited
+assertion changed.

@@ -1,6 +1,6 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.13 | Date: 2026-12-06 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.14 | Date: 2026-12-06 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
@@ -14,6 +14,8 @@ Revision 1.9 records the corrective follow-up boundary strengthening (SEC-11 ext
 Revision 1.10 records the boundary strengthening delivered by WE-M1.4.2 (SEC-11 extended to the five allowances the text mutation primitives activate, each proved with the same rule and charged before the allocation it bounds; SEC-08 engine half extended so the text primitives publish only engine-owned result structures, keep the private canonical working copy unreachable, and refuse an over-budget text mutation before the result is allocated).
 Revision 1.11 records the corrective boundary strengthening delivered by WE-M1.4.2-R1 (SEC-11 extended to the corrected `maxAffectedOccurrences` default and to the neighbour charge that makes the normalization window unbypassable; SEC-08 engine half extended so text-run normalization is confined to an explicit charged window instead of scaling with a run chain, so a logically empty edit allocates nothing, and so the result snapshot inherits the origin's applicable model limits instead of global defaults).
 Revision 1.12 records the WE-M1.4.2-R1 architectural closure patch (SEC-11 extended to the effective snapshot constraints read at working-copy acquisition and result construction, which may be narrowed but never widened; SEC-08 engine half extended so protected text runs cannot be silently invalidated, so an empty edit is committed only after an explicit caret proof, and so a result whose tolerated canonical violations grew is refused before publication).
+Revision 1.13 records the WE-M1.4.3-CP0 transaction foundation prerequisites (SEC-08 engine half extended so the result snapshot's diagnostic allowance is narrowed by the origin's, and so a warning-bearing mark set cannot be duplicated or partitioned).
+Revision 1.14 records the boundary strengthening delivered by WE-M1.4.3 structural mutation (SEC-11 extended to the structural address-correction allowance, which is priced by enumeration before any correction record is allocated; SEC-08 engine half extended so structural commands allocate nothing before their charges are taken, keep every relocated inline occurrence whole, and refuse protected, unsupported-attachment and unsupported-metadata cases before any result structure exists).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -246,6 +248,34 @@ only where the same boundary exists in v2. No finding below may be closed by wea
     `97a269522478965f7ee2c046e188ea5d6d1c55a296d40eacc0f7d466967373a6` verified identical to the bundle built in the same
     run. Verified by the new suites `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13) and
     `tests/m14-3-cp0-warning-bearing-marks.test.ts` (20), on top of the unchanged 1,287 tests at the closure head, plus
+    `tests/fixtures-conformance.test.ts`, `tests/canonical-writer.test.ts`, `tests/selection-canonical-stability.test.ts`,
+    `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`, `tests/position-ownership.test.ts` and
+    `tests/m13-r1-api-audit.test.ts`, which stay green.
+
+    **WE-M1.4.3 (structural mutation: `splitBlock`, `mergeBlocks`).** No new security exposure and no new vulnerability.
+    SEC-08 is extended to the structural path: a structural command takes every charge (affected occurrences, structural
+    changes, address corrections) **before** any result structure is allocated, and the address-correction enumeration is
+    priced by counting ID-bearing subtrees before a single correction record exists, so an over-budget correction set never
+    allocates. The private canonical working copy stays local to the call and is never published; only engine-owned frozen
+    result structures reach the caller. Every relocated inline occurrence moves **whole**, so its own payload, marks, identity
+    and extension carrier survive unchanged and no inline record is manufactured. A structural command refuses
+    `transaction.resultInvalid` for a paragraph carrying an unsupported semantic attachment (block `x`/`unknown` bags,
+    numbering and list attachments, `format.numbering`, `tableFormat`, `image`, child collections), for an `opaque` or `ext:`-prefixed
+    inline occurrence whose contextual semantics the pinned contract does not establish, for a paragraph whose understood metadata
+    cannot be proved equivalent across a merge, and for a text run straddling a split boundary that is protected or carries a
+    warning-bearing mark set — in every case with no result snapshot, no mapping and a byte-identical origin. SEC-11 is extended
+    in kind only: `maxAddressCorrections` now bounds a real correction enumeration (it was 0 for the three text commands) under
+    the same integer-within-ceiling rule, and no new option, allowance or public entry point was added; the public surface stays
+    `applyTransaction`, `isOwnedMapping`, `mapPosition`, `mapSelection`. The exported validator mark vocabulary `KNOWN_MARK_TYPES`
+    became runtime-immutable (`Object.freeze`), so the transaction layer's protection predicate cannot be silently widened at
+    runtime. No reference is rewritten or relocated, no mark value is invented, no mark is edited, canonical serialization is
+    unchanged, no transaction or mapping state is serialized into DJSON, and the engine still performs no network, filesystem or
+    process access. The published bundle is **346,044 bytes** (328,929 at the CP0 head, 328,734 at the closure head), same-origin
+    and fingerprinted, served with SHA-256 `7033aa89d1222e7ede5a7693f5282beef5631da96820bea040ceada5c8d5b658` verified identical to
+    the bundle built in the same run. Verified by the new suites `tests/m14-3-split-block.test.ts` (47),
+    `tests/m14-3-merge-blocks.test.ts` (25), `tests/m14-3-structural-mapping.test.ts` (25),
+    `tests/m14-3-structural-address-correction.test.ts` (20), `tests/m14-3-reference-safety.test.ts` (15) and
+    `tests/m14-3-structural-atomicity.test.ts` (36), on top of the unchanged 1,320 tests at the CP0 head, plus
     `tests/fixtures-conformance.test.ts`, `tests/canonical-writer.test.ts`, `tests/selection-canonical-stability.test.ts`,
     `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`, `tests/position-ownership.test.ts` and
     `tests/m13-r1-api-audit.test.ts`, which stay green.

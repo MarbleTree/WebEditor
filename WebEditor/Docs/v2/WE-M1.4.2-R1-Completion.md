@@ -620,3 +620,26 @@ claim is made.
 
 **Recommendation:** CP0 satisfies both entry prerequisites; submit CP0 and the structural plan for architectural review
 before `splitBlock` or `mergeBlocks` is implemented.
+
+---
+
+## 16. Final architectural acceptance (2026-12-06)
+
+**WE-M1.4.2-R1 receives final architectural acceptance.** The acceptance is recorded here as the closing entry for this
+corrective patch; nothing in this section changes any behavior, register or test that this patch delivered.
+
+| Item | Value |
+|---|---|
+| Accepted CP0 implementation | `033214db9a03068b652603d1b350ebcf6a715481` |
+| Repository baseline at acceptance | `6ab300d5aec7822bc5a03a12bf90466d90bed0a6` |
+| Pinned upstream contract | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (unchanged) |
+| Architect-verified Linux CI | run **`47547734075`**, conclusion **success**, for repository head `6ab300d…` |
+| C01 — diagnostic allowance inheritance | **accepted** |
+| C02 — warning-bearing mark protection | **accepted** |
+| Consequence | WE-M1.4.3 implementation is **authorized** (directive `milestones/WE-M1.4.3-StructuralPlan.md`, accepted with amendments recorded there) |
+
+The limitation in §15.5 item 1 (Linux CI for the CP0 head not observable from the implementation session) is closed by the
+architect's independent verification of run `47547734075`. The remaining §15.5 items stay open as recorded: they are
+deferrals for later milestones, not unresolved defects in this patch.
+
+WE-M1.4.4 and subsequent checkpoints remain **not authorized** until architectural acceptance of WE-M1.4.3.

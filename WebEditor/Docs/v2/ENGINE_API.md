@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.9 | Date: 2026-12-06 | Status: current for WE-M1.4.3-CP0 (transaction foundation prerequisites)
+Revision: 1.10 | Date: 2026-12-06 | Status: current for WE-M1.4.3 (structural mutation: `splitBlock`, `mergeBlocks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -35,6 +35,10 @@ Revision 1.9 records the WE-M1.4.3-CP0 transaction foundation prerequisites on t
 diagnostic allowance is narrowed by the origin snapshot's allowance so a transaction can never widen it, and the semantic
 protection of a text run now also covers mark sets that the pinned validator turns into warnings (unknown mark types,
 `ext:` mark types, simultaneous `color` + `highlight` pairs). No entry point, signature or result shape changes.
+Revision 1.10 records the WE-M1.4.3 structural mutation primitives on the same surface: `applyTransaction` now also
+executes `splitBlock` and `mergeBlocks` for paragraph blocks, `mapPosition` and `mapSelection` replay structural steps and
+structural address corrections, and the exported validator mark vocabulary became runtime-immutable. No entry point,
+signature or result shape changes.
 
 ---
 
@@ -485,6 +489,19 @@ value exactly, a smaller override narrows it, and a larger override is clamped t
 it. The guarantee composes across successive transactions. The caller-facing reporting budget `maxFindings` is a
 deliberately different quantity (TD-46's distinction) and is unchanged.
 
+WE-M1.4.3 activates the structural allowances without changing any unit. `maxAffectedOccurrences` charges every inline
+occurrence a structural command reads or re-hosts plus the reconstructed runs: `splitBlock` charges
+`content.length + createdRuns` where `createdRuns` is 2 when the boundary falls inside an ordinary text run and 0 otherwise;
+`mergeBlocks` charges `first.length + second.length`. `maxStructuralChanges` charges 3 for both commands (the origin
+paragraph, the inserted or removed boundary and the tail or survivor). `maxMappingSteps` counts one step per executed
+structural command. `maxAddressCorrections` charges **every** materialized correction including required descendant
+corrections, and the enumeration is priced before a single correction record is allocated, so an over-budget correction
+set never allocates. `maxInsertedCodePoints` and `maxMarkRequests` are 0 for structural commands. `maxResultNodes` is
+enforced by the accepted snapshot walk bound over the whole result tree, so result-node growth is never estimated from the
+number of created paragraphs alone (AD-S03). Measured consequence: a 2,000-paragraph document refuses both structural
+commands under the default `maxAffectedOccurrences` of 1,024 and needs widened allowances, which is recorded in
+`milestones/WE-M1.4-Performance-Baseline.md`.
+
 ### 9.5 Mapping
 
 A `TransactionMapping` is immutable, module-private in construction, and bound to the exact origin and result snapshots.
@@ -498,7 +515,16 @@ selection normalization applies to the single caret against the result snapshot.
 inside a mapping: addresses, structural path steps, step and correction records and nested mark values are engine-owned
 frozen copies, and caller records stay writable and unmodified. `changed`, `anchorChanged` and `focusChanged` are
 full-position comparisons (path, offset or affinity) taken after explicit normalization. See
-`milestones/WE-M1.4-PositionMappingContract.md` §2, §7 and §10.
+`milestones/WE-M1.4-PositionMappingContract.md` §2, §6, §7 and §10.
+
+WE-M1.4.3 adds the `split` and `merge` step kinds to the same replay surface. Split at `P` keeps offsets before `P` in the
+original paragraph, moves offsets after `P` to the tail at offset − `P`, keeps `upstream` affinity at the original end and
+moves `downstream` affinity to the tail start. Merge keeps the survivor's offsets and moves the retired paragraph's offsets
+onto it increased by the survivor's pre-merge logical length. Positions in unrelated containers keep their logical offsets
+and receive corrected structural addresses through the published `AddressCorrection` pairs. A valid mapped **cross-container**
+selection is published rather than collapsed or refused. Caret validity is recomputed against the result snapshot, so a
+merge that creates a grapheme cluster across the former paragraph boundary can legitimately map a caret to `caret: false`;
+no mapped position is implicitly normalized or snapped.
 
 ### 9.6 What WE-M1.4.2 does not do
 
@@ -529,6 +555,17 @@ type, an `ext:` mark type (well formed or malformed) or a simultaneous `color` +
 pinned validator reports as `validation.markUnknown`, `validation.extensionNameInvalid` and `validation.markConflict`
 — so a warning-bearing mark set can never be duplicated or partitioned by a text mutation. The predicate is exported
 from the text-mutation module so the future structural and mark primitives reuse one policy instead of restating it.
+
+WE-M1.4.3 implements the two structural commands on the same entry point: `applyTransaction` executes `splitBlock`
+(paragraph blocks only, at a grapheme-safe container-relative logical offset, with an explicit `newId` for the tail) and
+`mergeBlocks` (compatible adjacent paragraphs where the second address is the immediate next sibling of the first).
+Still refused as a whole with `transaction.primitiveUnavailable`: any multi-command list, and the mark commands `setMarks`
+and `clearMarks`. Still out of scope: heading or code splitting, automatic list restructuring, table-row or table-cell
+structural editing, cross-parent merge, cross-container deletion or replacement, mark mutation, multi-command execution,
+history and undo/redo, Developer Playground and production UI integration, and any upstream `DocumentPlatform` or DJSON
+specification change. Structural commands refuse for paragraph metadata they cannot preserve, for `opaque` and `ext:`-prefixed
+inline occurrences whose contextual semantics are not established, and for protected or warning-bearing content straddling a
+split boundary, all with `transaction.resultInvalid` and no result or mapping.
 
 ### 9.7 Minimal usage
 

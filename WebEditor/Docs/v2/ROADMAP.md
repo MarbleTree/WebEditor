@@ -1,6 +1,6 @@
 # WebEditor v2 roadmap
 
-Revision: 1.6 | Date: 2026-12-06 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations); WE-M1.4 sub-milestone states recorded below
+Revision: 1.7 | Date: 2026-12-06 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations); WE-M1.4 sub-milestone states recorded below
 
 | ID | Focus | Engineering days | Dependency | Deliverables | Gate |
 |---|---|---:|---|---|---|
@@ -37,9 +37,10 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
   - WE-M1.4.2: Text mutation primitives — `insertText`, `deleteSelection`, `replaceSelection` (implemented 2026-12-05, see `WE-M1.4.2-Completion.md`; architecture approved by the corrective review)
   - WE-M1.4.2-R1: Text mutation corrective hardening — metadata preservation, bounded normalization window, empty-edit short circuit, zero-length runs, inherited limits (implemented 2026-12-05, see `WE-M1.4.2-R1-Completion.md`; architecture approved by the corrective review)
   - WE-M1.4.2-R1 closure patch: protected text-run metadata, empty-edit caret proof, exact effective-constraint inheritance, warning safety (implemented 2026-12-05, see `WE-M1.4.2-R1-Completion.md` §14; **conditionally accepted** — accepted implementation baseline `6be9da4ab24a58e35970a4cfdb5b5e7fdc27d907`; no separate R2 milestone)
-  - WE-M1.4.3-CP0: transaction foundation prerequisites — diagnostic allowance inheritance and warning-bearing mark protection (implemented 2026-12-06, see `WE-M1.4.2-R1-Completion.md` §15; submitted for review)
-  - WE-M1.4.3 structural mutation: **implementation plan submitted for architectural review** (`milestones/WE-M1.4.3-StructuralPlan.md`); no `splitBlock` or `mergeBlocks` code exists and implementation requires approval of that plan
-  - WE-M1.4.4–WE-M1.4.6: not yet authorized
+  - WE-M1.4.3-CP0: transaction foundation prerequisites — diagnostic allowance inheritance and warning-bearing mark protection (implemented 2026-12-06, see `WE-M1.4.2-R1-Completion.md` §15; **accepted**)
+  - WE-M1.4.2-R1: **final architectural acceptance recorded 2026-12-06** (see `WE-M1.4.2-R1-Completion.md` §16), which authorizes WE-M1.4.3 implementation
+  - WE-M1.4.3 structural mutation (`splitBlock`, `mergeBlocks`): **implemented 2026-12-06** (see `WE-M1.4.3-Completion.md`); the plan `milestones/WE-M1.4.3-StructuralPlan.md` is architecturally accepted with the directive's amendments recorded there
+  - WE-M1.4.4–WE-M1.4.6: not yet authorized (WE-M1.4.4 requires architectural acceptance of WE-M1.4.3)
 - WE-M1.5: Undo/redo
 - WE-M1.6: Basic renderer and Blazor integration
 

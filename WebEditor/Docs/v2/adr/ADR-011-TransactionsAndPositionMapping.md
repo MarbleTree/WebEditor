@@ -1,9 +1,9 @@
 # ADR-011 — Transactions, mutation commands and transaction-bound position mapping
 
 **Status:** accepted foundation (implemented at WE-M1.4.1 and WE-M1.4.1-R1, authorized by WE-M1.4 directive revision 2.0;
-the three text mutation primitives are implemented at WE-M1.4.2 and submitted for architectural review before WE-M1.4.3
-begins)
-**Date:** 2026-12-05 (WE-M1.4.2 implementation status; WE-M1.4.1-R1 amendments 2026-12-04)
+the three text mutation primitives are implemented at WE-M1.4.2 and accepted at the WE-M1.4.2-R1 closure; **the two structural
+mutation primitives are implemented at WE-M1.4.3** and submitted for architectural review before WE-M1.4.4 begins)
+**Date:** 2026-12-06 (WE-M1.4.3 structural amendments; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -326,3 +326,29 @@ AD-09 (canonical preservation) and AD-12 (limit inheritance).
 Verification: two new permanent suites `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13) and
 `tests/m14-3-cp0-warning-bearing-marks.test.ts` (20); full suite **65 files / 1,320 tests**, exit 0, with all 1,287
 inherited tests green and **no inherited assertion changed**.
+
+## WE-M1.4.3 amendments (structural mutation implementation)
+
+WE-M1.4.3-CP0 is accepted and WE-M1.4.2-R1 receives final architectural acceptance, which authorizes the structural
+implementation. No decision AD-01…AD-12 was reversed; the amendments refine inside AD-01 (lifecycle and budgets), AD-04
+(transformation semantics), AD-05 (selection mapping and caret validity), AD-07 (authored identity), AD-09 (canonical
+preservation) and AD-12 (limit inheritance).
+
+| Item | Amendment to this decision |
+|---|---|
+| AD-04 — structural transformations specified and implemented | the §6 structural replay tables of `WE-M1.4-PositionMappingContract.md` are realized as `split` and `merge` mapping-step records. Split at `P`: offsets before `P` stay in the original, offsets after `P` move to the tail at offset − `P`, at `P` upstream affinity stays at the original end and downstream affinity moves to the tail start. Merge: first's offsets are retained, second's move onto first increased by first's pre-merge logical length. Unrelated positions keep their logical offsets and receive corrected structural addresses |
+| AD-05 — caret validity across a merge join (AD-S02) | a merge may create a grapheme cluster across the former paragraph boundary, so caret validity is **recomputed against the result snapshot** and a mapped position may legitimately report `caret: false`. No mapped position is implicitly normalized or snapped; the existing explicit normalization API remains the only way to move a caret |
+| AD-05 — cross-container selections | a valid mapped cross-container selection is **published**; cross-container selection representation is distinct from cross-container mutation authorization, and a valid mapped selection is never collapsed or refused merely because a text mutation cannot currently consume it |
+| AD-07 — authored identity across structural edits | the original paragraph retains its authored identity in both commands; the split tail receives the explicitly supplied `newId` and there is no automatic ID generation. Command-shape validation of `newId` is separated from semantic collision checking against the origin document |
+| AD-07 — reference safety | no reference rewriting or relocation is authorized. Removal of a paragraph identity with inbound references refuses, as does any operation requiring relocation. **Reported ambiguity:** the pinned reference vocabulary is registry-keyed only and edges are keyed by source node address, so an inbound reference to a document node has no representation; the limitation is registered rather than resolved by inventing a reference form |
+| AD-09 — metadata and inline preservation | paragraph metadata is copied field-by-field from the pinned canonical BlockModel (`format`, `layout`, `styleId`) and never through a generic clone; authored identity, list/numbering attachments, comment/annotation attachments and unknown extension metadata are refused rather than carried. Inline occurrences move **whole**; the relocation policy refuses `opaque` and `ext:`-prefixed kinds whose contextual semantics the pinned contract does not establish |
+| AD-09 — zero-length occurrence ownership (AD-S01) | for a split at logical offset `P`, empty occurrences before `P` remain in the head and empty occurrences at or after `P` move to the tail, independent of affinity; relative ordering, complete metadata and tolerated duplicates are preserved and never duplicated or removed |
+| AD-09 — warning safety (AD-S04) | the invariant is that no protected or warning-bearing occurrence is partitioned, duplicated or dropped. Splitting **does** reconstruct the straddling ordinary text run and merging **does** copy whole inline occurrences with their mark sets, so the accepted predicates `markSetSemanticallySafe()` and `protectedTextRun()` gate the boundary; paragraph `format`/`layout` copies were verified against the pinned validator to emit only error-severity diagnostics. Diagnostic truncation never establishes warning safety and final canonical validation remains mandatory |
+| AD-01, AD-12 — bounded address correction | every materialized correction, including required descendant corrections, is charged against `maxAddressCorrections`; enumeration is priced **before** correction records are allocated; exhaustion refuses atomically. Compact prefix transformations are recorded as a future optimization, not implemented |
+| AD-12 — complete resource accounting (AD-S03) | reconstructed text runs, copied supported formatting records, mark records, structural corrections and all applicable canonical nodes are accounted for; result-node growth is not derived from the number of created paragraphs, and the accepted snapshot walk bound enforces `maxResultNodes` over the whole result tree |
+| AD-12 — vocabulary immutability | the exported validator mark vocabulary `KNOWN_MARK_TYPES` is now runtime-immutable (`Object.freeze`), so the transaction layer's protection predicate cannot be silently mutated at runtime |
+
+Verification: six new permanent suites `tests/m14-3-split-block.test.ts` (47), `tests/m14-3-merge-blocks.test.ts` (25),
+`tests/m14-3-structural-mapping.test.ts` (25), `tests/m14-3-structural-address-correction.test.ts` (20),
+`tests/m14-3-reference-safety.test.ts` (15), `tests/m14-3-structural-atomicity.test.ts` (36); full suite **71 files / 1,488
+tests**, exit 0, with all 1,320 inherited tests green and **no inherited assertion changed**.
