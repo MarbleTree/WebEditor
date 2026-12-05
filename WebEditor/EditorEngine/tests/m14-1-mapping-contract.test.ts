@@ -385,8 +385,8 @@ describe('a non-collapsed selection keeps its endpoint roles and direction', () 
     });
 });
 
-describe('a mapping that carries an unknown step never guesses a destination', () => {
-    test('a step this layer cannot replay answers unmappable', () => {
+describe('a mapping whose replay lands outside the result bounds answers unmappable', () => {
+    test('a replayed step that outruns the result container caret bounds answers unmappable', () => {
         const step: MappingStepRecord = {
             kind: 'insert',
             container: p1,
@@ -400,6 +400,26 @@ describe('a mapping that carries an unknown step never guesses a destination', (
 
         const mapping = publishMapping(snapshot, snapshot, [step], []);
         const mapped = mapPosition(mapping, positionAt(p1, 5, POSITION_AFFINITY.upstream), null);
+
+        expect(mapped.status).toBe(MAPPING_STATUS.unmappable);
+        expect(firstCode(mapped.diagnostics)).toBe(TRANSACTION_CODE.offsetInvalid);
+        expect(mapped.position).toBe(null);
+    });
+
+    test('a step kind this layer cannot replay answers unmappable', () => {
+        const step: MappingStepRecord = {
+            kind: 'split',
+            container: p1,
+            startOffset: 2,
+            endOffset: 2,
+            removedLength: 0,
+            insertedLength: 3,
+            targetContainer: null,
+            affinity: POSITION_AFFINITY.upstream,
+        };
+
+        const built = publishMapping(snapshot, snapshot, [step], []);
+        const mapped = mapPosition(built, positionAt(p1, 5, POSITION_AFFINITY.upstream), null);
 
         expect(mapped.status).toBe(MAPPING_STATUS.unmappable);
         expect(firstCode(mapped.diagnostics)).toBe(TRANSACTION_CODE.mappingForeign);

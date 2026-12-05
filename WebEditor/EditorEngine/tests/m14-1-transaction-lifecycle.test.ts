@@ -1,10 +1,11 @@
 // WE-M1.4.1 (AD-01, AD-02, AD-12): transaction lifecycle, command vocabulary and budgets.
 //
-// WE-M1.4.1 authorizes the contracts, the ownership model and the resource budgets; the mutation
-// primitives that would execute a validated command list are WE-M1.4.2-WE-M1.4.5. So the outcomes
-// this suite pins are the two that are fully specified now: an empty command list is a committed
-// no-change that hands back the origin snapshot's own identity, and every other transaction either
-// refuses for a named reason or refuses because the primitive that would run it does not exist yet.
+// WE-M1.4.2 fills step 10 for the three authorized text commands, so a single `insertText`,
+// `deleteSelection` or `replaceSelection` over one supported text-bearing container now executes and
+// publishes a changed snapshot. The primitive-unavailable outcome this suite used to pin for those
+// commands is therefore replaced by the execution outcome; the outcome is still pinned for every
+// structural and mark command and for any command list holding more than one command. An empty
+// command list stays a committed no-change that hands back the origin snapshot's own identity.
 // What is not pinned here is a changed result: no snapshot, mapping or working copy may escape a
 // refusal, and nothing about a refusal may touch the snapshot the caller was given.
 import { describe, test, expect } from 'vitest';
@@ -115,13 +116,14 @@ describe('an empty command list is a committed no-change', () => {
 });
 
 describe('a validated command list refuses because the primitive does not exist yet', () => {
-    test('a single insertion is validated then refused without publishing a result', () => {
+    test('a single insertion executes and publishes a result', () => {
         const result = applyTransaction(snapshot, [insertText(p1, 2, 'x')], null);
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
-        expect(result.snapshot).toBe(null);
-        expect(result.mapping).toBe(null);
-        expect(result.commandsApplied).toBe(0);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(codes(result)).toEqual([]);
+        expect(result.snapshot === null).toBe(false);
+        expect(result.snapshot === snapshot).toBe(false);
+        expect(isOwnedMapping(result.mapping)).toBe(true);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('a multi-command transaction is refused as a whole', () => {
@@ -136,8 +138,8 @@ describe('a validated command list refuses because the primitive does not exist 
 
     test('the working copy is bounded by the resolved allowance', () => {
         const result = applyTransaction(snapshot, [insertText(p1, 1, 'q')], { limits: { maxWorkingCopyNodes: snapshot.structuralNodeCount() + 16 } });
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(codes(result)).toEqual([]);
     });
 
     test('the origin snapshot is unchanged by a refusal', () => {
@@ -233,7 +235,8 @@ describe('the command budget is charged before any command is copied', () => {
 describe('the inserted-text budget is charged before a working copy exists', () => {
     test('an insertion at the code-point boundary is accepted', () => {
         const result = applyTransaction(snapshot, [insertText(p1, 1, 'abc')], { limits: { maxInsertedCodePoints: 3 } });
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(codes(result)).toEqual([]);
     });
 
     test('one code point beyond the boundary refuses', () => {
@@ -244,7 +247,8 @@ describe('the inserted-text budget is charged before a working copy exists', () 
 
     test('the budget counts code points, so an astral insertion costs one', () => {
         const result = applyTransaction(snapshot, [insertText(p1, 1, '😀')], { limits: { maxInsertedCodePoints: 1 } });
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(codes(result)).toEqual([]);
     });
 
     test('several insertions charge the same budget', () => {
@@ -265,7 +269,8 @@ describe('the working-copy budget is charged before the copy is allocated', () =
 
     test('a copy allowance above the document size is accepted', () => {
         const result = applyTransaction(snapshot, [insertText(p1, 1, 'a')], { limits: { maxWorkingCopyNodes: nodes + 16 } });
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(codes(result)).toEqual([]);
     });
 
     test('one node below the document size refuses before any copy exists', () => {
@@ -403,8 +408,8 @@ describe('caller-owned command records stay under caller control', () => {
     test('mutating the caller records afterwards cannot change the outcome', () => {
         callerList[0] = { kind: 'nope' } as unknown;
         callerList.push(insertText(p1, 2, 'b'));
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(codes(result)).toEqual([]);
     });
 
     test('the caller options record is not consumed as engine state', () => {
@@ -412,13 +417,13 @@ describe('caller-owned command records stay under caller control', () => {
         const kept = applyTransaction(snapshot, [insertText(p1, 1, 'a')], callerOptions);
         expect(Object.isFrozen(callerOptions)).toBe(false);
         expect(Object.isFrozen(callerOptions.limits)).toBe(false);
-        expect(kept.status).toBe(TRANSACTION_STATUS.refused);
+        expect(kept.status).toBe(TRANSACTION_STATUS.applied);
     });
 });
 
 describe('a refusal publishes nothing', () => {
     const outcomes: unknown[] = [
-        applyTransaction(snapshot, [insertText(p1, 1, 'a')], null),
+        applyTransaction(snapshot, [{ kind: 'setMarks', selection: selectionOf(p1, 1, 3), marks: [{ type: 'color', value: null }] }], null),
         applyTransaction(snapshot, [{ kind: 'nope' }], null),
         applyTransaction(snapshot, [], { oops: 1 }),
         applyTransaction(snapshot, [insertText(p1, 99, 'a')], null),

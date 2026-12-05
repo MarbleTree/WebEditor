@@ -117,8 +117,8 @@ describe('a getter that answers differently on a later read cannot be re-decided
 
         const result = applyTransaction(snapshot, [command], { limits: { maxInsertedCodePoints: 1 } });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads.text).toBe(1);
     });
 
@@ -137,8 +137,8 @@ describe('a getter that answers differently on a later read cannot be re-decided
 
         const result = applyTransaction(snapshot, [command], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads.offset).toBe(1);
     });
 
@@ -157,8 +157,8 @@ describe('a getter that answers differently on a later read cannot be re-decided
 
         const result = applyTransaction(snapshot, [command], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads.affinity).toBe(1);
     });
 
@@ -206,8 +206,8 @@ describe('a getter that answers differently on a later read cannot be re-decided
 
         const result = applyTransaction(snapshot, [insertTextCarrying(1, POSITION_AFFINITY.downstream, 'q')], { limits });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads.maxWorkingCopyNodes).toBe(1);
     });
 });
@@ -481,8 +481,8 @@ describe('a Proxy over the command list is contained by the element and length r
 
         const result = applyTransaction(snapshot, list, {});
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads['list.element']).toBe(1);
     });
 });
@@ -507,8 +507,8 @@ describe('a Proxy over a plain record is read once per supported field', () => {
         const command = countedProxy(target, 'command');
         const result = applyTransaction(snapshot, [command], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads['command.kind']).toBe(1);
         expect(reads['command.container']).toBe(1);
         expect(reads['command.offset']).toBe(1);
@@ -573,8 +573,8 @@ describe('a Proxy over a plain record is read once per supported field', () => {
         const addressRecord = countedProxy(target, 'address');
         const result = applyTransaction(snapshot, [{ kind: 'insertText', container: addressRecord, offset: 1, affinity: POSITION_AFFINITY.downstream, text: 'q' }], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(reads['address.snapshotId']).toBe(1);
         expect(reads['address.path']).toBe(1);
     });
@@ -689,8 +689,8 @@ describe('ordinary and null-prototype records keep their accepted behavior', () 
     test('an ordinary command record is proved and consumed unchanged', () => {
         const result = applyTransaction(snapshot, [insertTextCarrying(1, POSITION_AFFINITY.downstream, 'q')], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('a null-prototype command record is accepted', () => {
@@ -705,8 +705,8 @@ describe('ordinary and null-prototype records keep their accepted behavior', () 
         const detached = Object.assign(Object.create(null) as Record<string, unknown>, command);
         const result = applyTransaction(snapshot, [detached], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('a null-prototype option record keeps the defaults', () => {
@@ -726,8 +726,8 @@ describe('ordinary and null-prototype records keep their accepted behavior', () 
         const addressRecord = Object.assign(Object.create(null) as Record<string, unknown>, { snapshotId: p1.snapshotId, path: steps });
         const result = applyTransaction(snapshot, [{ kind: 'insertText', container: addressRecord, offset: 1, affinity: POSITION_AFFINITY.downstream, text: 'q' }], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 });
 
@@ -740,8 +740,8 @@ describe('engine-owned normalized values stay immutable and caller records stay 
 
         const result = applyTransaction(snapshot, [command], options);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
         expect(Object.isFrozen(command)).toBe(false);
         expect(Object.isFrozen(limits)).toBe(false);
         expect(Object.isFrozen(options)).toBe(false);

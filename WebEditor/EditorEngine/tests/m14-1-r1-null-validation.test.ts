@@ -212,8 +212,8 @@ describe('the documented record policy keeps null-prototype records accepted', (
 
         const result = applyTransaction(snapshot, [bare], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('a null-prototype selection record is accepted', () => {
@@ -224,8 +224,8 @@ describe('the documented record policy keeps null-prototype records accepted', (
 
         const result = applyTransaction(snapshot, [deleteSelectionWith(bareSelection)], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('a null-prototype mark request record is accepted', () => {

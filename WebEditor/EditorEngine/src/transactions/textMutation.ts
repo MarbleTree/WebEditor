@@ -1,0 +1,684 @@
+// WE-M1.4.2 (AD-06, AD-09): the internal text mutation primitives.
+//
+// One module owns the whole of a text edit: planning, resource accounting, mutation execution and
+// local run normalization. The three authorized text commands are the same edit seen three ways -
+// `insertText` removes the empty range at one caret and inserts, `deleteSelection` removes a range
+// and inserts nothing, `replaceSelection` removes a range and inserts - so they share one algorithm
+// rather than three, and a replacement publishes one atomic step rather than a deletion followed by
+// an insertion.
+//
+// The module is internal. It is reached only from `applyTransaction`, it never publishes a snapshot,
+// and the value it hands back is either a refusal or a record of what actually ran. Nothing here is
+// reachable from `src/transactions/index.ts`, so no intermediate working state escapes the
+// transaction (AD-01, AD-02 architectural constraint).
+//
+// The order inside one command is deliberate, and it is what makes a budget refusal cheap:
+//
+//   1. container proof        - the origin story entry, which is the accepted logical-offset index
+//   2. endpoint proof         - both endpoints are caret boundaries in the origin container
+//   3. planning               - the affected window, the slices, the inheritance source
+//   4. budget accounting      - charged from the plan, before a single result node is allocated
+//   5. execution              - the new content collection, built once
+//   6. local normalization    - adjacent runs merged only when their metadata is equivalent
+//   7. no-change detection    - the result compared with the origin collection, not reprinted
+//
+// Canonical model types, the story index, the grapheme primitives and the accepted validation path
+// are all reused; nothing here re-implements the model, segmentation or validation.
+//
+// Budget units and charging rules for the allowances this checkpoint activates. Each rule is stated
+// here so the accounting in code is checkable against a document rather than inferred from it:
+//
+//   maxAffectedOccurrences  unit: inline occurrences
+//                           charged once for every origin occurrence the command reads or rewrites
+//                           (the whole affected window `[headCount, tailStart)`), once more for the
+//                           origin occurrence it reads formatting from when that neighbour sits
+//                           outside the window, and once for every result occurrence the command
+//                           creates (each text-run slice and the inserted run, counted before local
+//                           merging, because merging cannot un-do the work the command already did).
+//                           A text-bearing container's own node is not an occurrence and is not
+//                           charged here.
+//
+//   maxStructuralChanges    unit: structural nodes the transaction changed
+//                           a text command changes no structural node in the traversal sense - text
+//                           runs are inline occurrences, never structural nodes - so the only thing a
+//                           text command can charge is the text-bearing container whose own content
+//                           collection it rewrites. Charged: exactly 1 per text-bearing container
+//                           whose content collection is rewritten, 0 for a no-change. The charge is
+//                           taken from the plan, so a command that asks for an edit is charged even
+//                           when normalization turns out to make it canonically unchanged; that is
+//                           conservative, never under-charging.
+//
+//   maxMappingSteps         unit: mapping steps published
+//                           one step per executed text command, charged in `applyTransaction` before
+//                           the mapping is published.
+//
+//   maxAddressCorrections   unit: address corrections published
+//                           0 for all three text commands: a text edit never moves a container, so no
+//                           structural address changes. Inline occurrences are not addressable by a
+//                           position, so splitting or merging runs needs no correction either.
+//
+//   maxResultNodes          unit: model nodes the result snapshot may hold
+//                           enforced by the accepted snapshot construction path, which is handed the
+//                           resolved allowance as its model node allowance. A result over the allowance
+//                           therefore refuses through canonical construction, not a parallel check.
+//
+// The allowances WE-M1.4.1 already enforced stay where they were: `maxCommands` and
+// `maxInsertedCodePoints` are charged while the command list walks, `maxWorkingCopyNodes` before the
+// copy is allocated, and the selection-enumeration and diagnostic limits keep the accepted ceilings.
+
+import { BlockModel, DocumentModel, InlineItemModel, MarkModel } from '../model/kinds';
+import { Snapshot } from '../snapshot/snapshot';
+import { codePointCount, codePointOffsetToUtf16 } from '../selection/grapheme';
+import { DocumentPosition, SELECTION_CODE, SELECTION_STATUS } from '../selection/types';
+import { caretAt, classifyBlockType, storyIndexOf, textEntryForAddress } from '../selection/story';
+import { getSelectionRange } from '../selection/selection';
+import { resolvePathValue } from '../traversal/address';
+import { SnapshotAddress } from '../traversal/types';
+import { Finding } from '../validation/diagnostics';
+import {
+    COMMAND_KIND,
+    DeleteSelectionCommand,
+    InsertTextCommand,
+    MappingStepRecord,
+    ReplaceSelectionCommand,
+    TRANSACTION_CODE,
+    TRANSACTION_STATUS,
+    TransactionCommand,
+} from './types';
+import { TransactionLimits } from './limits';
+
+/**
+ * The inline kinds a text command is authorized to remove. The coverage matrix authorizes `text`
+ * editing, `lineBreak` removal when the whole occurrence is selected, and removal of the supported
+ * atomic non-text kinds (`image`, `field`, `bookmark`, `tab`, `ext:` names) under the same condition.
+ * Everything else - `noteRef`, `symbol`, `math`, `contentControl`, `opaque`, any `av:` name and any
+ * name outside the vocabulary - is inspectable but never mutated, so a command whose range covers one
+ * refuses rather than deleting it or silently leaving it behind.
+ */
+function removableInlineType(type: string): boolean {
+    if (type === 'text' || type === 'lineBreak' || type === 'image' || type === 'field' || type === 'bookmark' || type === 'tab') {
+        return true;
+    }
+
+    return type.length > 4 && type.substring(0, 4) === 'ext:';
+}
+
+/** Deep structural equality of two plain model values, key-set based so key order never matters. */
+function plainValueEqual(first: unknown, second: unknown): boolean {
+    if (first === second) {
+        return true;
+    }
+
+    if (first === null || first === undefined || second === null || second === undefined) {
+        return false;
+    }
+
+    if (typeof first !== typeof second) {
+        return false;
+    }
+
+    if (typeof first === 'string' || typeof first === 'number' || typeof first === 'boolean') {
+        return false;
+    }
+
+    if (first instanceof Map || second instanceof Map) {
+        if (!(first instanceof Map) || !(second instanceof Map) || first.size !== second.size) {
+            return false;
+        }
+
+        for (const key of first.keys()) {
+            if (!second.has(key) || !plainValueEqual(first.get(key), second.get(key))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    if (Array.isArray(first) || Array.isArray(second)) {
+        if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length) {
+            return false;
+        }
+
+        for (let index = 0; index < first.length; index += 1) {
+            if (!plainValueEqual(first[index], second[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    if (typeof first !== 'object' || typeof second !== 'object') {
+        return false;
+    }
+
+    const firstFields = first as Record<string, unknown>;
+    const secondFields = second as Record<string, unknown>;
+    let balance = 0;
+
+    const firstKeys = Object.keys(firstFields);
+    const secondKeys = Object.keys(secondFields);
+
+    if (firstKeys.length !== secondKeys.length) {
+        return false;
+    }
+
+    for (const key of firstKeys) {
+        if (!(key in secondFields) || !plainValueEqual(firstFields[key], secondFields[key])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** True when two text runs carry the same complete formatting and semantic metadata. */
+function runMetadataEqual(first: InlineItemModel, second: InlineItemModel): boolean {
+    const a = first as unknown as Record<string, unknown>;
+    const b = second as unknown as Record<string, unknown>;
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    let aCount = 0;
+
+    for (const key of aKeys) {
+        if (key !== 'text') {
+            aCount += 1;
+        }
+    }
+
+    let bCount = 0;
+
+    for (const key of bKeys) {
+        if (key !== 'text') {
+            bCount += 1;
+        }
+    }
+
+    if (aCount !== bCount) {
+        return false;
+    }
+
+    for (const key of aKeys) {
+        if (key === 'text') {
+            continue;
+        }
+
+        if (!(key in b) || !plainValueEqual(a[key], b[key])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** A canonical text run carrying only the supplied text and the supplied marks. */
+function blankTextRun(text: string, marks: MarkModel[]): InlineItemModel {
+    return {
+        type: 'text',
+        text,
+        kind: '',
+        clear: '',
+        noteId: '',
+        description: '',
+        marks,
+        image: null,
+        x: null,
+        unknown: null,
+    };
+}
+
+/** One text run cut at code-point offsets, the accepted grapheme primitive doing the offset math. */
+function sliceText(text: string, fromCodePoint: number, toCodePoint: number): string {
+    if (fromCodePoint === 0 && toCodePoint === codePointCount(text)) {
+        return text;
+    }
+
+    return text.slice(codePointOffsetToUtf16(text, fromCodePoint), codePointOffsetToUtf16(text, toCodePoint));
+}
+
+interface TextMutationPlan {
+    ok: boolean;
+    /** The selection-contract status a precondition faulted with, or `refused` for a budget. */
+    status: string;
+    code: string;
+    diagnostics: Finding[];
+    startOffset: number;
+    endOffset: number;
+    removedLength: number;
+    insertedLength: number;
+    affinity: string;
+    stepKind: string;
+    headCount: number;
+    tailStart: number;
+    /** Index of the origin run the inserted text inherits formatting from, or -1 for none. */
+    inheritIndex: number;
+    affectedOccurrences: number;
+    structuralChanges: number;
+    /** The container the command names, proved to exist in both the origin and the working copy. */
+    containerAddress: SnapshotAddress;
+}
+
+interface TextMutationOutcome {
+    ok: boolean;
+    status: string;
+    code: string;
+    diagnostics: Finding[];
+    /** False when the command ran and normalization proved the document is canonically unchanged. */
+    changed: boolean;
+    step: MappingStepRecord | null;
+}
+
+/**
+ * Plan one text command against the origin snapshot. Everything the mutation will do is decided here,
+ * including the budget charge, so an over-budget command refuses before a single result node exists.
+ */
+function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command: TransactionCommand, limits: TransactionLimits): TextMutationPlan {
+    const empty: TextMutationPlan = {
+        ok: false,
+        status: '',
+        code: '',
+        diagnostics: [],
+        startOffset: 0,
+        endOffset: 0,
+        removedLength: 0,
+        insertedLength: 0,
+        affinity: '',
+        stepKind: '',
+        headCount: 0,
+        tailStart: 0,
+        inheritIndex: -1,
+        affectedOccurrences: 0,
+        structuralChanges: 0,
+        containerAddress: null as unknown as SnapshotAddress,
+    };
+
+    const refusePlan = (status: string, code: string, message: string, diagnostics: Finding[] = []): TextMutationPlan => {
+        const plan: TextMutationPlan = {
+            ok: false,
+            status,
+            code,
+            diagnostics: diagnostics.length > 0 ? diagnostics : [{ code, severity: 'error', message, path: null }],
+            startOffset: 0,
+            endOffset: 0,
+            removedLength: 0,
+            insertedLength: 0,
+            affinity: '',
+            stepKind: '',
+            headCount: 0,
+            tailStart: 0,
+            inheritIndex: -1,
+            affectedOccurrences: 0,
+            structuralChanges: 0,
+            containerAddress: null as unknown as SnapshotAddress,
+        };
+
+        return plan;
+    };
+
+    const insertBearing = command.kind === COMMAND_KIND.insertText;
+    let startOffset = 0;
+    let endOffset = 0;
+    let affinity = '';
+    let stepKind = '';
+    let containerAddress: SnapshotAddress;
+    let insertedText = '';
+
+    if (insertBearing) {
+        const insert = command as InsertTextCommand;
+        containerAddress = insert.container;
+        startOffset = insert.offset;
+        endOffset = insert.offset;
+        affinity = insert.affinity;
+        insertedText = insert.text;
+        stepKind = 'insert';
+    } else {
+        const selectionBearing = command as DeleteSelectionCommand | ReplaceSelectionCommand;
+        const range = getSelectionRange(origin, selectionBearing.selection);
+
+        if (range.status !== SELECTION_STATUS.ok) {
+            return refusePlan(range.status, '', 'the selection does not resolve to an ordered range in the origin snapshot.', range.diagnostics);
+        }
+
+        const start = range.start as DocumentPosition;
+        const end = range.end as DocumentPosition;
+        containerAddress = start.container;
+        startOffset = start.offset;
+        endOffset = end.offset;
+
+        // The ordered start keeps the affinity of whichever endpoint came first, and a collapsed
+        // range keeps the anchor's. That is the affinity the replacement uses at its ambiguous
+        // boundary, which is what makes inheritance affinity-aware (AD-06).
+        affinity = start.affinity;
+
+        if (command.kind === COMMAND_KIND.replaceSelection) {
+            stepKind = range.collapsed ? 'insert' : 'replace';
+            insertedText = (command as ReplaceSelectionCommand).text;
+        } else {
+            stepKind = 'delete';
+        }
+    }
+
+    // The origin story entry is the accepted logical-offset index for this container: it carries the
+    // occurrence list, the cumulative logical offsets and the caret boundaries, so the mutation reads
+    // the same offsets the selection contract computed rather than recomputing them.
+    const entry = textEntryForAddress(storyIndexOf(origin), containerAddress);
+
+    if (entry === null) {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.containerNotTextBearing, 'the command names a container that is not a supported text-bearing container, so there is no text for the command to edit.');
+    }
+
+    if (classifyBlockType(entry.blockType) !== 'text-bearing') {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.containerNotTextBearing, 'the command names a container whose kind is outside the authorized text-bearing coverage matrix.');
+    }
+
+    // The same structural path is resolved in the private working copy, which is where the mutation
+    // actually runs. The path was already proved against the origin snapshot by the transaction's
+    // semantic validation pass, so failing here means the copy is not a faithful copy.
+    const located = resolvePathValue(workingModel, containerAddress.path, origin.limits.depthBound);
+
+    if (located.status !== 'found') {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the private working copy does not hold the container the command names, so the copy is not a faithful copy of the origin snapshot.');
+    }
+
+    const block = located.value as unknown as BlockModel;
+    const content = block.content as InlineItemModel[];
+
+    if (content.length !== entry.occurrences.length) {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the private working copy holds a different occurrence count than the origin snapshot indexes, so the copy is not a faithful copy.');
+    }
+
+    const prefix = entry.prefix;
+    const total = content.length;
+
+    // Both endpoints must be caret boundaries in the origin container. An interior-grapheme endpoint
+    // refuses rather than snapping, which is the accepted selection layer's own fault code.
+    if (!caretAt(entry, startOffset) || (endOffset !== startOffset && !caretAt(entry, endOffset))) {
+        return refusePlan(TRANSACTION_STATUS.refused, SELECTION_CODE.cursorNotCaret, 'an endpoint falls inside a grapheme cluster rather than on one of its boundaries; the command refuses rather than snapping the endpoint to a boundary.');
+    }
+
+    if (startOffset > endOffset) {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.selectionInvalid, 'the ordered range runs backwards, which the selection contract has already ordered; the command is refused rather than reinterpreted.');
+    }
+
+    // The affected window. Everything before `headCount` ends at or before the range start and is kept
+    // verbatim; everything from `tailStart` begins at or after the range end and is kept verbatim.
+    let headCount = total;
+
+    for (let index = 0; index < total; index += 1) {
+        if (prefix[index + 1] > startOffset) {
+            headCount = index;
+            break;
+        }
+    }
+
+    let tailStart = total;
+
+    for (let index = 0; index < total; index += 1) {
+        if (prefix[index] >= endOffset) {
+            tailStart = index;
+            break;
+        }
+    }
+
+    // An empty text run contributes no logical length, so the prefix can repeat an offset and the two
+    // scans can cross. The window is then empty, and the runs around the caret stay untouched.
+    if (tailStart < headCount) {
+        tailStart = headCount;
+    }
+
+    const insertedLength = insertedText === '' ? 0 : codePointCount(insertedText);
+
+    // The run the inserted text inherits formatting from, resolved from the affinity the command used
+    // at the ambiguous boundary. Upstream takes the run that ends at the caret; downstream takes the
+    // run that begins at it; a caret strictly inside a run takes that run either way. When that side
+    // is absent, or is an atomic occurrence rather than a text run, the inserted text carries no
+    // formatting at all, which is the same answer the accepted position contract gives for the
+    // insertion context.
+    let inheritIndex = -1;
+
+    if (insertedLength > 0) {
+        const caretIsBoundary = prefix[headCount] === startOffset;
+        const upstreamIndex = caretIsBoundary ? headCount - 1 : headCount;
+        const chosen = affinity === 'downstream' ? headCount : upstreamIndex;
+
+        if (chosen >= 0 && chosen < total && content[chosen].type === 'text') {
+            inheritIndex = chosen;
+        }
+    }
+
+    // Walk the window once to prove the atomic occurrences and count the result runs the command will
+    // create, before anything is allocated.
+    let createdRuns = 0;
+
+    for (let index = headCount; index < tailStart; index += 1) {
+        const item = content[index];
+        const spanStart = prefix[index];
+        const spanEnd = prefix[index + 1];
+
+        if (item.type !== 'text') {
+            if (!removableInlineType(item.type)) {
+                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.selectionInvalid, 'the selected range covers an inline occurrence this milestone is never authorized to mutate; the command is refused rather than partially applied.');
+            }
+
+            if (spanStart < startOffset || spanEnd > endOffset) {
+                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.selectionInvalid, 'the selected range covers only part of an atomic inline occurrence; the whole occurrence has to be selected before it can be removed.');
+            }
+
+            continue;
+        }
+
+        const beforeLength = Math.min(startOffset, spanEnd) - spanStart;
+        const afterLength = spanEnd - Math.max(spanStart, endOffset);
+
+        if (beforeLength > 0) {
+            createdRuns += 1;
+        }
+
+        if (afterLength > 0) {
+            createdRuns += 1;
+        }
+    }
+
+    if (insertedLength > 0) {
+        createdRuns += 1;
+    }
+
+    let affectedOccurrences = (tailStart - headCount) + createdRuns;
+
+    if (inheritIndex !== -1 && (inheritIndex < headCount || inheritIndex >= tailStart)) {
+        affectedOccurrences += 1;
+    }
+
+    if (affectedOccurrences > limits.maxAffectedOccurrences) {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the command would read or create ' + affectedOccurrences + ' inline occurrences, more than the ' + limits.maxAffectedOccurrences + ' the affected-occurrence allowance permits; the refusal happens before any result node is allocated.');
+    }
+
+    // A command with a non-empty window or with text to insert asks for a container rewrite; the charge
+    // is taken from the plan so the refusal is predictable, and it is the one structural node a text
+    // command can change.
+    const structuralChanges = tailStart > headCount || insertedLength > 0 ? 1 : 0;
+
+    if (structuralChanges > limits.maxStructuralChanges) {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the command would rewrite the content collection of ' + structuralChanges + ' text-bearing container, more than the ' + limits.maxStructuralChanges + ' the structural-change allowance permits.');
+    }
+
+    const finished: TextMutationPlan = {
+        ok: true,
+        status: '',
+        code: '',
+        diagnostics: [],
+        startOffset,
+        endOffset,
+        removedLength: endOffset - startOffset,
+        insertedLength,
+        affinity,
+        stepKind,
+        headCount,
+        tailStart,
+        inheritIndex,
+        affectedOccurrences,
+        structuralChanges,
+        containerAddress,
+    };
+
+    return finished;
+}
+
+/**
+ * Execute a planned text command over the private working copy and normalize the runs it touched
+ * locally. The plan already proved every precondition and charged every budget, so this pass only
+ * allocates. The origin container's collection is never touched: the working copy is a separate
+ * canonical model, and the origin snapshot stays byte-identical whatever the outcome.
+ */
+function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan: TextMutationPlan, insertedText: string): TextMutationOutcome {
+    const containerAddress = plan.containerAddress;
+    const located = resolvePathValue(workingModel, containerAddress.path, origin.limits.depthBound);
+
+    if (located.status !== 'found') {
+        return { ok: false, status: TRANSACTION_STATUS.refused, code: TRANSACTION_CODE.workingCopyUnavailable, diagnostics: [], changed: false, step: null };
+    }
+
+    const block = located.value as unknown as BlockModel;
+    const content = block.content as InlineItemModel[];
+    const entry = textEntryForAddress(storyIndexOf(origin), containerAddress);
+
+    if (entry === null) {
+        return { ok: false, status: TRANSACTION_STATUS.refused, code: TRANSACTION_CODE.containerNotTextBearing, diagnostics: [], changed: false, step: null };
+    }
+
+    const prefix = entry.prefix;
+    const headCount = plan.headCount;
+    const tailStart = plan.tailStart;
+
+    const inheritedMarks: MarkModel[] = plan.inheritIndex === -1 ? [] : content[plan.inheritIndex].marks;
+
+    const next: InlineItemModel[] = [];
+    const created: boolean[] = [];
+    let insertedPlaced = false;
+
+    for (let index = 0; index < headCount; index += 1) {
+        next.push(content[index]);
+        created.push(false);
+    }
+
+    for (let index = headCount; index < tailStart; index += 1) {
+        const item = content[index];
+        const spanStart = prefix[index];
+        const spanEnd = prefix[index + 1];
+
+        if (item.type !== 'text') {
+            continue;
+        }
+
+        const beforeLength = Math.min(plan.startOffset, spanEnd) - spanStart;
+        const afterLength = spanEnd - Math.max(spanStart, plan.endOffset);
+        const runLength = codePointCount(item.text);
+
+        if (beforeLength > 0) {
+            next.push(blankTextRun(sliceText(item.text, 0, beforeLength), item.marks));
+            created.push(true);
+        }
+
+        // The inserted run sits after the front slice of the run that carries the caret, which is the
+        // first run in the window. When the window is empty the run is placed between the untouched
+        // halves instead.
+        if (!insertedPlaced && plan.insertedLength > 0) {
+            next.push(blankTextRun(insertedText, inheritedMarks));
+            created.push(true);
+            insertedPlaced = true;
+        }
+
+        if (afterLength > 0) {
+            next.push(blankTextRun(sliceText(item.text, runLength - afterLength, runLength), item.marks));
+            created.push(true);
+        }
+    }
+
+    if (!insertedPlaced && plan.insertedLength > 0) {
+        next.push(blankTextRun(insertedText, inheritedMarks));
+        created.push(true);
+    }
+
+    for (let index = tailStart; index < content.length; index += 1) {
+        next.push(content[index]);
+        created.push(false);
+    }
+
+    // Local normalization only. Two adjacent runs merge when their complete formatting and semantic
+    // metadata are equivalent, and only when at least one of them is a run this command created - a
+    // pair the origin document already chose to keep separate is never merged, because that would be
+    // global normalization of unrelated content. The merged run is always a fresh object, so an
+    // untouched origin run is never rewritten through the merge.
+    for (let index = 0; index + 1 < next.length; index += 1) {
+        const left = next[index];
+        const right = next[index + 1];
+
+        if (left.type !== 'text' || right.type !== 'text') {
+            continue;
+        }
+
+        if (!created[index] && !created[index + 1]) {
+            continue;
+        }
+
+        if (!runMetadataEqual(left, right)) {
+            continue;
+        }
+
+        next[index] = blankTextRun(left.text + right.text, left.marks);
+        created[index] = true;
+        next.splice(index + 1, 1);
+        created.splice(index + 1, 1);
+        index -= 1;
+    }
+
+    // No-change is proved by comparing the result collection with the origin's, not by reprinting the
+    // document. Untouched runs are the same objects, so the comparison only descends into the runs
+    // this command actually built.
+    let unchanged = next.length === content.length;
+
+    if (unchanged) {
+        for (let index = 0; index < content.length; index += 1) {
+            if (!plainValueEqual(content[index], next[index])) {
+                unchanged = false;
+                break;
+            }
+        }
+    }
+
+    if (unchanged) {
+        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null };
+    }
+
+    block.content = next;
+
+    const step: MappingStepRecord = {
+        kind: plan.stepKind,
+        container: containerAddress,
+        startOffset: plan.startOffset,
+        endOffset: plan.endOffset,
+        removedLength: plan.removedLength,
+        insertedLength: plan.insertedLength,
+        targetContainer: null,
+        affinity: plan.affinity,
+    };
+
+    return { ok: true, status: '', code: '', diagnostics: [], changed: true, step };
+}
+
+/**
+ * The whole of one text command: plan, charge, execute, normalize. The caller owns the private working
+ * copy and decides what to do with the outcome; this function publishes nothing.
+ */
+export function applyTextMutationCommand(workingModel: DocumentModel, origin: Snapshot, command: TransactionCommand, limits: TransactionLimits): TextMutationOutcome {
+    const plan = planTextMutation(origin, workingModel, command, limits);
+
+    if (!plan.ok) {
+        return { ok: false, status: plan.status, code: plan.code, diagnostics: plan.diagnostics, changed: false, step: null };
+    }
+
+    const insertedText = plan.insertedLength === 0 ? '' : (command as InsertTextCommand | ReplaceSelectionCommand).text;
+
+    return executeTextMutation(workingModel, origin, plan, insertedText);
+}

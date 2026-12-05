@@ -75,8 +75,8 @@ describe('the inserted-text allowance is charged exactly and stops early', () =>
     test('an insertion exactly at the allowance is accepted', () => {
         const result = applyTransaction(snapshot, [insertText(1, 'abc')], { limits: { maxInsertedCodePoints: 3 } });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('one code point beyond the allowance is refused', () => {
@@ -93,8 +93,8 @@ describe('the inserted-text allowance is charged exactly and stops early', () =>
 
         const exact = applyTransaction(snapshot, [insertText(1, pair)], { limits: { maxInsertedCodePoints: 2 } });
 
-        expect(exact.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(exact)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(exact.status).toBe(TRANSACTION_STATUS.applied);
+        expect(exact.commandsApplied).toBe(1);
 
         const over = applyTransaction(snapshot, [insertText(1, triple)], { limits: { maxInsertedCodePoints: 2 } });
 
@@ -214,18 +214,18 @@ describe('the working-copy accounting is a documented conservative bound', () =>
         expect(nothingRefused(result)).toBe(true);
     });
 
-    test('an allowance at the bound reaches the primitive refusal', () => {
+    test('an allowance at the bound reaches execution', () => {
         const result = applyTransaction(snapshot, [insertText(1, 'q')], { limits: { maxWorkingCopyNodes: bound } });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 
     test('a wider allowance is narrowed to the snapshot allowance', () => {
         const result = applyTransaction(snapshot, [insertText(1, 'q')], { limits: { maxWorkingCopyNodes: 100000000 } });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
     });
 });
 

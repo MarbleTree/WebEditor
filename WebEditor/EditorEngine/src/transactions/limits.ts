@@ -68,7 +68,7 @@ function defaultTransactionLimits(): TransactionLimits {
     return {
         maxCommands: 256,
         maxInsertedCodePoints: 65536,
-        maxAffectedOccurrences: 65536,
+        maxAffectedOccurrences: 1024,
         maxStructuralChanges: 1024,
         maxMappingSteps: 1024,
         maxAddressCorrections: 1024,

@@ -37,10 +37,11 @@ import {
 } from '../selection/types';
 import { resolvePosition, normalizePosition } from '../selection/position';
 import { createSelection, getSelectionRange, collapseSelection } from '../selection/selection';
-import { SnapshotAddress, structuralPathsEqual } from '../traversal/types';
+import { SnapshotAddress, structuralPathsEqual, frozenSnapshotAddress } from '../traversal/types';
 import {
     AddressCorrection,
     DEFAULT_COLLAPSE_TARGET,
+    MAPPING_STEP_KIND,
     MAP_POSITION_OPTION_KEYS,
     MAP_SELECTION_OPTION_KEYS,
     MAPPING_STATUS,
@@ -218,17 +219,81 @@ function positionChanged(supplied: DocumentPosition, returned: DocumentPosition)
 }
 
 /**
- * Replay the mapping's steps over one origin position. WE-M1.4.1 publishes only identity mappings,
- * whose step list is empty, so the answer is the same position in the result snapshot. A mapping that
- * carries steps is replayed by the mutation primitives of WE-M1.4.2+, which is where each step kind
- * is defined; until then no destination is claimed, rather than a guessed one.
+ * Replay the mapping's steps over one origin position, in the order the commands executed.
+ *
+ * The replay is derived from what the commands actually did, never from a comparison of two documents
+ * (AD-03, AD-04). A step whose container is not the container the position sits in cannot move it, so
+ * steps in other containers are skipped and an unaffected logical position is preserved exactly.
+ *
+ * The three text step kinds are the authorized rules of the position-mapping contract:
+ *
+ *   insert   an offset before the caret is unchanged; an offset after it moves by the inserted length;
+ *            an offset AT the caret moves only for a downstream affinity, which is the affinity rule
+ *            that makes the two sides of an insertion distinguishable.
+ *
+ *   delete   an offset before the removed range is unchanged; an offset after it moves back by the
+ *            removed length; an offset anywhere inside or at either endpoint collapses to the ordered
+ *            start, for both affinities, which is the authorized position-inside-deleted-content rule.
+ *
+ *   replace  one atomic step, not a deletion followed by an insertion. An offset after the range moves
+ *            by the net length change; an offset inside or at either endpoint goes to the start for an
+ *            upstream affinity and to the end of the inserted text for a downstream one. That single
+ *            rule covers the two degenerate cases the contract specifies directly - a collapsed range
+ *            (insertedLength 0 removed) replays exactly as an insertion, and an empty replacement
+ *            (insertedLength 0) replays exactly as a deletion - and it is the uniform generalization
+ *            of the two endpoint/affinity combinations the contract leaves open (see the completion
+ *            report's architectural question).
+ *
+ * Affinity itself is preserved unless a caller explicitly overrides it, and the container is rebound to
+ * the result snapshot's own identity, because a mapped address names a place in the result (AD-05).
+ * A step kind this layer cannot replay claims no destination.
  */
-function applySteps(steps: MappingStepRecord[], position: DocumentPosition): DocumentPosition | null {
-    if (steps.length > 0) {
+function applySteps(steps: MappingStepRecord[], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
+    let offset = position.offset;
+    let affinity = position.affinity;
+    const path = position.container.path;
+
+    for (const step of steps) {
+        if (!structuralPathsEqual(step.container.path, path)) {
+            continue;
+        }
+
+        if (step.kind === MAPPING_STEP_KIND.insert) {
+            if (offset > step.startOffset || (offset === step.startOffset && affinity === POSITION_AFFINITY.downstream)) {
+                offset += step.insertedLength;
+            }
+
+            continue;
+        }
+
+        if (step.kind === MAPPING_STEP_KIND.delete) {
+            if (offset > step.endOffset) {
+                offset -= step.removedLength;
+            } else if (offset >= step.startOffset) {
+                offset = step.startOffset;
+            }
+
+            continue;
+        }
+
+        if (step.kind === MAPPING_STEP_KIND.replace) {
+            if (offset > step.endOffset) {
+                offset += step.insertedLength - step.removedLength;
+            } else if (offset >= step.startOffset) {
+                offset = affinity === POSITION_AFFINITY.downstream ? step.startOffset + step.insertedLength : step.startOffset;
+            }
+
+            continue;
+        }
+
         return null;
     }
 
-    return position;
+    return Object.freeze({
+        container: frozenSnapshotAddress(resultSnapshotId, path),
+        offset,
+        affinity,
+    }) as unknown as DocumentPosition;
 }
 
 export function mapPosition(mapping: unknown, position: unknown, options: unknown): MappedPositionResult {
@@ -318,7 +383,7 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         };
     }
 
-    const applied = applySteps(state.steps, originPosition);
+    const applied = applySteps(state.steps, originPosition, state.result.identity);
 
     if (applied === null) {
         return {

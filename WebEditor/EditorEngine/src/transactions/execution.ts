@@ -21,10 +21,12 @@
 //   9. working-copy acquisition    - bounded by the resolved node allowance
 //  10. execution + final validation, then snapshot construction and mapping publication
 //
-// WE-M1.4.1 authorizes steps 1-9 and the identity mapping. The mutation primitives that would fill step
-// 10 are WE-M1.4.2-WE-M1.4.5, so a validated non-empty command list refuses with a typed outcome rather
-// than publishing an unexecuted result. An empty command list is a committed no-change outcome, which is
-// fully specified here and never manufactures a new snapshot.
+// WE-M1.4.2 fills step 10 for the three authorized text commands - `insertText`, `deleteSelection`
+// and `replaceSelection` - over one supported text-bearing container. A single command whose kind is
+// outside that set (a structural or mark command) and any multi-command list still refuse with a typed
+// outcome rather than running a supported prefix: atomic multi-command execution is WE-M1.4.5. An
+// empty command list is a committed no-change outcome, which is fully specified here and never
+// manufactures a new snapshot.
 //
 // Nothing in this layer touches the DOM, browser input, rendering or Blazor (AD-02 architectural
 // constraint), and no transaction or mapping state is ever serialized into DJSON.
@@ -81,7 +83,9 @@
 // The diagnostics run is bounded too: maxDiagnostics defaults to 1024, is capped at 1024, and every
 // refusal emits at most that many findings with `truncated` set when findings had to be dropped.
 
-import { Snapshot, isOwnedSnapshot } from '../snapshot/snapshot';
+import { Snapshot, createSnapshot, isOwnedSnapshot } from '../snapshot/snapshot';
+import { SnapshotOptions } from '../snapshot/types';
+import { SHAPE_LIMIT_CODE } from '../validation/model-shape';
 import { loadDocument, LoadOptions, LoadResult } from '../api';
 import { ModelLimitOverrides, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
 import { Finding } from '../validation/diagnostics';
@@ -108,7 +112,10 @@ import {
 } from './types';
 import { TransactionLimits, TransactionSettings, transactionLimitsOf, normalizeTransactionSettings, MAX_MARK_REQUESTS_CEILING } from './limits';
 import { CommandBudget, CommandNormalization, normalizeCommands } from './validation';
-import { createIdentityMapping } from './mapping';
+import { createIdentityMapping, publishMapping } from './mapping';
+import { applyTextMutationCommand } from './textMutation';
+import { DocumentModel } from '../model/kinds';
+import { MappingStepRecord } from './types';
 
 /**
  * One refusal, so every exit of the entry point carries the reason it stopped. The run of findings
@@ -266,11 +273,11 @@ function workingCopyNodeBound(snapshot: Snapshot): number {
  * allowance, which keeps the snapshot layer's read-only query surface intact and bounds the copy. The
  * copy is module-private and never handed to a caller, so no unvalidated model can escape.
  */
-function acquireWorkingCopy(snapshot: Snapshot, limits: TransactionLimits, wire: WireLimitOverrides | null): { ok: boolean; nodes: number; diagnostics: Finding[] } {
+function acquireWorkingCopy(snapshot: Snapshot, limits: TransactionLimits, wire: WireLimitOverrides | null): { ok: boolean; model: DocumentModel | null; nodes: number; diagnostics: Finding[] } {
     const printed = snapshot.canonicalText();
 
     if (!printed.ok) {
-        return { ok: false, nodes: 0, diagnostics: printed.diagnostics };
+        return { ok: false, model: null, nodes: 0, diagnostics: printed.diagnostics };
     }
 
     const options: LoadOptions = {
@@ -280,10 +287,10 @@ function acquireWorkingCopy(snapshot: Snapshot, limits: TransactionLimits, wire:
     const loaded: LoadResult = loadDocument(printed.text, options);
 
     if (!loaded.accepted) {
-        return { ok: false, nodes: loaded.nodeCount, diagnostics: loaded.diagnostics };
+        return { ok: false, model: null, nodes: loaded.nodeCount, diagnostics: loaded.diagnostics };
     }
 
-    return { ok: true, nodes: loaded.nodeCount, diagnostics: [] };
+    return { ok: true, model: loaded.document, nodes: loaded.nodeCount, diagnostics: [] };
 }
 
 export function applyTransaction(snapshot: unknown, commands: unknown, options: unknown): TransactionResult {
@@ -372,9 +379,87 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the private working copy could not be built within the resolved allowances; nothing about the attempt escapes the transaction.', copy.diagnostics, maxFindings);
     }
 
-    // 9. WE-M1.4.1 authorizes the contracts, budgets and identity mapping; the mutation primitives that
-    // would execute the validated commands over the working copy arrive in WE-M1.4.2-WE-M1.4.5. Until
-    // they exist, no result and no mapping are published: a transaction that did not run cannot answer
-    // with the snapshot it was given, because that would read as a no-change.
-    return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the command vocabulary is validated, but the mutation primitives that would execute it are WE-M1.4.2-WE-M1.4.5; no result snapshot and no mapping are published, and the working copy is discarded.');
+    if (copy.model === null) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the accepted reader reported acceptance without a model, so there is no working copy to execute against.');
+    }
+
+    // 9. WE-M1.4.1 authorizes the contracts, budgets and identity mapping; WE-M1.4.2 fills step 10 for
+    // the three authorized text commands. Everything else still refuses with a typed outcome.
+    //
+    // 10a. Atomicity. Multi-command execution is atomic only from WE-M1.4.5, so a list holding more than
+    // one command refuses as a whole and no supported prefix of it is ever executed.
+    if (normalized.commands.length > 1) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'atomic multi-command execution belongs to WE-M1.4.5; this checkpoint executes one supported text command and refuses any command list holding more than one command, so no supported prefix can run on its own.');
+    }
+
+    const command = normalized.commands[0];
+
+    if (command.kind !== COMMAND_KIND.insertText && command.kind !== COMMAND_KIND.deleteSelection && command.kind !== COMMAND_KIND.replaceSelection) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute this command belongs to a later WE-M1.4 checkpoint; structural and mark commands are not executable at this checkpoint.');
+    }
+
+    // 10b. Planning and execution over the private working copy. The plan charges the affected-occurrence
+    // and structural-change allowances before any result structure is allocated, so a predictable
+    // over-budget mutation refuses without paying for the oversized result. A precondition fault carries
+    // the typed status the selection contract already uses, so the refusal keeps that status.
+    const mutation = applyTextMutationCommand(copy.model as DocumentModel, origin, command, limits);
+
+    if (!mutation.ok) {
+        return refuse(mutation.status, mutation.code, mutation.diagnostics[0].message, mutation.diagnostics, maxFindings);
+    }
+
+    // 10c. A command that produces no canonical change keeps the origin snapshot identity and publishes
+    // the identity mapping. commandsApplied counts commands that actually changed the document, so an
+    // empty insertion, a collapsed selection and a replacement that rewrites identical text all report 0.
+    if (!mutation.changed) {
+        return {
+            status: TRANSACTION_STATUS.noChange,
+            snapshot: origin,
+            mapping: createIdentityMapping(origin),
+            commandsApplied: 0,
+            diagnostics: [],
+            truncated: false,
+        };
+    }
+
+    // 10d. Mapping allowance. One executed text command publishes exactly one step, so the allowance is
+    // charged here before the step reaches the publisher. A text command never corrects an address, so
+    // maxAddressCorrections is charged zero and needs no check.
+    if (1 > limits.maxMappingSteps) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the executed mutation would publish one mapping step, more than the resolved mapping-step allowance permits; no snapshot and no mapping are published.');
+    }
+
+    // 10e. Final canonical validation and result snapshot construction, both through the accepted path.
+    // The result-node allowance is handed to the canonical walk bound, so an over-budget result refuses
+    // rather than publishing an oversized snapshot. The revision follows the accepted option semantics:
+    // an explicit setting wins, otherwise the origin revision is retained.
+    const built = createSnapshot(copy.model as DocumentModel, {
+        limits: { maxNodes: limits.maxResultNodes },
+        wire,
+        maxDiagnostics: maxFindings,
+        revision: settings.revision ?? origin.revision,
+    });
+
+    if (!built.ok) {
+        const overBudget = built.diagnostics.some((finding) => finding.code === SHAPE_LIMIT_CODE);
+
+        return refuse(overBudget ? TRANSACTION_STATUS.refused : TRANSACTION_STATUS.invalid, overBudget ? TRANSACTION_CODE.budgetExceeded : TRANSACTION_CODE.resultInvalid, overBudget ? 'the changed document exceeds the resolved result-node allowance, so no snapshot is published.' : 'the changed document did not pass the accepted canonical validation path, so no snapshot and no mapping are published.', built.diagnostics, maxFindings);
+    }
+
+    if (built.snapshot === null) {
+        return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.resultInvalid, 'the accepted snapshot construction path reported success without publishing a snapshot, so the transaction refuses rather than handing out nothing.');
+    }
+
+    // 10f. Publication. The mapping records what actually executed; it is never inferred by comparing the
+    // origin and result snapshots. The pair is deep-owned by the mapping layer.
+    const mapping = publishMapping(origin, built.snapshot, [mutation.step as MappingStepRecord], []);
+
+    return {
+        status: TRANSACTION_STATUS.applied,
+        snapshot: built.snapshot,
+        mapping,
+        commandsApplied: 1,
+        diagnostics: [],
+        truncated: false,
+    };
 }
