@@ -90,19 +90,20 @@ Replacement is one transformation, not a deletion followed by an insertion, so n
 | Origin position | Mapped position |
 |---|---|
 | offset < A | same container, same offset |
-| offset > B | same container, offset + (insertedLength − (B − A)) |
-| offset = A, affinity `upstream` | offset A (before the replacement content) |
-| offset = A, affinity `downstream` | offset A + insertedLength (after the replacement content) — **reported gap** |
-| offset = B, affinity `upstream` | offset A (before the replacement content) — **reported gap** |
-| offset = B, affinity `downstream` | offset A + insertedLength (after the replacement content) |
-| A < offset < B | collapsed to the boundary chosen by affinity: `upstream` → A, `downstream` → A + insertedLength |
+| offset > B | same container, offset + (L − (B − A)) |
+| A ≤ offset ≤ B, affinity `upstream` | offset A (before the replacement content) |
+| A ≤ offset ≤ B, affinity `downstream` | offset A + L (after the replacement content) |
+| A < offset < B | collapsed to the boundary chosen by affinity, as above |
 
-Empty replacement text follows deletion semantics (§4). An empty replacement range follows insertion semantics (§3).
-The contract as written at WE-M1.4.1 names only `offset = A, upstream` and `offset = B, downstream`; the two remaining
-endpoint/affinity combinations are not determined by any accepted document. WE-M1.4.2 implements them as the only
-combination consistent with the interior rule already given — an affinity selects a side of the replaced range, so
-`downstream` selects its end (`A + insertedLength`) and `upstream` selects its start (`A`) — and reports the gap to the
-architect rather than treating it as a settled decision. See `WE-M1.4.2-Completion.md` §13 question A.
+`L` is the executed logical length of the replacement text. Empty replacement text follows deletion semantics (§4).
+An empty replacement range follows insertion semantics (§3). Affinity is preserved unless explicitly overridden.
+
+**Architect answer A (WE-M1.4.2-R1): formally approved.** The rule above is the settled replacement endpoint mapping.
+For a nonempty range `[A, B)` with nonempty replacement text of logical length `L`: offsets before `A` are unchanged;
+offsets after `B` shift by `L − (B − A)`; and every offset in the **closed** interval `[A, B]` collapses to the side its
+own affinity selects — `upstream` → `A`, `downstream` → `A + L`. The two endpoint/affinity combinations that WE-M1.4.2
+annotated as gaps are therefore resolved in favour of this rule, and the annotations are removed. General position
+mapping stays distinct from post-edit caret placement in the UI, which remains out of scope for this milestone.
 
 ## 6. Structural transformations
 
@@ -208,3 +209,12 @@ the result snapshot, result grapheme boundaries are recomputed against the resul
 when explicitly requested, and every published record remains an engine-owned frozen copy. Regression suites:
 `tests/m14-2-position-mapping.test.ts` (30 tests) and the mapping assertions inside the insertion, deletion and
 replacement suites.
+
+## 13. WE-M1.4.2-R1 corrective amendments
+
+| Item | Contract change | Regression suite |
+|---|---|---|
+| Answer A — replacement endpoints | §5 states the approved closed-interval rule with no reported gaps; `applySteps` already implements it, so no implementation change was required | `tests/m14-2-position-mapping.test.ts`, `tests/m14-2-text-replacement.test.ts` |
+| Answer B — interior-grapheme refusal | interior-grapheme endpoints continue to reuse `selection.cursorNotCaret`; no new diagnostic code is introduced | `tests/m14-2-unicode-text-mutation.test.ts` |
+| Answer D — collapsed-selection inheritance | formatting inheritance for a logically collapsed selection resolves from the **original focus position and its affinity**; a non-collapsed selection keeps the original ordered start and its affinity. Inheritance is resolved before content is deleted or modified. This governs inherited marks only and does not alter the mapped endpoint rule in §5 | `tests/m14-2-r1-metadata-preservation.test.ts` |
+| M14.2-F03 empty edits | a logically empty edit that has passed ownership, command-shape, target and endpoint preconditions answers `no-change` with the exact origin snapshot identity and an identity mapping, before any working-copy acquisition or text-run normalization; mapped positions are therefore unchanged by construction | `tests/m14-2-r1-empty-edits.test.ts` |

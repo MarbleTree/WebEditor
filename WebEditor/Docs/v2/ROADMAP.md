@@ -1,6 +1,6 @@
 # WebEditor v2 roadmap
 
-Revision: 1.3 | Date: 2026-12-05 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations); WE-M1.4 sub-milestone states recorded below
+Revision: 1.4 | Date: 2026-12-05 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations); WE-M1.4 sub-milestone states recorded below
 
 | ID | Focus | Engineering days | Dependency | Deliverables | Gate |
 |---|---|---:|---|---|---|
@@ -34,7 +34,8 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
 - WE-M1.4: Commands and transactions
   - WE-M1.4.1: Transaction and position-mapping foundation (implemented, see `WE-M1.4-Completion.md`)
   - WE-M1.4.1-R1: Corrective foundation patch and caller-data follow-up (implemented, see `WE-M1.4.1-R1-Completion.md`)
-  - WE-M1.4.2: Text mutation primitives — `insertText`, `deleteSelection`, `replaceSelection` (implemented 2026-12-05, see `WE-M1.4.2-Completion.md`; submitted for architectural review)
+  - WE-M1.4.2: Text mutation primitives — `insertText`, `deleteSelection`, `replaceSelection` (implemented 2026-12-05, see `WE-M1.4.2-Completion.md`; architecture approved by the corrective review)
+  - WE-M1.4.2-R1: Text mutation corrective hardening — metadata preservation, bounded normalization window, empty-edit short circuit, zero-length runs, inherited limits (implemented 2026-12-05, see `WE-M1.4.2-R1-Completion.md`; submitted for architectural review)
   - WE-M1.4.3–WE-M1.4.6: not yet authorized
 - WE-M1.5: Undo/redo
 - WE-M1.6: Basic renderer and Blazor integration

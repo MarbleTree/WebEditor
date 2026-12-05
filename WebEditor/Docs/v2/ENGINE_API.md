@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.7 | Date: 2026-12-05 | Status: current for WE-M1.4.2 (text mutation primitives)
+Revision: 1.8 | Date: 2026-12-05 | Status: current for WE-M1.4.2-R1 (text mutation corrective hardening)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -25,6 +25,12 @@ Revision 1.7 records the WE-M1.4.2 text mutation primitives on the same surface:
 `insertText`, `deleteSelection` and `replaceSelection` as single-command transactions and answers `applied` with a new
 validated snapshot plus a transaction-owned forward mapping; `mapPosition` and `mapSelection` replay insertion, deletion
 and replacement steps. The entry points, their signatures and their result shapes are unchanged.
+Revision 1.8 records the WE-M1.4.2-R1 corrective hardening of the same surface: existing text-run slices keep their semantic
+fields and merges require equivalent complete metadata (an edit that would misinterpret opaque metadata refuses
+`transaction.resultInvalid`), local text-run normalization is confined to an explicit charged window, a logically empty
+single-command text edit short-circuits to `no-change` with the origin snapshot identity before any working copy is acquired,
+tolerated zero-length text runs are preserved, and the result snapshot inherits the origin's applicable model limits instead
+of global defaults. The four entry points, their signatures and their result shapes are unchanged.
 
 ---
 
@@ -373,7 +379,7 @@ const content = selectRange(snap, sel.selection, { maxFragments: 64 });
 
 ---
 
-## 9. Transactions and position mapping (WE-M1.4.1–WE-M1.4.2)
+## 9. Transactions and position mapping (WE-M1.4.1–WE-M1.4.2-R1)
 
 The transaction layer sits above selection and snapshot infrastructure and nothing below it depends on it: `transaction ->
 selection -> snapshot/query infrastructure -> canonical model and validation`. Nothing in the layer touches the DOM,
@@ -458,6 +464,13 @@ committed as `no-change` before the working-copy pre-check, so an empty transact
 enough to duplicate its document. Selection budget refusal remains an expected transaction failure and the three
 selection enumeration ceilings are never bypassed.
 
+WE-M1.4.2-R1 refines two of these rules without changing any unit: `maxAffectedOccurrences` additionally charges the two
+text runs immediately adjacent to an edited range whenever the command creates a new run, so the normalization window
+cannot be bypassed (an insertion strictly inside a run therefore charges 6, and the boundary is pinned by regression tests);
+and the result snapshot is constructed with the **origin's** applicable model limits — the depth family and `maxDiagnostics`
+are inherited unless an authorized transaction option supplies a value, and only `maxNodes` may be narrowed by
+`maxResultNodes`. A transaction never silently widens an unrelated limit.
+
 ### 9.5 Mapping
 
 A `TransactionMapping` is immutable, module-private in construction, and bound to the exact origin and result snapshots.
@@ -486,6 +499,11 @@ deletion or replacement, table/list/section structural editing, opaque content m
 typing marks are out of this milestone. Undo/redo, history,
 inverse transactions, persistent command logs, cross-container editing, table/list/section structural editing, opaque
 content mutation, registry authoring and pending typing marks are out of this milestone.
+
+WE-M1.4.2-R1 hardens the same three commands inside exactly this scope: it adds no command kind, no multi-command
+execution, no structural or mark primitive, no cross-container edit and no new public entry point. The corrective changes
+are the metadata-preservation, normalization-window, empty-edit short-circuit, zero-length-run and inherited-limit rules
+recorded in `milestones/WE-M1.4-TransactionContract.md` §12.
 
 ### 9.7 Minimal usage
 

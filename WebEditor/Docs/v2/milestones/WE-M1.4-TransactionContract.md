@@ -47,6 +47,15 @@ because a transaction was requested, and no working-copy allowance has to be lar
 document for an empty transaction to succeed (M14.1-F06). Ownership, settings proof and command-list proof all run
 before that outcome is returned.
 
+**Step 7b (WE-M1.4.2-R1, M14.2-F03).** A single-command transaction whose command is a **logically empty text edit** —
+`insertText` with empty inserted text at a caret that is a grapheme boundary, `deleteSelection` on a logically collapsed
+selection, or `replaceSelection` with empty replacement text on a logically collapsed selection — is committed as `no-change`
+immediately after step 6, before steps 8 and 9. The command has already passed ownership, command-shape, container
+resolution and endpoint preconditions (including grapheme-boundary endpoint proof and foreign-snapshot proof), so the
+outcome is established without acquiring a working copy: the result is the exact origin snapshot identity with an
+identity mapping and `commandsApplied: 0`. Malformed, foreign or interior-grapheme endpoints still refuse in step 6 and
+never reach 7b.
+
 ## 3. Statuses
 
 | Status | Meaning | Snapshot | Mapping |
@@ -115,6 +124,25 @@ address. Every one of these charges is taken during mutation planning, before an
 over-budget mutation publishes no snapshot and no mapping. No existing budget was redefined: the allowances above keep
 their documented units, and the implementation default for `maxAffectedOccurrences` was corrected from 65 536 to the
 contract's 1 024 at this checkpoint.
+
+**Neighbour participation (M14.2-F02).** When a command creates at least one new text run, the text runs **immediately
+adjacent** to the edited range are charged as well, one each, because local normalization may merge such a neighbour with a
+newly created run. Only immediate neighbours may participate: a run produced by a merge is never re-marked as created, so
+normalization cannot be absorbed down an unlimited chain, and a zero-length text run is a barrier to the fold. An insertion
+strictly inside a text run therefore charges 6 (the target occurrence, the two immediate neighbours, and three created
+occurrences — the two slices plus the inserted run); the exact charges for boundary insertions, partial deletions and
+replacements are pinned by `tests/m14-2-r1-normalization-window.test.ts`. The R1 measurement tool confirms the boundary on
+a 4,000-run chain: allowance 5 refuses, allowance 6 applies.
+
+**Zero-length occurrences (M14.2-F04).** A tolerated zero-length text run inside the affected window is preserved, not
+dropped, and charges no occurrence of its own; no text command authorizes removing one. Unrelated canonical warnings are
+never silently repaired, and a mutation whose preservation of a zero-length run would be incompatible with the supported
+edit refuses rather than inventing a policy.
+
+**Affected-window work versus working-copy cost.** The charges above bound the cost of the **affected window** only. Full
+working-copy acquisition (`canonicalText()` plus the re-read) and final canonical validation remain O(document) and are
+bounded by `maxWorkingCopyNodes` and `maxResultNodes`; the normalization window itself is bounded by the number of
+participating occurrences and does not grow with the length of a run chain, as the WE-M1.4.2-R1 measurements show.
 
 Two internal ceilings bound temporary work without being caller-tunable: mark-request normalization accumulates at most
 `MAX_MARK_REQUESTS_CEILING` (1 024) requests per command, and the diagnostics run is bounded by `maxDiagnostics`
@@ -242,3 +270,23 @@ Regression suites: `tests/m14-2-text-insertion.test.ts`, `tests/m14-2-text-delet
 `tests/m14-2-text-replacement.test.ts`, `tests/m14-2-unicode-text-mutation.test.ts`,
 `tests/m14-2-position-mapping.test.ts`, `tests/m14-2-atomicity.test.ts`,
 `tests/m14-2-resource-budgets.test.ts`.
+
+## 12. WE-M1.4.2-R1 corrective amendments
+
+The lifecycle order, statuses, atomicity guarantees and budget units are unchanged. The corrections below are refinements
+inside the accepted contract; each is backed by a permanent regression suite.
+
+| Item | Contract refinement |
+|---|---|
+| Semantic metadata (M14.2-F01) | an existing text-run slice keeps every applicable semantic field of the source run (marks, `x`, and the run's other canonical fields), and a merge is permitted only when the complete formatting and semantic metadata are equivalent. A newly inserted run is the only occurrence constructed from scratch, carrying the approved inherited marks. An edit that would require unsafe interpretation, duplication or removal of opaque or unknown metadata refuses the whole transaction with `transaction.resultInvalid` — for a run that would be split, and for a whole metadata-bearing occurrence the command would remove |
+| Normalization window (M14.2-F02) | §6.1 states the window and the neighbour charge; unrelated pre-existing run boundaries outside the window are preserved |
+| Empty edits (M14.2-F03) | step 7b commits a logically empty edit as `no-change` before working-copy acquisition, with the exact origin snapshot identity, an identity mapping and `commandsApplied: 0` |
+| Zero-length runs (M14.2-F04) | tolerated zero-length text runs inside the affected window are preserved; they are neither dropped nor silently repaired |
+| Inherited limits (M14.2-F05) | the result snapshot is constructed with the origin's applicable model limits — the depth family (`maxBlockDepth`, `maxListDepth`, `maxTableDepth`) is inherited when the origin's depth bound is inside the inheritable range, and `maxDiagnostics` is inherited unless an authorized transaction option supplies a value. Only `maxNodes` may be narrowed by `maxResultNodes`. A transaction never silently widens an unrelated limit |
+| Refusal codes observed | emptying a `code` block answers `invalid` / `validation.blockPayloadInvalid` (answer G: atomic refusal, no conversion, removal or placeholder content); an over-narrow `maxResultNodes` answers `refused` / `validation.limit-exceeded`; a metadata-carrier refusal answers `refused` / `transaction.resultInvalid` |
+| Retained diagnostics | an `applied` outcome publishes `diagnostics: []`. Diagnostics on a transaction result carry **refusal** findings; a changed result that carries only tolerated canonical warnings publishes because the accepted snapshot layer accepts warnings, and the warnings remain discoverable by re-validating the result's canonical text. Errors refuse. This policy is stated here because it was previously implicit |
+| Accepted weakening | an unfaithful private working copy would now answer `no-change` rather than `transaction.workingCopyUnavailable` for a command already proved to be a logically empty edit. This is an engine invariant (the working copy is engine-owned and canonical by construction), not caller input, and no caller-visible guarantee is lost |
+
+Regression suites: `tests/m14-2-r1-metadata-preservation.test.ts`, `tests/m14-2-r1-normalization-window.test.ts`,
+`tests/m14-2-r1-empty-edits.test.ts`, `tests/m14-2-r1-zero-length-runs.test.ts`,
+`tests/m14-2-r1-inherited-limits.test.ts`.

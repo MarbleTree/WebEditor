@@ -257,7 +257,7 @@ new decision was introduced; the following are implementation states against the
 | AD-03 (mapping in the transaction layer) | unchanged; `applyTransaction` now publishes executed steps instead of only identity steps |
 | AD-04 (transformation semantics) | insertion, deletion and replacement replay implemented from executed mutations; split and merge replay remain deferred |
 | AD-05 (selection mapping, caret validity) | unchanged and exercised: mapped carets are re-read against the result snapshot, collapsed selections map as one caret, anchor/focus roles are preserved otherwise |
-| AD-06 (formatting inheritance) | implemented for the specified cases: the inserted text inherits the full applicable `marks` array of the affinity-selected adjacent **text run**; absent or non-text neighbour inherits none. The container-start/empty-container and atomic-occurrence-boundary cases the contract leaves open are reported, not invented |
+| AD-06 (formatting inheritance) | implemented for the specified cases: the inserted text inherits the full applicable `marks` array of the affinity-selected adjacent **text run**; an absent or non-text neighbour inherits none. The container-start/empty-container and atomic-occurrence-boundary cases the contract left open are reported at WE-M1.4.2 and settled by architect answer C at WE-M1.4.2-R1 |
 | AD-07 (authored identity) | preserved: no new inline kind or authored identity is manufactured, and the container keeps its identity across a text edit |
 | AD-08 (mark scope) | untouched — mark commands still refuse `transaction.primitiveUnavailable` |
 | AD-09 (canonical validity and preservation) | every changed result goes through the accepted validation and snapshot construction path; a canonically invalid replacement refuses the whole operation |
@@ -271,3 +271,26 @@ side is an empty container or an atomic occurrence. Both are implemented with th
 surrounding contract and flagged for review.
 
 Verification: seven new suites `tests/m14-2-{text-insertion,text-deletion,text-replacement,unicode-text-mutation,position-mapping,atomicity,resource-budgets}.test.ts` (161 new tests), full suite **55 files / 1,163 tests**, exit 0; 26 inherited assertions that encoded the former `transaction.primitiveUnavailable` boundary were updated, and one inherited unmappable-mapping test was re-expressed with a replacement test added so its coverage is preserved.
+
+## WE-M1.4.2-R1 amendments
+
+The architectural review approved the WE-M1.4.2 text mutation architecture and settled both points reported above. No
+decision AD-01…AD-12 was reversed; the amendments below refine inside those decisions.
+
+| Item | Amendment to this decision |
+|---|---|
+| Answer A (AD-04) | the replacement endpoint mapping is **formally approved** as the closed-interval rule in `WE-M1.4-PositionMappingContract.md` §5: `offset < A` unchanged, `offset > B` shifted by `L − (B − A)`, `A ≤ offset ≤ B` upstream → `A`, downstream → `A + L`. The reported-gap annotations are removed. General position mapping remains distinct from UI post-edit caret placement |
+| Answer B | interior-grapheme endpoint refusal continues to reuse `selection.cursorNotCaret`; no new diagnostic code is introduced |
+| Answer C (AD-06) | an empty inline-mark set is approved when the affinity-selected neighbour is absent, atomic or otherwise not a supported text run; an empty container inherits no inline marks; paragraph properties and document-level styles are preserved; the engine never searches across atomic occurrences for formatting and introduces no pending typing marks |
+| Answer D (AD-06) | replacement inheritance uses the original ordered start and its affinity for non-collapsed selections, and the **original focus position and its affinity** for logically collapsed selections; inheritance is resolved before content is deleted or modified |
+| Answer E (AD-12) | the `maxAffectedOccurrences` default is corrected to **1024** (ceiling 65536 unchanged) |
+| Answer F (AD-09) | deleting a completely selected, supported, nonopaque atomic occurrence is approved (logical length one); an occurrence beginning at the deletion end is not selected; unsupported inline link occurrences keep refusing pending explicit semantic coverage review |
+| Answer G (AD-09) | deleting all content of a `code` block answers the pinned `validation.blockPayloadInvalid` refusal atomically — the block is not converted, removed or filled with placeholder content |
+| Answer H (AD-12) | TD-44 and TD-46 are retained; TD-47 and TD-48 may remain deferred with accurate documentation; this checkpoint does not expand into JavaScript sandboxing, and arbitrary caller-executed JavaScript stays distinguished from engine-controlled resource consumption |
+| M14.2-F01 (AD-06, AD-07) | construction of newly inserted runs is separated from reconstruction of existing runs: an existing text-run slice preserves every applicable semantic field of the source run, and a merge is permitted only when the complete formatting and semantic metadata are equivalent. Edits that would require unsafe interpretation, duplication or removal of opaque metadata refuse with `transaction.resultInvalid` |
+| M14.2-F02 (AD-12) | local normalization has an explicit window: at most the immediate neighbours of the edited range may participate, newly created runs are the only fold seeds, and a zero-length text run is a barrier. Pre-existing run boundaries outside the window are preserved, and every participating origin and created occurrence is charged before allocation |
+| M14.2-F03 (AD-02) | a logically empty edit is recognised after ownership, command-shape, target and endpoint preconditions and answers `no-change` with the exact origin snapshot identity and an identity mapping, before working-copy acquisition |
+| M14.2-F04 (AD-09) | tolerated zero-length text runs inside the affected window are preserved unless removal is explicitly authorized; unrelated canonical warnings are never silently repaired |
+| M14.2-F05 (AD-09, AD-12) | the result snapshot inherits the origin's applicable model limits (depth family, diagnostics) rather than global defaults, and only an authorized transaction option may change them |
+
+Verification: five new suites `tests/m14-2-r1-{metadata-preservation,normalization-window,empty-edits,zero-length-runs,inherited-limits}.test.ts` (73 new tests), full suite **60 files / 1,236 tests**, exit 0; all 1,163 inherited tests remain green, with the single documented F03 consequence described in `WE-M1.4.2-R1-Completion.md`.

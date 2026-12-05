@@ -289,3 +289,51 @@ changed transaction is bounded by the result document, which the `maxResultNodes
 The published engine bundle grew from **306,267 bytes** (WE-M1.4.1-R1) to **322,910 bytes** (+16,643 bytes, +5.4%)
 for the text mutation planning, resource accounting, mutation execution, local text-run normalization, step replay and
 the measurement tool's published surface. Gzip size 70.07 kB, 50 modules. The WE-M1.4.2 tests are not part of the bundle.
+
+## 13. WE-M1.4.2-R1 targeted measurements (normalization window and empty edits)
+
+The corrective patch changes no architecture, so the §11 bands remain the reference for total transaction latency. What
+WE-M1.4.2-R1 must demonstrate is two narrower claims: that local normalization is bounded by the **affected window** and
+not by the length of a run chain, and that a logically empty edit performs no working-copy work. The tool
+`EditorEngine/tools/measure-m1-4-2-r1-normalization.mjs` (291 lines) measures exactly those claims and nothing else.
+
+Methodology is the §11 methodology unchanged: same runtime (Node v26.14.0 on Windows 11), same published bundle
+(**325,855 bytes**, gzip 70.77 kB, 50 modules), one cold sample then warm iterations, heap figures are deltas between
+samples and therefore noisy. Two synthetic shapes were built for this purpose, both a single paragraph holding 4,000
+text runs — 180,162 canonical bytes / 8,003 structural nodes for the equivalent-metadata chain, 184,162 bytes / 8,003
+nodes for the alternating-formatting chain.
+
+| Shape | cold insert | warm insert | warm delete | warm replace | budget refusal | empty edit |
+|---|---:|---:|---:|---:|---:|---:|
+| equivalent run chain (4,000 runs) | 78.86 ms | 40.08 ms | 40.89 ms | 44.83 ms | 19.41 ms | 0.0062–0.0087 ms |
+| distinct run chain (4,000 runs) | 48.62 ms | 43.23 ms | 43.55 ms | 42.46 ms | 19.77 ms | 0.0052–0.0091 ms |
+
+**Normalization locality.** Inserting into the middle run of the equivalent chain absorbs exactly **2** runs (4,000 →
+3,998): the inserted run merges with its two immediate neighbours and nothing further. The distinct-formatting chain
+absorbs **0** runs, because no merge is permitted. In both cases the affected-occurrence charge is **6** — the target
+occurrence, the two immediate neighbours and three created occurrences — and allowance 5 refuses while allowance 6 applies,
+so the window cannot be bypassed by merging. A 4,000-run chain costs the same per operation as the 6,003-node `many runs`
+shape measured at §11 (≈40–45 ms), i.e. the window work is O(1) in run count while the working-copy and validation work
+remains O(document).
+
+**Empty-edit short circuit.** Every empty-edit form (`insertText` with empty text at container start, inside a run and at
+container end; collapsed `deleteSelection`; collapsed `replaceSelection` with empty text) answers `no-change` with the
+origin snapshot identity preserved, at **0.0052–0.0091 ms** per operation against **40–44 ms** for a changed transaction
+on the same shape — roughly 5,000× cheaper, which is the measurement evidence that no working copy is acquired and no
+run is rebuilt. A malformed, foreign or interior-grapheme endpoint still refuses in the validation step and pays the
+normal validation cost.
+
+**Budget-refusal cost.** Refusing one occurrence beyond the exact charge costs 19.4–19.8 ms at these shapes: planning
+walks the container's inline occurrences before it can prove the over-budget condition, so the refusal is proportional to
+the container, not to the whole document, and it publishes no snapshot and no mapping.
+
+**Memory.** Heap deltas between samples ranged from −90,330 kB to +117,178 kB across this run; the collector reclaims
+between samples, so negative values appear and no peak is implied. Retained growth for a changed transaction stays bounded
+by the result document, which `maxResultNodes` bounds directly; an empty edit retains nothing beyond the origin snapshot.
+
+### 13.1 Bundle growth at WE-M1.4.2-R1
+
+The published engine bundle grew from **322,910 bytes** (WE-M1.4.2) to **325,855 bytes** (+2,945 bytes, +0.91%) for the
+corrective metadata-preservation helpers, the bounded normalization window, the empty-edit predicate and the inherited
+model-limit threading. Gzip size 70.77 kB, 50 modules. The WE-M1.4.2-R1 tests and the measurement tool are not part of
+the bundle.

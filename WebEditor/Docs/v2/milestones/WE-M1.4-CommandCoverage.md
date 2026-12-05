@@ -97,6 +97,9 @@ enforced by the existing mark validation at WE-M1.4.4, when the mark primitives 
 | text command address belongs to another snapshot | `invalid` | `snapshot-mismatch` |
 | non-text inline occurrence only partly selected, or of a kind the pinned matrix does not authorize for removal | `refused` | `selection.selectionInvalid` |
 | opaque inline occurrence inside the deleted range | `refused` | `selection.selectionInvalid` |
+| text command would **split** a text run carrying `x` or unknown metadata | `refused` | `transaction.resultInvalid` |
+| text command would **remove** a whole text run carrying `x` or unknown metadata | `refused` | `transaction.resultInvalid` |
+| deleting all content of a `code` container | `invalid` | `validation.blockPayloadInvalid` |
 | affected occurrences above `maxAffectedOccurrences` | `refused` | `transaction.budgetExceeded` |
 | structural changes above `maxStructuralChanges` | `refused` | `transaction.budgetExceeded` |
 | published mapping steps above `maxMappingSteps` | `refused` | `transaction.budgetExceeded` |
@@ -167,7 +170,25 @@ Regression coverage: `tests/m14-2-text-insertion.test.ts` (30), `tests/m14-2-tex
 `tests/m14-2-position-mapping.test.ts` (30), `tests/m14-2-atomicity.test.ts` (19),
 `tests/m14-2-resource-budgets.test.ts` (23) — 161 new tests.
 
-**Reported contract gaps (not resolved here):** §5 names no code for an interior-grapheme endpoint, so the accepted
-`selection.cursorNotCaret` is reused; formatting inheritance for an empty container and at an atomic-occurrence boundary
-is not fully specified, so the canonical empty marks array is used; the pinned matrix does not state whether `link` is
-removable, so it is refused.
+**Reported at WE-M1.4.2, resolved by the architectural review:** the interior-grapheme endpoint code, the empty-container
+and atomic-occurrence inheritance policy and the `link` removability question are settled by answers B, C and F (below in
+§10); the replacement endpoint affinities are settled by answer A in `WE-M1.4-PositionMappingContract.md` §5.
+
+## 10. WE-M1.4.2-R1 — corrective coverage
+
+| Item | Coverage after the corrective review |
+|---|---|
+| Answer B — interior-grapheme endpoint | `selection.cursorNotCaret` is confirmed as the reused code; no new diagnostic is introduced |
+| Answer C — inheritance policy | an empty `marks` array is approved when the affinity-selected neighbour is absent, atomic or otherwise not a supported text run; an empty container inherits none; paragraph properties and document-level styles are preserved; the engine never searches across atomic occurrences and introduces no pending typing marks |
+| Answer D — replacement inheritance source | non-collapsed selections inherit from the original ordered start and its affinity; logically collapsed selections inherit from the **original focus position and its affinity**; inheritance is resolved before content is deleted or modified |
+| Answer F — atomic occurrences | a completely selected, supported, nonopaque atomic occurrence is removable and has logical length 1; an occurrence beginning at the deletion end is not selected; `link` and other unsupported inline occurrences keep refusing pending explicit semantic coverage review |
+| Answer G — empty code content | deleting all content of a `code` container answers `invalid` / `validation.blockPayloadInvalid` atomically; the block is not converted, removed or padded |
+| Metadata preservation (F01) | existing-run slices keep their semantic fields; merges require equivalent complete metadata; splitting or removing a run that carries `x` or unknown metadata refuses with `transaction.resultInvalid` |
+| Normalization window (F02) | only immediate neighbours may participate, newly created runs are the only fold seeds, a zero-length run is a barrier, and every participating occurrence is charged before allocation |
+| Empty edits (F03) | logically empty edits short-circuit to `no-change` with origin identity before working-copy acquisition |
+| Zero-length runs (F04) | tolerated zero-length text runs in the affected window are preserved; unrelated canonical warnings are not repaired |
+| Inherited limits (F05) | the result snapshot inherits the origin's applicable model limits and diagnostics bound |
+
+Regression coverage: `tests/m14-2-r1-metadata-preservation.test.ts` (14),
+`tests/m14-2-r1-normalization-window.test.ts` (15), `tests/m14-2-r1-empty-edits.test.ts` (20),
+`tests/m14-2-r1-zero-length-runs.test.ts` (14), `tests/m14-2-r1-inherited-limits.test.ts` (10) — 73 new tests.
