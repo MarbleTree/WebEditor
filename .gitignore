@@ -370,6 +370,7 @@ session-state/
 node_modules/
 WebEditor/EditorEngine/dist/
 WebEditor/EditorEngine/.vite/
+WebEditor/EditorEngine/.vitest/
 
 # Generated ES-module bundle published into the Blazor asset tree by
 # `npm run build` (tools/publish-to-blazor.mjs). Regenerated, never committed.

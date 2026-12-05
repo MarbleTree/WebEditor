@@ -37,7 +37,7 @@ import {
 } from '../selection/types';
 import { resolvePosition, normalizePosition } from '../selection/position';
 import { createSelection, getSelectionRange, collapseSelection } from '../selection/selection';
-import { SnapshotAddress, structuralPathsEqual, frozenSnapshotAddress } from '../traversal/types';
+import { SnapshotAddress, StructuralPath, structuralPathsEqual, frozenSnapshotAddress } from '../traversal/types';
 import {
     AddressCorrection,
     DEFAULT_COLLAPSE_TARGET,
@@ -244,16 +244,80 @@ function positionChanged(supplied: DocumentPosition, returned: DocumentPosition)
  *            of the two endpoint/affinity combinations the contract leaves open (see the completion
  *            report's architectural question).
  *
+ * The two structural step kinds WE-M1.4.3 publishes move a position between containers as well as along
+ * one, so they carry the result-qualified container the content landed in:
+ *
+ *   split    `container` is the origin paragraph and `startOffset`/`endOffset` are the split offset P.
+ *            An offset before P stays in the original paragraph unchanged; an offset after P moves into
+ *            the tail with its offset reduced by P; at P an upstream affinity stays at the original
+ *            paragraph's end and a downstream affinity moves to the tail's start. The partition is
+ *            affinity-independent for zero-length occurrences (AD-S01), so affinity never changes which
+ *            side a non-boundary offset lands on.
+ *
+ *   merge    `container` is the retained paragraph and `targetContainer` is the retired one, with
+ *            `startOffset` the retained paragraph's pre-merge logical length - the join offset. Positions
+ *            in the retained paragraph keep their logical offsets; positions in the retired paragraph
+ *            move into the retained one with their offsets increased by the join offset. A position that
+ *            lands inside a grapheme cluster formed across the join is not snapped here: the mapped
+ *            position is re-read against the result snapshot below, which reports it with the existing
+ *            cursorNotCaret fault until a caller asks for explicit normalization (AD-S02).
+ *
+ * Unaffected positions keep their logical offsets and take up the structural address the mapping corrected
+ * them to, when the transaction published a correction for the container they sit in. A step already
+ * rebound a position's container, so the correction table is not applied on top of that.
+ *
  * Affinity itself is preserved unless a caller explicitly overrides it, and the container is rebound to
  * the result snapshot's own identity, because a mapped address names a place in the result (AD-05).
  * A step kind this layer cannot replay claims no destination.
  */
-function applySteps(steps: MappingStepRecord[], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
+function applySteps(steps: MappingStepRecord[], corrections: AddressCorrection[], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
     let offset = position.offset;
     let affinity = position.affinity;
-    const path = position.container.path;
+    let path: StructuralPath = position.container.path;
+    let rebound = false;
 
     for (const step of steps) {
+        if (step.kind === MAPPING_STEP_KIND.split) {
+            if (!structuralPathsEqual(step.container.path, path)) {
+                continue;
+            }
+
+            const tail = step.targetContainer;
+
+            if (tail === null) {
+                return null;
+            }
+
+            if (offset > step.startOffset) {
+                path = tail.path;
+                offset -= step.startOffset;
+                rebound = true;
+            } else if (offset === step.startOffset && affinity === POSITION_AFFINITY.downstream) {
+                path = tail.path;
+                offset = 0;
+                rebound = true;
+            }
+
+            continue;
+        }
+
+        if (step.kind === MAPPING_STEP_KIND.merge) {
+            const retired = step.targetContainer;
+
+            if (retired === null) {
+                return null;
+            }
+
+            if (!structuralPathsEqual(retired.path, path)) {
+                continue;
+            }
+
+            path = step.container.path;
+            offset += step.startOffset;
+            rebound = true;
+            continue;
+        }
+
         if (!structuralPathsEqual(step.container.path, path)) {
             continue;
         }
@@ -287,6 +351,15 @@ function applySteps(steps: MappingStepRecord[], position: DocumentPosition, resu
         }
 
         return null;
+    }
+
+    if (!rebound) {
+        for (const correction of corrections) {
+            if (structuralPathsEqual(correction.origin.path, path)) {
+                path = correction.result.path;
+                break;
+            }
+        }
     }
 
     return Object.freeze({
@@ -383,7 +456,7 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         };
     }
 
-    const applied = applySteps(state.steps, originPosition, state.result.identity);
+    const applied = applySteps(state.steps, state.corrections, originPosition, state.result.identity);
 
     if (applied === null) {
         return {

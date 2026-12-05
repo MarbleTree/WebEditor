@@ -65,12 +65,14 @@
 //   maxStructuralChanges  unit: structural nodes the transaction may change
 //                         default 1024, maximum 65536
 //                         enforced in the mutation primitives
-//                         status: deferred - WE-M1.4.2-WE-M1.4.5
+//                         status: enforced now - the text primitives charge 1 per rewritten text-bearing
+//                         container, and WE-M1.4.3's structural primitives charge 3 per executed command
 //
 //   maxAffectedOccurrences unit: occurrences the transaction may touch
 //                         default 1024, maximum 65536
 //                         enforced in the mutation primitives
-//                         status: deferred - WE-M1.4.2-WE-M1.4.5
+//                         status: enforced now - WE-M1.4.2 charges the affected window and the created
+//                         runs, WE-M1.4.3 charges the partitioned paragraph and the re-hosted collection
 //
 //   maxMappingSteps       unit: mapping steps published
 //                         default 1024, maximum 65536
@@ -79,7 +81,9 @@
 //
 //   maxAddressCorrections unit: address corrections published
 //                         default 1024, maximum 65536
-//                         enforced in publishMapping, which refuses an over-budget correction list
+//                         enforced in publishMapping, which refuses an over-budget correction list, and
+//                         prefighted in WE-M1.4.3's structural primitive, which counts the affected
+//                         enumeration before a single correction record is allocated
 //                         status: enforced now
 //
 // The diagnostics run is bounded too: maxDiagnostics defaults to 1024, is capped at 1024, and every
@@ -92,7 +96,7 @@ import { loadDocument, LoadOptions, LoadResult } from '../api';
 import { ModelLimits, ModelLimitOverrides, WireLimits, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
 import { Finding } from '../validation/diagnostics';
 import { LOOKUP_STATUS } from '../identity/types';
-import { SnapshotAddress, structuralPathsEqual } from '../traversal/types';
+import { SnapshotAddress, structuralPathsEqual, StructuralPath } from '../traversal/types';
 import { DocumentPosition, DocumentSelection, SELECTION_STATUS } from '../selection/types';
 import { frozenPosition, resolvePosition } from '../selection/position';
 import { createSelection } from '../selection/selection';
@@ -116,8 +120,10 @@ import { TransactionLimits, TransactionSettings, transactionLimitsOf, normalizeT
 import { CommandBudget, CommandNormalization, normalizeCommands } from './validation';
 import { createIdentityMapping, publishMapping } from './mapping';
 import { applyTextMutationCommand, isLogicallyEmptyTextEdit } from './textMutation';
+import { applyStructuralMutationCommand, StructuralMutationOutcome } from './structuralMutation';
 import { DocumentModel } from '../model/kinds';
-import { MappingStepRecord } from './types';
+import { AddressCorrection, MappingStepRecord } from './types';
+import { frozenSnapshotAddress } from '../traversal/types';
 
 /**
  * One refusal, so every exit of the entry point carries the reason it stopped. The run of findings
@@ -496,7 +502,8 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     }
 
     // 9. WE-M1.4.1 authorizes the contracts, budgets and identity mapping; WE-M1.4.2 fills step 10 for
-    // the three authorized text commands. Everything else still refuses with a typed outcome.
+    // the three authorized text commands and WE-M1.4.3 adds the two authorized structural commands,
+    // `splitBlock` and `mergeBlocks`. Everything else still refuses with a typed outcome.
     //
     // 10a. Atomicity. Multi-command execution is atomic only from WE-M1.4.5, so a list holding more than
     // one command refuses as a whole and no supported prefix of it is ever executed.
@@ -506,24 +513,47 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
 
     const command = normalized.commands[0];
 
-    if (command.kind !== COMMAND_KIND.insertText && command.kind !== COMMAND_KIND.deleteSelection && command.kind !== COMMAND_KIND.replaceSelection) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute this command belongs to a later WE-M1.4 checkpoint; structural and mark commands are not executable at this checkpoint.');
+    const structural = command.kind === COMMAND_KIND.splitBlock || command.kind === COMMAND_KIND.mergeBlocks;
+
+    if (!structural && command.kind !== COMMAND_KIND.insertText && command.kind !== COMMAND_KIND.deleteSelection && command.kind !== COMMAND_KIND.replaceSelection) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute this command belongs to a later WE-M1.4 checkpoint; mark commands are not executable at this checkpoint.');
     }
 
-    // 10b. Planning and execution over the private working copy. The plan charges the affected-occurrence
-    // and structural-change allowances before any result structure is allocated, so a predictable
-    // over-budget mutation refuses without paying for the oversized result. A precondition fault carries
-    // the typed status the selection contract already uses, so the refusal keeps that status.
-    const mutation = applyTextMutationCommand(copy.model as DocumentModel, origin, command, limits);
+    // 10b. Planning and execution over the private working copy. Both primitives charge the affected-occurrence
+    // and structural-change allowances from their plan before any result structure is allocated, and the
+    // structural primitive additionally counts the affected structural-address enumeration before any
+    // correction record exists, so a predictable over-budget mutation refuses without paying for the
+    // oversized result. A precondition fault carries the typed status the selection contract already uses,
+    // so the refusal keeps that status.
+    let changed = false;
+    let textStep: MappingStepRecord | null = null;
+    let structuralOutcome: StructuralMutationOutcome | null = null;
 
-    if (!mutation.ok) {
-        return refuse(mutation.status, mutation.code, mutation.diagnostics[0].message, mutation.diagnostics, maxFindings);
+    if (structural) {
+        const outcome = applyStructuralMutationCommand(copy.model as DocumentModel, origin, command, limits);
+
+        if (!outcome.ok) {
+            return refuse(outcome.status, outcome.code, outcome.diagnostics[0].message, outcome.diagnostics, maxFindings);
+        }
+
+        changed = outcome.changed;
+        structuralOutcome = outcome;
+    } else {
+        const mutation = applyTextMutationCommand(copy.model as DocumentModel, origin, command, limits);
+
+        if (!mutation.ok) {
+            return refuse(mutation.status, mutation.code, mutation.diagnostics[0].message, mutation.diagnostics, maxFindings);
+        }
+
+        changed = mutation.changed;
+        textStep = mutation.step;
     }
 
     // 10c. A command that produces no canonical change keeps the origin snapshot identity and publishes
     // the identity mapping. commandsApplied counts commands that actually changed the document, so an
     // empty insertion, a collapsed selection and a replacement that rewrites identical text all report 0.
-    if (!mutation.changed) {
+    // A structural command always changes the document, so it never takes this exit.
+    if (!changed) {
         return {
             status: TRANSACTION_STATUS.noChange,
             snapshot: origin,
@@ -574,8 +604,45 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     }
 
     // 10f. Publication. The mapping records what actually executed; it is never inferred by comparing the
-    // origin and result snapshots. The pair is deep-owned by the mapping layer.
-    const mapping = publishMapping(origin, built.snapshot, [mutation.step as MappingStepRecord], []);
+    // origin and result snapshots. The pair is deep-owned by the mapping layer. A structural command also
+    // publishes the structural addresses whose index changed: the origin-qualified address it was corrected
+    // from and the result-qualified address it now has. A split's target container is the result-qualified
+    // tail; a merge's is the origin-qualified container it retired.
+    let steps: MappingStepRecord[];
+    const corrections: AddressCorrection[] = [];
+
+    if (structuralOutcome !== null) {
+        const plan = structuralOutcome;
+        const targetContainer = plan.stepKind === 'merge'
+            ? origin.snapshotAddress(plan.targetPath as StructuralPath)
+            : frozenSnapshotAddress(built.snapshot.identity, plan.targetPath as StructuralPath);
+
+        steps = [
+            Object.freeze({
+                kind: plan.stepKind,
+                container: origin.snapshotAddress(plan.containerPath as StructuralPath),
+                startOffset: plan.startOffset,
+                endOffset: plan.endOffset,
+                removedLength: 0,
+                insertedLength: 0,
+                targetContainer,
+                affinity: plan.affinity,
+            }) as unknown as MappingStepRecord,
+        ];
+
+        for (const correction of plan.corrections) {
+            corrections.push(
+                Object.freeze({
+                    origin: origin.snapshotAddress(correction.origin as StructuralPath),
+                    result: frozenSnapshotAddress(built.snapshot.identity, correction.result as StructuralPath),
+                }) as unknown as AddressCorrection,
+            );
+        }
+    } else {
+        steps = [textStep as MappingStepRecord];
+    }
+
+    const mapping = publishMapping(origin, built.snapshot, steps, corrections);
 
     return {
         status: TRANSACTION_STATUS.applied,

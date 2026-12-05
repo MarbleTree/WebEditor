@@ -856,14 +856,15 @@ const DEFERRED_INLINE_TYPES = ['noteRef'];
 
 const RESERVED_INLINE_TYPES = ['field', 'bookmark', 'symbol', 'math', 'contentControl'];
 
-// WE-M1.4.3-CP0: exported so the transaction layer can reuse the single mark vocabulary when it
-// decides whether a mark set may be copied or partitioned without changing what this validator
-// reports for the document.
-export const KNOWN_MARK_TYPES = [
+// WE-M1.4.3: exported so the transaction layer can reuse the single mark vocabulary when it decides
+// whether a mark set may be copied or partitioned without changing what this validator reports for the
+// document. The vocabulary is runtime-immutable, so a caller that shares the module cannot widen or
+// narrow the set the validator actually consults.
+export const KNOWN_MARK_TYPES = Object.freeze([
     'bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'smallCaps', 'allCaps', 'hidden',
     'link', 'color', 'highlight', 'font', 'fontSize', 'letterSpacing', 'scale', 'position', 'language', 'direction',
     'style', 'comment', 'insertion', 'deletion', 'formatChange',
-];
+]);
 
 const PAYLOAD_VALIDATED_MARK_TYPES = [
     'bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'smallCaps', 'allCaps', 'hidden',
