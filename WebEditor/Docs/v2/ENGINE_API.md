@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.8 | Date: 2026-12-05 | Status: current for WE-M1.4.2-R1 (text mutation corrective hardening)
+Revision: 1.9 | Date: 2026-12-06 | Status: current for WE-M1.4.3-CP0 (transaction foundation prerequisites)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -31,6 +31,10 @@ fields and merges require equivalent complete metadata (an edit that would misin
 single-command text edit short-circuits to `no-change` with the origin snapshot identity before any working copy is acquired,
 tolerated zero-length text runs are preserved, and the result snapshot inherits the origin's applicable model limits instead
 of global defaults. The four entry points, their signatures and their result shapes are unchanged.
+Revision 1.9 records the WE-M1.4.3-CP0 transaction foundation prerequisites on the same surface: the result snapshot's
+diagnostic allowance is narrowed by the origin snapshot's allowance so a transaction can never widen it, and the semantic
+protection of a text run now also covers mark sets that the pinned validator turns into warnings (unknown mark types,
+`ext:` mark types, simultaneous `color` + `highlight` pairs). No entry point, signature or result shape changes.
 
 ---
 
@@ -475,6 +479,12 @@ code-point allowance, the inline-extension and resource payload allowances and t
 inherited exactly. Transaction-specific options may narrow an applicable allowance; they never widen an inherited one.
 `SnapshotLimitSummary` is unchanged and the accessor is not a new public entry point.
 
+WE-M1.4.3-CP0 closes the one allowance that was not previously narrowed: the **result snapshot's diagnostic allowance**
+is now `narrowedAllowance(origin.maxDiagnostics, settings.maxDiagnostics)`, so an omitted override inherits the origin's
+value exactly, a smaller override narrows it, and a larger override is clamped to the origin's value instead of widening
+it. The guarantee composes across successive transactions. The caller-facing reporting budget `maxFindings` is a
+deliberately different quantity (TD-46's distinction) and is unchanged.
+
 ### 9.5 Mapping
 
 A `TransactionMapping` is immutable, module-private in construction, and bound to the exact origin and result snapshots.
@@ -512,6 +522,13 @@ its own canonical `x` or unknown payload, or a mark payload carrying either, is 
 removed or merged (the transaction refuses `transaction.resultInvalid`); an empty edit is committed only after an explicit
 caret proof for the endpoint; the origin's effective snapshot constraints are inherited exactly; and a successful mutation
 cannot introduce or worsen a tolerated canonical violation.
+
+WE-M1.4.3-CP0 stays inside exactly the same scope and adds no command, no structural or mark primitive and no public
+entry point. It extends the protection rule so that a text run is protected when its mark set contains an unknown mark
+type, an `ext:` mark type (well formed or malformed) or a simultaneous `color` + `highlight` pair — the conditions the
+pinned validator reports as `validation.markUnknown`, `validation.extensionNameInvalid` and `validation.markConflict`
+— so a warning-bearing mark set can never be duplicated or partitioned by a text mutation. The predicate is exported
+from the text-mutation module so the future structural and mark primitives reuse one policy instead of restating it.
 
 ### 9.7 Minimal usage
 

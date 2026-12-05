@@ -7,6 +7,9 @@
 WE-M1.4.3 remains **not authorized** until architectural acceptance of this corrective patch.
 **Predecessor:** WE-M1.4.2 (`9a62bdb5216d4c87d4f50d48186ce8e1c1923577`; see `WE-M1.4.2-Completion.md`).
 **Successor:** WE-M1.4.3 (planned subject to acceptance of this corrective patch; **not authorized** by this revision).
+**Disposition:** WE-M1.4.2-R1 is **conditionally accepted** (accepted implementation baseline `6be9da4ab24a58e35970a4cfdb5b5e7fdc27d907`).
+The two remaining corrections became mandatory entry prerequisites for WE-M1.4.3 and are delivered as **WE-M1.4.3-CP0**
+(see §15). No R2 milestone was created.
 
 ---
 
@@ -533,3 +536,87 @@ transaction latency only — no isolated phase timings are measured). Bundle **3
    upstream specification change or snapshot architecture redesign was introduced. WE-M1.4.3 remains unauthorized.
 
 **Recommendation:** submit the closure patch for architectural acceptance. WE-M1.4.3 remains unauthorized until acceptance.
+
+---
+
+## 15. WE-M1.4.3-CP0 — transaction foundation prerequisites
+
+The architect conditionally accepted WE-M1.4.2-R1 and authorized **WE-M1.4.3-CP0**: two corrections that must hold before
+any structural mutation code is introduced. CP0 is delivered on the accepted baseline; no R2 milestone was created and no
+structural primitive was implemented.
+
+**Baseline re-verified:** repository head `29371a6d997b0b30fdd012f0c031f33e396da12e` (matches the directive's repository
+head), accepted implementation baseline `6be9da4ab24a58e35970a4cfdb5b5e7fdc27d907`, pinned upstream
+`78975aabd08a42ba13f0040e03e40c9b61fbcd0d` unchanged. **No discrepancy was found.**
+**CP0 implementation commit:** `033214db9a03068b652603d1b350ebcf6a715481`.
+
+### 15.1 C01 — diagnostic allowance inheritance
+
+| Field | Evidence |
+|---|---|
+| Confirmed behavior | before CP0 the result snapshot was constructed with `settings.maxDiagnostics === null ? origin.limits.maxDiagnostics : settings.maxDiagnostics`, so a caller-supplied allowance **larger** than the origin's own allowance widened the document's diagnostic capacity, and the effective allowance was not inherited across a chain of transactions |
+| Root cause | the transaction treated the caller override as authoritative instead of narrowing it against the inherited constraint, unlike every other allowance, which already goes through `narrowedAllowance` |
+| Correction | `src/transactions/execution.ts` computes `resultMaxDiagnostics = narrowedAllowance(inheritedConstraints.maxDiagnostics, settings.maxDiagnostics)` (block `3c`, immediately after the `unownedOrigin` refusal for a `null` inherited-constraint record) and passes it to the result `createSnapshot`. An omitted override inherits exactly, a smaller override narrows, an equal override is accepted, a larger override is clamped to the origin value. The guarantee composes across successive transactions |
+| Deliberately unchanged | the caller-facing **reporting** budget `maxFindings` (the number of findings normalized commands may report) remains the accepted quantity pinned at `MAX_DIAGNOSTICS_CEILING` by `tests/m14-1-r1-resource-budget.test.ts`; TD-46 records that retained diagnostics and validation work are different bounds, and CP0 does not merge them |
+| Regression coverage | `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13): omitted / smaller / equal / larger override, origin allowances above and below the default, inheritance across successive transactions, truncation refusal with failure atomicity, allowance-bounded refusal report |
+| Remaining limitations | diagnostic **presentation** on an `applied` outcome remains deferred to WE-M1.4.6; no diagnostic handling was redesigned and the public result contract is unchanged |
+
+### 15.2 C02 — warning-bearing mark protection
+
+| Field | Evidence |
+|---|---|
+| Confirmed behavior | the CP04 proof covers `validation.textEmpty`, but a mutation can copy or partition an existing **mark set** without inventing a mark value, and the pinned validator emits warnings for unknown mark types (`validation.markUnknown`, emitted **twice** per occurrence — once in `markPayload`, once in `validateMarkSet`), for malformed extension mark names (`validation.extensionNameInvalid`) and for a simultaneous `color` + `highlight` pair (`validation.markConflict`). Such an occurrence could therefore be duplicated or partitioned while carrying no opaque payload |
+| Root cause | the CP01 predicate inspected only canonical `x` / unknown payload carriers, so "no opaque payload" was treated as proof of safe partitioning |
+| Correction | `src/transactions/textMutation.ts` exports `markSetSemanticallySafe(marks)`: false when any mark type is not in the pinned `KNOWN_MARK_TYPES`, when any mark type is an extension name (`ext:` prefix, well formed or malformed), or when the set contains both `color` and `highlight`. `protectedTextRun(item)` = own carriers present **or** mark set unsafe, and is exported. The validator exports `KNOWN_MARK_TYPES` and `isExtensionName` so the predicate reads the pinned tables rather than duplicating them. Consequences: a protected run cannot be split, modified, removed or merged (`transaction.resultInvalid`); an unsafe neighbour is never selected for formatting inheritance; insertion at an adjacent valid boundary remains supported because the protected occurrence is unchanged |
+| Audit of accepted representations | unknown mark kinds without `x`/unknown carriers, extension mark kinds without carriers, malformed `ext:` names and color+highlight pairs were each exercised through the real canonical loader and validator; the color/highlight test uses the pinned `ColorValue` JSON form (a string colour such as `"#FF0000"`), which an earlier probe proved is **not** `{ kind, hex }` — that shape is refused `json.unknownPayloadInvalid` by `src/model/readers.ts` `colorMember()` |
+| Regression coverage | `tests/m14-3-cp0-warning-bearing-marks.test.ts` (20): unknown mark type, well-formed `ext:` type, malformed `ext:` type, color+highlight pair, equivalent extension-mark merge barrier, known-mark positive case (a plain `bold` run still edits), inheritance refusal, adjacent insertion preserved, refusal atomicity |
+| Reuse for later primitives | `markSetSemanticallySafe` and `protectedTextRun` are exported so the structural and mark primitives reuse one policy; no semantic policy is duplicated |
+| Remaining limitations | semantic **editing** of marks (WE-M1.4.4) and any authorized partitioning rule for extension marks remain unauthorized; conservative refusal is the current policy (TD-50) |
+
+### 15.3 CP0 verification (actual results)
+
+| Step | Command | Exit | Result |
+|---|---|---|---|
+| Strict type-check | `tsc --p tsconfig.json` | 0 | no diagnostics |
+| Full TypeScript suite | `vitest run` | 0 | **Test Files 65 passed (65) / Tests 1,320 passed (1,320)** (11.5 s) = 1,287 inherited + 33 new, **no inherited assertion changed** |
+| CP0 suites | `vitest run tests/m14-3-cp0-*.test.ts` | 0 | 13/13 and 20/20 |
+| Fixture provenance | `node tools/verify-fixture-provenance.mjs` | 0 | **53 fixtures, 19 accept / 34 refuse** (12 structural, 3 syntax, 2 unsupportedCapability, 1 migrationRequired, 1 recoveryNeeded, 15 semantic); 54 files recorded/present; provenance verified against the unchanged pinned contract |
+| Conformance + canonical stability | `vitest run tests/fixtures-conformance.test.ts tests/canonical-writer.test.ts tests/selection-canonical-stability.test.ts` | 0 | **3 files / 43 tests** |
+| Production build | `vite build` | 0 | 50 modules, `dist/webeditor-engine.esm.js` **328,929 bytes** │ gzip 71.47 kB (+195 over the closure head 328,734) |
+| Asset publication | `node tools/publish-to-blazor.mjs` | 0 | `WebEditor/wwwroot/js/engine/index.mjs` **328,929 bytes** |
+| Playwright | `@playwright/test cli.js test` | 0 | **2 passed** (2.6 s) |
+| Live Blazor interop | `node tools/run-blazor-interop.mjs` | 0 | host `http://localhost:5190`, served asset **328,929 chars**, SHA-256 `97a269522478965f7ee2c046e188ea5d6d1c55a296d40eacc0f7d466967373a6` identical to the built bundle, **2 passed** |
+| .NET build / publish | `dotnet restore` / `dotnet build WebEditor.slnx` / `dotnet publish` | 0 | `0 Warning(s) 0 Error(s)` |
+| .NET suite | `dotnet test WebEditor.slnx` | 0 | **Failed 0, Passed 122, Skipped 0, Total 122** (28 s, net10.0) |
+| Targeted measurements | `node tools/measure-m1-4-2-r1-normalization.mjs` | 0 | see §15.4 |
+| Implementation commit | `git rev-parse HEAD` | 0 | **`033214db9a03068b652603d1b350ebcf6a715481`** (5 files, +710 / −22) |
+| Linux CI (previous head) | architect-verified | — | run **`47536618338`**, conclusion **success**, for repository head `29371a6…` (independently verified by the architect); run `47489593638` covers the earlier head `f0ca948…` |
+| Linux CI (CP0 head) | GitHub Actions | — | **NOT OBSERVED** — the Actions MCP tools still fail with `MCP error -32020: missing Mcp-Param-owner header`, `web_fetch` returns 404 for the private repository and no `gh` CLI is installed; not reported as passed |
+| Upstream contract | pinned | — | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, unchanged |
+
+### 15.4 Targeted measurements (Windows 11, Node v26.14.0, bundle 328,929 bytes)
+
+The tool measures **total transaction latency only**; no isolated phase timings were taken and no statistical-equivalence
+claim is made.
+
+- Empty edits (no working copy acquired): **0.0242 – 0.0399 ms/op**, with "snapshot identity preserved: yes".
+- Budget refusal one occurrence beyond the charge: **66.97 – 67.60 ms/op**.
+- Changed `insertText` (warm): **142.2 – 143.6 ms/op**; cold first `insertText` **184.39 ms**.
+- Shape: **184,162 bytes / 8,003 structural nodes / 4,000 text runs**; normalization window result runs **4,000** versus
+  origin **4,000** (zero absorbed, because the chain carries distinct metadata), affected-occurrence charge **6** applied
+  and **5** refused (one beyond).
+
+### 15.5 CP0 deviations and limitations
+
+1. **Linux CI for the CP0 head could not be observed** from this session; the architect's run `47536618338` covers the
+   previous head `29371a6…`. Verification is otherwise green locally.
+2. **No inherited assertion was changed** in CP0 — all 1,287 inherited tests are green unchanged.
+3. `maxFindings` (reporting budget) is intentionally distinct from the result diagnostic allowance (TD-46's distinction).
+4. Mark semantic editing, extension-mark partitioning rules and successful-result warning presentation remain unauthorized
+   (TD-50 records the conservative mark-set protection deferral).
+5. No structural mutation, mark mutation, multi-command execution, history, undo/redo, UI integration, Developer Playground,
+   `DocumentPlatform` change or DJSON specification change was introduced. The structural plan for WE-M1.4.3 is submitted
+   as `milestones/WE-M1.4.3-StructuralPlan.md` for architectural review and **no structural code was written**.
+
+**Recommendation:** CP0 satisfies both entry prerequisites; submit CP0 and the structural plan for architectural review
+before `splitBlock` or `mergeBlocks` is implemented.

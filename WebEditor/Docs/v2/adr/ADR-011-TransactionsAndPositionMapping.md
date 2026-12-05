@@ -311,3 +311,18 @@ amendments below refine inside those decisions and no new decision was introduce
 | CP02 (AD-02) | every empty-edit branch of the three text commands requires the caret proof before committing `no-change`, so a logically collapsed selection is no longer accepted as sufficient proof of caret validity |
 | CP03 (AD-01, AD-12) | the private working copy and the result snapshot are both acquired under the origin's effective constraints; transaction options may narrow an allowance but never widen an inherited one |
 | CP04 (AD-09) | a successful text mutation cannot introduce or worsen a tolerated canonical violation; the zero-length text-run count of the target container is proved after normalization and a mismatch refuses with `transaction.resultInvalid` before any result or mapping is published |
+
+## WE-M1.4.3-CP0 amendments (mandatory entry prerequisites)
+
+The architect conditionally accepted WE-M1.4.2-R1 and authorized WE-M1.4.3-CP0: two corrections that must hold before
+any structural mutation code is written. No decision AD-01…AD-12 was reversed; both refine inside AD-01 (budgets),
+AD-09 (canonical preservation) and AD-12 (limit inheritance).
+
+| Item | Amendment to this decision |
+|---|---|
+| C01 (AD-01, AD-12) — diagnostic allowance inheritance | the result snapshot's effective diagnostic allowance is the **narrowing** of the origin snapshot's allowance and the transaction override, never the override alone. `narrowedAllowance` is reused with `inheritedConstraints.maxDiagnostics`, so a caller cannot widen a snapshot's diagnostic capacity through a transaction, and the guarantee composes across successive transactions. The caller-facing reporting budget (`maxFindings`) remains a distinct, accepted quantity |
+| C02 (AD-09) — warning-bearing mark protection | the semantic-protection policy of AD-09 is extended so that a mark set is unsafe when it contains an unknown mark type, an extension (`ext:`) mark type, or a simultaneous `color` + `highlight` pair — the three conditions the pinned validator turns into warnings (`validation.markUnknown`, `validation.extensionNameInvalid`, `validation.markConflict`). A mark is not assumed safe to partition or duplicate merely because it lacks an opaque payload. Conservative refusal is authorized where semantic safety cannot be established; the predicate is exported so structural and mark primitives reuse one policy without duplicating it. Presentation of warnings on an `applied` outcome remains deferred to WE-M1.4.6 |
+
+Verification: two new permanent suites `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13) and
+`tests/m14-3-cp0-warning-bearing-marks.test.ts` (20); full suite **65 files / 1,320 tests**, exit 0, with all 1,287
+inherited tests green and **no inherited assertion changed**.

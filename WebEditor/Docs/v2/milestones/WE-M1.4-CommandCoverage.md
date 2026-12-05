@@ -208,3 +208,17 @@ command may touch and proves the endpoint and limit guarantees.
 Closure regression coverage: `tests/m14-2-r1-protected-metadata.test.ts` (13), `tests/m14-2-r1-empty-edits.test.ts` (28),
 `tests/m14-2-r1-effective-constraints.test.ts` (17), `tests/m14-2-r1-warning-safety.test.ts` (13), plus the three
 individually justified expectation updates in `tests/m14-2-r1-metadata-preservation.test.ts` (14).
+
+## 12. WE-M1.4.3-CP0 — foundation prerequisite coverage
+
+The vocabulary, the block-kind reach and every row above §5 are unchanged. CP0 adds no command, no scope and no
+implementation of a structural or mark primitive; it narrows what the three text commands may touch and pins the
+diagnostic-allowance guarantee.
+
+| Item | Coverage after CP0 |
+|---|---|
+| Diagnostic allowance inheritance (C01) | the result snapshot's diagnostic allowance is the narrowing of the origin's allowance and the caller override, so an omitted, equal, smaller or **larger** override all behave within the origin's bound; inherited diagnostic constraints hold across successive transactions; a validation whose findings exceed the effective allowance truncates and refuses atomically |
+| Warning-bearing mark protection (C02) | a run whose mark set contains an unknown mark type, an `ext:` mark type (well formed or malformed) or a simultaneous `color` + `highlight` pair is protected: prefix deletion, suffix deletion, partial replacement leaving a surviving slice, and merge candidates carrying equivalent unsafe mark sets all refuse `transaction.resultInvalid`; insertion at an adjacent valid boundary still applies; an unsafe neighbour is never inherited; a run carrying only known, non-conflicting marks remains editable |
+
+CP0 regression coverage: `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13), `tests/m14-3-cp0-warning-bearing-marks.test.ts`
+(20).

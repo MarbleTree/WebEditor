@@ -1,6 +1,6 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.12 | Date: 2026-12-05 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.13 | Date: 2026-12-06 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
@@ -228,3 +228,24 @@ only where the same boundary exists in v2. No finding below may be closed by wea
     unchanged 1,236 tests at the corrective head, plus `tests/fixtures-conformance.test.ts`,
     `tests/selection-canonical-stability.test.ts`, `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`,
     `tests/position-ownership.test.ts` and `tests/m13-r1-api-audit.test.ts`, which stay green.
+
+    **WE-M1.4.3-CP0 (transaction foundation prerequisites).** No new security exposure and no new vulnerability. SEC-08 is
+    extended to the CP0 path: the result snapshot's **diagnostic allowance** is now narrowed by the origin snapshot's own
+    allowance, so a transaction cannot widen a document's diagnostic capacity and the bound composes across successive
+    transactions; a validation whose findings exceed the effective allowance truncates and refuses, so a diagnostic bound can
+    never be mistaken for a warning-safety proof. SEC-11 is unchanged in shape (no new option, allowance or public entry
+    point) and the caller-facing reporting budget `maxFindings` is untouched. The semantic-protection rule is extended so a
+    text run whose **mark set** contains an unknown mark type, an `ext:` mark type (well formed or malformed) or a
+    simultaneous `color` + `highlight` pair is protected: such an occurrence cannot be split, modified, removed or merged,
+    and the whole transaction refuses `transaction.resultInvalid` before any result structure is allocated, so a warning
+    -bearing mark set can never be duplicated or partitioned. An unsafe neighbour is never selected for formatting
+    inheritance, and insertion at an adjacent valid boundary remains supported because the protected occurrence itself stays
+    unchanged. No mark value is invented, no mark is edited, canonical serialization is unchanged, no transaction or mapping
+    state is serialized into DJSON, and the engine still performs no network, filesystem or process access. The published
+    bundle is **328,929 bytes** (328,734 at the closure head), same-origin and fingerprinted, served with SHA-256
+    `97a269522478965f7ee2c046e188ea5d6d1c55a296d40eacc0f7d466967373a6` verified identical to the bundle built in the same
+    run. Verified by the new suites `tests/m14-3-cp0-diagnostic-inheritance.test.ts` (13) and
+    `tests/m14-3-cp0-warning-bearing-marks.test.ts` (20), on top of the unchanged 1,287 tests at the closure head, plus
+    `tests/fixtures-conformance.test.ts`, `tests/canonical-writer.test.ts`, `tests/selection-canonical-stability.test.ts`,
+    `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`, `tests/position-ownership.test.ts` and
+    `tests/m13-r1-api-audit.test.ts`, which stay green.
