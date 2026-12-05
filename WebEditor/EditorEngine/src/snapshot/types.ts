@@ -2,7 +2,7 @@
 //
 // The result type lives beside createSnapshot so that this module stays free of the Snapshot class:
 // the snapshot depends on the options, never the other way round.
-import { ModelLimitOverrides, WireLimitOverrides } from '../validation/limits';
+import { ModelLimitOverrides, WireLimitOverrides, ModelLimits, WireLimits } from '../validation/limits';
 import { ColorValue } from '../model/kinds';
 import { SnapshotAddress } from '../traversal/types';
 
@@ -24,6 +24,18 @@ export interface SnapshotLimitSummary {
     maxNodes: number;
     maxDiagnostics: number;
     depthBound: number;
+}
+
+// WE-M1.4.2-R1 (CP03): the complete effective constraint records a published snapshot was built
+// under. The published query surface stays the three-field SnapshotLimitSummary above, because the
+// combined depthBound is not an invertible representation of the individual depth allowances. This
+// record is reached only through the engine-owned accessor in the snapshot module, which proves the
+// candidate is a published snapshot before it answers, so a JavaScript caller cannot name it, hand
+// it a look-alike, or use it to reach the model the snapshot owns.
+export interface EffectiveSnapshotConstraints {
+    model: ModelLimits;
+    wire: WireLimits;
+    maxDiagnostics: number;
 }
 
 // WE-M1.3: the inline-content read the selection layer needs. A snapshot answers with frozen

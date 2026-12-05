@@ -12,6 +12,8 @@
 //   1. snapshot ownership          - nothing is read from an unproven snapshot
 //   2. option proof                - a malformed record cannot widen or default a budget
 //   3. budget resolution           - the node budgets inherit the snapshot's own allowance
+//  3b. inherited constraints       - the snapshot's own effective model and wire limit families, read
+//                                    through the engine-owned snapshot accessor (WE-M1.4.2-R1 CP03)
 //   4. command-list proof + charge - an over-budget list refuses before any command is copied
 //   5. command normalization       - the engine owns frozen copies, the caller's records stay untouched
 //   6. semantic validation         - every address is proved against the ORIGIN snapshot, so a command
@@ -83,11 +85,11 @@
 // The diagnostics run is bounded too: maxDiagnostics defaults to 1024, is capped at 1024, and every
 // refusal emits at most that many findings with `truncated` set when findings had to be dropped.
 
-import { Snapshot, createSnapshot, isOwnedSnapshot } from '../snapshot/snapshot';
+import { Snapshot, createSnapshot, isOwnedSnapshot, effectiveConstraintsOf } from '../snapshot/snapshot';
 import { SnapshotOptions } from '../snapshot/types';
 import { SHAPE_LIMIT_CODE } from '../validation/model-shape';
 import { loadDocument, LoadOptions, LoadResult } from '../api';
-import { ModelLimitOverrides, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING, MODEL_DEPTH_CEILING } from '../validation/limits';
+import { ModelLimits, ModelLimitOverrides, WireLimits, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
 import { Finding } from '../validation/diagnostics';
 import { LOOKUP_STATUS } from '../identity/types';
 import { SnapshotAddress, structuralPathsEqual } from '../traversal/types';
@@ -268,12 +270,81 @@ function workingCopyNodeBound(snapshot: Snapshot): number {
 }
 
 /**
+ * WE-M1.4.2-R1 (CP03): one inherited allowance narrowed by a transaction option. A supplied allowance may
+ * tighten the inherited one, never widen it, so a transaction cannot silently relax a constraint the origin
+ * snapshot satisfied.
+ */
+function narrowedAllowance(inherited: number, supplied: number | null | undefined): number {
+    if (supplied === null || supplied === undefined) {
+        return inherited;
+    }
+
+    return supplied < inherited ? supplied : inherited;
+}
+
+/**
+ * WE-M1.4.2-R1 (CP03): the model allowances the private working copy is read under. Every member is the
+ * origin snapshot's own effective allowance, and only the node allowance is narrowed by the transaction's
+ * working-copy budget. Nothing is reconstructed from the published combined `depthBound`, and the text-run,
+ * inline-extension and resource-inline allowances are inherited exactly rather than left at the global
+ * defaults (TD-49).
+ */
+function workingCopyModelLimitsOf(inherited: ModelLimits, limits: TransactionLimits): ModelLimitOverrides {
+    return {
+        maxBlockDepth: inherited.maxBlockDepth,
+        maxListDepth: inherited.maxListDepth,
+        maxTableDepth: inherited.maxTableDepth,
+        maxNodes: narrowedAllowance(inherited.maxNodes, limits.maxWorkingCopyNodes),
+        maxTextRunCodePoints: inherited.maxTextRunCodePoints,
+        maxInlineExtensionBytes: inherited.maxInlineExtensionBytes,
+        maxResourceInlineBytes: inherited.maxResourceInlineBytes,
+    } as ModelLimitOverrides;
+}
+
+/**
+ * WE-M1.4.2-R1 (CP03): the model allowances the result snapshot is built under, the same effective records
+ * the origin was built under with only the node allowance narrowed by the result budget.
+ */
+function resultModelLimitsOf(inherited: ModelLimits, limits: TransactionLimits): ModelLimitOverrides {
+    return {
+        maxBlockDepth: inherited.maxBlockDepth,
+        maxListDepth: inherited.maxListDepth,
+        maxTableDepth: inherited.maxTableDepth,
+        maxNodes: narrowedAllowance(inherited.maxNodes, limits.maxResultNodes),
+        maxTextRunCodePoints: inherited.maxTextRunCodePoints,
+        maxInlineExtensionBytes: inherited.maxInlineExtensionBytes,
+        maxResourceInlineBytes: inherited.maxResourceInlineBytes,
+    } as ModelLimitOverrides;
+}
+
+/**
+ * WE-M1.4.2-R1 (CP03): the wire allowances the working-copy read and the result publication run under. The
+ * origin snapshot's own effective wire limits are the base and a caller's `settings.wire` may only narrow
+ * them, so a transaction cannot widen a serialization or diagnostic bound the origin satisfied.
+ */
+function inheritedWireLimits(inherited: WireLimits, overrides: WireLimitOverrides | null): WireLimitOverrides {
+    if (overrides === null) {
+        return {
+            maxEncodedBytes: inherited.maxEncodedBytes,
+            maxNestingDepth: inherited.maxNestingDepth,
+            maxDiagnostics: inherited.maxDiagnostics,
+        } as WireLimitOverrides;
+    }
+
+    return {
+        maxEncodedBytes: narrowedAllowance(inherited.maxEncodedBytes, overrides.maxEncodedBytes),
+        maxNestingDepth: narrowedAllowance(inherited.maxNestingDepth, overrides.maxNestingDepth),
+        maxDiagnostics: narrowedAllowance(inherited.maxDiagnostics, overrides.maxDiagnostics),
+    } as WireLimitOverrides;
+}
+
+/**
  * The private canonical working copy. The only authorized route to one is the accepted pipeline: print
- * the snapshot's own canonical text and read it back through the accepted reader with the resolved node
- * allowance, which keeps the snapshot layer's read-only query surface intact and bounds the copy. The
+ * the snapshot's own canonical text and read it back through the accepted reader with the resolved
+ * allowances, which keeps the snapshot layer's read-only query surface intact and bounds the copy. The
  * copy is module-private and never handed to a caller, so no unvalidated model can escape.
  */
-function acquireWorkingCopy(snapshot: Snapshot, limits: TransactionLimits, wire: WireLimitOverrides | null): { ok: boolean; model: DocumentModel | null; nodes: number; diagnostics: Finding[] } {
+function acquireWorkingCopy(snapshot: Snapshot, modelOverrides: ModelLimitOverrides, wire: WireLimitOverrides | null): { ok: boolean; model: DocumentModel | null; nodes: number; diagnostics: Finding[] } {
     const printed = snapshot.canonicalText();
 
     if (!printed.ok) {
@@ -282,7 +353,7 @@ function acquireWorkingCopy(snapshot: Snapshot, limits: TransactionLimits, wire:
 
     const options: LoadOptions = {
         wire,
-        model: { maxNodes: limits.maxWorkingCopyNodes } as ModelLimitOverrides,
+        model: modelOverrides,
     };
     const loaded: LoadResult = loadDocument(printed.text, options);
 
@@ -315,7 +386,20 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // 3. Budgets. The node allowances inherit the snapshot's own allowance, so a transaction can be told
     // to work in a smaller space than its snapshot but never a wider one.
     const limits: TransactionLimits = transactionLimitsOf(settings.limits, origin.limits.maxNodes);
-    const wire = settings.wire;
+
+    // 3b. WE-M1.4.2-R1 (CP03): the origin snapshot's own effective constraint records. They are read through
+    // the engine-owned snapshot accessor, which proves ownership before a single allowance is read, because
+    // the published summary reports the depth family only as the combined `depthBound` - a sum that is not
+    // an invertible representation of the individual allowances. Ownership was already proved at step 1, so
+    // a null answer here means the instance carries no verifiable constraints at all and nothing runs.
+    const inheritedConstraints = effectiveConstraintsOf(origin);
+
+    if (inheritedConstraints === null) {
+        return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.unowned, 'the snapshot was not published by the snapshot layer, so its effective constraints are unverified; the transaction is refused rather than run against it.');
+    }
+
+    const inheritedModel = inheritedConstraints.model;
+    const wire = inheritedWireLimits(inheritedConstraints.wire, settings.wire);
 
     // 4-5. The command list is proved and charged before any command copy exists (AD-12).
     const normalized = normalizeCommands(commands, {
@@ -391,7 +475,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the origin snapshot accounts to at least ' + originNodes + ' structural nodes, more than the ' + limits.maxWorkingCopyNodes + ' the transaction may copy; the refusal happens before any copy is allocated.', [], maxFindings);
     }
 
-    const copy = acquireWorkingCopy(origin, limits, wire);
+    const copy = acquireWorkingCopy(origin, workingCopyModelLimitsOf(inheritedModel, limits), wire);
 
     if (!copy.ok) {
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the private working copy could not be built within the resolved allowances; nothing about the attempt escapes the transaction.', copy.diagnostics, maxFindings);
@@ -451,31 +535,14 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // The result-node allowance is handed to the canonical walk bound, so an over-budget result refuses
     // rather than publishing an oversized snapshot. The revision follows the accepted option semantics:
     // an explicit setting wins, otherwise the origin revision is retained.
-    // M14.2-F05. The model allowances the origin snapshot was built under are inherited instead of left to
-    // the global defaults, so a mutation cannot silently widen a constraint the origin satisfied. A published
-    // snapshot reports the depth family only through its combined depthBound, so the family is rebuilt from
-    // that sum and the published depthBound is therefore identical to the origin's, which is the bound the
-    // canonical walk enforces. The split of the sum, and the text-run, inline-extension and resource-inline
-    // allowances, are not recoverable from a published snapshot; when the reconstruction would fall outside
-    // the accepted depth ceilings the family is left at the defaults, which is the inherited behaviour and is
-    // recorded as technical debt rather than widened here without review.
-    const originDepthSum = (origin.limits.depthBound - 16) / 4;
-    const inheritedTableDepth = Math.min(8, Math.max(1, originDepthSum - 2));
-    const inheritedListDepth = Math.min(16, Math.max(1, originDepthSum - 1 - inheritedTableDepth));
-    const inheritedBlockDepth = originDepthSum - inheritedListDepth - inheritedTableDepth;
-    const depthIsInheritable =
-        Number.isSafeInteger(originDepthSum) &&
-        inheritedBlockDepth >= 1 &&
-        inheritedBlockDepth <= MODEL_DEPTH_CEILING &&
-        inheritedListDepth <= MODEL_DEPTH_CEILING &&
-        inheritedTableDepth <= MODEL_DEPTH_CEILING;
-    const resultModelLimits: ModelLimitOverrides = { maxNodes: limits.maxResultNodes };
-
-    if (depthIsInheritable) {
-        resultModelLimits.maxBlockDepth = inheritedBlockDepth;
-        resultModelLimits.maxListDepth = inheritedListDepth;
-        resultModelLimits.maxTableDepth = inheritedTableDepth;
-    }
+    // WE-M1.4.2-R1 (CP03): the model allowances the result snapshot is built under are the origin's own
+    // effective records, narrowed only where a transaction allowance says so. Nothing is reconstructed from
+    // the published combined `depthBound`, so an origin built with a non-default distribution of the depth
+    // family, a custom text-run allowance, or a custom inline-extension or resource-inline payload allowance
+    // propagates those constraints to the result exactly. A transaction allowance can tighten an inherited
+    // allowance but never widen it, so a mutation cannot silently relax a constraint the origin satisfied
+    // (TD-49 is resolved by this exact inheritance).
+    const resultModelLimits: ModelLimitOverrides = resultModelLimitsOf(inheritedModel, limits);
 
     const built = createSnapshot(copy.model as DocumentModel, {
         limits: resultModelLimits,

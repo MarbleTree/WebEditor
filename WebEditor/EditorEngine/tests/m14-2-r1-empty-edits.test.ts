@@ -23,7 +23,8 @@ const source = '{"schema":"djson","version":2,"layoutMode":"flow","features":["s
     '{"id":"pMark","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"bold"}]}]},' +
     '{"id":"pCarry","type":"paragraph","content":[{"text":"abcdef","x":{"com.example.note":{"xml":"<note/>"}}}]},' +
     '{"id":"pPair","type":"paragraph","content":[{"text":"ab"},{"text":"cd"}]},' +
-    '{"id":"pGrapheme","type":"paragraph","content":[{"text":"a\u0301b"}]}' +
+    '{"id":"pGrapheme","type":"paragraph","content":[{"text":"a\u0301b"}]},' +
+    '{"id":"pEmoji","type":"paragraph","content":[{"text":"\uD83D\uDC68\u200D\uD83D\uDC68"}]}' +
     ']}]}';
 
 const loaded = loadDocument(source, null);
@@ -190,12 +191,97 @@ describe('an established no-change needs no working copy and charges no budget',
         expect(result.snapshot).toBe(snapshot);
     });
 
-    test('the same restrictive copy allowance still refuses a real edit', () => {
-        const result = applyTransaction(snapshot, [{ kind: 'insertText', container: address('pPlain'), offset: 3, affinity: 'downstream', text: 'X' } as unknown as InsertTextCommand], settings({ maxWorkingCopyNodes: 1 }));
+    test('a restrictive allowance still accepts an empty collapsed deletion', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'deleteSelection', selection: caret(address('pPlain'), 3, 'downstream') } as unknown as DeleteSelectionCommand], settings({ maxWorkingCopyNodes: 1, maxAffectedOccurrences: 1, maxMappingSteps: 1 }));
+
+        expect(result.status).toBe(TRANSACTION_STATUS.noChange);
+        expect(result.commandsApplied).toBe(0);
+        expect(result.snapshot).toBe(snapshot);
+    });
+
+    test('a restrictive allowance still accepts an empty collapsed replacement', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'replaceSelection', selection: caret(address('pPlain'), 3, 'downstream'), text: '' } as unknown as ReplaceSelectionCommand], settings({ maxWorkingCopyNodes: 1, maxAffectedOccurrences: 1, maxMappingSteps: 1 }));
+
+        expect(result.status).toBe(TRANSACTION_STATUS.noChange);
+        expect(result.commandsApplied).toBe(0);
+        expect(result.snapshot).toBe(snapshot);
+    });
+
+    test('the same restrictive copy allowance still refuses a real deletion', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'deleteSelection', selection: { anchor: { container: address('pPlain'), offset: 2, affinity: 'downstream' }, focus: { container: address('pPlain'), offset: 4, affinity: 'downstream' } } } as unknown as DeleteSelectionCommand], settings({ maxWorkingCopyNodes: 1 }));
 
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
         expect(firstCode(result)).toBe(TRANSACTION_CODE.workingCopyUnavailable);
         expect(result.snapshot).toBe(null);
+    });
+});
+
+describe('WE-M1.4.2-R1 CP02: an empty edit must prove its caret before answering no-change', () => {
+    // A collapsed selection compares the two endpoints, so a caret sitting inside a combining-character
+    // grapheme collapses perfectly and is still an interior-grapheme position. The empty-edit predicate
+    // must prove the endpoint against the origin story, and the accepted typed refusal must survive.
+    test('a collapsed deletion inside a combining-character grapheme refuses', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'deleteSelection', selection: caret(address('pGrapheme'), 1, 'downstream') } as unknown as DeleteSelectionCommand], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(SELECTION_CODE.cursorNotCaret);
+        expect(result.snapshot).toBe(null);
+        expect(result.mapping).toBe(null);
+        expect(snapshot.canonicalText().text).toBe(originText);
+    });
+
+    test('an empty replacement inside a combining-character grapheme refuses', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'replaceSelection', selection: caret(address('pGrapheme'), 1, 'downstream'), text: '' } as unknown as ReplaceSelectionCommand], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(SELECTION_CODE.cursorNotCaret);
+        expect(result.snapshot).toBe(null);
+        expect(result.mapping).toBe(null);
+        expect(snapshot.canonicalText().text).toBe(originText);
+    });
+
+    // A couple emoji is one grapheme cluster spanning three code points, so the container's logical
+    // length is three and only the endpoints 0 and 3 are caret-valid positions.
+    test('a collapsed deletion inside an emoji ZWJ sequence refuses', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'deleteSelection', selection: caret(address('pEmoji'), 2, 'downstream') } as unknown as DeleteSelectionCommand], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(SELECTION_CODE.cursorNotCaret);
+        expect(result.snapshot).toBe(null);
+        expect(result.mapping).toBe(null);
+        expect(snapshot.canonicalText().text).toBe(originText);
+    });
+
+    test('an empty replacement inside an emoji ZWJ sequence refuses', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'replaceSelection', selection: caret(address('pEmoji'), 2, 'downstream'), text: '' } as unknown as ReplaceSelectionCommand], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(SELECTION_CODE.cursorNotCaret);
+        expect(result.snapshot).toBe(null);
+        expect(result.mapping).toBe(null);
+        expect(snapshot.canonicalText().text).toBe(originText);
+    });
+
+    // The endpoints of a valid collapsed selection may differ only in affinity, which is a caret-valid
+    // position; the caret proof must not refuse it.
+    test('a collapsed selection whose endpoint affinities differ is a no-change', () => {
+        const selection = caretMixedAffinities(address('pPlain'), 3, 'upstream', 'downstream');
+        const result = applyTransaction(snapshot, [{ kind: 'replaceSelection', selection, text: '' } as unknown as ReplaceSelectionCommand], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.noChange);
+        expect(result.commandsApplied).toBe(0);
+        expect(result.snapshot).toBe(snapshot);
+        expect(snapshot.canonicalText().text).toBe(originText);
+    });
+
+    // A caret on a grapheme boundary of the emoji container is still valid, so the empty edit stays a
+    // no-change and keeps the origin identity.
+    test('an empty edit at the edge of an emoji cluster is a no-change', () => {
+        const result = applyTransaction(snapshot, [{ kind: 'deleteSelection', selection: caret(address('pEmoji'), 3, 'upstream') } as unknown as DeleteSelectionCommand], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.noChange);
+        expect(result.commandsApplied).toBe(0);
+        expect(result.snapshot).toBe(snapshot);
     });
 });
 

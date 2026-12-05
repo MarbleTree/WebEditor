@@ -283,6 +283,54 @@ function carriersPresent(item: InlineItemModel): boolean {
     return (x !== null && x !== undefined) || (unknown !== null && unknown !== undefined);
 }
 
+/**
+ * WE-M1.4.2-R1 (CP01): true when one of a run's inline marks carries its own extension carrier or
+ * unknown payload bag. A mark payload is the same kind of opaque metadata as the run's own carrier
+ * bags, and a text command copies marks into the runs it builds - a sliced run shares its marks with
+ * every slice, and the accepted snapshot path deep-copies the owned model on publication - so an
+ * opaque payload inside a mark would be duplicated across occurrences whose partitioning semantics
+ * the pinned contract does not define.
+ */
+function markPayloadOpaque(item: InlineItemModel): boolean {
+    const marks = item.marks;
+
+    if (marks === null || marks === undefined) {
+        return false;
+    }
+
+    for (const mark of marks) {
+        if (carriersPresentAsRecord(mark)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** The carrier test above, applied to a mark record rather than an inline occurrence. */
+function carriersPresentAsRecord(record: unknown): boolean {
+    if (record === null || record === undefined || typeof record !== 'object') {
+        return false;
+    }
+
+    const fields = record as Record<string, unknown>;
+
+    return (fields.x !== null && fields.x !== undefined) || (fields.unknown !== null && fields.unknown !== undefined);
+}
+
+/**
+ * WE-M1.4.2-R1 (CP01): a text run is protected when it carries opaque or unknown metadata, either in
+ * its own carrier bags or inside one of its marks. Until explicit semantic partitioning rules are
+ * authorized for that metadata, a protected run may only be kept whole and untouched: it may not be
+ * modified, split, removed, merged with another occurrence, or used as a formatting-inheritance source
+ * when its payload is opaque. Preserving an unknown payload while changing the text it describes does
+ * not establish semantic preservation, and two equal unknown payloads do not establish merge semantics,
+ * so the engine refuses rather than inventing a partitioning rule (architectural answer 1).
+ */
+function protectedTextRun(item: InlineItemModel): boolean {
+    return carriersPresent(item) || markPayloadOpaque(item);
+}
+
 interface TextMutationPlan {
     ok: boolean;
     /** The selection-contract status a precondition faulted with, or `refused` for a budget. */
@@ -532,7 +580,7 @@ function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command
         const upstreamIndex = caretIsBoundary ? headCount - 1 : headCount;
         const chosen = inheritAffinity === 'downstream' ? headCount : upstreamIndex;
 
-        if (chosen >= 0 && chosen < total && content[chosen].type === 'text') {
+        if (chosen >= 0 && chosen < total && content[chosen].type === 'text' && !markPayloadOpaque(content[chosen])) {
             inheritIndex = chosen;
         }
     }
@@ -574,18 +622,21 @@ function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command
         const beforeLength = Math.min(startOffset, spanEnd) - spanStart;
         const afterLength = spanEnd - Math.max(spanStart, endOffset);
 
-        // M14.2-F01: a run carrying an extension carrier or an unknown payload bag can be kept whole
-        // or kept as one surviving slice, but it cannot be split into two runs (that would duplicate
-        // the carrier) and it cannot be removed (that would drop it). The partitioning semantics of
-        // that metadata are undefined in the pinned contract, so the engine refuses rather than
-        // inventing one.
-        if (carriersPresent(item)) {
+        // M14.2-F01 / WE-M1.4.2-R1 CP01: a run carrying opaque or unknown metadata - in its own carrier
+        // bags or inside one of its marks - may only be kept whole and untouched. Splitting it would
+        // duplicate the payload across two runs, removing it would drop the payload, and modifying it
+        // (deleting a prefix, a suffix, or any interior part of its text) would leave a payload that
+        // still describes text it no longer matches. None of those is a semantic preservation, so the
+        // command refuses rather than the engine inventing a partitioning rule. Insertion at a valid
+        // boundary next to a protected run stays supported, because the protected occurrence itself is
+        // then never part of the affected window.
+        if (protectedTextRun(item)) {
             if (beforeLength > 0 && afterLength > 0) {
-                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would split a text run that carries an extension carrier or an unknown payload; that metadata has no defined partitioning semantics, so the command is refused rather than duplicating it across two runs.');
+                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would split a text run that carries opaque or unknown metadata; that metadata has no defined partitioning semantics, so the command is refused rather than duplicating it across two runs.');
             }
 
-            if (beforeLength === 0 && afterLength === 0) {
-                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the selected range would remove a text run that carries an extension carrier or an unknown payload; that metadata has no defined partitioning semantics, so the command is refused rather than dropping it.');
+            if (beforeLength + afterLength < spanEnd - spanStart) {
+                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would modify, shorten or remove a text run that carries opaque or unknown metadata; keeping the payload while changing the text it describes is not semantic preservation, so the command is refused rather than dropping or re-partitioning it.');
             }
         }
 
@@ -797,7 +848,10 @@ function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan
                 while (cursor <= windowEnd && cursor < next.length) {
                     const candidate = next[cursor];
 
-                    if (candidate.type !== 'text' || candidate.text === '' || (!accumulatedCreated && !created[cursor]) || !runMetadataEqual(accumulated, candidate)) {
+                    // WE-M1.4.2-R1 (CP01): a protected run is a second merge barrier. Two runs carrying
+                    // equal unknown payloads are not proved safe to merge, so the pair stays separate
+                    // rather than becoming one run whose payload semantics were never defined.
+                    if (candidate.type !== 'text' || candidate.text === '' || (!accumulatedCreated && !created[cursor]) || !runMetadataEqual(accumulated, candidate) || protectedTextRun(accumulated) || protectedTextRun(candidate)) {
                         break;
                     }
 
@@ -820,6 +874,55 @@ function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan
         }
 
         next.length = normalized.length;
+    }
+
+    // WE-M1.4.2-R1 (CP04): warning safety, established from the mutation invariants rather than from a
+    // diagnostics count. `validation.textEmpty` is the only canonical warning this mutation can
+    // manufacture - it is reported once per zero-length text run - and no path in this file builds an
+    // empty run: `blankTextRun` is reached only when the plan proved a nonempty insertion, and every
+    // slice carries a positive length. So the number of zero-length text runs in the result must equal
+    // the number in the origin container, which pins that warning's contribution exactly: tolerated
+    // occurrences survive verbatim (M14.2-F04) and no new one appears. Every other warning the
+    // validator can raise for inline content depends on fields this code never invents - a new run is
+    // always `type: 'text'` with null `x` and `unknown` carriers and marks copied from an existing run -
+    // so `inlineTypeUnknown`, `extensionUnknown`, `extensionNameInvalid`, `markUnknown`, `markConflict`
+    // and `imageAltMissing` cannot grow, and the mark-name warnings are already bounded by the charged
+    // affected-occurrence allowance. The accepted snapshot construction path then refuses whenever the
+    // finding count exceeds the inherited `maxDiagnostics` allowance, because `createSnapshot` rejects a
+    // truncated validation, so diagnostic truncation can never be mistaken for warning safety. The
+    // conclusion below is structural, never a diagnostics-list count.
+    let emptyRunsOrigin = 0;
+
+    for (const item of content) {
+        if (item.type === 'text' && item.text === '') {
+            emptyRunsOrigin += 1;
+        }
+    }
+
+    let emptyRunsNext = 0;
+
+    for (const item of next) {
+        if (item.type === 'text' && item.text === '') {
+            emptyRunsNext += 1;
+        }
+    }
+
+    if (emptyRunsNext !== emptyRunsOrigin) {
+        return {
+            ok: false,
+            status: TRANSACTION_STATUS.refused,
+            code: TRANSACTION_CODE.resultInvalid,
+            diagnostics: [
+                {
+                    code: TRANSACTION_CODE.resultInvalid,
+                    severity: 'error',
+                    message: 'the mutation would change the number of zero-length text runs in the container, which would add or remove a tolerated validation.textEmpty warning; text mutations preserve existing empty runs and never create new ones.',
+                    path: null,
+                },
+            ],
+            changed: false,
+            step: null,
+        };
     }
 
     // No-change is proved by comparing the result collection with the origin's, not by reprinting the
@@ -879,15 +982,33 @@ export function applyTextMutationCommand(workingModel: DocumentModel, origin: Sn
 }
 
 /**
+ * WE-M1.4.2-R1 (CP02): the shared proof every empty-edit path needs before it may answer "no change"
+ * - the endpoint must address a text-bearing container and must sit on a grapheme boundary of that
+ * container. A logically collapsed selection is not by itself proof of a caret-valid position, because
+ * collapsing only compares the two endpoints; a caret inside a combining-character grapheme or inside
+ * an emoji ZWJ sequence collapses perfectly and is still an interior-grapheme position. Answering
+ * false here sends the command back through the normal planning path, which re-runs this proof and
+ * publishes the accepted `selection.cursorNotCaret` refusal.
+ */
+function caretProvenEmptyEditAt(origin: Snapshot, container: SnapshotAddress, offset: number): boolean {
+    const entry = textEntryForAddress(storyIndexOf(origin), container);
+
+    return entry !== null
+        && classifyBlockType(entry.blockType) === 'text-bearing'
+        && caretAt(entry, offset);
+}
+
+/**
  * M14.2-F03: prove from the origin snapshot alone that one supported text command is a logically
  * empty edit, so `applyTransaction` can commit it as a no-change before the working-copy budget and
  * before any copy is acquired. The predicate is deliberately conservative: it answers true only for
  * one of the three authorized text commands whose range is collapsed and whose inserted text is
- * empty, and only for a container the origin story proves text-bearing. A caret that is not a
- * grapheme boundary answers false, so the normal path still produces the interior-grapheme refusal,
- * and an unsupported command kind answers false, so `transaction.primitiveUnavailable` stays where it
- * is. Nothing the lifecycle validates is skipped: the command has already passed its origin-snapshot
- * semantic validation when this predicate runs.
+ * empty, and only for a container the origin story proves text-bearing, and only once every endpoint
+ * involved is proved caret-valid (CP02 above). A caret that is not a grapheme boundary answers false,
+ * so the normal path still produces the interior-grapheme refusal, and an unsupported command kind
+ * answers false, so `transaction.primitiveUnavailable` stays where it is. Nothing the lifecycle
+ * validates is skipped: the command has already passed its origin-snapshot semantic validation when
+ * this predicate runs.
  */
 export function isLogicallyEmptyTextEdit(origin: Snapshot, command: TransactionCommand): boolean {
     if (command.kind === COMMAND_KIND.insertText) {
@@ -897,15 +1018,20 @@ export function isLogicallyEmptyTextEdit(origin: Snapshot, command: TransactionC
             return false;
         }
 
-        const entry = textEntryForAddress(storyIndexOf(origin), insert.container);
-
-        return entry !== null && classifyBlockType(entry.blockType) === 'text-bearing' && caretAt(entry, insert.offset);
+        return caretProvenEmptyEditAt(origin, insert.container, insert.offset);
     }
 
     if (command.kind === COMMAND_KIND.deleteSelection) {
         const range = getSelectionRange(origin, (command as DeleteSelectionCommand).selection);
+        const start = range.start;
+        const end = range.end;
 
-        return range.status === SELECTION_STATUS.ok && range.collapsed;
+        if (range.status !== SELECTION_STATUS.ok || !range.collapsed || start === null || end === null) {
+            return false;
+        }
+
+        return caretProvenEmptyEditAt(origin, start.container, start.offset)
+            && caretProvenEmptyEditAt(origin, end.container, end.offset);
     }
 
     if (command.kind === COMMAND_KIND.replaceSelection) {
@@ -916,8 +1042,15 @@ export function isLogicallyEmptyTextEdit(origin: Snapshot, command: TransactionC
         }
 
         const range = getSelectionRange(origin, replace.selection);
+        const start = range.start;
+        const end = range.end;
 
-        return range.status === SELECTION_STATUS.ok && range.collapsed;
+        if (range.status !== SELECTION_STATUS.ok || !range.collapsed || start === null || end === null) {
+            return false;
+        }
+
+        return caretProvenEmptyEditAt(origin, start.container, start.offset)
+            && caretProvenEmptyEditAt(origin, end.container, end.offset);
     }
 
     return false;

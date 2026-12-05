@@ -24,7 +24,7 @@ import { buildRegistryIndex, RegistryIndexOutcome } from '../identity/registry-i
 import { ReferenceEdge, ReferenceResult } from '../references/types';
 import { collectReferenceEdges, ReferenceIndexOutcome } from '../references/reference-index';
 import { resolveReferenceEdges, ReferenceOutcome } from '../references/resolver';
-import { SnapshotOptions, SnapshotLimitSummary, InlineContentOutcome } from './types';
+import { SnapshotOptions, SnapshotLimitSummary, EffectiveSnapshotConstraints, InlineContentOutcome } from './types';
 import { inlineContentOf } from './inline-read';
 import { validateDocument } from '../validation/validator';
 
@@ -145,6 +145,39 @@ class OwnedSnapshot {
             maxNodes: this.#limits.maxNodes,
             maxDiagnostics: this.#maxDiagnostics,
             depthBound: this.#depthBound,
+        };
+    }
+
+    /**
+     * WE-M1.4.2-R1 (CP03): the complete effective constraint records this snapshot was built under,
+     * as frozen defensive copies. This is deliberately NOT a member of the read-only query surface
+     * above: the published summary reports the depth family only as the combined `depthBound`, which
+     * is not an invertible representation of the individual allowances, so the transaction layer needs
+     * the records themselves to inherit a snapshot's constraints exactly. The method lives inside the
+     * implementation class because the records are private state, and the only way to reach it is the
+     * ownership-guarded accessor below, so a caller cannot name the implementation, present a look-alike
+     * to it, or use it to reach the canonical model the snapshot owns.
+     */
+    effectiveConstraints(): EffectiveSnapshotConstraints {
+        const model = this.#limits;
+        const wire = this.#wire;
+
+        return {
+            model: Object.freeze({
+                maxBlockDepth: model.maxBlockDepth,
+                maxListDepth: model.maxListDepth,
+                maxTableDepth: model.maxTableDepth,
+                maxNodes: model.maxNodes,
+                maxTextRunCodePoints: model.maxTextRunCodePoints,
+                maxInlineExtensionBytes: model.maxInlineExtensionBytes,
+                maxResourceInlineBytes: model.maxResourceInlineBytes,
+            }) as unknown as ModelLimits,
+            wire: Object.freeze({
+                maxEncodedBytes: wire.maxEncodedBytes,
+                maxNestingDepth: wire.maxNestingDepth,
+                maxDiagnostics: wire.maxDiagnostics,
+            }) as unknown as WireLimits,
+            maxDiagnostics: this.#maxDiagnostics,
         };
     }
 
@@ -477,6 +510,20 @@ class OwnedSnapshot {
 
         return inlineContentOf(this.#model, this.#token, (address as unknown as SnapshotAddress).path, this.#depthBound);
     }
+}
+
+/**
+ * WE-M1.4.2-R1 (CP03): the engine-owned route to a published snapshot's effective constraints.
+ * Ownership is proved before a single allowance is read, so a hand-built look-alike answers null
+ * rather than whatever limit record it happens to carry. The records handed back are frozen copies
+ * the caller cannot use to reach or mutate the snapshot's own state.
+ */
+export function effectiveConstraintsOf(candidate: unknown): EffectiveSnapshotConstraints | null {
+    if (!isOwnedSnapshot(candidate)) {
+        return null;
+    }
+
+    return (candidate as unknown as OwnedSnapshot).effectiveConstraints();
 }
 
 export function createSnapshot(model: DocumentModel, options: SnapshotOptions | null): SnapshotResult {

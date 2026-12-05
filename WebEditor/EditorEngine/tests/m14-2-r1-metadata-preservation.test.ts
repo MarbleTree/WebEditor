@@ -228,21 +228,30 @@ describe('a surviving slice keeps every authored field of the run it came from',
         ]);
     });
 
-    test('partial deletion of a carrier-bearing run keeps the carrier', () => {
+    // WE-M1.4.2-R1 CP01: this expectation changed from an applied result to a refusal. Keeping the
+    // carrier on a shortened run preserves the payload but not its meaning - the carrier described
+    // 'abcdef' and now describes 'cdef' - and the pinned contract defines no partitioning rule for
+    // extension carriers, so the conservative policy (architectural answer 1) refuses the edit.
+    test('partial deletion of a carrier-bearing run refuses', () => {
         const result = applyTransaction(snapshot, [deleteSelection(address(snapshot, 'pCarry'), 0, 2)], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.applied);
-        expect(runs(changed(result), 'pCarry')).toStrictEqual(['text|cdef|kind=|clear=|note=|desc=|marks=|x=com.example.note={"row":7}|u=-']);
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
+        expect(result.snapshot).toBeNull();
+        expect(result.mapping).toBeNull();
+        expect(snapshot.canonicalText().text).toBe(originText);
     });
 
-    test('partial replacement of a carrier-bearing run keeps the carrier on the tail', () => {
+    // WE-M1.4.2-R1 CP01: same policy change as the deletion above - a replacement that would leave one
+    // surviving slice of a protected run keeps the payload attached to text it no longer describes.
+    test('partial replacement of a carrier-bearing run refuses', () => {
         const result = applyTransaction(snapshot, [replaceSelection(address(snapshot, 'pCarry'), 0, 2, 'Q')], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.applied);
-        expect(runs(changed(result), 'pCarry')).toStrictEqual([
-            'text|Q|kind=|clear=|note=|desc=|marks=|x=-|u=-',
-            'text|cdef|kind=|clear=|note=|desc=|marks=|x=com.example.note={"row":7}|u=-',
-        ]);
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
+        expect(result.snapshot).toBeNull();
+        expect(result.mapping).toBeNull();
+        expect(snapshot.canonicalText().text).toBe(originText);
     });
 
     test('a mark with a style reference survives a partial deletion', () => {
@@ -254,11 +263,17 @@ describe('a surviving slice keeps every authored field of the run it came from',
 });
 
 describe('merging equivalent runs keeps their shared metadata exactly once', () => {
-    test('two runs sharing one carrier merge into one run carrying it once', () => {
+    // WE-M1.4.2-R1 CP01: this expectation changed from an applied merge to a refusal. The two runs carry
+    // equal unknown payloads, but equality of two opaque payloads does not establish that merging them
+    // is safe, so the protected pair stays separate and the command that would merge it refuses.
+    test('two runs sharing one carrier refuse to merge', () => {
         const result = applyTransaction(snapshot, [deleteSelection(address(snapshot, 'pPair'), 2, 4)], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.applied);
-        expect(runs(changed(result), 'pPair')).toStrictEqual(['text|abef|kind=|clear=|note=|desc=|marks=|x=com.example.note={"row":7}|u=-']);
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
+        expect(result.snapshot).toBeNull();
+        expect(result.mapping).toBeNull();
+        expect(snapshot.canonicalText().text).toBe(originText);
     });
 
     test('metadata-equivalent plain runs still merge', () => {
