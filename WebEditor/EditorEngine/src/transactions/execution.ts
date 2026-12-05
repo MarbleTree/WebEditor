@@ -398,6 +398,16 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.unowned, 'the snapshot was not published by the snapshot layer, so its effective constraints are unverified; the transaction is refused rather than run against it.');
     }
 
+    // 3c. WE-M1.4.3-CP0 (C01): the diagnostic allowance the result snapshot is built under. The accepted
+    // validation path truncates its findings at this allowance and refuses a truncated validation, so the
+    // allowance is what decides whether a changed document's tolerated diagnostics still fit. It is the
+    // origin snapshot's own effective allowance narrowed - never widened - by a transaction option, so a
+    // command cannot ask the canonical path to carry more findings than the snapshot it started from was
+    // willing to carry, and successive transactions cannot drift apart. The caller-facing reporting cap
+    // below is a separate concern: it bounds how many refusal findings a transaction hands back rather
+    // than what a published snapshot may contain, and WE-M1.4.1-F05 pins its default at the ceiling.
+    const resultMaxDiagnostics = narrowedAllowance(inheritedConstraints.maxDiagnostics, settings.maxDiagnostics);
+
     const inheritedModel = inheritedConstraints.model;
     const wire = inheritedWireLimits(inheritedConstraints.wire, settings.wire);
 
@@ -542,12 +552,14 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // propagates those constraints to the result exactly. A transaction allowance can tighten an inherited
     // allowance but never widen it, so a mutation cannot silently relax a constraint the origin satisfied
     // (TD-49 is resolved by this exact inheritance).
+    // WE-M1.4.3-CP0 (C01): the diagnostic allowance is the origin's own allowance narrowed by a transaction
+    // option, so the result snapshot can never report more findings than the origin was prepared to carry.
     const resultModelLimits: ModelLimitOverrides = resultModelLimitsOf(inheritedModel, limits);
 
     const built = createSnapshot(copy.model as DocumentModel, {
         limits: resultModelLimits,
         wire,
-        maxDiagnostics: settings.maxDiagnostics === null ? origin.limits.maxDiagnostics : settings.maxDiagnostics,
+        maxDiagnostics: resultMaxDiagnostics,
         revision: settings.revision ?? origin.revision,
     });
 

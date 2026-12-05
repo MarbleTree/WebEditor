@@ -119,7 +119,8 @@ function isIdentifier(name: string): boolean {
     return true;
 }
 
-function isExtensionName(name: string): boolean {
+// WE-M1.4.3-CP0: exported so the transaction layer can reuse the single extension-name rule.
+export function isExtensionName(name: string): boolean {
     return name.indexOf('ext:') === 0;
 }
 
@@ -855,7 +856,10 @@ const DEFERRED_INLINE_TYPES = ['noteRef'];
 
 const RESERVED_INLINE_TYPES = ['field', 'bookmark', 'symbol', 'math', 'contentControl'];
 
-const KNOWN_MARK_TYPES = [
+// WE-M1.4.3-CP0: exported so the transaction layer can reuse the single mark vocabulary when it
+// decides whether a mark set may be copied or partitioned without changing what this validator
+// reports for the document.
+export const KNOWN_MARK_TYPES = [
     'bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'smallCaps', 'allCaps', 'hidden',
     'link', 'color', 'highlight', 'font', 'fontSize', 'letterSpacing', 'scale', 'position', 'language', 'direction',
     'style', 'comment', 'insertion', 'deletion', 'formatChange',

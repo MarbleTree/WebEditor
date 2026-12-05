@@ -85,6 +85,7 @@ import { getSelectionRange } from '../selection/selection';
 import { resolvePathValue } from '../traversal/address';
 import { SnapshotAddress } from '../traversal/types';
 import { Finding } from '../validation/diagnostics';
+import { KNOWN_MARK_TYPES, isExtensionName } from '../validation/validator';
 import {
     COMMAND_KIND,
     DeleteSelectionCommand,
@@ -291,9 +292,7 @@ function carriersPresent(item: InlineItemModel): boolean {
  * opaque payload inside a mark would be duplicated across occurrences whose partitioning semantics
  * the pinned contract does not define.
  */
-function markPayloadOpaque(item: InlineItemModel): boolean {
-    const marks = item.marks;
-
+function markCarriersOpaque(marks: MarkModel[]): boolean {
     if (marks === null || marks === undefined) {
         return false;
     }
@@ -305,6 +304,11 @@ function markPayloadOpaque(item: InlineItemModel): boolean {
     }
 
     return false;
+}
+
+/** The opaque-payload test above, phrased over an inline occurrence. */
+function markPayloadOpaque(item: InlineItemModel): boolean {
+    return markCarriersOpaque(item.marks);
 }
 
 /** The carrier test above, applied to a mark record rather than an inline occurrence. */
@@ -319,16 +323,59 @@ function carriersPresentAsRecord(record: unknown): boolean {
 }
 
 /**
- * WE-M1.4.2-R1 (CP01): a text run is protected when it carries opaque or unknown metadata, either in
- * its own carrier bags or inside one of its marks. Until explicit semantic partitioning rules are
- * authorized for that metadata, a protected run may only be kept whole and untouched: it may not be
- * modified, split, removed, merged with another occurrence, or used as a formatting-inheritance source
- * when its payload is opaque. Preserving an unknown payload while changing the text it describes does
- * not establish semantic preservation, and two equal unknown payloads do not establish merge semantics,
- * so the engine refuses rather than inventing a partitioning rule (architectural answer 1).
+ * WE-M1.4.3-CP0 (C02): can this mark set be copied onto another occurrence, or kept on every slice of
+ * a partitioned occurrence, without changing what the accepted validator reports for the document?
+ * Absence of an opaque payload is not enough, because the pinned validator raises warnings from the
+ * mark set itself: an unknown mark type is reported as `validation.markUnknown` for every occurrence
+ * that carries it, a malformed extension mark name as `validation.extensionNameInvalid`, and a set
+ * holding both `color` and `highlight` as `validation.markConflict`. Copying such a set onto a new run
+ * duplicates the warning-bearing condition, so the set is only safe to carry over when every mark type
+ * is in the validator's known vocabulary, no mark carries its own payload, and no conflicting pair is
+ * present. Extension marks are refused either way: a malformed name is warning-bearing outright, and a
+ * well-formed `ext:<vendor>.<name>` has no canonical semantics at all, so nothing proves a copy safe.
+ * Conservative refusal is the authorized policy, and the predicate is exported so structural and mark
+ * primitives reuse this decision instead of restating it.
  */
-function protectedTextRun(item: InlineItemModel): boolean {
-    return carriersPresent(item) || markPayloadOpaque(item);
+export function markSetSemanticallySafe(marks: MarkModel[]): boolean {
+    if (markCarriersOpaque(marks)) {
+        return false;
+    }
+
+    let hasColor = false;
+    let hasHighlight = false;
+
+    for (const mark of marks) {
+        const type = mark.type;
+
+        if (isExtensionName(type) || KNOWN_MARK_TYPES.indexOf(type) < 0) {
+            return false;
+        }
+
+        if (type === 'color') {
+            hasColor = true;
+        }
+
+        if (type === 'highlight') {
+            hasHighlight = true;
+        }
+    }
+
+    return !hasColor || !hasHighlight;
+}
+
+/**
+ * WE-M1.4.2-R1 (CP01) + WE-M1.4.3-CP0 (C02): a text run is protected when it carries opaque or unknown
+ * metadata in its own carrier bags or inside one of its marks, or when its mark set cannot be proved
+ * safe to copy or partition. Until explicit semantic partitioning rules are authorized for that
+ * metadata, a protected run may only be kept whole and untouched: it may not be modified, split,
+ * removed, merged with another occurrence, or used as a formatting-inheritance source. Preserving an
+ * unknown payload while changing the text it describes does not establish semantic preservation, two
+ * equal unknown payloads do not establish merge semantics, and duplicating a warning-bearing mark set
+ * would introduce a canonical violation, so the engine refuses rather than inventing a policy
+ * (architectural answer 1).
+ */
+export function protectedTextRun(item: InlineItemModel): boolean {
+    return carriersPresent(item) || !markSetSemanticallySafe(item.marks);
 }
 
 interface TextMutationPlan {
@@ -580,7 +627,7 @@ function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command
         const upstreamIndex = caretIsBoundary ? headCount - 1 : headCount;
         const chosen = inheritAffinity === 'downstream' ? headCount : upstreamIndex;
 
-        if (chosen >= 0 && chosen < total && content[chosen].type === 'text' && !markPayloadOpaque(content[chosen])) {
+        if (chosen >= 0 && chosen < total && content[chosen].type === 'text' && markSetSemanticallySafe(content[chosen].marks)) {
             inheritIndex = chosen;
         }
     }
@@ -885,12 +932,16 @@ function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan
     // occurrences survive verbatim (M14.2-F04) and no new one appears. Every other warning the
     // validator can raise for inline content depends on fields this code never invents - a new run is
     // always `type: 'text'` with null `x` and `unknown` carriers and marks copied from an existing run -
-    // so `inlineTypeUnknown`, `extensionUnknown`, `extensionNameInvalid`, `markUnknown`, `markConflict`
-    // and `imageAltMissing` cannot grow, and the mark-name warnings are already bounded by the charged
-    // affected-occurrence allowance. The accepted snapshot construction path then refuses whenever the
-    // finding count exceeds the inherited `maxDiagnostics` allowance, because `createSnapshot` rejects a
-    // truncated validation, so diagnostic truncation can never be mistaken for warning safety. The
-    // conclusion below is structural, never a diagnostics-list count.
+    // so `inlineTypeUnknown`, `extensionUnknown`, `extensionNameInvalid` and `imageAltMissing` cannot
+    // grow. WE-M1.4.3-CP0 (C02) closes the mark half of that argument: a run whose mark set is not
+    // semantically safe to copy or partition (an unknown or extension mark type, a simultaneous
+    // color/highlight pair, or a mark carrying its own payload) is protected, so it is never sliced,
+    // merged, removed, or used as an inheritance source, and the warning it carries stays exactly once
+    // in the result. Every mark set this code does copy is one the validator reports no warning for.
+    // The accepted snapshot construction path then refuses whenever the finding count exceeds the
+    // inherited `maxDiagnostics` allowance, because `createSnapshot` rejects a truncated validation, so
+    // diagnostic truncation can never be mistaken for warning safety. The conclusion below is structural,
+    // never a diagnostics-list count.
     let emptyRunsOrigin = 0;
 
     for (const item of content) {
