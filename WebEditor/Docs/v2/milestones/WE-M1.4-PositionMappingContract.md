@@ -1,9 +1,10 @@
 # WE-M1.4 — Position and selection mapping contract
 
 **Status:** contract authorized and mapping representation, ownership and identity mapping delivered at WE-M1.4.1;
-step replay is implemented by the mutation primitives of WE-M1.4.2–WE-M1.4.5
+step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; structural replay
+(§6) remains WE-M1.4.3–WE-M1.4.5
 **Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
-**Date:** 2026-12-06 (WE-M1.4.1-R1 amendments 2026-12-04)
+**Date:** 2026-12-05 (WE-M1.4.2 step replay; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
 §9; the amendments are recorded there too. See `adr/ADR-011-TransactionsAndPositionMapping.md` AD-03/AD-04/AD-05.
@@ -91,11 +92,17 @@ Replacement is one transformation, not a deletion followed by an insertion, so n
 | offset < A | same container, same offset |
 | offset > B | same container, offset + (insertedLength − (B − A)) |
 | offset = A, affinity `upstream` | offset A (before the replacement content) |
+| offset = A, affinity `downstream` | offset A + insertedLength (after the replacement content) — **reported gap** |
+| offset = B, affinity `upstream` | offset A (before the replacement content) — **reported gap** |
 | offset = B, affinity `downstream` | offset A + insertedLength (after the replacement content) |
 | A < offset < B | collapsed to the boundary chosen by affinity: `upstream` → A, `downstream` → A + insertedLength |
 
 Empty replacement text follows deletion semantics (§4). An empty replacement range follows insertion semantics (§3).
-Both endpoints are defined above rather than left to the implementation.
+The contract as written at WE-M1.4.1 names only `offset = A, upstream` and `offset = B, downstream`; the two remaining
+endpoint/affinity combinations are not determined by any accepted document. WE-M1.4.2 implements them as the only
+combination consistent with the interior rule already given — an affinity selects a side of the replaced range, so
+`downstream` selects its end (`A + insertedLength`) and `upstream` selects its start (`A`) — and reports the gap to the
+architect rather than treating it as a settled decision. See `WE-M1.4.2-Completion.md` §13 question A.
 
 ## 6. Structural transformations
 
@@ -153,10 +160,11 @@ replayed over the origin position. A position is never mapped by comparing an or
 
 `publishMapping`, `createIdentityMapping`, `isOwnedMapping`, `mapPosition` and `mapSelection` are complete, and every
 ownership, option-proof, foreign-snapshot, recomputed-caret-validity, collapse and normalization rule above is exercised
-by `tests/m14-1-mapping-contract.test.ts`. `applyTransaction` publishes only identity mappings at WE-M1.4.1, so
-`applySteps` returns the same position for an empty step list and refuses `unmappable` for a step list it cannot yet
-replay — no destination is guessed. The step replay rules in §3–§6 are implemented by the mutation primitives of
-WE-M1.4.2–WE-M1.4.5, which must implement the contract written here rather than invent one.
+by `tests/m14-1-mapping-contract.test.ts`. `applyTransaction` published only identity mappings at WE-M1.4.1, so
+`applySteps` returned the same position for an empty step list and refused `unmappable` for a step list it could not yet
+replay — no destination was guessed. At WE-M1.4.2 the replay rules in §3–§5 are implemented and exercised; §6 structural
+replay still refuses `unmappable`. A step kind the replay does not know answers `unmappable` with `mappingForeign`,
+never a guessed destination.
 
 ## 10. Change metadata
 
@@ -183,3 +191,20 @@ inherited from the supplied selection.
 | M14.1-F03 deep ownership | mapped positions, selections, published steps and corrections hold engine-owned frozen addresses and path copies (§2) | `tests/m14-1-r1-deep-ownership.test.ts` |
 | M14.1-F04 selection normalization | the collapsed branch normalizes one caret against the result snapshot when `normalize` is explicitly true, keeps both endpoints equal, and recomputes direction, collapse and change metadata (§7, §10) | `tests/m14-1-r1-selection-normalization.test.ts` |
 | M14.1-F07 single-capture normalization (corrective follow-up) | `mapPosition` and `mapSelection` capture their option record and their endpoint positions **once**, so the proved option/endpoint values are the consumed ones; every mapped address comes from `normalizeAddress`, which proves and copies a candidate address from a single capture, so a Proxy over the address record or its path array answers the typed address refusal instead of escaping; a faulting option read refuses `settings.invalid` and a faulting endpoint read refuses the position code (§2) | `tests/m14-1-r1-caller-capture.test.ts` |
+
+## 12. WE-M1.4.2 implementation status
+
+| Rule | Status at WE-M1.4.2 |
+|---|---|
+| §3 insertion replay | implemented; `L` is the executed logical length of the inserted text, never the requested length of a command that failed |
+| §4 deletion replay | implemented for the half-open interval `[A, B)` produced by the accepted selection contract |
+| §5 replacement replay | implemented as one atomic step; no intermediate deletion state is published |
+| §6 structural replay | not implemented; an unknown step kind answers `unmappable` / `mappingForeign` |
+| §7 selection mapping | unchanged; anchor/focus roles preserved for non-collapsed selections, collapsed selections map as one caret |
+| §8 composition | not implemented; multi-command execution is deferred to WE-M1.4.5 |
+
+Mapping is derived from executed mutations only, never inferred by comparing snapshots. Mapped addresses are rebound to
+the result snapshot, result grapheme boundaries are recomputed against the result, caret normalization is applied only
+when explicitly requested, and every published record remains an engine-owned frozen copy. Regression suites:
+`tests/m14-2-position-mapping.test.ts` (30 tests) and the mapping assertions inside the insertion, deletion and
+replacement suites.

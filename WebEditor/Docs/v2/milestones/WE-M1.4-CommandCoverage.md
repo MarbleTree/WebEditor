@@ -1,6 +1,8 @@
 # WE-M1.4 — Command coverage matrix
 
-**Status:** vocabulary authorized at WE-M1.4.1; per-command implementation status recorded per row
+**Status:** vocabulary authorized at WE-M1.4.1; per-command implementation status recorded per row.
+**The three text commands are implemented at WE-M1.4.2** (§1 rows and §9); the structural and mark commands remain
+unimplemented (WE-M1.4.3, WE-M1.4.4) and multi-command execution remains deferred (WE-M1.4.5).
 **Date:** 2026-12-06
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. No canonical inline, block or mark kind is invented here; the kind tables
@@ -87,7 +89,18 @@ enforced by the existing mark validation at WE-M1.4.4, when the mark primitives 
 | `mergeBlocks` naming the same paragraph twice | `refused` | `selection.selectionInvalid` |
 | `splitBlock` without an explicit non-empty `newId` | `invalid` | `transaction.identityInvalid` |
 | working copy above `maxWorkingCopyNodes` | `refused` | `transaction.workingCopyUnavailable` |
-| validated non-empty list at WE-M1.4.1 | `refused` | `transaction.primitiveUnavailable` |
+| validated command list holding more than one command (the WE-M1.4.5 boundary) | `refused` | `transaction.primitiveUnavailable` |
+| validated structural or mark command (`splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`) | `refused` | `transaction.primitiveUnavailable` |
+| text command endpoint inside a grapheme cluster | `refused` | `selection.cursorNotCaret` |
+| text command target container is not text-bearing (`list`, `blockquote`, `group`, `table`) | `refused` | `selection.containerNotTextBearing` |
+| text command container cannot be resolved in the origin snapshot | `refused` | `selection.containerUnresolved` |
+| text command address belongs to another snapshot | `invalid` | `snapshot-mismatch` |
+| non-text inline occurrence only partly selected, or of a kind the pinned matrix does not authorize for removal | `refused` | `selection.selectionInvalid` |
+| opaque inline occurrence inside the deleted range | `refused` | `selection.selectionInvalid` |
+| affected occurrences above `maxAffectedOccurrences` | `refused` | `transaction.budgetExceeded` |
+| structural changes above `maxStructuralChanges` | `refused` | `transaction.budgetExceeded` |
+| published mapping steps above `maxMappingSteps` | `refused` | `transaction.budgetExceeded` |
+| result canonical node count above `maxResultNodes` | `refused` | `validation.limit-exceeded` |
 
 ## 6. Coordinate semantics for multi-command transactions
 
@@ -131,3 +144,30 @@ allowance record answers `validation.settingsInvalid`, over a structural address
 over the command list itself answers `transaction.commandInvalid` (faulting element trap) or `transaction.commandListInvalid`
 (faulting `length` trap). No caller-owned object is frozen, so caller records stay writable and unmodified. Regression
 coverage: `tests/m14-1-r1-caller-capture.test.ts` (42 tests).
+
+## 9. WE-M1.4.2 — text mutation coverage
+
+**Implemented:** `insertText`, `deleteSelection`, `replaceSelection` for a **single-command** transaction over one
+supported text-bearing container. The command vocabulary, the record keys and every row above §5 are unchanged; only the
+`primitiveUnavailable` boundary row moved.
+
+| Item | Delivered scope |
+|---|---|
+| Text-bearing containers | `paragraph`, `heading`, `code` (the authorized coverage matrix). `list`, `blockquote`, `group`, `table` refuse with `selection.containerNotTextBearing`. |
+| Offsets | container-relative Unicode **code-point** offsets, resolved through the accepted story layer; endpoints must be grapheme boundaries. |
+| Removable non-text occurrences | `lineBreak`, `image`, `field`, `bookmark`, `tab`, `ext:` names — **only when the complete occurrence is selected** and removal is canonically valid. `formula`/`math`, `symbol`, `link`, `av:` and opaque payloads are never mutated. |
+| Formatting inheritance | the inserted run inherits the canonical `marks` array of the affinity-selected adjacent **text run** (upstream → previous item, downstream → next item, caret inside a run → that run); an absent or non-text neighbour yields the canonical empty array. |
+| Local normalization | text runs are split where needed and merged only when every non-`text` field deep-equals and at least one side was created by this command; unknown and opaque payloads are carried by value. |
+| No-change outcomes | empty inserted text, a collapsed selection and a canonically unchanged replacement all return the **origin snapshot identity** with `commandsApplied: 0`. |
+| Atomicity | `replaceSelection` is one planning pass, one mapping step and one published snapshot; no intermediate deletion state is published. |
+| Multi-command lists | refuse as a whole with `transaction.primitiveUnavailable`; a supported prefix is never executed. |
+
+Regression coverage: `tests/m14-2-text-insertion.test.ts` (30), `tests/m14-2-text-deletion.test.ts` (24),
+`tests/m14-2-text-replacement.test.ts` (19), `tests/m14-2-unicode-text-mutation.test.ts` (16),
+`tests/m14-2-position-mapping.test.ts` (30), `tests/m14-2-atomicity.test.ts` (19),
+`tests/m14-2-resource-budgets.test.ts` (23) — 161 new tests.
+
+**Reported contract gaps (not resolved here):** §5 names no code for an interior-grapheme endpoint, so the accepted
+`selection.cursorNotCaret` is reused; formatting inheritance for an empty container and at an atomic-occurrence boundary
+is not fully specified, so the canonical empty marks array is used; the pinned matrix does not state whether `link` is
+removable, so it is refused.

@@ -1,8 +1,8 @@
 # WE-M1.4 — Transaction contract
 
-**Status:** delivered at WE-M1.4.1 (contracts, ownership, budgets, identity mapping); mutation primitives are WE-M1.4.2–WE-M1.4.5
+**Status:** delivered at WE-M1.4.1 (contracts, ownership, budgets, identity mapping); the three text mutation primitives (`insertText`, `deleteSelection`, `replaceSelection`) are delivered at WE-M1.4.2 (see §11); structural and mark primitives remain WE-M1.4.3–WE-M1.4.5
 **Corrective amendments:** applied at WE-M1.4.1-R1 (see §10) — null-safe runtime validation, settings normalization before use, deep ownership of mapped records, selection normalization and change metadata, resource-budget preflight, empty-transaction lifecycle ordering, single-capture normalization of caller data (M14.1-F07)
-**Date:** 2026-12-06 (WE-M1.4.1-R1 amendments 2026-12-04)
+**Date:** 2026-12-05 (WE-M1.4.2 text-mutation amendments; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. See `adr/ADR-011-TransactionsAndPositionMapping.md` for the decisions and
 `WE-M1.4-CommandCoverage.md` for the vocabulary matrix.
@@ -40,7 +40,7 @@ interface TransactionResult {
 | 7 | Commit an empty command list as `no-change` | — | an empty transaction copies nothing, so it is decided before the working-copy budget |
 | 8 | Charge the working-copy node budget | `refused` / `transaction.workingCopyUnavailable` | before serializing or re-reading anything |
 | 9 | Acquire the private working copy | `refused` / `transaction.workingCopyUnavailable` | bounded by the resolved allowance |
-| 10 | Execute, validate finally, construct the snapshot, publish the mapping | `transaction.resultInvalid` | WE-M1.4.2–WE-M1.4.5 |
+| 10 | Execute, validate finally, construct the snapshot, publish the mapping | `transaction.resultInvalid`, `transaction.budgetExceeded` | executed for the three text commands at WE-M1.4.2; structural and mark commands still answer `transaction.primitiveUnavailable` |
 
 An empty command list is committed at step 7 as `no-change` and never reaches steps 8 or 9: no snapshot is manufactured
 because a transaction was requested, and no working-copy allowance has to be large enough to duplicate the origin
@@ -68,9 +68,11 @@ selection layer's own code (`selection.addressInvalid`, `selection.offsetInvalid
 fault keeps `validation.snapshotUnowned`. The transaction layer therefore never redefines what an address, an offset or
 an affinity means.
 
-`transaction.primitiveUnavailable` is the WE-M1.4.1 boundary outcome: the command vocabulary is validated, but the
-mutation primitives that would execute it are WE-M1.4.2–WE-M1.4.5, so no result and no mapping are published. A
-transaction that did not run does **not** answer `no-change`, because that would read as if the edit had been applied.
+At WE-M1.4.1 `transaction.primitiveUnavailable` was the boundary outcome for every validated command. At WE-M1.4.2 it
+remains the boundary outcome, narrowed to the commands this checkpoint does not yet implement: a multi-command list,
+or any structural or mark command. A supported single text command now executes, so its refusal codes are the selection
+contract's own preconditions plus the transaction codes named in `WE-M1.4-CommandCoverage.md` §5. A transaction that did
+not run still does **not** answer `no-change`, because that would read as if the edit had been applied.
 
 ## 5. Atomicity guarantees
 
@@ -93,11 +95,26 @@ authorizes no mutation primitive.
 | `maxCommands` | command records | 256 | 4096 | `normalizeCommands`, on the list length before any command copy | enforced now | — |
 | `maxInsertedCodePoints` | Unicode code points the transaction would insert | 65 536 | 1 048 576 | `normalizeCommands`, charged while the list walks; the count stops as soon as the allowance is passed, so an over-budget insertion never scans its whole input | enforced now | — |
 | `maxWorkingCopyNodes` | model nodes the private working copy may hold | the snapshot's own `limits.maxNodes` (a caller may narrow, never widen) | `MODEL_NODE_CEILING` 100 000 000 | charged twice: the `applyTransaction` preflight (`workingCopyNodeBound`) before any copy exists, and the accepted reader while acquiring the copy | enforced now (conservative bound — see §8 and TD-44) | — |
-| `maxResultNodes` | model nodes the result snapshot may hold | as for `maxWorkingCopyNodes` | `MODEL_NODE_CEILING` 100 000 000 | the snapshot publication path | deferred | WE-M1.4.2–WE-M1.4.5 (no result snapshot exists yet) |
-| `maxAffectedOccurrences` | occurrences the transaction may touch | 1 024 | 65 536 | the mutation primitives | deferred | WE-M1.4.2–WE-M1.4.5 |
-| `maxStructuralChanges` | structural nodes the transaction may change | 1 024 | 65 536 | the mutation primitives | deferred | WE-M1.4.2–WE-M1.4.5 |
+| `maxResultNodes` | model nodes the result snapshot may hold | as for `maxWorkingCopyNodes` | `MODEL_NODE_CEILING` 100 000 000 | the accepted snapshot publication path, handed `{ maxNodes }` to `createSnapshot`; refusal answers `validation.limit-exceeded` | enforced now (WE-M1.4.2) | — |
+| `maxAffectedOccurrences` | inline occurrences the transaction may touch (charging rule in §6.1) | 1 024 | 65 536 | mutation planning, before any result allocation | enforced now (WE-M1.4.2) | — |
+| `maxStructuralChanges` | text-bearing containers whose `content` collection is rewritten (charging rule in §6.1) | 1 024 | 65 536 | mutation planning, one charge per rewritten container | enforced now (WE-M1.4.2) | — |
 | `maxMappingSteps` | mapping steps published | 1 024 | 65 536 | `publishMapping`, which refuses an over-budget step list | enforced now | — |
 | `maxAddressCorrections` | address corrections published | 1 024 | 65 536 | `publishMapping`, which refuses an over-budget correction list | enforced now | — |
+
+### 6.1 Charging rules for the allowances activated at WE-M1.4.2
+
+`maxAffectedOccurrences` is charged in inline occurrences, the same unit the selection contract enumerates: one per origin
+inline occurrence lying inside the edited logical window `[start, end)`, one further charge for the formatting-inheritance
+source occurrence when that occurrence sits outside the window, and one per result inline occurrence the command creates
+(each text-run slice plus the inserted run, counted before local merging; merging does not refund). A whole-run deletion
+therefore charges 1, a mid-run insertion charges 4, and an insertion at container start charges 2. `maxStructuralChanges`
+charges exactly 1 per text-bearing container whose `content` collection is rewritten: a text command never splits, merges
+or removes a block, so a single-command text transaction costs at most 1. `maxMappingSteps` charges 1 step per executed
+text command, and `maxAddressCorrections` is 0 for all three text commands because a text edit changes no container
+address. Every one of these charges is taken during mutation planning, before any result structure is allocated, so an
+over-budget mutation publishes no snapshot and no mapping. No existing budget was redefined: the allowances above keep
+their documented units, and the implementation default for `maxAffectedOccurrences` was corrected from 65 536 to the
+contract's 1 024 at this checkpoint.
 
 Two internal ceilings bound temporary work without being caller-tunable: mark-request normalization accumulates at most
 `MAX_MARK_REQUESTS_CEILING` (1 024) requests per command, and the diagnostics run is bounded by `maxDiagnostics`
@@ -181,7 +198,10 @@ recorded as technical debt (TD-44) rather than closed by a print.
 
 ## 9. What WE-M1.4.1 does not do
 
-No mutation primitive executes yet, so no `applied` result exists at WE-M1.4.1. There is no history stack, undo/redo
+No mutation primitive executed at WE-M1.4.1, so no `applied` result existed there; WE-M1.4.2 supplies `applied` results
+for the three text commands. Still absent are block splitting and merging (WE-M1.4.3), mark application and removal
+(WE-M1.4.4), atomic multi-command execution (WE-M1.4.5), cross-container deletion or replacement, and table, list or
+section structural editing. There is no history stack, undo/redo
 command, inverse transaction, persistent command log, replay service, persistent transaction ID or history coalescing
 (AD-11). There is no DOM, browser-input, rendering or Blazor dependency, and no transaction or mapping state is ever
 serialized into DJSON.
@@ -200,5 +220,25 @@ The transaction architecture is unchanged; these are corrections to the foundati
 | M14.1-F06 empty-transaction lifecycle | the empty-command `no-change` branch moved before the working-copy allocation precheck (§2 step 7) | `tests/m14-1-r1-empty-lifecycle.test.ts` |
 | M14.1-F07 single-capture normalization of caller data | every supported field of a caller record (command, selection endpoint, mark request, nested color value, structural address, option record, nested allowance record, command-list element) is read exactly once into an engine-owned capture, and the shape proofs, the value proofs and the engine's own copies all work on that capture; a faulting accessor, `ownKeys`, `has` or Proxy trap answers one typed refusal under the code of the record that could not be read, so no `TypeError` escapes the transaction entry points (see `src/transactions/capture.ts`) | `tests/m14-1-r1-caller-capture.test.ts` |
 
-Nothing in this corrective patch implements a mutation primitive, and no allowance that needs one was demonstrated:
-`maxResultNodes`, `maxAffectedOccurrences` and `maxStructuralChanges` remain deferred to WE-M1.4.2–WE-M1.4.5.
+Nothing in this corrective patch implements a mutation primitive, and no allowance that needs one was demonstrated at
+that time: `maxResultNodes`, `maxAffectedOccurrences` and `maxStructuralChanges` were deferred to WE-M1.4.2–WE-M1.4.5
+and are now enforced there (see §6.1).
+
+## 11. WE-M1.4.2 text-mutation amendments
+
+The architecture is unchanged; the three text commands execute inside the lifecycle above without new steps.
+
+| Item | Behavior at WE-M1.4.2 |
+|---|---|
+| Executable commands | `insertText`, `deleteSelection`, `replaceSelection` as single-command transactions over supported text-bearing containers |
+| Still refused | multi-command lists, structural commands, mark commands → `transaction.primitiveUnavailable` |
+| Working copy | the same authorized private canonical acquisition path; no parallel editable tree, no intermediate escape |
+| Validation | every changed result goes through the accepted canonical validation and snapshot construction path |
+| No-change | the origin snapshot itself is returned, identity mapping published, `commandsApplied` is 0 |
+| Budgets | `maxResultNodes`, `maxAffectedOccurrences`, `maxStructuralChanges`, `maxMappingSteps`, `maxAddressCorrections` enforced (§6.1) |
+| Mapping | derived from executed mutations only, never inferred by comparing snapshots |
+
+Regression suites: `tests/m14-2-text-insertion.test.ts`, `tests/m14-2-text-deletion.test.ts`,
+`tests/m14-2-text-replacement.test.ts`, `tests/m14-2-unicode-text-mutation.test.ts`,
+`tests/m14-2-position-mapping.test.ts`, `tests/m14-2-atomicity.test.ts`,
+`tests/m14-2-resource-budgets.test.ts`.

@@ -1,8 +1,9 @@
 # ADR-011 — Transactions, mutation commands and transaction-bound position mapping
 
-**Status:** accepted foundation (implemented at WE-M1.4.1, authorized by WE-M1.4 directive revision 2.0; submitted for
-architectural review before WE-M1.4.2 begins)
-**Date:** 2026-12-06
+**Status:** accepted foundation (implemented at WE-M1.4.1 and WE-M1.4.1-R1, authorized by WE-M1.4 directive revision 2.0;
+the three text mutation primitives are implemented at WE-M1.4.2 and submitted for architectural review before WE-M1.4.3
+begins)
+**Date:** 2026-12-05 (WE-M1.4.2 implementation status; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -243,3 +244,30 @@ amended at the implementation level and no decision was reversed:
 affinity — evaluated after explicit normalization, and `positionChanged()` implements exactly that definition.
 
 Verification: six new suites `tests/m14-1-r1-{null-validation,settings-normalization,deep-ownership,selection-normalization,resource-budget,empty-lifecycle}.test.ts` (87 new tests), full suite **47 files / 959 tests**, no pre-existing test removed or weakened.
+
+## WE-M1.4.2 implementation status
+
+WE-M1.4.2 implements the text mutation primitives inside this decision. No decision AD-01…AD-12 was reversed, and no
+new decision was introduced; the following are implementation states against the accepted decisions.
+
+| Decision | State at WE-M1.4.2 |
+|---|---|
+| AD-01 (private working copy) | unchanged: the three text commands acquire the result through the same authorized canonical acquisition path, and no intermediate or partially validated copy escapes |
+| AD-02 (vocabulary, origin coordinates) | unchanged: commands are still validated against the **origin** snapshot before any working copy is read |
+| AD-03 (mapping in the transaction layer) | unchanged; `applyTransaction` now publishes executed steps instead of only identity steps |
+| AD-04 (transformation semantics) | insertion, deletion and replacement replay implemented from executed mutations; split and merge replay remain deferred |
+| AD-05 (selection mapping, caret validity) | unchanged and exercised: mapped carets are re-read against the result snapshot, collapsed selections map as one caret, anchor/focus roles are preserved otherwise |
+| AD-06 (formatting inheritance) | implemented for the specified cases: the inserted text inherits the full applicable `marks` array of the affinity-selected adjacent **text run**; absent or non-text neighbour inherits none. The container-start/empty-container and atomic-occurrence-boundary cases the contract leaves open are reported, not invented |
+| AD-07 (authored identity) | preserved: no new inline kind or authored identity is manufactured, and the container keeps its identity across a text edit |
+| AD-08 (mark scope) | untouched — mark commands still refuse `transaction.primitiveUnavailable` |
+| AD-09 (canonical validity and preservation) | every changed result goes through the accepted validation and snapshot construction path; a canonically invalid replacement refuses the whole operation |
+| AD-10 (determinism) | repeated identical inputs produce byte-identical canonical output; verified in the atomicity suite |
+| AD-11 (undo/redo boundary) | untouched — no history, inverse or replay was introduced |
+| AD-12 (resource management) | `maxResultNodes`, `maxAffectedOccurrences`, `maxStructuralChanges`, `maxMappingSteps` and `maxAddressCorrections` are now charged, all before the allocation they bound (§6.1 of the transaction contract) |
+
+Two underspecified points are reported rather than decided: the replacement endpoint affinities `offset = A` downstream
+and `offset = B` upstream (`WE-M1.4-PositionMappingContract.md` §5), and formatting inheritance where the affinity-selected
+side is an empty container or an atomic occurrence. Both are implemented with the only behaviour consistent with the
+surrounding contract and flagged for review.
+
+Verification: seven new suites `tests/m14-2-{text-insertion,text-deletion,text-replacement,unicode-text-mutation,position-mapping,atomicity,resource-budgets}.test.ts` (161 new tests), full suite **55 files / 1,163 tests**, exit 0; 26 inherited assertions that encoded the former `transaction.primitiveUnavailable` boundary were updated, and one inherited unmappable-mapping test was re-expressed with a replacement test added so its coverage is preserved.

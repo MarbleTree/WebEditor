@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.6 | Date: 2026-12-04 | Status: current for WE-M1.4.1-R1 (including the corrective follow-up)
+Revision: 1.7 | Date: 2026-12-05 | Status: current for WE-M1.4.2 (text mutation primitives)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -21,6 +21,10 @@ read exactly once into an engine-owned capture that both the value proof and the
 an accessor or a Proxy trap can no longer answer one value to the proof and a different value to the copy; a faulting
 accessor or Proxy trap over a command record, a nested allowance record, a structural address, a position endpoint or
 the command list itself answers a typed refusal instead of escaping as an exception; and no caller-owned object is frozen.
+Revision 1.7 records the WE-M1.4.2 text mutation primitives on the same surface: `applyTransaction` now executes
+`insertText`, `deleteSelection` and `replaceSelection` as single-command transactions and answers `applied` with a new
+validated snapshot plus a transaction-owned forward mapping; `mapPosition` and `mapSelection` replay insertion, deletion
+and replacement steps. The entry points, their signatures and their result shapes are unchanged.
 
 ---
 
@@ -369,7 +373,7 @@ const content = selectRange(snap, sel.selection, { maxFragments: 64 });
 
 ---
 
-## 9. Transactions and position mapping (WE-M1.4.1)
+## 9. Transactions and position mapping (WE-M1.4.1–WE-M1.4.2)
 
 The transaction layer sits above selection and snapshot infrastructure and nothing below it depends on it: `transaction ->
 selection -> snapshot/query infrastructure -> canonical model and validation`. Nothing in the layer touches the DOM,
@@ -439,7 +443,12 @@ Transaction-specific faults are named `transaction.*` and stay apart from upstre
 `maxAddressCorrections`, `maxWorkingCopyNodes`, `maxResultNodes` — each proved before use (same rule as every other
 option record) and each with its own ceiling. Unit, default, maximum, enforcement location, current enforcement status
 and the checkpoint responsible for the deferred allowances are tabulated in `milestones/WE-M1.4-TransactionContract.md`
-§6. Settings are normalized before use: the outer record shape is proved, then the nested `limits` and `wire` shapes,
+§6, which also states the unit and charging rule for the allowances WE-M1.4.2 activates. All eight allowances are now
+enforced: `maxResultNodes` is charged by the accepted snapshot publication path, `maxAffectedOccurrences` and
+`maxStructuralChanges` are charged during mutation planning before any result structure is allocated, `maxMappingSteps`
+counts one step per executed text command, and `maxAddressCorrections` is 0 for the three text commands because a text
+edit changes no container address. Settings are normalized before use: the outer record shape is proved, then the nested
+`limits` and `wire` shapes,
 then the field values, and only the accepted values are copied into engine-owned frozen records that the rest of the
 lifecycle consumes — a malformed nested record is never read for its values. Counts are charged **before** allocation:
 an over-budget command list is refused before the command records are copied, the inserted-text allowance is charged
@@ -464,11 +473,17 @@ frozen copies, and caller records stay writable and unmodified. `changed`, `anch
 full-position comparisons (path, offset or affinity) taken after explicit normalization. See
 `milestones/WE-M1.4-PositionMappingContract.md` §2, §7 and §10.
 
-### 9.6 What WE-M1.4.1 does not do
+### 9.6 What WE-M1.4.2 does not do
 
-`applyTransaction` validates, budgets and acquires the private working copy, then refuses with
-`transaction.primitiveUnavailable` because the mutation primitives belong to WE-M1.4.2–WE-M1.4.5. `mapPosition`
-replays an empty step list faithfully and refuses `unmappable` for steps it cannot yet replay. Undo/redo, history,
+`applyTransaction` executes only `insertText`, `deleteSelection` and `replaceSelection`, and only as single-command
+transactions: a multi-command list, a structural command (`splitBlock`, `mergeBlocks`, `moveBlock`, `wrapBlock`,
+`unwrapBlock`) or a mark command (`setMarks`, `clearMarks`) still refuses as a whole with
+`transaction.primitiveUnavailable`, and no supported prefix of an unsupported list is ever executed. `mapPosition`
+replays insertion, deletion and replacement steps and refuses `unmappable` (with `transaction.mappingForeign` on the
+mapping entry point) for any step kind it cannot yet replay — no destination is guessed. Block splitting and merging
+(WE-M1.4.3), mark application and removal (WE-M1.4.4), atomic multi-command execution (WE-M1.4.5), cross-container
+deletion or replacement, table/list/section structural editing, opaque content mutation, registry authoring and pending
+typing marks are out of this milestone. Undo/redo, history,
 inverse transactions, persistent command logs, cross-container editing, table/list/section structural editing, opaque
 content mutation, registry authoring and pending typing marks are out of this milestone.
 

@@ -1,8 +1,8 @@
 # WE-M1.4 Performance Baseline
 
-**Status:** measured at the WE-M1.4.1 checkpoint
-**Date:** 2026-12-06
-**Engine build:** WE-M1.4.1 | published bundle: 301,974 bytes | node 26.14.0 | unicode 17.0 | Intl.Segmenter: true
+**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11)
+**Date:** 2026-12-05 (WE-M1.4.2 measurements)
+**Engine build:** WE-M1.4.2 | published bundle: 322,910 bytes | node 26.14.0 | unicode 17.0 | Intl.Segmenter: true
 
 ```text
 WE-M1.4.1 transaction and mapping baseline
@@ -159,4 +159,133 @@ The corrective patch WE-M1.4.1-R1 grew the published bundle from **301,974 bytes
 and structural path steps in mapped output, bounded code-point measurement and diagnostic slicing. Gzip size 66.37 kB.
 No phase timing in the tables above was re-measured at WE-M1.4.1-R1: the patch changes preflight work only — inserted-text
 code-point measurement now stops once the remaining allowance is exceeded, so the over-budget band is expected to be flat or
-lower — and that expectation is **not** claimed as a measurement here.
+lower — that expectation is **not** claimed as a measurement here.
+
+## 11. WE-M1.4.2 text-mutation measurements
+
+Measured on the same machine and runtime as the tables above: Windows, node v26.14.0, `unicode` 17.0, `Intl.Segmenter`
+available, against the **published** `dist/webeditor-engine.esm.js` bundle (322,910 bytes, sha-256
+`a095eb9e6c59e16154bbc557acef87fda36a00cdc662ab886f1a915121a7cb5e`), not the TypeScript sources.
+Re-measurement command: `node tools/measure-m1-4-2-text-mutations.mjs` from `WebEditor/EditorEngine`.
+
+**Methodology.** One process per shape. A *cold* row is the first transaction in that process, so it carries first-touch
+cost; every *warm* row repeats the same operation in a loop and reports milliseconds per operation. Run counts scale
+down with shape size (the two largest shapes run 10 iterations of the whole-transaction rows and 100/50 of the mapping
+rows instead of 200/2000/1000) so the whole table stays inside a bounded wall-clock budget. Phases are separated where
+the phase can be reached without a mutation primitive; rows marked *proxy* measure the surrounding work rather than the
+primitive itself and are labelled as such. All numbers are as measured, not averaged across runs.
+
+### 11.1 Shapes measured
+
+| Shape | Serialized bytes | Structural nodes |
+|---|---:|---:|
+| small ordinary | 589 | 6 |
+| long paragraph | 20,174 | 4 |
+| many runs | 111,942 | 6,003 |
+| grapheme heavy | 31,962 | 1,803 |
+| wide | 48,409 | 802 |
+| deep | 3,606 | 64 |
+| heading | 637 | 6 |
+
+The `heading` shape is new at this checkpoint: it is the smallest authorized container previously unmeasured inside the
+text-mutation path, and it separates container-kind dispatch cost from document size.
+
+### 11.2 Cold single-operation latency (1 op each)
+
+| Shape | `insertText` | `deleteSelection` | `replaceSelection` |
+|---|---:|---:|---:|
+| small ordinary | 17.42 ms | 3.77 ms | 2.23 ms |
+| long paragraph | 3.38 ms | 3.17 ms | 3.20 ms |
+| many runs | 128.46 ms | 107.48 ms | 100.72 ms |
+| grapheme heavy | 20.46 ms | 43.44 ms | 33.10 ms |
+| wide | 27.20 ms | 29.14 ms | 27.13 ms |
+| deep | 3.59 ms | 7.02 ms | 3.82 ms |
+| heading | 0.71 ms | 0.60 ms | 0.85 ms |
+
+### 11.3 Warm phase breakdown (ms per operation)
+
+| Phase | small ordinary | long paragraph | many runs | grapheme heavy | wide | deep | heading |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Command normalization and validation (refused record) | 0.0036 | 0.0011 | 0.0023 | 0.0029 | 0.0030 | 0.0019 | 0.0024 |
+| Working-copy construction (proxy: unsupported-container refusal) | 0.0008 | 0.0004 | 0.0032 | 0.0065 | 0.0015 | 0.0724 | 0.0003 |
+| Mutation planning and accounting (proxy: affected-occurrence budget refusal) | 0.3466 | 1.9313 | 50.82 | 15.69 | 14.29 | 1.8044 | 0.2123 |
+| Mutation execution to no-change (proxy: empty inserted text) | 0.2787 | 2.3053 | 46.22 | 12.83 | 13.68 | 1.8137 | 0.2225 |
+| Canonical validation and snapshot construction (proxy: origin model) | 0.2764 | 1.4476 | 69.44 | 18.07 | 17.09 | 2.1886 | 0.1897 |
+| Mapping construction (identity mapping, no-change transaction) | 0.0037 | 0.0033 | 0.0029 | 0.0025 | 0.0010 | 0.0009 | 0.0026 |
+
+Run counts: normalization and mapping construction 2,000 iterations at every shape; working copy, planning, execution
+and validation 200 iterations, reduced to 10 at `many runs` and `grapheme heavy`.
+
+### 11.4 Total transaction latency (warm, ms per operation)
+
+| Shape | `insertText` | `deleteSelection` | `replaceSelection` |
+|---|---:|---:|---:|
+| small ordinary | 0.375 | 0.384 | 0.439 |
+| long paragraph | 2.719 | 2.635 | 2.476 |
+| many runs | 109.60 | 101.97 | 102.57 |
+| grapheme heavy | 12.30 | 27.97 | 33.65 |
+| wide | 28.78 | 28.52 | 28.53 |
+| deep | 3.739 | 3.730 | 3.607 |
+| heading | 0.381 | 0.315 | 0.315 |
+
+Run counts: 200 transactions per shape, reduced to 10 at `many runs` and `grapheme heavy`.
+
+### 11.5 Repeated mapping (ms per operation)
+
+| Shape | position mapping | selection mapping |
+|---|---:|---:|
+| small ordinary | 0.499 | 0.485 |
+| long paragraph | 6.778 | 6.888 |
+| many runs | 125.25 | 127.43 |
+| grapheme heavy | 12.78 | 35.80 |
+| wide | 32.48 | 32.54 |
+| deep | 5.838 | 6.735 |
+| heading | 0.477 | 0.575 |
+
+Run counts: 2,000 position mappings and 1,000 selection mappings per shape, reduced to 100 and 50 at `many runs` and
+`grapheme heavy`. Repeated mapping of one published mapping is **not** a substitute for one mapping of many positions:
+`mapPosition` re-validates the mapped caret against the result snapshot, so its cost scales with the result document.
+
+### 11.6 Budget refusal bands (ms per operation)
+
+| Shape | inserted-text refusal | affected-occurrence refusal | result-node refusal |
+|---|---:|---:|---:|
+| small ordinary | 0.0079 | 0.1451 | 0.1755 |
+| long paragraph | 0.0069 | 1.937 | 2.356 |
+| many runs | 0.0086 | 45.06 | 46.17 |
+| grapheme heavy | 0.0090 | 13.53 | 14.45 |
+| wide | 0.0112 | 14.16 | 14.37 |
+| deep | 0.0190 | 1.756 | 1.708 |
+| heading | 0.0025 | 0.1561 | 0.1813 |
+
+The inserted-text band stays flat (2,000 iterations at every shape) because that allowance is charged while the command
+list walks, before any copy exists. The affected-occurrence and result-node bands scale with the document: the first is
+charged during planning, which must index the container's inline occurrences, and the second is charged by the accepted
+snapshot publication path, which has already constructed the result. Both refuse without publishing a snapshot or a
+mapping, which is the invariant the suite asserts; neither is claimed to be constant-time.
+
+### 11.7 Memory
+
+The tool reports heap deltas between samples, not peaks, so the figures are noisy and negative values appear when the
+collector reclaimed memory between samples. Observed deltas across this run ranged from −63,350 kB to +43,016 kB; the
+largest positive delta was at the `wide` shape during `insertText` total latency. Per-operation retained growth for a
+changed transaction is bounded by the result document, which the `maxResultNodes` allowance bounds directly.
+
+### 11.8 Observations
+
+* Total latency is dominated by canonical validation and snapshot construction, not by mutation planning: at `many runs`
+  the whole transaction costs 109.6 ms while planning alone costs 50.8 ms and validation-plus-publication 69.4 ms.
+* Full-copy transaction latency is **not** suitable for interactive editing at the larger shapes measured here. A 6,003-node
+  document costs about 110 ms per single-command text transaction, and an 802-node `wide` document about 29 ms, which is
+  above the budget for keystroke-rate editing. This is documented as a limitation, not answered: no incremental validation,
+  structural sharing or alternative snapshot architecture was introduced at this checkpoint, per the directive.
+* `grapheme heavy` costs more for deletion and replacement than for insertion (27.97 ms and 33.65 ms against 12.30 ms)
+  because deletion and replacement re-segment the result container to recompute grapheme boundaries, while an insertion
+  extends it.
+* No structural sharing, incremental validation, caching or memoization was added to improve any row.
+
+## 12. WE-M1.4.2 bundle growth
+
+The published engine bundle grew from **306,267 bytes** (WE-M1.4.1-R1) to **322,910 bytes** (+16,643 bytes, +5.4%)
+for the text mutation planning, resource accounting, mutation execution, local text-run normalization, step replay and
+the measurement tool's published surface. Gzip size 70.07 kB, 50 modules. The WE-M1.4.2 tests are not part of the bundle.
