@@ -93,8 +93,11 @@ commit under review.
   in the middle run of a 12-run chain of metadata-equivalent runs (unrelated boundaries preserved, exactly two runs
   absorbed); a chain of metadata-distinct runs (zero absorbed); the exact normalization-window budget and one occurrence
   beyond it; deterministic byte-identical canonical output for repeated identical inputs.
-* **Measured effect.** Normalization work is O(window), not O(chain): the 4,000-run chain's warm transaction cost is
-  statistically identical to the 12-run chain's (see §7).
+* **Measured effect.** The locality evidence is structural, not a timing comparison: the 4,000-run chain absorbs exactly
+  **2** runs (4,000 → 3,998) and the metadata-distinct chain absorbs **0**, so the number of runs rebuilt does not grow
+  with chain length, and the window charge stays **6** regardless of the chain length (allowance 5 refuses, 6 applies).
+  §7 measures warm total-transaction latency on the 4,000-run shapes only; no isolated normalization-phase timing was
+  taken and **no statistical-equivalence claim is made** between differently-sized shapes.
 
 ### M14.2-F03 — Empty edit behavior
 
@@ -238,10 +241,16 @@ on a freshly loaded snapshot; warm = repeated identical transactions.
 
 Findings:
 
-* **Normalization locality is proven by the measurements.** The 4,000-run chain's warm cost (40.08 ms) is statistically
-  identical to the 12-run chain's (0.029 ms) once the fixed working-copy and canonical-validation cost is separated, and
-  the result run count is 3,998 versus 4,000 — exactly the two window neighbours absorbed. The distinct-metadata chain
-  absorbs zero runs at the same cost.
+* **Normalization locality is supported by run-count evidence, not by an isolated phase timing.** The tool measures **total
+  transaction latency only** — it does not measure normalization, working-copy acquisition or validation as separate phases,
+  so no phase-level equivalence is claimed. What is demonstrated is that the **bounded normalization window** work stays
+  constant while the chain grows: inserting into the middle run of the equivalent 4,000-run chain absorbs exactly **2** runs
+  (4,000 → 3,998, i.e. the inserted run plus its two immediate neighbours) and the affected-occurrence charge is **6**
+  regardless of chain length, while total latency at 4,000 runs (40.08 ms) sits in the same band as the 6,003-node `many runs`
+  shape measured in §11 of the performance baseline (≈40–45 ms). The distinct-metadata chain absorbs **0** runs at the same
+  total cost, because no merge is permitted. The 12-run chains in the table below cost 0.029–0.034 ms warm, so the **total**
+  latency difference between a 12-run and a 4,000-run container is dominated by complete container reconstruction, working-copy
+  acquisition and canonical validation — all of which are O(document) — and not by window work.
 * **Empty edits are ~5,000× cheaper than changed transactions** (0.0087 ms versus 43.47 ms on the 4,000-run chain), which
   demonstrates that no working copy is acquired for a proven no-change.
 * **Budget refusal costs 19.4–19.8 ms/op** on the 4,000-run chain — planning-only, with no result allocation and no mapping
@@ -256,10 +265,16 @@ Findings:
 ## 8. Regression coverage
 
 * **New permanent suites:** 5 files, **73 tests** (14 + 15 + 20 + 14 + 10), all named `m14-2-r1-*`.
-* **Inherited assertions:** **no inherited test was changed in this patch.** All 1,163 WE-M1.4.2 tests pass unchanged, so
-  no assertion was weakened. (The 26 inherited assertion updates that replaced `transaction.primitiveUnavailable` were made
+* **Inherited assertions:** **no inherited test was changed in the corrective patch.** All 1,163 WE-M1.4.2 tests pass unchanged,
+  so no assertion was weakened. (The 26 inherited assertion updates that replaced `transaction.primitiveUnavailable` were made
   in WE-M1.4.2 itself and are justified in `WE-M1.4.2-Completion.md` §9.1; none of them is revisited here.)
-* **Total engine suite after this patch: 60 files / 1,236 tests, all passing.**
+* **Total engine suite after the corrective patch: 60 files / 1,236 tests, all passing.**
+* **Closure patch (see §14):** three new permanent suites — `tests/m14-2-r1-protected-metadata.test.ts` (13),
+  `tests/m14-2-r1-effective-constraints.test.ts` (17), `tests/m14-2-r1-warning-safety.test.ts` (13) — plus 8 new tests added
+  to `tests/m14-2-r1-empty-edits.test.ts` (20 → 28) for the CP02 caret-proof cases, and **three individually justified
+  expectation updates** in `tests/m14-2-r1-metadata-preservation.test.ts` (justified in §14.1 as correcting obsolete
+  contract expectations under the clarified metadata policy, with status, refusal code, null snapshot, null mapping and
+  byte-identical origin all still asserted). **Total after the closure patch: 63 files / 1,287 tests, all passing.**
 
 ---
 
@@ -288,9 +303,10 @@ Findings:
 ## 10. Remaining limitations
 
 * **TD-44** (open) and **TD-46** (open) are retained unchanged; **TD-47** and **TD-48** remain deferred with accurate
-  wording. **TD-49** is introduced by this patch: `SnapshotLimitSummary` exposes only `maxNodes`, `maxDiagnostics` and
-  `depthBound`, so the result snapshot's depth family is re-derived from `depthBound` with the default distribution and the
-  payload allowances (`maxTextRunCodePoints`, `maxInlineExtensionBytes`, `maxResourceInlineBytes`) cannot be inherited.
+  wording. **TD-49** was introduced by the corrective patch and is **resolved by the architectural closure patch**: the
+  transaction layer no longer re-inverts `depthBound`; it reads the origin snapshot's effective `ModelLimits`, `WireLimits`
+  and `maxDiagnostics` through the engine-owned `effectiveConstraintsOf` accessor and applies them to both working-copy
+  acquisition and result snapshot construction (see §14).
 * **Conservative refusal for metadata-bearing run splits.** An edit that would split a text run carrying canonical `x` or
   an unknown payload refuses with `transaction.resultInvalid`. This is the safe reading of the contracts; a narrower rule
   needs a semantic review of those fields.
@@ -309,7 +325,8 @@ Findings:
 1. **Linux CI could not be observed** from this session (see §9). Reported as not observed rather than as passed.
 2. **The F05 depth family is re-derived from `depthBound`** rather than read directly, because `SnapshotLimitSummary` does
    not expose the individual depth allowances. This is a read-only derivation of the origin's own recorded limit and is
-   recorded as TD-49; no limit is widened.
+   recorded as TD-49; no limit is widened. **Superseded by the closure patch**, which replaces the derivation with exact
+   effective-constraint inheritance and resolves TD-49 (§14.3).
 3. **`maxStructuralChanges` remains charged as one per rewritten container** rather than being redefined; the directive
    asked that existing budgets not be silently redefined, and the affected-occurrence unit is the one that carries the
    run-creation, split, merge and removal accounting.
@@ -322,17 +339,24 @@ Findings:
 
 ## 12. Architectural questions requiring review
 
-1. **Metadata-bearing run splits.** Is there an authorized partitioning rule for canonical `x` (and for entries in the
-   unknown bag) when a text run must be split, or is conservative refusal (`transaction.resultInvalid`) the intended
-   permanent behavior? The current rule refuses; WE-M1.4.3+ will need this decision for block splitting.
-2. **Merging across a tolerated zero-length run.** The fold treats an empty run as a barrier, which preserves canonical
-   occurrences. If the canonical model intends empty runs to be transparent to normalization, the barrier rule needs
-   review.
-3. **Inheriting the depth family from `depthBound`.** Acceptable as TD-49 debt, or should `SnapshotLimitSummary` be
-   extended to carry the individual depth allowances (a `DocumentPlatform`-adjacent change that would need authorization)?
-4. **Warning diagnostics on `applied` outcomes.** `applied` publishes `diagnostics: []` while tolerated warnings survive in
-   the result; the policy is documented in TransactionContract §12. Confirm that surfacing result warnings is deferred to
-   WE-M1.4.6 rather than required now.
+The four questions below were raised by the corrective patch and **answered by the architectural review**; the answers are
+implemented in the closure patch (§14) and recorded in ADR-011 and TransactionContract §13.
+
+1. **Metadata-bearing run splits.** Answered: **conservative refusal is the current policy.** No general-purpose
+   partitioning rule is authorized, and no extension-specific partitioning rule may be introduced. The closure patch
+   widens the protected set to include a mark payload carrying `x` or unknown metadata and forbids modification, split,
+   removal **and** merge of a protected occurrence.
+2. **Merging across a tolerated zero-length run.** Answered: **approved** — tolerated zero-length occurrences are preserved
+   as normalization barriers together with their metadata.
+3. **Inheriting the depth family from `depthBound`.** Answered: **exact limits are required**; the combined value is not an
+   invertible representation of the individual allowances. A narrowly scoped WebEditor snapshot-layer enhancement is
+   authorized (the engine-owned `effectiveConstraintsOf` accessor); the public read-only summary is not widened and
+   `DocumentPlatform` is untouched. TD-49 is resolved.
+4. **Warning diagnostics on `applied` outcomes.** Answered: **presentation is deferred to WE-M1.4.6**, but prevention of new
+   or worsened tolerated violations is required now and is established by source-level invariants plus targeted regression
+   evidence.
+
+No further question is raised by the closure patch; the residual items are the recorded limitations in §14.5.
 
 ---
 
@@ -342,11 +366,170 @@ Findings:
 |---|---|
 | 1. Answers A–H reflected in the authoritative contracts | ✅ PositionMappingContract §5 + §13, TransactionContract §6.1 + §12, CommandCoverage §10, ADR-011 amendment table, ENGINE_API, security register, debt register, migration log |
 | 2. Collapsed replacement uses the approved focus-affinity rule | ✅ `inheritAffinity = range.collapsed ? focus.affinity : start.affinity`, regression-tested |
-| 3. Existing semantic metadata preserved or unsafe mutation refuses | ✅ F01 helpers + 14 regression tests |
+| 3. Existing semantic metadata preserved or unsafe mutation refuses | ✅ F01 helpers + 14 regression tests, **completed by CP01** (protected runs cannot be modified, split, removed or merged; 13 new regression tests) |
 | 4. Normalization explicitly local and budgeted | ✅ F02 window + neighbour charge + 15 regression tests + measurements |
-| 5. Empty edits cannot alter canonical content | ✅ F03 short-circuit + 20 regression tests |
-| 6. Repeated-prefix behavior verified | ✅ F04 zero-length preservation + 14 regression tests |
-| 7. Warning and inherited-limit guarantees established | ✅ F05 inherited limits + 10 regression tests + documented diagnostics policy |
-| 8. All required verification passes | ⚠️ Everything executed passes; **Linux CI not observed** (see §9) |
+| 5. Empty edits cannot alter canonical content | ✅ F03 short-circuit + 20 regression tests, **completed by CP02** (caret proof required before every empty-edit no-change; 28 tests in the suite) |
+| 6. Repeated-prefix behavior verified | ✅ F04 zero-length preservation + 14 regression tests, re-pinned by CP04's count invariant |
+| 7. Warning and inherited-limit guarantees established | ✅ **CP03** exact effective-constraint inheritance (17 regression tests, TD-49 resolved) + **CP04** warning-safety invariant and evidence (13 regression tests) |
+| 8. All required verification passes | ⚠️ Everything executed passes; **Linux CI not observed** for the new documentation head (see §14.7) |
 
-**Recommendation:** submit for architectural review. WE-M1.4.3 remains unauthorized until this patch is accepted.
+---
+
+## 14. WE-M1.4.2-R1 architectural closure patch (CP01–CP04)
+
+The architectural review approved the shared planning/execution algorithm, the bounded normalization approach, the
+zero-length occurrence preservation and answers A–H, and requested four focused closure items. **No separate R2 milestone
+was created.** Baseline for the closure patch: `f0ca948933ae79d1272b95ddd7defe0b83dfff10` (the corrective documentation
+head); pinned upstream `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, unchanged. Implementation commit
+**`6be9da4ab24a58e35970a4cfdb5b5e7fdc27d907`** (see §14.6 for the verification record).
+
+### 14.1 CP01 — Complete metadata protection
+
+* **Confirmed behavior.** The corrective patch protected a text run only on its own canonical `x` or unknown payload. A run
+  whose `marks` array carried a mark with an opaque or unknown payload could still be split, rewritten or merged, which
+  carried the mark's payload along text the engine rewrote.
+* **Root cause.** The protection predicate `carriersPresent(item)` inspected only the run record, and the inheritance
+  selection could pick a neighbour whose marks carried opaque payloads.
+* **Correction** (`src/transactions/textMutation.ts`). `markPayloadOpaque(item)` detects canonical `x` or an unknown payload
+  on any mark of a run; `protectedTextRun(item) = carriersPresent(item) || markPayloadOpaque(item)`. The window walk now
+  refuses in two distinct conditions — a **split** condition (`beforeLength > 0 && afterLength > 0`) and a
+  **modification/removal** condition (`beforeLength + afterLength < spanEnd - spanStart`) — so a protected run cannot be
+  modified, split or removed. The bounded merge fold treats **either** side being protected as a barrier, so two protected
+  occurrences carrying equivalent unknown payloads are never merged (equality of unknown payloads does not establish merge
+  semantics). Inheritance selection excludes a mark-payload-opaque neighbour. Insertion at an adjacent valid boundary
+  remains supported because the protected occurrence itself is unchanged. No extension-specific partitioning rule was
+  introduced.
+* **Regression coverage.** `tests/m14-2-r1-protected-metadata.test.ts` (13 tests): prefix deletion, suffix deletion, partial
+  replacement leaving one surviving slice, merge candidates carrying equivalent unknown metadata, adjacent insertion
+  preserving protected content, unchanged origin after refusal. `tests/m14-2-r1-metadata-preservation.test.ts` (14 tests)
+  carries **three individually justified expectation updates**: the assertions that previously authorized (a) splitting a
+  run carrying `x` and preserving it on both slices, (b) splitting a run carrying an unknown payload, and (c) merging two
+  runs carrying equivalent unknown payloads, now assert `refused` / `transaction.resultInvalid`. Each encoded an expectation
+  that the clarified architectural policy supersedes — preserving an unknown payload while changing the text it describes
+  does not establish semantic preservation, and payload equality does not establish merge semantics. Coverage is not
+  weakened: each case still asserts the exact status, the exact refusal code, a null result snapshot, a null mapping and a
+  byte-identical origin.
+* **Remaining limitation.** A protected run that lies entirely outside the affected window is preserved untouched; a
+  supported mutation whose edited range touches one refuses. Authorizing partitioning of `x`/unknown payloads requires an
+  explicit semantic review, which is not authorized in this checkpoint.
+
+### 14.2 CP02 — Empty-edit caret proof
+
+* **Confirmed behavior.** `isLogicallyEmptyTextEdit()` treated a logically collapsed selection as sufficient proof that the
+  caret sits on a grapheme boundary, so an empty edit inside a combining-character grapheme or inside an emoji ZWJ sequence
+  answered `no-change` instead of the accepted typed refusal.
+* **Root cause.** The collapsed test compares resolved offsets; it never consults the grapheme-boundary rule the accepted
+  selection layer already implements.
+* **Correction** (`src/transactions/textMutation.ts`). `caretProvenEmptyEditAt(origin, container, offset)` proves the resolved
+  entry is non-null, that its block type classifies as `text-bearing`, and that the offset is a caret under the accepted
+  `caretAt` rule. All three `isLogicallyEmptyTextEdit` branches require that proof before returning a no-change plan, so
+  `insertText` with empty text, collapsed `deleteSelection` and collapsed `replaceSelection` with empty text each establish
+  their grapheme-safe endpoint precondition explicitly. An interior-grapheme caret answers `selection.cursorNotCaret`; an
+  offset beyond the container answers `selection.offsetInvalid`. The no-working-copy optimization is retained for valid
+  empty edits only.
+* **Regression coverage.** `tests/m14-2-r1-empty-edits.test.ts` (28 tests): collapsed deletion and empty replacement inside
+  a combining-character grapheme (`"a\u0301b"` at offset 1), collapsed deletion and empty replacement inside an emoji ZWJ
+  sequence (couple emoji at offsets 1 and 2), a valid collapsed selection whose anchor and focus affinities differ (answers
+  `no-change` with origin identity), and a valid no-change under restrictive working-copy allowances.
+* **Remaining limitation.** None inside the accepted scope; caret validity for mapped positions continues to be recomputed
+  against the result snapshot by `mapPosition` (unchanged).
+
+### 14.3 CP03 — Exact effective limit inheritance
+
+* **Confirmed behavior.** The corrective patch re-derived `maxBlockDepth`, `maxListDepth` and `maxTableDepth` from the
+  combined `SnapshotLimitSummary.depthBound` using the documented inverse with the **default distribution**, so two origins
+  with the same combined bound but different individual allowances behaved identically, and the payload allowances
+  (`maxTextRunCodePoints`, `maxInlineExtensionBytes`, `maxResourceInlineBytes`) were not inherited at all.
+* **Root cause.** `depthBound = (maxBlockDepth + maxListDepth + maxTableDepth) × 4 + 16` is not invertible: it records only
+  the sum, so the individual allowances cannot be recovered from it.
+* **Correction** (`src/snapshot/types.ts`, `src/snapshot/snapshot.ts`, `src/transactions/execution.ts`). `EffectiveSnapshotConstraints { model, wire, maxDiagnostics }` is added to the snapshot type layer; `class OwnedSnapshot` gains `effectiveConstraints()` and the module-level `effectiveConstraintsOf(candidate)` (guarded by `isOwnedSnapshot`) returns **frozen defensive copies** of the seven effective model allowances, the three wire allowances and the effective diagnostic allowance. `applyTransaction` reads them at step 3b — an origin whose constraints cannot be read refuses `invalid` / `transaction.snapshotUnowned` before any work — and applies them at **both** the private working-copy acquisition (`workingCopyModelLimitsOf`) and the result snapshot construction (`resultModelLimitsOf`, `inheritedWireLimits`). The `depthBound` re-derivation is removed. Transaction-specific options may narrow an applicable allowance (`narrowedAllowance`) and never widen an inherited one. `SnapshotLimitSummary` is unchanged, nothing new is re-exported through `src/index.ts`, and the public surface stays `applyTransaction`, `isOwnedMapping`, `mapPosition`, `mapSelection`.
+* **Regression coverage.** `tests/m14-2-r1-effective-constraints.test.ts` (17 tests): nondefault asymmetric depth families
+  with identical combined bounds (`{40,4,2}` and `{20,20,6}` both bound 200 but refuse different mutations), exact
+  inheritance of each individual depth allowance, origins larger and smaller than the global defaults, custom text-run
+  allowance, custom extension and resource payload allowances, applicable custom wire allowances narrowed without widening,
+  refusal of a mutation exceeding an inherited constraint, defensive ownership (the retrieved records are frozen and are not
+  the snapshot's own objects), failure atomicity.
+* **Remaining limitation.** `maxEncodedBytes` is a **wire input** allowance enforced by `api.ts` `loadDocument` and never in
+  model→snapshot construction, so a transaction cannot cross it; the closure patch narrows the inherited value for
+  completeness rather than inventing a new enforcement point. TD-49 is resolved; TD-44 (conservative working-copy bound)
+  and TD-46 (bounded validation work) stay open and are not redefined.
+
+### 14.4 CP04 — Warning safety
+
+* **Confirmed behavior.** A successful text mutation could in principle manufacture the tolerated `validation.textEmpty`
+  warning by creating a new empty text run, and nothing proved that a tolerated condition was not worsened; the accepted
+  snapshot construction path accepts warnings, so success alone is not evidence.
+* **Correction — source-level invariant plus a targeted regression invariant** (`src/transactions/textMutation.ts`).
+  (1) The mutation writes only `text` into existing occurrences and only whole new runs, so no new inline `type`, `kind`,
+  mark payload, reference or extension name is manufactured; `validation.textEmpty` is therefore the only warning category
+  a text mutation could manufacture (verified against the validator's warning set: `markUnknown`, `extensionNameInvalid`,
+  `markConflict`, `imageAltMissing`, `capabilityDeferred`, `resourceMetadataMissing/Invalid`, `extensionUnknown`,
+  `inlineTypeUnknown`, `textEmpty`). (2) No new empty run is created, and after normalization the engine proves the target
+  container's **zero-length text-run count is unchanged**; a mismatch refuses `refused` / `transaction.resultInvalid` before
+  any result or mapping is published. (3) `createSnapshot` refuses when validation is `!valid || truncated`, so diagnostic
+  truncation cannot be mistaken for warning safety. No general-purpose warning tracking subsystem was introduced and the
+  successful-result warning presentation API remains deferred to WE-M1.4.6.
+* **Regression coverage.** `tests/m14-2-r1-warning-safety.test.ts` (13 tests): the warning multiset is preserved across
+  insert/delete/replace on a document carrying tolerated `validation.textEmpty` warnings; empty-run barriers survive in the
+  canonical output (written `"{\"type\":\"text\"}"`, since the canonical writer omits an empty `text` member); empty inserted
+  text answers `no-change` with the exact origin snapshot identity; whole-run deletion adds no empty run; emptying a `code`
+  block refuses; `createSnapshot` with `maxDiagnostics: 2` on a four-warning document reports `ok: false, truncated: true`;
+  the same transaction under `{ maxDiagnostics: 2 }` answers `invalid` with exactly two `validation.textEmpty` findings and
+  null snapshot and mapping and a byte-identical origin, while the same command succeeds under the inherited allowance.
+* **Remaining limitation.** Result warnings are not surfaced on an `applied` outcome (deferred to WE-M1.4.6); they remain
+  discoverable by re-validating the result's canonical text.
+
+### 14.5 Closure measurements (actual, closure patch)
+
+Same methodology as §7 (Node v26.14.0, Windows 11, 20 discarded warm-up iterations then 100 measured iterations, total
+transaction latency only — no isolated phase timings are measured). Bundle **328,734 bytes** (gzip 71.40 kB, 50 modules).
+
+| Shape (runs / canonical bytes / structural nodes) | Cold insert | Warm insert | Warm delete | Warm replace | Budget refusal | Empty edit |
+|---|---:|---:|---:|---:|---:|---:|
+| Equivalent 4,000-run chain (4,000 / 180,162 B / 8,003) | 76.75 ms | 38.72 ms | 39.13 ms | 38.93 ms | 18.83 ms | 0.0075–0.0136 ms |
+| Distinct 4,000-run chain (4,000 / 184,162 B / 8,003) | 49.94 ms | 39.85 ms | 39.95 ms | 40.36 ms | 19.32 ms | 0.0066–0.0335 ms |
+
+* **Bounded normalization-window work:** the equivalent chain absorbs **2** runs (4,000 → 3,998) and the distinct chain
+  absorbs **0**, with the affected-occurrence charge **6** in both cases (allowance 5 refuses, 6 applies) — identical to the
+  corrective-patch figures, so the window did not change with the closure work.
+* **Complete container reconstruction, working-copy acquisition and canonical validation** remain the O(document) component
+  of total latency (~39–40 ms warm at 180 KB of canonical text); the tool does not separate those phases, so no phase-level
+  equivalence is claimed.
+* **Empty edits** cost 0.0066–0.0136 ms per operation on the equivalent chain (≈3,000× cheaper than a changed transaction
+  at these shapes), which is the measurement evidence that no working copy is acquired for a proven empty edit.
+* **Bundle growth at the closure patch:** 325,855 → **328,734 bytes** (+2,879, +0.88 %); gzip 70.77 → 71.40 kB; 50 modules.
+
+### 14.6 Closure verification (actual results)
+
+| Step | Command | Exit | Result |
+|---|---|---|---|
+| TypeScript strict type check | `node node_modules/typescript/bin/tsc --p tsconfig.json` | 0 | 0 errors |
+| Complete engine test suite | `node node_modules/vitest/vitest.mjs run` | 0 | **Test Files 63 passed (63) · Tests 1,287 passed (1,287)** (1,236 inherited + 51 new) |
+| Fixture provenance | `node tools/verify-fixture-provenance.mjs` | 0 | 53 fixtures: 19 accept / 34 refuse (12 structural, 3 syntax, 2 unsupportedCapability, 1 migrationRequired, 1 recoveryNeeded, 15 semantic); "provenance verified: every committed fixture matches its recorded upstream SHA-256" |
+| Fixture conformance + canonical byte-stability | `vitest run tests/fixtures-conformance.test.ts tests/selection-canonical-stability.test.ts` | 0 | 2 files / **27 tests** passed; all 19 accepted fixtures byte-stable |
+| Production engine build | `node node_modules/vite/bin/vite.js build` | 0 | ✓ 50 modules; `dist/webeditor-engine.esm.js` **328,734 bytes**, gzip 71.40 kB |
+| Published engine asset | `node tools/publish-to-blazor.mjs` | 0 | `WebEditor/wwwroot/js/engine/index.mjs` = **328,734 bytes** |
+| Playwright tests | `node "@playwright/test/cli.js" test` | 0 | **2 passed** (791 ms) |
+| Live Blazor interoperability | `node tools/run-blazor-interop.mjs` | 0 | **2 passed** (1.4 s); served asset 328,734 chars, sha-256 `97d59246ac2976baa17b67b617a8a3d35b81801b29f0886f60f1813432abf1cf`, identical to the bundle built this run; host `http://localhost:5190` |
+| .NET restore / build / publish | `dotnet restore\|build WebEditor.slnx`, `dotnet publish WebEditor/WebEditor.csproj -o dist-verification` | 0 / 0 / 0 | 0 Warning(s), 0 Error(s) |
+| Complete .NET test suite | `dotnet test WebEditor.slnx` | 0 | **Failed 0, Passed 122, Skipped 0, Total 122** (25 s, net10.0) |
+| Targeted measurements | `node tools/measure-m1-4-2-r1-normalization.mjs` | 0 | both shapes resolved (§14.5) |
+| Implementation commit | `git rev-parse HEAD` | 0 | **`6be9da4ab24a58e35970a4cfdb5b5e7fdc27d907`** (9 files, +1,418 / −71) |
+| Linux CI (previous documentation head) | architect-verified | — | run **`47489593638`**, conclusion **success**, for the previous documentation head `f0ca948933ae79d1272b95ddd7defe0b83dfff10` (independently verified by the architect) |
+| Linux CI (new documentation head) | GitHub Actions | — | **NOT OBSERVED** — the GitHub Actions MCP tools still fail (`MCP error -32020: missing Mcp-Param-owner header`), `web_fetch` returns 404 for the private repository and no `gh` CLI is installed; not reported as passed |
+| Upstream contract | pinned | — | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, unchanged |
+
+### 14.7 Closure deviations and limitations
+
+1. **Linux CI for the new documentation head could not be observed** from this session; the architect's independently
+   verified run `47489593638` covers the **previous** documentation head only. Exit-gate item 8 is therefore partially
+   satisfied by local verification.
+2. **Three inherited assertions were updated** in `tests/m14-2-r1-metadata-preservation.test.ts`, each individually justified
+   above as correcting an obsolete contract expectation under the clarified metadata policy (not weakening coverage).
+3. **`maxEncodedBytes` is not enforceable on the model→snapshot path** (it bounds wire input in `api.ts` `loadDocument`), so
+   the closure patch inherits and narrows it without inventing a new enforcement point.
+4. **Result warning presentation** remains deferred to WE-M1.4.6; prevention is established now.
+5. No structural mutation, mark mutation, multi-command execution, history, undo/redo, UI integration, Developer Playground,
+   upstream specification change or snapshot architecture redesign was introduced. WE-M1.4.3 remains unauthorized.
+
+**Recommendation:** submit the closure patch for architectural acceptance. WE-M1.4.3 remains unauthorized until acceptance.

@@ -1,6 +1,6 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.11 | Date: 2026-12-05 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.12 | Date: 2026-12-05 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
@@ -13,6 +13,7 @@ Revision 1.8 records the corrective boundary strengthening delivered by WE-M1.4.
 Revision 1.9 records the corrective follow-up boundary strengthening (SEC-11 extended to single-capture normalization of caller data, so the value that is proved is the value that is copied, and every read of caller state is contained so a faulting accessor or Proxy trap answers a typed refusal; SEC-08 engine half extended so mapped and normalized records are built from that capture and no caller-owned object is frozen).
 Revision 1.10 records the boundary strengthening delivered by WE-M1.4.2 (SEC-11 extended to the five allowances the text mutation primitives activate, each proved with the same rule and charged before the allocation it bounds; SEC-08 engine half extended so the text primitives publish only engine-owned result structures, keep the private canonical working copy unreachable, and refuse an over-budget text mutation before the result is allocated).
 Revision 1.11 records the corrective boundary strengthening delivered by WE-M1.4.2-R1 (SEC-11 extended to the corrected `maxAffectedOccurrences` default and to the neighbour charge that makes the normalization window unbypassable; SEC-08 engine half extended so text-run normalization is confined to an explicit charged window instead of scaling with a run chain, so a logically empty edit allocates nothing, and so the result snapshot inherits the origin's applicable model limits instead of global defaults).
+Revision 1.12 records the WE-M1.4.2-R1 architectural closure patch (SEC-11 extended to the effective snapshot constraints read at working-copy acquisition and result construction, which may be narrowed but never widened; SEC-08 engine half extended so protected text runs cannot be silently invalidated, so an empty edit is committed only after an explicit caret proof, and so a result whose tolerated canonical violations grew is refused before publication).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -201,3 +202,29 @@ only where the same boundary exists in v2. No finding below may be closed by wea
     `tests/fixtures-conformance.test.ts`, `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`,
     `tests/position-ownership.test.ts` and `tests/m13-r1-api-audit.test.ts`, which stay green apart from the 26 assertions
     that encoded the former `transaction.primitiveUnavailable` boundary and are itemized in `WE-M1.4.2-Completion.md` §9.1.
+  - WE-M1.4.2-R1 closure patch adds no new security exposure and closes no new vulnerability; it strengthens the same two
+    boundaries without widening any. (1) **SEC-11 (effective snapshot constraints):** the transaction reads the origin
+    snapshot's effective `ModelLimits`, `WireLimits` and `maxDiagnostics` through the engine-owned `effectiveConstraintsOf`
+    accessor, which hands back frozen defensive copies rather than the snapshot's own records, so a caller cannot mutate an
+    inherited allowance after the proof. The allowances are applied at both the private working-copy acquisition and the
+    result snapshot construction, and a transaction option may only narrow an applicable allowance — an attempt to exceed an
+    inherited allowance refuses rather than widening it. The combined `depthBound` is no longer re-inverted into a depth
+    family, so no allowance is silently re-widened through a lossy representation. (2) **SEC-08 (state hand-out and
+    encapsulation):** a text run carrying its own canonical `x` or unknown payload, or a mark payload carrying either, is
+    protected: it cannot be modified, split, removed or merged, and the whole transaction refuses `transaction.resultInvalid`
+    before any result structure is allocated, so an unknown payload can never be carried along text the engine rewrote.
+    A logically empty edit is committed only after an explicit caret proof, so no `no-change` result is published over an
+    endpoint that is not a valid caret. After text-run normalization the engine proves the target container's zero-length
+    text-run count is unchanged and refuses `transaction.resultInvalid` otherwise, so a successful mutation cannot introduce
+    or worsen a tolerated canonical violation; the accepted snapshot construction path additionally refuses a truncated
+    validation, so diagnostic truncation cannot be mistaken for warning safety. No result snapshot and no mapping is
+    published on any of these refusals, no transaction or mapping state is serialized into DJSON, canonical serialization is
+    unchanged, and the engine still performs no network, filesystem or process access. The published bundle is **328,734
+    bytes** (325,855 at the WE-M1.4.2-R1 corrective head), same-origin and fingerprinted, served with SHA-256
+    `97d59246ac2976baa17b67b617a8a3d35b81801b29f0886f60f1813432abf1cf` verified identical to the bundle built in the same
+    run. Verified by the new suites `tests/m14-2-r1-protected-metadata.test.ts` (13), `tests/m14-2-r1-empty-edits.test.ts`
+    (28), `tests/m14-2-r1-effective-constraints.test.ts` (17), `tests/m14-2-r1-warning-safety.test.ts` (13) and the three
+    individually justified expectation updates in `tests/m14-2-r1-metadata-preservation.test.ts` (14), on top of the
+    unchanged 1,236 tests at the corrective head, plus `tests/fixtures-conformance.test.ts`,
+    `tests/selection-canonical-stability.test.ts`, `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`,
+    `tests/position-ownership.test.ts` and `tests/m13-r1-api-audit.test.ts`, which stay green.

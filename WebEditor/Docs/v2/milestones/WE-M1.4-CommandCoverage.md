@@ -192,3 +192,19 @@ and atomic-occurrence inheritance policy and the `link` removability question ar
 Regression coverage: `tests/m14-2-r1-metadata-preservation.test.ts` (14),
 `tests/m14-2-r1-normalization-window.test.ts` (15), `tests/m14-2-r1-empty-edits.test.ts` (20),
 `tests/m14-2-r1-zero-length-runs.test.ts` (14), `tests/m14-2-r1-inherited-limits.test.ts` (10) — 73 new tests.
+
+## 11. WE-M1.4.2-R1 — closure coverage
+
+The command vocabulary, the block-kind reach and every row above §5 are unchanged; the closure patch narrows what a text
+command may touch and proves the endpoint and limit guarantees.
+
+| Item | Coverage after the closure patch |
+|---|---|
+| Protected text runs (CP01) | a text run carrying its own canonical `x` or unknown payload, **or** a mark carrying canonical `x` or an unknown payload, may not be modified, split, removed or merged while it lies inside an edited range; the transaction refuses `transaction.resultInvalid`. Prefix deletion, suffix deletion and partial replacement that would leave a surviving slice of a protected run all refuse. Merge candidates carrying equivalent unknown metadata also refuse, because payload equality does not establish merge semantics. Insertion at an adjacent valid boundary still applies when the protected occurrence itself is unchanged |
+| Empty-edit caret proof (CP02) | collapsed `deleteSelection` and empty `replaceSelection` inside a combining-character grapheme or inside an emoji ZWJ sequence refuse with `selection.cursorNotCaret` instead of answering `no-change`; a valid collapsed selection whose anchor and focus affinities differ still answers `no-change` with origin identity; a valid no-change under a restrictive working-copy allowance still applies |
+| Effective constraint inheritance (CP03) | the origin's individual depth allowances (`maxBlockDepth`, `maxListDepth`, `maxTableDepth`), the text-run code-point allowance, the inline-extension and resource payload allowances, the applicable wire allowances and the diagnostic allowance are inherited exactly, so nondefault asymmetric depth families with identical combined depth bounds behave differently; a mutation exceeding an inherited constraint refuses |
+| Warning safety (CP04) | existing tolerated warnings are preserved across insert/delete/replace; no new warning category is introduced; an existing tolerated condition cannot be worsened; diagnostic truncation cannot be mistaken for warning safety; nothing is published on a warning-policy refusal |
+
+Closure regression coverage: `tests/m14-2-r1-protected-metadata.test.ts` (13), `tests/m14-2-r1-empty-edits.test.ts` (28),
+`tests/m14-2-r1-effective-constraints.test.ts` (17), `tests/m14-2-r1-warning-safety.test.ts` (13), plus the three
+individually justified expectation updates in `tests/m14-2-r1-metadata-preservation.test.ts` (14).

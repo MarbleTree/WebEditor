@@ -313,8 +313,13 @@ nodes for the alternating-formatting chain.
 absorbs **0** runs, because no merge is permitted. In both cases the affected-occurrence charge is **6** — the target
 occurrence, the two immediate neighbours and three created occurrences — and allowance 5 refuses while allowance 6 applies,
 so the window cannot be bypassed by merging. A 4,000-run chain costs the same per operation as the 6,003-node `many runs`
-shape measured at §11 (≈40–45 ms), i.e. the window work is O(1) in run count while the working-copy and validation work
-remains O(document).
+shape measured at §11 (≈40–45 ms). **No statistical-equivalence claim is made from that comparison:** the two shapes have
+different node counts and different canonical byte sizes, they were measured in separate runs, and no phase timing was
+isolated. The locality evidence is the structural evidence, not the timings — the equivalent chain absorbs exactly **2**
+runs and the distinct chain absorbs **0**, so the number of runs rebuilt does not grow with the chain length; the exact
+affected-occurrence charge (**6**) is independent of the 4,000-run chain length, and allowance 5 refuses while allowance
+6 applies. The remaining per-operation cost is the working-copy acquisition and canonical validation of the whole
+container, which the accepted architecture already charges against `maxWorkingCopyNodes` and `maxResultNodes`.
 
 **Empty-edit short circuit.** Every empty-edit form (`insertText` with empty text at container start, inside a run and at
 container end; collapsed `deleteSelection`; collapsed `replaceSelection` with empty text) answers `no-change` with the
@@ -336,4 +341,52 @@ by the result document, which `maxResultNodes` bounds directly; an empty edit re
 The published engine bundle grew from **322,910 bytes** (WE-M1.4.2) to **325,855 bytes** (+2,945 bytes, +0.91%) for the
 corrective metadata-preservation helpers, the bounded normalization window, the empty-edit predicate and the inherited
 model-limit threading. Gzip size 70.77 kB, 50 modules. The WE-M1.4.2-R1 tests and the measurement tool are not part of
+the bundle.
+
+## 14. WE-M1.4.2-R1 closure-patch measurements
+
+The closure patch adds the protected-metadata guards, the caret proof for empty edits, the effective-constraint accessor
+and the zero-length occurrence invariant. The architecture is unchanged, so §11 remains the reference for total
+transaction latency and §13 remains the reference for the normalization window and empty edits.
+
+### 14.1 What was actually measured
+
+`EditorEngine/tools/measure-m1-4-2-r1-normalization.mjs` was re-run unchanged against the closure-patch bundle. It
+measures **total transaction latency only** — one cold sample, then warm iterations, on the published bundle. It does not
+measure isolated phases and it does not measure short run chains. Runtime Node v26.14.0 on Windows 11; bundle **328,734
+bytes** (gzip 71.40 kB, 50 modules).
+
+| Shape | cold insert | warm insert | warm delete | warm replace | budget refusal | empty edit |
+|---|---:|---:|---:|---:|---:|---:|
+| equivalent run chain (4,000 runs, 180,162 B / 8,003 nodes) | 76.75 ms | 38.72 ms | 39.13 ms | 38.93 ms | 18.83 ms | 0.0075–0.0136 ms |
+| distinct run chain (4,000 runs, 184,162 B / 8,003 nodes) | 49.94 ms | 39.85 ms | 39.95 ms | 40.36 ms | 19.32 ms | 0.0066–0.0335 ms |
+
+Structural counts, which are the deterministic part of the evidence: the equivalent chain absorbs **2** runs (4,000 →
+3,998) and the distinct chain absorbs **0**; the exact affected-occurrence charge is **6** in both shapes (allowance 5
+refuses, allowance 6 applies). These counts are identical to the §13 run, which is the closure patch's evidence that the
+protected-metadata guards, the caret proof and the invariant changed no work plan for ordinary runs.
+
+### 14.2 Cost categories (no isolated phase timings are claimed)
+
+Only the total-latency figures above are measurements. The following categories describe where the accepted architecture
+spends work; none of them is separately timed and no figure is attributed to any of them:
+
+* **Bounded normalization-window work** — the affected-window walk, the affected-occurrence charge and the bounded merge
+  fold. Bounded by `maxAffectedOccurrences` (default 1,024, ceiling 65,536); independent of container run count once the
+  charge is proved, and the refusal path proves the over-budget condition before allocating result run structures.
+* **Complete container reconstruction** — rebuilding the target container's inline occurrence array for a changed result,
+  including the preserved zero-length occurrences. Proportional to the container.
+* **Working-copy acquisition** — the authorized private canonical working copy of the whole document, charged against
+  `maxWorkingCopyNodes`. Skipped for a valid no-change once ownership, command shape, target and caret-safe endpoints are
+  established (§13 empty-edit short circuit, tightened by the CP02 caret proof).
+* **Canonical validation** — the accepted validation pass over the changed model, charged against `maxResultNodes` and the
+  effective diagnostic allowance. This is the path that enforces the inherited effective constraints (CP03) and the
+  warning-safety invariant (CP04).
+* **Total transaction latency** — the only timed quantity, reported above.
+
+### 14.3 Bundle growth at the closure patch
+
+The published engine bundle grew from **325,855 bytes** (WE-M1.4.2-R1 corrective) to **328,734 bytes** (+2,879 bytes,
++0.88%) for the protected-metadata guards, the caret proof, the effective-constraint accessor and the zero-length
+occurrence invariant. Gzip size 71.40 kB, 50 modules. The WE-M1.4.2-R1 tests and the measurement tool are not part of
 the bundle.

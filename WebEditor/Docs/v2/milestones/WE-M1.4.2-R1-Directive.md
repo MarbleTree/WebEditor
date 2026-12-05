@@ -1,9 +1,10 @@
 # WE-M1.4.2-R1 directive — Text mutation corrective hardening
 
-**Directive revision:** 1.0
+**Directive revision:** 1.1
 **Date:** 2026-12-05
-**Status:** **authorized corrective implementation.** This revision authorizes the corrective hardening recorded
-below against the accepted WE-M1.4.2 text mutation architecture.
+**Status:** **authorized corrective implementation, closed by an authorized closure patch.** Revision 1.0 authorizes the
+corrective hardening recorded below against the accepted WE-M1.4.2 text mutation architecture. Revision 1.1 records the
+architect's disposition of that corrective patch and authorizes the four focused closure items in §12.
 **Authorization:** authorized by this revision. WE-M1.4.2's architecture is **approved**; WE-M1.4.3 remains
 **not authorized** until architectural acceptance of this corrective patch.
 **Predecessor:** WE-M1.4.2 (`9a62bdb5216d4c87d4f50d48186ce8e1c1923577`; see
@@ -141,3 +142,28 @@ WE-M1.4.2-R1 is ready for architectural review when (1) answers A–H are reflec
 mutation refuses, (4) normalization remains explicitly local and budgeted, (5) empty edits cannot alter canonical content,
 (6) repeated-prefix behavior is verified, (7) warning and inherited-limit guarantees are established, and (8) all required
 verification passes. WE-M1.4.3 remains unauthorized pending architectural acceptance.
+
+---
+
+## 12. Closure patch addendum (directive revision 1.1)
+
+The architect accepted the corrective implementation `a52d6324f66af3f89c7db1810bc68832bd97a6f8` as **substantially
+complete** and authorized a closure patch against the repository baseline `f0ca948933ae79d1272b95ddd7defe0b83dfff10`
+(the corrective documentation head). **No R2 milestone was created.** The shared text mutation architecture, the bounded
+normalization approach, the zero-length occurrence preservation and architectural answers A–H are approved.
+
+Four closure items were authorized, each implemented and closed in this revision:
+
+| Item | Authorized requirement | Closure disposition |
+|---|---|---|
+| **CP01** | A text run carrying opaque or unknown extension metadata must not be modified, split, removed or merged until explicit semantic rules are authorized; audit inherited mark payloads. | Closed. `protectedTextRun` (extension-carrier presence or opaque mark payload) blocks split, removal and merge; adjacent insertion that leaves the protected occurrence unchanged stays supported. Regression: `tests/m14-2-r1-protected-metadata.test.ts` (13 tests). |
+| **CP02** | Every logically empty text edit must prove grapheme-safe endpoint preconditions before returning no-change; a collapsed selection is not sufficient proof of caret validity. | Closed. `caretProvenEmptyEditAt` (entry present, text-bearing container, `caretAt`) is required by all three empty-edit branches; interior-grapheme endpoints keep the accepted `selection.cursorNotCaret` refusal. Regression: 8 new tests in `tests/m14-2-r1-empty-edits.test.ts` (28 total). |
+| **CP03** | Effective snapshot constraints must be inherited exactly; the combined `depthBound` reconstruction is not an invertible representation. Snapshot-layer enhancement authorized. | Closed. `EffectiveSnapshotConstraints` (internal) plus the engine-owned `effectiveConstraints()` / `effectiveConstraintsOf()` accessors; `depthBound` re-derivation removed from the transaction layer. TD-49 resolved. Regression: `tests/m14-2-r1-effective-constraints.test.ts` (17 tests). |
+| **CP04** | Successful text mutations cannot introduce or worsen tolerated canonical violations. | Closed by source-level invariant plus targeted regression evidence: the only warning a text mutation can manufacture is `validation.textEmpty`, and the zero-length text-run count invariant preserves every tolerated empty occurrence. No warning-tracking subsystem. Regression: `tests/m14-2-r1-warning-safety.test.ts` (13 tests). |
+
+The architect's four answers to the R1 questions (metadata partitioning policy = conservative refusal; zero-length
+occurrences preserved as normalization barriers; exact effective depth inheritance required; successful-result warning
+presentation deferred to WE-M1.4.6) are recorded in `WE-M1.4.2-R1-Completion.md` §12 and
+`adr/ADR-011-TransactionsAndPositionMapping.md`.
+
+WE-M1.4.3 remains **not authorized** until architectural acceptance of this closure patch.

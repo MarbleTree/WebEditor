@@ -467,9 +467,13 @@ selection enumeration ceilings are never bypassed.
 WE-M1.4.2-R1 refines two of these rules without changing any unit: `maxAffectedOccurrences` additionally charges the two
 text runs immediately adjacent to an edited range whenever the command creates a new run, so the normalization window
 cannot be bypassed (an insertion strictly inside a run therefore charges 6, and the boundary is pinned by regression tests);
-and the result snapshot is constructed with the **origin's** applicable model limits — the depth family and `maxDiagnostics`
-are inherited unless an authorized transaction option supplies a value, and only `maxNodes` may be narrowed by
-`maxResultNodes`. A transaction never silently widens an unrelated limit.
+and the result snapshot is constructed with the **origin's** applicable model limits. The closure patch replaces the
+depth-family re-derivation with **exact effective-constraint inheritance**: the transaction reads the origin snapshot's
+effective `ModelLimits`, `WireLimits` and `maxDiagnostics` through an engine-owned accessor and applies them to both the
+private working-copy acquisition and the result snapshot construction, so the individual depth allowances, the text-run
+code-point allowance, the inline-extension and resource payload allowances and the applicable wire allowances are all
+inherited exactly. Transaction-specific options may narrow an applicable allowance; they never widen an inherited one.
+`SnapshotLimitSummary` is unchanged and the accessor is not a new public entry point.
 
 ### 9.5 Mapping
 
@@ -503,7 +507,11 @@ content mutation, registry authoring and pending typing marks are out of this mi
 WE-M1.4.2-R1 hardens the same three commands inside exactly this scope: it adds no command kind, no multi-command
 execution, no structural or mark primitive, no cross-container edit and no new public entry point. The corrective changes
 are the metadata-preservation, normalization-window, empty-edit short-circuit, zero-length-run and inherited-limit rules
-recorded in `milestones/WE-M1.4-TransactionContract.md` §12.
+recorded in `milestones/WE-M1.4-TransactionContract.md` §12, and the closure rules recorded in §13: a text run carrying
+its own canonical `x` or unknown payload, or a mark payload carrying either, is protected and cannot be modified, split,
+removed or merged (the transaction refuses `transaction.resultInvalid`); an empty edit is committed only after an explicit
+caret proof for the endpoint; the origin's effective snapshot constraints are inherited exactly; and a successful mutation
+cannot introduce or worsen a tolerated canonical violation.
 
 ### 9.7 Minimal usage
 

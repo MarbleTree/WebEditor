@@ -218,3 +218,14 @@ replacement suites.
 | Answer B — interior-grapheme refusal | interior-grapheme endpoints continue to reuse `selection.cursorNotCaret`; no new diagnostic code is introduced | `tests/m14-2-unicode-text-mutation.test.ts` |
 | Answer D — collapsed-selection inheritance | formatting inheritance for a logically collapsed selection resolves from the **original focus position and its affinity**; a non-collapsed selection keeps the original ordered start and its affinity. Inheritance is resolved before content is deleted or modified. This governs inherited marks only and does not alter the mapped endpoint rule in §5 | `tests/m14-2-r1-metadata-preservation.test.ts` |
 | M14.2-F03 empty edits | a logically empty edit that has passed ownership, command-shape, target and endpoint preconditions answers `no-change` with the exact origin snapshot identity and an identity mapping, before any working-copy acquisition or text-run normalization; mapped positions are therefore unchanged by construction | `tests/m14-2-r1-empty-edits.test.ts` |
+
+## 14. WE-M1.4.2-R1 closure amendments
+
+The endpoint rules in §3, §4 and §5 are unchanged; the closure patch adds a precondition on the empty-edit row above and
+records that no mapping rule changed.
+
+| Item | Contract change | Regression suite |
+|---|---|---|
+| CP02 — caret proof before no-change | the M14.2-F03 empty-edit short circuit above §5 requires an explicit **caret proof** for all three text commands, not merely a logically collapsed selection. An interior-grapheme caret offset answers `selection.cursorNotCaret` and an offset beyond the container answers `selection.offsetInvalid` before any `no-change` is committed, so no empty edit can be published over an endpoint that is not a valid caret. Because a proven empty edit maps every position to itself, the endpoint rules in §3–§5 remain the only transformations a published mapping can carry | `tests/m14-2-r1-empty-edits.test.ts` (combining-character grapheme, emoji ZWJ sequence, differing anchor/focus affinities) |
+| CP03 — effective constraint inheritance | mapping behavior is unchanged, but the origin snapshot's effective constraints are now read exactly rather than re-derived, so a mapped result cannot be built under a widened allowance; `changed`, `anchorChanged` and `focusChanged` remain full-position comparisons taken after explicit normalization | `tests/m14-2-r1-effective-constraints.test.ts` |
+| CP04 — warning safety | unchanged: a successful mutation publishes no new or worsened canonical violation, so a mapped position is never produced over a result whose canonical violations grew | `tests/m14-2-r1-warning-safety.test.ts` |
