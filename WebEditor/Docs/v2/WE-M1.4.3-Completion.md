@@ -208,7 +208,7 @@ Inherited suites were not modified: **1,320 tests across 65 files** remain green
 | .NET suite | `dotnet test WebEditor.slnx` | 0 | **Failed 0 / Passed 122 / Skipped 0 / Total 122** |
 | Targeted measurements | `tools/measure-m1-4-3-structural-mutations.mjs` | 0 | see §12 |
 | Implementation commit | `git rev-parse HEAD` | 0 | `534f785e921db4da43d8ff2add18c0f531f3cf14` |
-| Linux CI | GitHub Actions | — | **pending observation** — recorded in `migration-log-v2.md` once the run for the pushed head is observed |
+| Linux CI | GitHub Actions | — | run **`47574172255`** (run number 48, workflow `WE-M1 toolchain verification`, `.github/workflows/we-m1-toolchain.yml`), conclusion **success**, for repository head `244f6cefb87e8acb9ae63e426d4b273e63ee2001`; job **engine** `145843611840` success on `ubuntu-24.04` (strict type check, engine build and asset publication, fixture provenance, Vitest unit tests, Chromium install, Playwright, live Blazor interop); job **host** `145843905177` success on `ubuntu-24.04` (engine bundle published into the Blazor asset root, .NET restore, build, publish with the generated engine asset verified in the publish output, .NET test suite) |
 
 ---
 
@@ -273,8 +273,9 @@ Deep shape: validation 0.3124 ms/op, publication 1.3779 ms/op, mapping 0.0028 ms
    structural editing, no cross-parent merge, no cross-container deletion or replacement, no mark mutation, no
    multi-command execution, no history or undo/redo, no Developer Playground or production UI integration, no upstream
    `DocumentPlatform` or DJSON specification change.
-6. **Linux CI for the pushed head** is recorded in `migration-log-v2.md` once observed; it is not claimed here until
-   observed.
+6. **Linux CI** was observed for the pushed WE-M1.4.3 head: run `47574172255`, conclusion **success** (see §11). The
+   documentation-only follow-up commit that records this CI evidence triggers the next run of the same workflow; its
+   outcome is reported in the migration log rather than chased further.
 
 ---
 
@@ -289,7 +290,7 @@ Deep shape: validation 0.3124 ms/op, publication 1.3779 ms/op, mapping 0.0028 ms
 | 5 | Structural address corrections and position mappings correct and bounded | ✅ preflight count, charged corrections, `rebound` guard, §12 measurements |
 | 6 | Warning safety and exact constraint inheritance established | ✅ AD-S04 invariant, `markSetSemanticallySafe`/`protectedTextRun` reuse, inherited model/wire/diagnostic limits |
 | 7 | Failure remains atomic | ✅ no result, no mapping, byte-identical origin on refusal (36-test atomicity suite) |
-| 8 | All required verification passes | ✅ locally green; Linux CI pending observation |
+| 8 | All required verification passes | ✅ locally green; Linux CI run `47574172255` conclusion **success** for head `244f6ce…` |
 | 9 | Documentation accurately reflects implemented guarantees | ✅ §9–§13 record exact coverage and the reported ambiguity |
 
 WE-M1.4.4 remains **not authorized** pending architectural acceptance of WE-M1.4.3.
