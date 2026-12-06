@@ -344,8 +344,8 @@ preservation) and AD-12 (limit inheritance).
 | AD-09 — metadata and inline preservation | paragraph metadata is copied field-by-field from the pinned canonical BlockModel (`format`, `layout`, `styleId`) and never through a generic clone; authored identity, list/numbering attachments, comment/annotation attachments and unknown extension metadata are refused rather than carried. Inline occurrences move **whole**; the relocation policy (WE-M1.4.3-R1 F01) authorizes only `text`, `lineBreak` and `tab` with established semantic safety and refuses every other canonically accepted kind, because canonical acceptance is not evidence of relocation safety |
 | AD-09 — zero-length occurrence ownership (AD-S01) | for a split at logical offset `P`, empty occurrences before `P` remain in the head and empty occurrences at or after `P` move to the tail, independent of affinity; relative ordering, complete metadata and tolerated duplicates are preserved and never duplicated or removed |
 | AD-09 — warning safety (AD-S04) | the invariant is that no protected or warning-bearing occurrence is partitioned, duplicated or dropped. Splitting **does** reconstruct the straddling ordinary text run and merging **does** copy whole inline occurrences with their mark sets, so the accepted predicates `markSetSemanticallySafe()` and `protectedTextRun()` gate the boundary; paragraph `format`/`layout` copies were verified against the pinned validator to emit only error-severity diagnostics. Diagnostic truncation never establishes warning safety and final canonical validation remains mandatory |
-| AD-01, AD-12 — bounded address correction | every materialized correction, including required descendant corrections, is charged against `maxAddressCorrections`; the preflight enumeration is remaining-budget-aware (WE-M1.4.3-R1 F02) and stops at allowance + 1 ID-bearing occurrences without allocating a path or correction record; exhaustion refuses atomically. Compact prefix transformations remain a future optimization (TD-52) |
-| AD-12 — complete resource accounting (AD-S03) | reconstructed text runs, copied supported formatting records, mark records, structural corrections and all applicable canonical nodes are accounted for, including the created tail paragraph record in `affectedOccurrences` (WE-M1.4.3-R1 F03); result-node growth is predicted before the corresponding result structures are allocated using the accepted canonical node-accounting rules, and the accepted snapshot walk bound still enforces `maxResultNodes` over the whole result tree |
+| AD-01, AD-12 — bounded address correction | every materialized correction, including required descendant corrections, is charged against `maxAddressCorrections`; the preflight enumeration is remaining-budget-aware (WE-M1.4.3-R1 F02) and bounded in every dimension by the R1 closure patch CP01 — collection-index cursor frames, processed occurrences and child entries inspected capped at allowance + 1, peak pending traversal frames independent of subtree width, and no path or correction record allocated — and the refusal reason reports all five work figures; exhaustion refuses atomically. Compact prefix transformations remain a future optimization (TD-52) |
+| AD-12 — complete resource accounting (AD-S03) | reconstructed text runs, copied supported formatting records, mark records, structural corrections and all applicable canonical nodes are accounted for, including **both** paragraph records each command touches in `affectedOccurrences` (the created tail from WE-M1.4.3-R1 F03 and the retained origin from the R1 closure patch CP02); result-node growth is predicted before the corresponding result structures are allocated **in the same accounting domain as the binding canonical gate**, through the shared `countShapeNodes` helper in `src/validation/model-shape.ts` (R1 closure CP03), and the accepted snapshot walk bound still enforces `maxResultNodes` over the whole result tree |
 | AD-12 — vocabulary immutability | the exported validator mark vocabulary `KNOWN_MARK_TYPES` is now runtime-immutable (`Object.freeze`), so the transaction layer's protection predicate cannot be silently mutated at runtime |
 
 Verification: six new permanent suites `tests/m14-3-split-block.test.ts` (47), `tests/m14-3-merge-blocks.test.ts` (25),
@@ -366,3 +366,19 @@ Verification: three new permanent suites `tests/m14-3-r1-inline-relocation.test.
 inherited tests green and three inherited assertions updated with recorded justification (one reserved-kind relocation
 refusal, two `maxAffectedOccurrences` boundaries moved by one). WE-M1.4.3 is not described as finally accepted until the
 architectural review of this patch is complete.
+
+## WE-M1.4.3-R1 architectural closure amendments (CP01 / CP02 / CP03)
+
+The architect accepted F01 and requested three localized closure corrections. No decision AD-01…AD-12 was reversed and no
+relocation coverage was expanded: CP01 completes the AD-01/AD-12 enumeration bound (the first iterative version stopped at
+the allowance but still expanded child frames eagerly, so the visited count bounded processed occurrences only), CP02
+finalizes the AD-S03 occurrence charge so both paragraph records a command touches are counted, and CP03 makes the AD-S03
+result-node prediction agree with the accounting domain the binding canonical gate uses. The patch adds no public entry point,
+no command kind, no lifecycle stage and no diagnostic code, does not modify the upstream canonical validator, and keeps
+structural mapping replay approved for single-command transactions only.
+
+Verification: four permanent suites `tests/m14-3-r1-inline-relocation.test.ts` (26, unchanged), `tests/m14-3-r1-address-enumeration.test.ts`
+(21), `tests/m14-3-r1-resource-accounting.test.ts` (24), `tests/m14-3-r1-cp03-node-prediction.test.ts` (18); full suite **75
+files / 1,577 tests**, exit 0, with all 1,488 inherited tests green and inherited assertions updated only where an accounting
+rule or the relocation policy changed, each justified individually in `WE-M1.4.3-R1-Completion.md` §5. WE-M1.4.4 remains
+unauthorized pending acceptance of this closure record.

@@ -17,6 +17,7 @@ Revision 1.12 records the WE-M1.4.2-R1 architectural closure patch (SEC-11 exten
 Revision 1.13 records the WE-M1.4.3-CP0 transaction foundation prerequisites (SEC-08 engine half extended so the result snapshot's diagnostic allowance is narrowed by the origin's, and so a warning-bearing mark set cannot be duplicated or partitioned).
 Revision 1.14 records the boundary strengthening delivered by WE-M1.4.3 structural mutation (SEC-11 extended to the structural address-correction allowance, which is priced by enumeration before any correction record is allocated; SEC-08 engine half extended so structural commands allocate nothing before their charges are taken, keep every relocated inline occurrence whole, and refuse protected, unsupported-attachment and unsupported-metadata cases before any result structure exists).
 Revision 1.15 records the corrective boundary strengthening delivered by WE-M1.4.3-R1 (SEC-11 extended so structural address-correction enumeration is remaining-budget-aware and stops one ID-bearing occurrence past the allowance without allocating a path or correction record, and so predictable result-node growth is predicted before the corresponding result structures are allocated; SEC-08 engine half extended so whole-occurrence inline relocation requires positive semantic authorization rather than a negative kind filter).
+Revision 1.16 records the WE-M1.4.3-R1 architectural closure patch (SEC-11 extended so the bounded address enumeration also bounds child entries inspected and pending traversal frames, not only processed occurrences, and so the result-node prediction is made in the same accounting domain as the binding canonical gate through a shared internal helper rather than a second counting definition; SEC-08 engine half extended so the finalized affected-occurrence charge covers the retained origin paragraph as well as the created or retired one, and so an oversized inline collection is refused before any occurrence scan).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -281,28 +282,39 @@ only where the same boundary exists in v2. No finding below may be closed by wea
     `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`, `tests/position-ownership.test.ts` and
     `tests/m13-r1-api-audit.test.ts`, which stay green.
 
-    **WE-M1.4.3-R1 (structural mutation corrective hardening).** No new security exposure and no new vulnerability; the
-    patch strengthens three existing boundaries inside the same public surface (`applyTransaction`, `isOwnedMapping`,
-    `mapPosition`, `mapSelection`). SEC-08 gains a positive inline relocation authorization: the former negative filter
-    (refuse `opaque` and `ext:` kinds) is replaced by an explicit authorization derived from the pinned canonical model and
-    validator, so only `text`, `lineBreak` and `tab` occurrences with established semantic safety move whole, and every
-    other canonically accepted kind — `image` (whose non-empty `resourceId` always creates a paragraph-level reference edge),
-    `noteRef`, the reserved kinds, unknown non-extension kinds, and known kinds carrying an extension or unknown carrier —
-    refuses `transaction.resultInvalid` before any tail or survivor collection is materialized. Protected and warning-bearing
-    text runs stay unchanged in the original paragraph. SEC-11 gains two bounded-enumeration and accounting strengthenings:
-    structural address-correction preflight is remaining-budget-aware and iterative, stopping at allowance + 1 ID-bearing
-    occurrences with no structural path and no correction record allocated (the prior recursive count enumerated an oversized
-    subtree in full before its caller consulted the allowance), and predictable result-node growth is charged against
-    `maxResultNodes` before the corresponding result structures are allocated, with the accepted snapshot walk bound still
-    enforcing the allowance over the whole result tree. Affected-occurrence accounting now includes the created tail paragraph
-    record, so the charge matches the contract rather than the implementation. No new option, allowance, command kind,
-    diagnostic code or public entry point was added; canonical serialization is unchanged; no reference is rewritten or
-    relocated; no mark value is invented or edited; the engine still performs no network, filesystem or process access.
-    The published bundle is **348,038 bytes** (346,044 at the WE-M1.4.3 head, 328,929 at the CP0 head), same-origin and
-    fingerprinted, served with SHA-256 `ecd475dd03517a9fa5ab70576968d1b7f46bbca41570222fdd8f31e1bd84a7a7` verified identical to
-    the bundle built in the same run. Verified by the new suites `tests/m14-3-r1-inline-relocation.test.ts` (26),
-    `tests/m14-3-r1-address-enumeration.test.ts` (14) and `tests/m14-3-r1-resource-accounting.test.ts` (15), on top of the
-    unchanged 1,488 tests at the WE-M1.4.3 head (three inherited assertions updated with recorded justification), plus
+    **WE-M1.4.3-R1 (structural mutation corrective hardening, together with its CP01/CP02/CP03 architectural closure).** No
+    new security exposure and no new vulnerability; the work strengthens three existing boundaries inside the same public
+    surface (`applyTransaction`, `isOwnedMapping`, `mapPosition`, `mapSelection`). SEC-08 gains a positive inline relocation
+    authorization: the former negative filter (refuse `opaque` and `ext:` kinds) is replaced by an explicit authorization
+    derived from the pinned canonical model and validator, so only `text`, `lineBreak` and `tab` occurrences with
+    established semantic safety move whole, and every other canonically accepted kind — `image` (whose non-empty
+    `resourceId` always creates a paragraph-level reference edge), `noteRef`, the reserved kinds, unknown non-extension
+    kinds, and known kinds carrying an extension or unknown carrier — refuses `transaction.resultInvalid` before any tail
+    or survivor collection is materialized. Protected and warning-bearing text runs stay unchanged in the original paragraph.
+    SEC-11 gains three bounded-resource strengthenings. Structural address-correction preflight is remaining-budget-aware
+    and iterative, and after CP01 it advances one child at a time through cursor frames instead of pushing a whole sibling
+    collection, so processed occurrences (allowance + 1), child entries inspected, traversal frames created and peak pending
+    traversal frames are each bounded and reported in the refusal reason, with no structural path and no correction record
+    allocated — the prior recursive count enumerated an oversized subtree in full before its caller consulted the allowance,
+    and the first iterative version still expanded child frames eagerly, which a visited count could not detect. Affected-occurrence
+    accounting charges every occurrence both commands read or re-host plus both paragraph records they touch (`content.length
+    + createdRuns + 2` for a split, `firstBlock.content.length + secondBlock.content.length + 2` for a merge), and a split
+    checks its lower bound before scanning the occurrence partition, so an oversized inline collection is refused without
+    scanning. Predictable result-node growth is predicted before allocation in the same accounting domain as the binding
+    canonical gate, reusing that gate's own walk through the shared internal `countShapeNodes` helper in
+    `src/validation/model-shape.ts`, so no divergent node-counting definition exists and the upstream validator is unchanged;
+    the canonical gate still enforces the allowance over the whole result tree as the authoritative backstop. No new option,
+    allowance, command kind, diagnostic code or public entry point was added; canonical serialization is unchanged; no
+    reference is rewritten or relocated; no mark value is invented or edited; the engine still performs no network, filesystem
+    or process access.
+    The published bundle is **351,000 bytes** (348,038 at the WE-M1.4.3-R1 head before the closure patch, 346,044 at the
+    WE-M1.4.3 head, 328,929 at the CP0 head), same-origin and fingerprinted, served with SHA-256
+    `3605ef49f233ca90b0e8adacb39886b6bf85f34215bda9654c3188e942c7f548` verified identical to the bundle built in the same
+    run and to the asset in the .NET publish output. Verified by the suites
+    `tests/m14-3-r1-inline-relocation.test.ts` (26), `tests/m14-3-r1-address-enumeration.test.ts` (21),
+    `tests/m14-3-r1-resource-accounting.test.ts` (24) and `tests/m14-3-r1-cp03-node-prediction.test.ts` (18), on top of the
+    unchanged 1,488 tests at the WE-M1.4.3 head — **1,577 tests across 75 files, 0 failures** — with the inherited assertions
+    that encoded the superseded charges updated individually with recorded justification, plus
     `tests/fixtures-conformance.test.ts`, `tests/canonical-writer.test.ts`, `tests/selection-canonical-stability.test.ts`,
     `tests/module-loading.test.ts`, `tests/snapshot-ownership.test.ts`, `tests/position-ownership.test.ts` and
     `tests/m13-r1-api-audit.test.ts`, which stay green.

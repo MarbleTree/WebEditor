@@ -1,6 +1,6 @@
 # WebEditor v2 roadmap
 
-Revision: 1.8 | Date: 2026-12-07 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations); WE-M1.4 sub-milestone states recorded below
+Revision: 1.9 | Date: 2026-12-07 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations); WE-M1.4 sub-milestone states recorded below, including the WE-M1.4.3-R1 architectural closure patch
 
 | ID | Focus | Engineering days | Dependency | Deliverables | Gate |
 |---|---|---:|---|---|---|
@@ -40,8 +40,9 @@ Estimates are planning ranges, not calendar commitments: flow release 28–50 en
   - WE-M1.4.3-CP0: transaction foundation prerequisites — diagnostic allowance inheritance and warning-bearing mark protection (implemented 2026-12-06, see `WE-M1.4.2-R1-Completion.md` §15; **accepted**)
   - WE-M1.4.2-R1: **final architectural acceptance recorded 2026-12-06** (see `WE-M1.4.2-R1-Completion.md` §16), which authorizes WE-M1.4.3 implementation
   - WE-M1.4.3 structural mutation (`splitBlock`, `mergeBlocks`): **implemented 2026-12-06** (see `WE-M1.4.3-Completion.md`); the plan `milestones/WE-M1.4.3-StructuralPlan.md` is architecturally accepted with the directive's amendments recorded there
-  - WE-M1.4.3-R1 structural mutation corrective hardening — explicit inline relocation authorization, bounded address-correction enumeration, complete resource accounting: **implemented 2026-12-07** (see `WE-M1.4.3-R1-Completion.md`); the architect approved the core structural architecture and requested this focused corrective patch, so WE-M1.4.3 is **not** described as finally accepted until the review of this patch is complete
-  - WE-M1.4.4–WE-M1.4.6: not yet authorized (WE-M1.4.4 requires architectural acceptance of WE-M1.4.3, which the R1 corrective patch has not yet received)
+  - WE-M1.4.3-R1 structural mutation corrective hardening — explicit inline relocation authorization, bounded address-correction enumeration, complete resource accounting: **implemented 2026-12-07** (see `WE-M1.4.3-R1-Completion.md`); the architect approved the core structural architecture and F01 explicit inline relocation safety, and requested localized closure corrections, so WE-M1.4.3 is **not** described as finally accepted until the review of this patch is complete
+  - WE-M1.4.3-R1 architectural closure patch — CP01 truly bounded address enumeration (cursor frames, five instrumented work figures, bounded traversal-frame allocation), CP02 final affected-occurrence accounting (origin and created/retired paragraph occurrences charged; early lower-bound check), CP03 exact result-node prediction in the canonical gate's accounting domain through the shared `countShapeNodes` helper: **implemented and verified 2026-12-07** (see `WE-M1.4.3-R1-Completion.md` §10 and `milestones/WE-M1.4.3-StructuralPlan.md` §23); **awaiting architectural acceptance**, and no separate R2 milestone was created
+  - WE-M1.4.4–WE-M1.4.6: not yet authorized (WE-M1.4.4 requires architectural acceptance of WE-M1.4.3 and of its R1 closure, which has not yet been recorded)
 - WE-M1.5: Undo/redo
 - WE-M1.6: Basic renderer and Blazor integration
 

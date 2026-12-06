@@ -1,8 +1,12 @@
 # WE-M1.4 Performance Baseline
 
-**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11); re-measured for the structural mutation primitives at WE-M1.4.3 (see §15); re-measured with bounded-enumeration instrumentation for the WE-M1.4.3-R1 corrective patch (see §16)
-**Date:** 2026-12-07 (WE-M1.4.3-R1 structural measurements)
-**Engine build:** WE-M1.4.3-R1 | published bundle: 348,038 bytes | node 24.22.1 | unicode 17.0 | Intl.Segmenter: true
+**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11);
+re-measured for the structural mutation primitives at WE-M1.4.3 (see §15); re-measured with bounded-enumeration instrumentation
+for the WE-M1.4.3-R1 corrective patch (see §16); re-measured with five-figure enumeration work and isolated phase attribution
+for the WE-M1.4.3-R1 architectural closure (see §16.7)
+**Date:** 2026-12-07 (WE-M1.4.3-R1 structural measurements; §16.7 re-measured at the closure)
+**Engine build:** WE-M1.4.3-R1 closure | published bundle: 351,000 bytes | node 26.14.0 (§16.7) / 24.22.1 (§16) | unicode
+17.0 | Intl.Segmenter: true
 
 ```text
 WE-M1.4.1 transaction and mapping baseline
@@ -537,12 +541,19 @@ remains ~0.002 ms/op, so mapping is still not the structural bottleneck.
 | deeply nested (46 nodes) | applied | applied | applied | applied |
 
 `visited = allowance + 1` in every refusing case: the preflight walks iteratively and stops at the first ID-bearing
-occurrence that would exceed the allowance, so enumeration work is proportional to the **allowance**, never to the size of
-the oversized subtree. The refusal reason carries the visited count, which is the direct evidence — timing alone is not
-sufficient. Corroborating timings on the wide shape: refusal at allowance 1 costs **19.5223 ms/op** and refusal at allowance
-1,024 costs **19.7378 ms/op**, a 1.1 % spread despite a 1,023-occurrence difference in enumerated work; on the 2,008-node
-table subtree the same pair costs **8.3174 ms/op** and **8.3585 ms/op** (0.5 %). Both refusal paths allocate no structural
-path and no correction record, and publish no result and no mapping.
+occurrence that would exceed the allowance, so the **processed occurrence count** is proportional to the allowance, never to
+the size of the oversized subtree. The refusal reason carries the visited count, which is direct evidence for that one figure
+— timing alone is not sufficient. Corroborating timings on the wide shape: refusal at allowance 1 costs **19.5223 ms/op** and
+refusal at allowance 1,024 costs **19.7378 ms/op**, a 1.1 % spread despite a 1,023-occurrence difference in enumerated work;
+on the 2,008-node table subtree the same pair costs **8.3174 ms/op** and **8.3585 ms/op** (0.5 %). Both refusal paths allocate
+no structural path and no correction record, and publish no result and no mapping.
+
+**Correction (WE-M1.4.3-R1 closure).** The paragraph above was originally written as though the visited count proved the
+enumeration bound in full. It does not: it bounds processed occurrences only, and at this revision the scan pushed every child
+of a collection onto its traversal stack eagerly, so neither the child entries inspected nor the temporary traversal frames
+were bounded by the allowance. The closure patch replaced that expansion with collection-index cursor frames and reports five
+work figures — processed occurrences, child entries inspected, traversal frames created, peak pending traversal frames and
+correction records materialised — in the refusal reason. The bounded figures are recorded in §16.7.
 
 ### 16.5 Bundle growth at WE-M1.4.3-R1
 
@@ -554,8 +565,55 @@ publish output carries the same asset.
 
 ### 16.6 What these numbers do and do not support
 
-They support: the corrective patch did not change structural growth, correction counts or mapping cost; correction
-enumeration is bounded by the allowance rather than by the oversized subtree; and refusal on a wide document still pays
-origin load and snapshot cost (~19.5 ms/op) while allocating nothing correction-shaped. They do not support: any claim about
-browser performance, any cross-node-version comparison (§15 versus §16 totals), any claim that the default allowances are
-sized for wide documents, or any incremental validation claim — the result is still validated whole.
+They support: the corrective patch did not change structural growth, correction counts or mapping cost; the correction
+preflight's processed occurrence count is bounded by the allowance rather than by the oversized subtree; and refusal on a
+wide document allocates no structural path and no correction record and publishes no result and no mapping. They do not support:
+any claim about browser performance, any cross-node-version comparison (§15 versus §16 totals), any claim that the default
+allowances are sized for wide documents, any incremental validation claim — the result is still validated whole — and, as
+originally worded here, any claim that the visited count bounds child enumeration or temporary traversal allocation (§16.4
+above is corrected on exactly that point, and §16.7 measures the figures that do bound them). The §16 refusal timings were also
+first read as attributing the residual refusal latency to enumeration; the isolated rows in §16.7 show the working copy
+dominating that path instead.
+
+### 16.7 WE-M1.4.3-R1 architectural closure re-measurement (CP01 / CP02 / CP03)
+
+Re-measured on node v26.14.0 against the closure bundle (**351,000 bytes**, +2,962 bytes / +0.85 % over the 348,038-byte
+R1 bundle, SHA-256 `3605ef49f233ca90b0e8adacb39886b6bf85f34215bda9654c3188e942c7f548`, byte-identical to the published
+Blazor asset and to the .NET publish output). Totals are not comparable with §16.1's node v24.22.1 rows; the same node
+version is comparable, and on it the wide shape's applying split moved from 162.7388 ms/op (§15) to 189.1382 ms/op here,
+which is the closure patch's gate-domain result-node prediction plus run-to-run variance, reported rather than smoothed over.
+
+| Shape | split ms/op | merge ms/op |
+|---|---|---|
+| small paragraph (338 B) | 0.8192 | 0.7021 |
+| wide sibling run, 2,000 paragraphs (153,899 B) | 189.1382 | 188.0103 |
+| run-heavy paragraph, 1,200 runs (36,325 B) | 23.6750 | 23.1160 |
+| deeply nested parents, 12 levels (2,688 B) | 3.9803 | 3.6887 |
+
+Wide-shape phases through the public API: origin load and snapshot creation **119.8017 ms/op**, canonical validation of the
+result model **19.5269 ms/op**, result snapshot publication **85.6414 ms/op**, `mapPosition` through the published mapping
+**0.0089 ms/op**.
+
+**CP01 work record** (the five figures the refusal reason now reports, measured on the widest shapes):
+
+| Shape | nodes | corrections needed | widest collection | allowance 1 | allowance 8 | allowance 64 | allowance 1,024 |
+|---|---|---|---|---|---|---|---|---|
+| wide sibling run | 4,002 | 1,999 | 2,000 | visited 2 / children 0 / frames 2 / **peak pending 1** | 9 / 0 / 9 / 1 | 65 / 0 / 65 / 1 | 1,025 / 0 / 1,025 / 1 |
+| single large subtree (table 200 × 3) | 2,008 | 1,401 | 200 | 2 / 1 / 2 / **2** | 9 / 8 / 9 / 4 | 65 / 64 / 65 / 4 | 1,025 / 1,024 / 1,025 / 4 |
+
+Correction records materialised during a refusal are **0** in every row, and the peak pending traversal frames stay at 1 for
+the flat shape and 2–4 for the nested one — the direct evidence that neither child enumeration nor temporary traversal
+allocation scales with the oversized subtree.
+
+**Isolated refusal attribution** (replaces the §16.4 reading):
+
+| Shape | refusal at allowance 1 | refusal at allowance 1,024 | working-copy acquisition alone | refusal before any working copy |
+|---|---|---|---|---|
+| wide sibling run (4,002 nodes) | 85.0015 | 85.1816 | 71.0512 | 0.0419 |
+| single large subtree (2,008 nodes) | 37.3797 | 37.2421 | 29.6433 | 0.0398 |
+| deeply nested (46 nodes, 1 correction needed) | 2.4123 (applies) | 2.6349 (applies) | 0.8384 | 0.0767 |
+
+On the wide shape 71.05 of the 85.00 ms/op is working-copy acquisition, so everything after the copy — semantic validation,
+planning, the gate-domain prediction and the bounded enumeration — is about 13.95 ms/op; the 0.18 ms/op (0.2 %) difference
+between allowance 1 and allowance 1,024 isolates enumeration work from the rest; and a refusal raised before any copy is
+taken costs 0.04 ms/op. Allowance 0 is rejected as `validation.settingsInvalid` at ~0.01 ms/op, before any work at all.
