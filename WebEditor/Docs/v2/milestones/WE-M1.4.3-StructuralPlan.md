@@ -257,14 +257,14 @@ Charged during planning, before allocation, using the existing allowances:
 
 | Allowance | Structural charge |
 |---|---|
-| `maxAffectedOccurrences` | origin inline items in both ranges plus newly created occurrences (tail paragraph, reconstructed runs) |
-| `maxStructuralChanges` | one per created or removed block (already charged by existing structural planning) |
-| `maxResultNodes` | origin node count plus newly created blocks, charged against the inherited allowance |
-| `maxAddressCorrections` | one per corrected block address |
+| `maxAffectedOccurrences` | every origin inline occurrence the command reads, plus every occurrence it creates: the reconstructed straddling run **and the created tail paragraph record** (R1 F03 closes the omission, so the table and the implementation agree) |
+| `maxStructuralChanges` | one per created or removed block (unchanged) |
+| `maxResultNodes` | the accepted canonical walk of the result, predicted before the result structures are allocated: origin walk count plus the created paragraph record, the reconstructed run **and every mark that run carries** (the accepted walk counts marks), charged against the inherited allowance |
+| `maxAddressCorrections` | one per corrected ID-bearing address, enumerated by the remaining-budget-aware bounded walk introduced by R1 F02 |
 | `maxMappingSteps` | one step per executed command (unchanged) |
 | depth allowances | the new paragraph's depth against each inherited individual allowance (CP03) |
 
-No allowance is widened; transaction options may only narrow (CP03 rule).
+No allowance is widened; transaction options may only narrow (CP03 rule). Predictable result-node growth is refused in preflight before the corresponding result structures exist; the final canonical validation stays mandatory and remains the backstop at the exact allowance.
 
 ---
 
@@ -394,13 +394,31 @@ build and 122 tests, Linux CI.
    values). Refused paragraph attachments: `list`, `comment`, `annotation`, any `ext:` extension carrier on the block, and any
    unknown block-level extension bag. A paragraph can never canonically carry `format.numbering` (`validation.numberingFieldMisplaced`),
    so numbering attachment is refused at the block `list` record level.
-4. **Supported inline kinds relocated whole:** every non-opaque, non-`ext:` inline kind in the pinned vocabulary (text runs,
-   marks-bearing runs, images, links, footnotes, inline extensions with well-formed carriers, zero-length barriers). Refused
-   relocation: `opaque` items and `ext:`-prefixed inline types, whose contextual semantics are not established.
+4. **Supported inline kinds relocated whole (superseded by R1 F01, see §22):** the positive authorization is `text`,
+    `lineBreak` and `tab` only, and only when the item carries no carrier bag and no mark set that is opaque, unknown or
+    semantically unsafe. Every other canonically accepted kind is preserved but refused for relocation: `image` (the pinned
+    validator requires a non-empty `image.resourceId`, so every accepted image carries a paragraph-level reference edge and
+    its contextual semantics are not established), `noteRef` (deferred), `field`, `bookmark`, `symbol`, `math`,
+    `contentControl` (reserved), `opaque`, `ext:`-prefixed, unknown non-extension kinds, and any known kind carrying an
+    unknown or extension carrier. Protected text runs are never relocated whole under the documented policy.
 5. **Reference vocabulary finding (ambiguity reported, not invented):** the pinned contract's reference index is registry-keyed
    only, edges are keyed by source node address, no edge targets a document node, and no text-range reference exists. Therefore
    "inbound references to a paragraph identity" has no representation in the pinned contract. The implemented refusal covers the
    representable case — block-level `styleId` edges of the retired paragraph — and the limitation is recorded in
    `WE-TECHNICAL-DEBT.md` rather than resolved by inventing a reference form.
 6. **Deferred optimization:** compact prefix transformations for sibling-chain corrections (Q6 note) remain a future optimization;
-   full explicit correction enumeration with preflight budget pricing is implemented.
+    full explicit correction enumeration with preflight budget pricing is implemented (TD-52 is retained).
+
+---
+
+## 22. WE-M1.4.3-R1 corrective amendments (F01–F03)
+
+The architect approved the core architecture and requested a focused corrective patch. Each amendment below is the
+implemented correction; `WE-M1.4.3-R1-Completion.md` records the root cause and the regression evidence.
+
+| ID | Correction as implemented |
+|---|---|
+| F01 | **Explicit whole-occurrence relocation authorization.** The negative filter (`refuse opaque and ext:` only) is replaced by a positive authorization derived from the pinned canonical model and validator: only `text`, `lineBreak` and `tab` may be relocated whole, and only with an established semantic safety (no carrier bag, no opaque or unknown mark carrier, no unsafe mark set). Canonical acceptance is never treated as relocation safety. The check runs during planning, before the corresponding result collections are materialized, for both the split tail and the merge concatenation. No extension-specific semantic policy was introduced and the accepted CP0 predicates are reused rather than duplicated. |
+| F02 | **Remaining-budget-aware bounded enumeration.** `idBearingSubtreeCount` (recursive, unbounded) is replaced by an iterative `idBearingSubtreeCountWithin(value, kind, remaining)` that stops as soon as the next occurrence would exceed the allowance, allocates no path or correction record during preflight, and keeps the deterministic traversal order and the accepted correction representation on success. The refusal reason reports the visited count, which is exactly allowance + 1, giving instrumented evidence that enumeration terminated at the allowance rather than merely being fast. TD-52 stays open for a compact mapping representation. |
+| F03 | **Complete resource accounting.** The affected-occurrence charge now includes the created tail paragraph record, matching §15. Result-node growth is predicted completely (created paragraph + reconstructed run + the marks that run carries) and checked before the corresponding result structures are allocated, using the accepted canonical node-accounting rules; no divergent counting definition was introduced and no allowance was redefined. Final canonical validation remains mandatory and still owns the exact-allowance boundary. |
+| Nonblocking | (a) There is no representable integer logical offset strictly inside a one-unit atomic occurrence; malformed or out-of-range offsets are invalid offset shape and are reported with the existing position-validation diagnostics, whereas an interior-grapheme position inside a multi-unit text run is a well-formed offset reported with `selection.cursorNotCaret`. (b) The approved reference model is registry-scoped; TD-51 stays open. (c) The structural mapping replay implemented here is approved for **single-command transactions only**; ordered composition of structural transformations and address corrections is WE-M1.4.5's work and is not implemented. (d) The no-normalization policy is retained unchanged. |

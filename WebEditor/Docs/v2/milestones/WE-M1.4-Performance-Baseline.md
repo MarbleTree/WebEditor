@@ -1,8 +1,8 @@
 # WE-M1.4 Performance Baseline
 
-**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11); re-measured for the structural mutation primitives at WE-M1.4.3 (see §15)
-**Date:** 2026-12-06 (WE-M1.4.3 structural measurements)
-**Engine build:** WE-M1.4.2 | published bundle: 322,910 bytes | node 26.14.0 | unicode 17.0 | Intl.Segmenter: true
+**Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11); re-measured for the structural mutation primitives at WE-M1.4.3 (see §15); re-measured with bounded-enumeration instrumentation for the WE-M1.4.3-R1 corrective patch (see §16)
+**Date:** 2026-12-07 (WE-M1.4.3-R1 structural measurements)
+**Engine build:** WE-M1.4.3-R1 | published bundle: 348,038 bytes | node 24.22.1 | unicode 17.0 | Intl.Segmenter: true
 
 ```text
 WE-M1.4.1 transaction and mapping baseline
@@ -478,3 +478,84 @@ is dominated by snapshot publication, not by mapping. They do not support: any c
 about statistical equivalence between node versions (v24.22.1 here versus v26.14.0 earlier), any claim that the default
 allowances are sized for wide documents (they refuse, TD-52/TD-53 record the consequence), or any incremental/incremental
 validation claim — the result is validated whole.
+
+## 16. WE-M1.4.3-R1 re-measurement (corrective hardening)
+
+Re-measurement command: `node tools/measure-m1-4-3-structural-mutations.mjs` from `WebEditor/EditorEngine` against the
+WE-M1.4.3-R1 bundle (**348,038 bytes**, node v24.22.1). The tool gained an F02 section that reports the number of ID-bearing
+occurrences the bounded preflight actually visited, read back out of the refusal reason, so bounded enumeration is evidenced
+directly rather than inferred from timing.
+
+### 16.1 Shapes (unchanged from §15, plus the F02 subtree shapes)
+
+| Shape | Source bytes | Structural nodes | Notes |
+|---|---|---|---|
+| small paragraph | 338 | 8 | one section, two paragraphs, plain text runs |
+| wide sibling run (2,000 paragraphs) | 153,899 | 4,002 | the address-correction and affected-occurrence pressure case |
+| run-heavy paragraph (1,200 runs) | 36,325 | 1,205 | one paragraph carrying 1,200 ordinary text runs |
+| deeply nested parents (12 levels) | 2,688 | 62 | alternating `group` and `listItem` wrappers down to a leaf paragraph pair |
+| single large following subtree (table, 200 rows × 3 cells) | 67,315 | 2,008 | one oversized subtree after the split point |
+| deeply nested parents (F02 variant, 12 levels) | 2,052 | 46 | applied at every probed allowance |
+
+### 16.2 Total transaction latency (warm, ms per operation)
+
+| Shape | `splitBlock` | `mergeBlocks` | correction-refusal path |
+|---|---|---|---|
+| small (8 nodes) | **0.2272** | **0.1399** | 0.0686 |
+| wide (4,002 nodes, widened allowances) | **45.5515** | **45.1875** | 19.5279 |
+| run-heavy (1,205 nodes, widened allowances) | **5.8735** | **5.8441** | 0.0016 |
+| deeply nested (62 nodes) | **1.0593** | **1.0619** | 0.4257 |
+
+The §15 totals (0.8274 / 0.6429 / 162.7388 / 162.7184 / 19.5972 / 19.726 / 4.0581 / 3.3037) are not comparable to these:
+§15 was taken on node v26.14.0 and this run is node v24.22.1, so the wide shape reads 45.6 ms/op here against 162.7 ms/op
+there. Within this run the ratios are what matter, and the corrective patch did not change any growth or correction count
+(§15.4 counts reproduce exactly: 8 → 10 / 8 → 7, 4,002 → 4,004 / 4,002 → 4,001, 1,205 → 1,207 / 1,205 → 1,204,
+62 → 64 / 62 → 61; corrections 2 / 1, 1,999 / 1,998, 1 / 0, 12 / 11).
+
+### 16.3 Isolated phase timings (wide shape, ms per operation)
+
+| Phase | ms/op (wide) | ms/op (run-heavy) | ms/op (deep) |
+|---|---|---|---|
+| origin load + snapshot creation (for contrast) | 30.4332 | 4.3564 | 0.6013 |
+| canonical validation of the result model | 5.3595 | 0.6985 | 0.1011 |
+| result snapshot publication | 21.977 | 2.9654 | 0.4658 |
+| canonical serialization of the result | 0 | 0 | 0 |
+| `mapPosition` through the published split mapping | 0.0022 | 0.0012 | 0.0011 |
+
+Total latency and isolated phases are reported separately and deliberately: the wide shape's 45.55 ms/op total is the whole
+transaction (origin load, working-copy acquisition, planning, correction preflight, result construction, canonical validation,
+publication), while the phases above are measured through the public API around it and do not sum to the total because the
+working-copy acquisition and structural planning/execution remainder is not separately instrumented. Mapping consumption
+remains ~0.002 ms/op, so mapping is still not the structural bottleneck.
+
+### 16.4 Bounded-enumeration instrumentation (F02)
+
+| Shape | allowance 1 | allowance 8 | allowance 64 | allowance 1,024 |
+|---|---|---|---|---|
+| wide sibling run (4,002 nodes) | refused, visited 2 | refused, visited 9 | refused, visited 65 | refused, visited 1,025 |
+| single large subtree (table 200 × 3, 2,008 nodes) | refused, visited 2 | refused, visited 9 | refused, visited 65 | refused, visited 1,025 |
+| deeply nested (46 nodes) | applied | applied | applied | applied |
+
+`visited = allowance + 1` in every refusing case: the preflight walks iteratively and stops at the first ID-bearing
+occurrence that would exceed the allowance, so enumeration work is proportional to the **allowance**, never to the size of
+the oversized subtree. The refusal reason carries the visited count, which is the direct evidence — timing alone is not
+sufficient. Corroborating timings on the wide shape: refusal at allowance 1 costs **19.5223 ms/op** and refusal at allowance
+1,024 costs **19.7378 ms/op**, a 1.1 % spread despite a 1,023-occurrence difference in enumerated work; on the 2,008-node
+table subtree the same pair costs **8.3174 ms/op** and **8.3585 ms/op** (0.5 %). Both refusal paths allocate no structural
+path and no correction record, and publish no result and no mapping.
+
+### 16.5 Bundle growth at WE-M1.4.3-R1
+
+The published engine bundle grew from **346,044 bytes** (WE-M1.4.3 head) to **348,038 bytes** (+1,994 bytes, +0.58 %) for
+the positive relocation authorization, the iterative remaining-budget-aware correction preflight, and the result-node
+prediction in `src/transactions/structuralMutation.ts`. The published asset `WebEditor/wwwroot/js/engine/index.mjs` is
+byte-identical to the bundle (SHA-256 `ecd475dd03517a9fa5ab70576968d1b7f46bbca41570222fdd8f31e1bd84a7a7`) and the .NET
+publish output carries the same asset.
+
+### 16.6 What these numbers do and do not support
+
+They support: the corrective patch did not change structural growth, correction counts or mapping cost; correction
+enumeration is bounded by the allowance rather than by the oversized subtree; and refusal on a wide document still pays
+origin load and snapshot cost (~19.5 ms/op) while allocating nothing correction-shaped. They do not support: any claim about
+browser performance, any cross-node-version comparison (§15 versus §16 totals), any claim that the default allowances are
+sized for wide documents, or any incremental validation claim — the result is still validated whole.

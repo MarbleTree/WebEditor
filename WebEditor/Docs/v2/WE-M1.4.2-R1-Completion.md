@@ -643,3 +643,15 @@ architect's independent verification of run `47547734075`. The remaining §15.5 
 deferrals for later milestones, not unresolved defects in this patch.
 
 WE-M1.4.4 and subsequent checkpoints remain **not authorized** until architectural acceptance of WE-M1.4.3.
+
+## 17. Consequence record for WE-M1.4.3-R1 (2026-12-07)
+
+The WE-M1.4.3-R1 corrective directive records architectural approval of the core structural mutation architecture and
+authorizes a focused corrective patch (F01 explicit inline relocation authorization, F02 remaining-budget-aware address-correction
+enumeration, F03 complete resource accounting and result-node preflight). Nothing in that patch changes any behavior, register
+or test delivered by this corrective patch or by WE-M1.4.3-CP0: the C01 diagnostic-allowance inheritance and the C02 warning-bearing
+mark protection remain the accepted entry prerequisites, and both predicates are still the ones the structural module reuses
+(`markSetSemanticallySafe()`, `protectedTextRun()`). The full record of that patch is `WE-M1.4.3-R1-Completion.md`.
+
+WE-M1.4.3 is **not** described as finally accepted: the architect approved the architecture and requested the corrective patch,
+so acceptance of WE-M1.4.3 awaits architectural review of that patch. WE-M1.4.4 remains **not authorized**.

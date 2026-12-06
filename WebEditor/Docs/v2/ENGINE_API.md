@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.10 | Date: 2026-12-06 | Status: current for WE-M1.4.3 (structural mutation: `splitBlock`, `mergeBlocks`)
+Revision: 1.11 | Date: 2026-12-07 | Status: current for WE-M1.4.3-R1 (structural mutation corrective hardening: `splitBlock`, `mergeBlocks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -39,6 +39,11 @@ Revision 1.10 records the WE-M1.4.3 structural mutation primitives on the same s
 executes `splitBlock` and `mergeBlocks` for paragraph blocks, `mapPosition` and `mapSelection` replay structural steps and
 structural address corrections, and the exported validator mark vocabulary became runtime-immutable. No entry point,
 signature or result shape changes.
+Revision 1.11 records the WE-M1.4.3-R1 corrective hardening of the same surface: whole-occurrence inline relocation now
+requires positive semantic authorization (`text`, `lineBreak` and `tab` only), structural address-correction enumeration
+becomes remaining-budget-aware and stops one occurrence past the allowance, and affected-occurrence accounting includes
+the created tail paragraph record while result-node growth is predicted before the corresponding result structures are
+allocated. No entry point, signature or result shape changes.
 
 ---
 
@@ -490,17 +495,21 @@ it. The guarantee composes across successive transactions. The caller-facing rep
 deliberately different quantity (TD-46's distinction) and is unchanged.
 
 WE-M1.4.3 activates the structural allowances without changing any unit. `maxAffectedOccurrences` charges every inline
-occurrence a structural command reads or re-hosts plus the reconstructed runs: `splitBlock` charges
-`content.length + createdRuns` where `createdRuns` is 2 when the boundary falls inside an ordinary text run and 0 otherwise;
-`mergeBlocks` charges `first.length + second.length`. `maxStructuralChanges` charges 3 for both commands (the origin
-paragraph, the inserted or removed boundary and the tail or survivor). `maxMappingSteps` counts one step per executed
-structural command. `maxAddressCorrections` charges **every** materialized correction including required descendant
-corrections, and the enumeration is priced before a single correction record is allocated, so an over-budget correction
-set never allocates. `maxInsertedCodePoints` and `maxMarkRequests` are 0 for structural commands. `maxResultNodes` is
-enforced by the accepted snapshot walk bound over the whole result tree, so result-node growth is never estimated from the
-number of created paragraphs alone (AD-S03). Measured consequence: a 2,000-paragraph document refuses both structural
-commands under the default `maxAffectedOccurrences` of 1,024 and needs widened allowances, which is recorded in
-`milestones/WE-M1.4-Performance-Baseline.md`.
+occurrence a structural command reads or re-hosts plus the reconstructed runs and the created paragraph record: `splitBlock`
+charges `content.length + createdRuns + 1` where `createdRuns` is 2 when the boundary falls inside an ordinary text run and
+0 otherwise (WE-M1.4.3-R1 F03 adds the created tail paragraph record); `mergeBlocks` charges `first.length + second.length`.
+`maxStructuralChanges` charges 3 for both commands (the origin paragraph, the inserted or removed boundary and the tail or
+survivor). `maxMappingSteps` counts one step per executed structural command. `maxAddressCorrections` charges **every**
+materialized correction including required descendant corrections, and the preflight enumeration is remaining-budget-aware
+(WE-M1.4.3-R1 F02): it walks iteratively and stops as soon as the next ID-bearing occurrence would exceed the allowance,
+visiting allowance + 1 occurrences and allocating neither a structural path nor a correction record during preflight. `maxInsertedCodePoints`
+and `maxMarkRequests` are 0 for structural commands. `maxResultNodes` is enforced by the accepted snapshot walk bound over
+the whole result tree, so result-node growth is never estimated from the number of created paragraphs alone (AD-S03); WE-M1.4.3-R1
+adds a bounded preflight of the predictable growth (origin structural node count plus the created paragraph record plus the
+marks of a reconstructed straddling run) charged **before** the result structures are allocated, refusing
+`transaction.budgetExceeded` when that prediction exceeds the allowance. Measured consequence: a 2,000-paragraph document
+refuses both structural commands under the default `maxAffectedOccurrences` of 1,024 and needs widened allowances, which is
+recorded in `milestones/WE-M1.4-Performance-Baseline.md`.
 
 ### 9.5 Mapping
 
@@ -563,9 +572,13 @@ Still refused as a whole with `transaction.primitiveUnavailable`: any multi-comm
 and `clearMarks`. Still out of scope: heading or code splitting, automatic list restructuring, table-row or table-cell
 structural editing, cross-parent merge, cross-container deletion or replacement, mark mutation, multi-command execution,
 history and undo/redo, Developer Playground and production UI integration, and any upstream `DocumentPlatform` or DJSON
-specification change. Structural commands refuse for paragraph metadata they cannot preserve, for `opaque` and `ext:`-prefixed
-inline occurrences whose contextual semantics are not established, and for protected or warning-bearing content straddling a
-split boundary, all with `transaction.resultInvalid` and no result or mapping.
+specification change. Structural commands refuse for paragraph metadata they cannot preserve, for inline occurrences whose
+whole-occurrence relocation is not semantically authorized (WE-M1.4.3-R1 F01 authorizes only `text`, `lineBreak` and `tab`;
+every other canonically accepted kind, including `image`, `noteRef`, the reserved kinds, `opaque` and `ext:`-prefixed kinds,
+refuses), for protected or warning-bearing content straddling a split boundary, and for a result whose predictable node
+growth exceeds `maxResultNodes`, all with `transaction.resultInvalid` or `transaction.budgetExceeded` and no result or mapping.
+Structural mapping replay is approved for single-command transactions only; ordered composition of structural
+transformations and address corrections remains WE-M1.4.5's work.
 
 ### 9.7 Minimal usage
 

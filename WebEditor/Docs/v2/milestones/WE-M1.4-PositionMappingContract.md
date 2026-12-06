@@ -4,6 +4,7 @@
 step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; **structural replay
 (§6) is implemented at WE-M1.4.3**; mark replay remains WE-M1.4.4–WE-M1.4.5
 **Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
+and at WE-M1.4.3-R1 (§16: single-command structural replay scope, atomic-occurrence offset statement)
 **Date:** 2026-12-06 (WE-M1.4.3 structural replay; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
@@ -248,3 +249,12 @@ WE-M1.4.3 mapping regression coverage: `tests/m14-3-structural-mapping.test.ts` 
 merge offsets, unaffected siblings and descendants, forward and backward selections, logically collapsed selections with
 differing affinities, valid mapped cross-container selections, grapheme changes at merge joins, foreign/fabricated mappings
 and exact origin/result ownership.
+
+## 16. WE-M1.4.3-R1 amendments
+
+| Amendment | Statement |
+|---|---|
+| Single-command scope | the structural mapping replay implemented at WE-M1.4.3 is approved for **single-command transactions only**. A published mapping carries exactly one structural step plus its address corrections, and the replay guard refuses a correction already rebound by a step rule, so composing two structural transformations (or a structural transformation and a text step) is not authorized semantics here. §8 composition stays the pinned contract statement; ordered composition of structural transformations and address corrections is WE-M1.4.5's work and is **not** implemented in this patch |
+| Atomic-occurrence offsets | an atomic inline occurrence occupies one logical unit, so there is **no representable integer logical offset strictly inside** it. A malformed or out-of-range offset is an invalid offset **shape** and is reported with the existing position-validation diagnostics; an interior-grapheme offset inside a multi-unit text run is a well-formed offset reported with `selection.cursorNotCaret`. The two conditions are distinct and use distinct diagnostics |
+| Reference model | the approved reference model remains registry-scoped (namespaces `styles`, `numbering`, `numberingInstances`, `resources`) with edges keyed by source node address; TD-51 stays open in `WE-TECHNICAL-DEBT.md` and no text-range or document-node reference form was invented |
+| No normalization | the no-normalization policy is retained unchanged: no adjacent text run is coalesced, no mapped position is implicitly normalized or snapped, and caret validity is recomputed against the result snapshot |
