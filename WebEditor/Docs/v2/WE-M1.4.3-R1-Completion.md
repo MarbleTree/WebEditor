@@ -168,13 +168,13 @@ guessed.
 
 | Shape | split ms/op | merge ms/op | nodes | growth | corrections |
 |---|---|---|---|---|---|
-| small paragraph (338 B) | 0.2292 | 0.1415 | 8 | 8 → 10 | 2 / 1 |
-| wide sibling run, 2,000 paragraphs (153,899 B) | 46.4574 | 48.0125 | 4,002 | 4,002 → 4,004 | 1,999 / 1,998 |
-| run-heavy paragraph, 1,200 runs (36,325 B) | 5.9216 | 5.8075 | 1,205 | 1,205 → 1,207 | 1 / 0 |
-| deeply nested parents, 12 levels (2,688 B) | 1.0468 | 0.9673 | 62 | 62 → 64 | 12 / 11 |
+| small paragraph (338 B) | 0.2272 | 0.1399 | 8 | 8 → 10 | 2 / 1 |
+| wide sibling run, 2,000 paragraphs (153,899 B) | 45.5515 | 45.1875 | 4,002 | 4,002 → 4,004 | 1,999 / 1,998 |
+| run-heavy paragraph, 1,200 runs (36,325 B) | 5.8735 | 5.8441 | 1,205 | 1,205 → 1,207 | 1 / 0 |
+| deeply nested parents, 12 levels (2,688 B) | 1.0593 | 1.0619 | 62 | 62 → 64 | 12 / 11 |
 
-Wide-shape phases: origin load and snapshot creation 33.7093 ms/op, canonical validation of the result model 5.4327
-ms/op, result snapshot publication 20.996 ms/op, `mapPosition` through the published mapping 0.0172 ms/op. The default
+Wide-shape phases: origin load and snapshot creation 30.4332 ms/op, canonical validation of the result model 5.3595
+ms/op, result snapshot publication 21.977 ms/op, `mapPosition` through the published mapping 0.0022 ms/op. The default
 allowances refuse the wide and run-heavy shapes (1,999 corrections and 1,200 occurrences against the inherited 1,024),
 so the applying rows are priced with widened allowances only.
 
@@ -215,6 +215,6 @@ documentation head `244f6cefb87e8acb9ae63e426d4b273e63ee2001`, independently ver
 This patch's commits and CI runs are recorded here once observed:
 
 - Implementation commit: `25d308b8c6d083421ffbbb843f77307dea3f2395` (`structuralMutation.ts`, the three new R1 suites, the two updated inherited suites, the measurement tool)
-- Documentation commit: this commit (the documentation head recorded below)
-- CI run for the implementation head: (recorded below once observed)
-- CI run for the documentation head: (recorded below once observed)
+- Documentation commit: `f980c46cc10667a83f9708a7e65c5e754475450e` (this commit; the repository head at the time of writing)
+- CI run for the pushed head: **`47587904110`** (run number 50, workflow `WE-M1 toolchain verification`, `.github/workflows/we-m1-toolchain.yml`), event `push` to `master`, **conclusion success**, for repository head `f980c46cc10667a83f9708a7e65c5e754475450e`. The single push carried both commits, so this run verifies the implementation head `25d308b…` as an ancestor of the pushed head; no separate run exists for the implementation head alone. Job **engine** `145887194118` on `ubuntu-24.04`: every step success — checkout, pinned Node toolchain, `npm ci`, TypeScript strict type check, editor engine build publishing the Blazor asset, upstream fixture provenance, Vitest unit tests, Chromium install, Playwright browser smoke tests, live Blazor host browser interop test. Job **host** `145887516455` on `ubuntu-24.04`: every step success — engine bundle published into the Blazor asset root, .NET restore, .NET host build, publish with the generated engine asset verified in the publish output, .NET test suite (xUnit, bUnit, Blazor JS interop).
+- CI run for the documentation head: `47587904110` (the same run, since the documentation head is the pushed head). The follow-up commit below that records this evidence triggers the next run of the same workflow.
