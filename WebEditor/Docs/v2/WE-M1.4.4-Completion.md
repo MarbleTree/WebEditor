@@ -13,7 +13,8 @@ now satisfied by that entry correction (`WE-M1.4.3-R1-Completion.md` §11). WE-M
 canonical validator, the `DocumentPlatform` specification and the DJSON profile are not modified).
 **Entry-correction commit:** `a131166a93d02cf8298dd2e0721b5080388ca134` (2 files, +301 / −7).
 **Implementation commit:** `a31fd7c768aa6592fd77fc83f734a96362384ed8` (13 files, +3,056 / −27).
-**Documentation commit:** recorded below; **CI evidence:** recorded in §10 after the push.
+**Documentation commit:** `ed71b1a61f4b24cc63d7a71549a82a4f4da9731b` (14 files, +1,303 / −40).
+**CI evidence:** run `47698766658`, conclusion **success** (see §10).
 **Successor:** WE-M1.4.5 (planned subject to acceptance of this checkpoint; **not authorized** by this revision).
 
 ---
@@ -196,7 +197,7 @@ the status assertion is unchanged in every case, and the read-count assertions a
 | .NET publish | `dotnet publish -c Release` | exit 0, engine asset present in the publish output with the same SHA-256 |
 | .NET tests | `dotnet test` (repo root, `WebEditor.Tests`) | exit 0, **Total 122 / Passed 122 / Failed 0 / Skipped 0** |
 | Mark-mutation measurements | `tools/measure-m1-4-4-mark-mutations.mjs` | exit 0, recorded in `milestones/WE-M1.4-Performance-Baseline.md` §17 |
-| Linux CI | `WE-M toolchain verification` workflow | recorded in §10 after the push |
+| Linux CI | `WE-M toolchain verification` workflow, pushed head `ed71b1a61f4b24cc63d7a71549a82a4f4da9731b` | run `47698766658`, **conclusion success** (engine job `146237725454`, host job `146238164257`; recorded in §10) |
 
 Bundle growth: **364,772 bytes**, +13,772 bytes / **+3.92 %** over the 351,000-byte WE-M1.4.3-R1 bundle (348,038 at the
 WE-M1.4.3-R1 head before its closure patch, 346,044 at WE-M1.4.3, 328,929 at the CP0 head).
@@ -275,9 +276,10 @@ every position `unmappable`. It was closed in `applySteps` and pinned by the map
 |---|---|
 | Entry-correction commit | `a131166a93d02cf8298dd2e0721b5080388ca134` — `structuralMutation.ts` prediction line plus the new 16-test suite |
 | Implementation commit | `a31fd7c768aa6592fd77fc83f734a96362384ed8` — 13 files, +3,056 / −27 |
-| Documentation commit | the contracts, coverage matrix, plan, registers and this report |
+| Documentation commit | `ed71b1a61f4b24cc63d7a71549a82a4f4da9731b` — 14 files, +1,303 / −40: the contracts, coverage matrix, plan, registers, this report and `tools/measure-m1-4-4-mark-mutations.mjs` |
 | Carried-forward CI | run `47627556569`, conclusion success, head `62936f9f4ad6da032a348e6864877d7fda20a732` (the accepted WE-M1.4.3-R1 evidence) |
-| This checkpoint's CI run | recorded below once the documentation head is pushed |
+| This checkpoint's CI run | run `47698766658` (run number 54) of `WE-M toolchain verification` (`.github/workflows/we-m1-toolchain.yml`), event `push`, head `ed71b1a61f4b24cc63d7a71549a82a4f4da9731b`, **conclusion success**, completed 2026-12-06T20:39:51Z on `ubuntu-24.04`. Engine job `146237725454`: every substantive step success — checkout, Node toolchain pin, `npm ci`, strict TypeScript type check, engine build with Blazor asset publication, upstream fixture provenance, Vitest unit tests, Chromium install, Playwright browser smoke tests, live Blazor host browser interop test; the conditional `Upload browser failure diagnostics` step is `skipped` because no step failed. Host job `146238164257`: every step success — engine bundle published into the Blazor asset root, .NET toolchain report, restore, build, publish with the generated engine asset verified present in the publish output, and the .NET test step (xUnit, bUnit, Blazor JS interop). The single push `1614fa8..ed71b1a` carried the entry-correction, implementation and documentation commits together, so this one run verifies all three. |
+| CI-evidence commit | this row set and the migration-log CI bullet are recorded by the follow-up documentation-only commit, mirroring `1614fa886e96082976f8215fa8d57c883b3c75d6` for WE-M1.4.3-R1; that commit's own run is not recorded here |
 
 ## 11. Exit gate
 
@@ -290,7 +292,7 @@ every position `unmappable`. It was closed in `applySteps` and pinned by the map
 | 5 | Local normalization is correct and bounded | ✅ created/reconstructed runs only, full-record equivalence, barriers, charged neighbours |
 | 6 | Complete resource accounting is established | ✅ §9 of the plan; every allowance charged before the allocation it bounds; measured charges |
 | 7 | Snapshot ownership and failure atomicity remain intact | ✅ origin snapshot identity on no-change, owned result snapshot on change, byte-identical origin after success and refusal, nothing published on refusal |
-| 8 | All required verification passes | ✅ §6 table; CI recorded in §10 |
+| 8 | All required verification passes | ✅ §6 table, plus Linux CI run `47698766658` conclusion success for the pushed head |
 | 9 | Documentation accurately describes the implemented guarantees | ✅ `WE-M1.4.4-MarkMutationPlan.md`, `WE-M1.4-CommandCoverage.md` §14, `WE-M1.4-TransactionContract.md` §17, `WE-M1.4-PositionMappingContract.md` §17, `ADR-011` amendments, `ENGINE_API.md` 1.13, `WE-M1.4.3-R1-Completion.md` §11, `WE-M1.4-Performance-Baseline.md` §17, `ROADMAP.md` 1.10, `WE-SECURITY-REGISTER.md` 1.17, `WE-TECHNICAL-DEBT.md` 1.18, `migration-log-v2.md` |
 
 **Recommendation for architectural review:** submit WE-M1.4.4 for acceptance against the nine exit-gate conditions. Priority
