@@ -1,7 +1,8 @@
 # WE-M1.4.3-R1 — Structural Mutation Corrective Hardening: Completion Record
 
-**Status:** Implemented and verified locally; submitted for architectural review. WE-M1.4.3 is **not**
-described as finally accepted until that review is complete. WE-M1.4.4 remains unauthorized.
+**Status:** Implemented and verified locally; **conditionally accepted at the architectural review, subject to the mandatory
+entry correction recorded in §11 — that correction is now satisfied**, so WE-M1.4.3-R1 is accepted and WE-M1.4.4 proceeded on
+that basis. No additional standalone structural corrective milestone was required.
 
 **Repository baseline (R1):** `9c8e4ff7821fb1efab233b83f81b5ef3331affc4` — the commit preceding the R1 implementation
 commit. An earlier revision of this report recorded `9c8e4ff7821fb1efab233b83f81b5ef331affc4`, which is 39 characters and
@@ -399,4 +400,56 @@ representation was implemented. TD-53 is narrowed rather than closed. TD-42 (ful
 new mutation commands, no reference rewriting, no run normalization, no mark mutation, no multi-command execution, no
 history/undo/redo, no Developer Playground or UI integration, and no DocumentPlatform or DJSON specification change.
 
-**WE-M1.4.4 remains unauthorized** pending acceptance of this closure record, and no R2 milestone was created.
+**WE-M1.4.4 remains unauthorized** pending acceptance of this closure record, and no R2 milestone was created. The
+conditional acceptance was later granted with one mandatory entry correction, which was implemented and verified as recorded
+in §11; WE-M1.4.4 then proceeded directly, without a separate corrective milestone.
+
+## 11. Mandatory entry correction — nested mark-value node accounting
+
+The architectural review accepted this record conditionally and required one correction to the CP03 result-node prediction
+before WE-M1.4.4 could begin. The correction is implemented, verified and committed as `a131166a93d02cf8298dd2e0721b5080388ca134`
+on top of the accepted closure implementation `2cfda280188d21a5531df23b5113021213bf058b`.
+
+**The defect.** The split prediction charged a partitioned text run as:
+
+```ts
+predicted += 1 + content[straddle].marks.length;
+```
+
+That counts the created inline record and one node per mark record, but a mark may carry a **nested canonical model record** —
+`Mark.value` is a `ColorValue`, and the gate's own traversal counts it. A split of a coloured run was therefore under-predicted
+by one node per colour-bearing mark, so a transaction whose true requirement sat above `maxResultNodes` could pass the preflight
+and only be caught later by the canonical gate, which is exactly the late refusal CP03 exists to prevent.
+
+**The correction.** The prediction now reuses the accepted shared helper over the whole subtree the tail copies:
+
+```ts
+predicted += countShapeNodes(content[straddle], 'InlineItem', countingLimits).modelNodes;
+```
+
+The canonical validator was not changed and no second counting definition was introduced — the same `countShapeNodes` traversal
+in `src/validation/model-shape.ts` that the binding gate uses counts the inline record, each mark record, and every nested model
+record a mark carries. Payload-node accounting on the mark path was verified against the same helper: the mark path carries no
+separate payload counter, and the `format`/`layout` subtree copies continue to be counted from their actual values through
+`subtreeNodes`, so a record carrying no value still costs nothing.
+
+**Regression evidence** — `tests/m14-4-entry-nested-mark-nodes.test.ts`, 16 tests:
+
+| Required case | Coverage |
+|---|---|
+| Unmarked text-run partition | a split of an unmarked run predicts the inline copy as 1 node |
+| Text run carrying multiple simple marks | a run carrying three bare marks predicts the full inline subtree |
+| Text run carrying a supported colour mark with a `ColorValue` record | the colour mark predicts 2 nodes (mark + `ColorValue`), and the whole-run requirement rises from 10 to 11 |
+| Other authorized marks carrying nested canonical model records | the theme-reference colour form and `highlight` are counted the same way; a `link` mark, which carries no nested model record, costs 1 |
+| Shared mark-object references | two runs sharing one mark object are charged **by occurrence**, not by object identity |
+| Allowance minus one / at / plus one | the effective result-node allowance is probed at requirement − 1 (applies), at the allowance (applies) and at allowance + 1 (refuses `transaction.budgetExceeded`) |
+| Predictable refusal before result allocation | the refusal is raised from the plan, with no tail paragraph, no reconstructed run and no mapping built |
+| Failure atomicity | nothing is published on the refusal and the origin snapshot stays byte-identical |
+
+**Verification of the correction.** Strict type check 0 diagnostics; full TypeScript suite **76 files / 1,593 tests / 0 failures**
+(the 1,577 inherited tests preserved unchanged, 16 added); the correction alone did not move any inherited assertion, because
+no inherited fixture carried a coloured run across a split boundary at a result-node allowance boundary.
+
+**Consequence for WE-M1.4.4.** The mark primitive's own result-node prediction uses the same helper from the start — a bare
+mark costs 1 node per reconstructed run, a colour mark costs 2 — which the measurement tool confirms: a bare mark requires 10
+nodes where a hex or theme colour requires 11, and a `link` mark stays at 10. See `WE-M1.4.4-Completion.md` §7.

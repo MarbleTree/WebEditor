@@ -2,10 +2,11 @@
 
 **Status:** contract authorized and mapping representation, ownership and identity mapping delivered at WE-M1.4.1;
 step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; **structural replay
-(§6) is implemented at WE-M1.4.3**; mark replay remains WE-M1.4.4–WE-M1.4.5
+(§6) is implemented at WE-M1.4.3**; **mark replay (§17) is implemented at WE-M1.4.4** as a coordinate identity; ordered
+composition of steps remains WE-M1.4.5
 **Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
 and at WE-M1.4.3-R1 (§16: single-command structural replay scope, atomic-occurrence offset statement)
-**Date:** 2026-12-06 (WE-M1.4.3 structural replay; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+**Date:** 2026-12-07 (WE-M1.4.4 mark replay; WE-M1.4.3 structural replay 2026-12-06; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
 §9; the amendments are recorded there too. See `adr/ADR-011-TransactionsAndPositionMapping.md` AD-03/AD-04/AD-05.
@@ -258,3 +259,23 @@ and exact origin/result ownership.
 | Atomic-occurrence offsets | an atomic inline occurrence occupies one logical unit, so there is **no representable integer logical offset strictly inside** it. A malformed or out-of-range offset is an invalid offset **shape** and is reported with the existing position-validation diagnostics; an interior-grapheme offset inside a multi-unit text run is a well-formed offset reported with `selection.cursorNotCaret`. The two conditions are distinct and use distinct diagnostics |
 | Reference model | the approved reference model remains registry-scoped (namespaces `styles`, `numbering`, `numberingInstances`, `resources`) with edges keyed by source node address; TD-51 stays open in `WE-TECHNICAL-DEBT.md` and no text-range or document-node reference form was invented |
 | No normalization | the no-normalization policy is retained unchanged: no adjacent text run is coalesced, no mapped position is implicitly normalized or snapped, and caret validity is recomputed against the result snapshot |
+
+## 17. WE-M1.4.4 implementation status (mark replay)
+
+A mark command changes no logical text offset, no structural address and no container identity, so its mapping is a
+**coordinate identity over a changed snapshot**. The step is still recorded, because mapping stays derived from what executed
+rather than from a snapshot comparison, and so a later milestone can compose it with other step kinds.
+
+| Item | Status after WE-M1.4.4 |
+|---|---|
+| Step kind | the `mark` mapping-step record is published beside the insertion/deletion/replacement and structural records: `container` = the origin-qualified text-bearing container, `startOffset`/`endOffset` = the ordered range the command formatted, `removedLength = insertedLength = 0`, `targetContainer = null`, `affinity` = the ordered range start's affinity (the same convention the text primitive records) |
+| Replay | `applySteps` recognizes the `mark` step and leaves the position untouched — container, offset and affinity all pass through unchanged. Before this milestone a `mark` step was an unknown kind and answered `unmappable`; that fall-through is what made the new case necessary, and an unknown step kind still answers `unmappable` with `mappingForeign` rather than guessing a destination |
+| Caret validity | recomputed against the **result** snapshot through the accepted mechanism, exactly as for text and structural steps. Mark mutation cannot change text, so a caret that was valid stays valid; nothing is snapped or normalized |
+| Selection mapping | anchor and focus roles, logical offsets, affinity and selection direction are preserved for forward and backward selections; grapheme-safe endpoints are required by the accepted caret proof, and an endpoint inside a combining-character grapheme or a ZWJ sequence refuses `selection.cursorNotCaret` rather than moving |
+| Distinctness from no-change | a changed formatting result owns a distinct validated snapshot and a mapping carrying one `mark` step with `commandsApplied: 1`; a command with no canonical effect returns the **origin snapshot identity** with an identity mapping, no step and `commandsApplied: 0`. The two outcomes are distinguishable by snapshot identity and step count, not by comparing documents |
+| Refusals | a collapsed mark command refuses `selection.selectionInvalid` and a cross-container selection refuses `transaction.crossContainerUnsupported`, both before any mapping exists; nothing is published on a refusal |
+| Composition | §8 stays the pinned contract statement: a published mark mapping carries exactly one step, and ordered composition of a mark step with text or structural steps remains WE-M1.4.5's work |
+
+WE-M1.4.4 mapping regression coverage: `tests/m14-4-mark-mapping.test.ts` (23) — forward and backward selections, grapheme-safe
+endpoints, combining-character and ZWJ interior refusal, collapsed-selection refusal, cross-container refusal, identity-coordinate
+mapping through `mapPosition` and `mapSelection`, exact origin/result ownership, and original-snapshot identity on no-change.

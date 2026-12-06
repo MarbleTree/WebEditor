@@ -1,6 +1,6 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.15 | Date: 2026-12-07 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.17 | Date: 2026-12-07 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
@@ -304,9 +304,37 @@ only where the same boundary exists in v2. No finding below may be closed by wea
     canonical gate, reusing that gate's own walk through the shared internal `countShapeNodes` helper in
     `src/validation/model-shape.ts`, so no divergent node-counting definition exists and the upstream validator is unchanged;
     the canonical gate still enforces the allowance over the whole result tree as the authoritative backstop. No new option,
-    allowance, command kind, diagnostic code or public entry point was added; canonical serialization is unchanged; no
-    reference is rewritten or relocated; no mark value is invented or edited; the engine still performs no network, filesystem
-    or process access.
+allowance, command kind, diagnostic code or public entry point was added; canonical serialization is unchanged; no
+reference is rewritten or relocated; no mark value is invented or edited; the engine still performs no network, filesystem
+or process access.
+
+- **WE-M1.4.4 mark mutation (revision 1.17).** The two authorized mark commands introduce no new attack surface and no new
+SEC-xx finding: they add no command kind, no allowance, no option, no diagnostic code, no public entry point and no registry
+write path. The boundary strengthening is recorded against SEC-08 and SEC-11. **SEC-11:** the mark request list is proved
+before use — every kind must sit inside the pinned 25-kind vocabulary, the 6 payload-validated kinds are proved against their
+pinned payload rules and the 19 bare kinds must carry no payload attribute, a duplicated kind and an over-length list refuse
+`transaction.markInvalid` before any mark is copied, and the list stays bounded by the accepted `maxMarkRequests` ceiling, so
+a malformed or oversized mark request cannot accumulate an unbounded temporary record set. The affected-occurrence, structural-change
+and result-node charges are taken from the plan before the allocation they bound, exactly as for the text and structural
+primitives. **SEC-08:** `src/transactions/markMutation.ts` publishes nothing — it returns either a refusal or a record of what
+ran, the private canonical working copy stays unreachable, and only engine-owned frozen result structures and an owned mapping
+reach the caller. Mark mutation cannot author an extension mark, a new style, font or registry definition, or an opaque payload,
+because a mark request carries no extension carrier; unknown and extension mark payloads are never propagated, and unsupported
+semantic attachments are never discarded. Protected text runs (their own `x`/`unknown` payload, a mark payload bag, an unknown or
+`ext:` mark type, or a simultaneous `color` + `highlight` pair) may only be kept whole and untouched, so a mark command cannot
+partition, duplicate or silently invalidate them; a command that would change such a run refuses `transaction.resultInvalid`. A
+selection containing atomic, opaque or other non-text occurrences leaves them verbatim and unmarked rather than interpreting them.
+Local normalization is confined to runs this command created or reconstructed, requires full-record equivalence including every
+mark subtree, and treats protected, opaque, atomic and zero-length occurrences as barriers, so it cannot absorb an unbounded run
+chain. Result-node growth is predicted through the shared `countShapeNodes` gate walk — including nested canonical mark-value
+records such as `ColorValue`, which is the WE-M1.4.3-R1 entry correction — using the same resolved allowance the final canonical
+gate enforces, so prediction and gate cannot drift apart and no divergent counting definition exists. Verified by the suites
+`tests/m14-4-entry-nested-mark-nodes.test.ts` (16), `tests/m14-4-mark-formatting.test.ts` (45), `tests/m14-4-mark-protection.test.ts`
+(21), `tests/m14-4-mark-mapping.test.ts` (23) and `tests/m14-4-mark-budget.test.ts` (31) on top of the unchanged 1,577 inherited
+tests — **1,713 tests across 80 files, 0 failures** — with strict `tsc` clean, the 53 pinned upstream fixtures re-verified against
+`78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, and the published bundle at **364,772 bytes** served with SHA-256
+`e0533f2431a3f521f41bd584e52cf49c62a85c99585efdd3a54d0e0c57344f2f` verified identical to the bundle built in the same run, to the
+`wwwroot/js/engine/index.mjs` asset and to the asset the live Blazor host serves.
     The published bundle is **351,000 bytes** (348,038 at the WE-M1.4.3-R1 head before the closure patch, 346,044 at the
     WE-M1.4.3 head, 328,929 at the CP0 head), same-origin and fingerprinted, served with SHA-256
     `3605ef49f233ca90b0e8adacb39886b6bf85f34215bda9654c3188e942c7f548` verified identical to the bundle built in the same

@@ -2,9 +2,9 @@
 
 **Status:** vocabulary authorized at WE-M1.4.1; per-command implementation status recorded per row.
 **The three text commands are implemented at WE-M1.4.2** (§1 rows and §9); **the two structural commands `splitBlock`
-and `mergeBlocks` are implemented at WE-M1.4.3** (§1 rows and §13); the mark commands remain unimplemented (WE-M1.4.4)
-and multi-command execution remains deferred (WE-M1.4.5).
-**Date:** 2026-12-06
+and `mergeBlocks` are implemented at WE-M1.4.3** (§1 rows and §13); **the two mark commands `setMarks` and `clearMarks`
+are implemented at WE-M1.4.4** (§1 rows, §4 and §14); multi-command execution remains deferred (WE-M1.4.5).
+**Date:** 2026-12-07
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. No canonical inline, block or mark kind is invented here; the kind tables
 are the pinned ones (`src/validation/validator.ts` `BLOCK_TYPES`, `INLINE_TYPES`, `KNOWN_MARK_TYPES`).
@@ -18,8 +18,8 @@ are the pinned ones (`src/validation/validator.ts` `BLOCK_TYPES`, `INLINE_TYPES`
 | `replaceSelection` | `kind, selection, text` | one supported text-bearing container, one atomic operation | WE-M1.4.2 |
 | `splitBlock` | `kind, container, offset, affinity, newId` | a supported paragraph under its existing parent | WE-M1.4.3 |
 | `mergeBlocks` | `kind, first, second` | adjacent compatible paragraphs under the same parent | WE-M1.4.3 |
-| `setMarks` | `kind, selection, marks` | supported existing inline mark vocabulary | WE-M1.4.4 |
-| `clearMarks` | `kind, selection, marks` | explicit removal of supported inline marks | WE-M1.4.4 |
+| `setMarks` | `kind, selection, marks` | supported existing inline mark vocabulary, one text-bearing container | WE-M1.4.4 |
+| `clearMarks` | `kind, selection, marks` | explicit removal of supported inline marks, one text-bearing container | WE-M1.4.4 |
 
 There is no other command kind. A command record carrying a field outside its row is refused with
 `transaction.commandInvalid`; an unknown `kind` is refused with `transaction.commandKindUnknown`.
@@ -69,9 +69,15 @@ font or other registry definition, or an opaque payload. `setMarks` adds or upda
 and preserves unrelated marks; `clearMarks` removes only the explicitly named kinds. Conflicting or unsupported
 combinations refuse; partial modification of an opaque mark or opaque inline payload refuses.
 
-**Implementation status at WE-M1.4.1:** the record shape and every attribute type are proved (`transaction.markInvalid`),
-and an empty mark list is refused rather than treated as a no-op. Membership of `type` in the canonical kind table is
-enforced by the existing mark validation at WE-M1.4.4, when the mark primitives exist.
+**Implementation status at WE-M1.4.4:** the record shape and every attribute type are proved (`transaction.markInvalid`),
+an empty mark list is refused rather than treated as a no-op, and `type` membership in the canonical kind table is now
+enforced at request-normalization time rather than deferred to result validation. The 25 known kinds split into **6
+payload-validated kinds** (`underline`, `strike`, `link`, `color`, `highlight`, `style`) whose payload attributes are
+checked against the accepted mark rules, and **19 bare kinds** (`bold`, `italic`, `subscript`, `superscript`, `code`,
+`smallCaps`, `allCaps`, `hidden`, `font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`,
+`comment`, `insertion`, `deletion`, `formatChange`) whose payload attributes must all be absent. `description` is accepted
+on every kind. An `ext:`-prefixed or otherwise unknown kind refuses `transaction.markInvalid` before any mark is copied, so
+a command can never author an extension mark, a new style, font or other registry definition, or an opaque payload.
 
 ## 5. Refusal conditions common to every command
 
@@ -91,7 +97,9 @@ enforced by the existing mark validation at WE-M1.4.4, when the mark primitives 
 | `splitBlock` without an explicit non-empty `newId` | `invalid` | `transaction.identityInvalid` |
 | working copy above `maxWorkingCopyNodes` | `refused` | `transaction.workingCopyUnavailable` |
 | validated command list holding more than one command (the WE-M1.4.5 boundary) | `refused` | `transaction.primitiveUnavailable` |
-| validated mark command (`setMarks`, `clearMarks`) | `refused` | `transaction.primitiveUnavailable` |
+| mark command naming an unsupported, unknown or `ext:` mark kind, a malformed mark value, or a duplicated kind | `invalid` | `transaction.markInvalid` |
+| mark command whose requested change would create a canonical mark conflict or duplicate | `refused` | `transaction.markInvalid` |
+| mark command over a protected or warning-bearing text run | `refused` | `transaction.resultInvalid` |
 | validated structural command of an unsupported block kind (`splitBlock`/`mergeBlocks` on heading, code, list, blockquote, table, image, horizontal rule, page break, group, opaque) | `refused` | `transaction.resultInvalid` |
 | text command endpoint inside a grapheme cluster | `refused` | `selection.cursorNotCaret` |
 | text command target container is not text-bearing (`list`, `blockquote`, `group`, `table`) | `refused` | `selection.containerNotTextBearing` |
@@ -242,7 +250,7 @@ structural commands already authorized by the matrix, it does not widen the voca
 | Address corrections | every ID-bearing address of the shifted siblings and their ID-bearing descendants is corrected and charged; the preflight walk is remaining-budget-aware (WE-M1.4.3-R1 F02) and bounded in every dimension by the R1 closure patch CP01: it walks with collection-index cursor frames so a child collection is never expanded onto the traversal stack in bulk, stops at allowance + 1 ID-bearing occurrences, inspects at most allowance + 1 child entries, keeps peak pending traversal frames at 1–4 regardless of subtree width, and reports all five work figures in the refusal reason; exhaustion refuses `transaction.budgetExceeded` atomically with no correction record allocated |
 | Budget coverage | `affectedOccurrences` (split `content.length + createdRuns + 2` charging both the retained original and the created tail paragraph, merge `firstBlock.content.length + secondBlock.content.length + 2` charging both the retained first and the retired second paragraph — WE-M1.4.3-R1 F03 plus the R1 closure patch CP02, with the split's lower bound checked before any content scan), `structuralChanges` = 3 (a different resource dimension from `affectedOccurrences`; the two may overlap), `maxAddressCorrections`, `maxResultNodes` predicted before result allocation in the canonical gate's accounting domain through the shared `countShapeNodes` helper (R1 closure CP03) and still enforced by the accepted snapshot walk bound, `maxWorkingCopyNodes`, and the inherited model/wire/diagnostic constraints |
 | Mapping | split and merge step kinds replay per PositionMappingContract §6; both split-boundary affinities, merge offsets, unaffected siblings/descendants, forward and backward selections, logically collapsed selections with differing affinities, valid mapped cross-container selections, grapheme changes at merge joins, foreign/fabricated mappings and exact origin/result ownership are pinned |
-| Still refused | `setMarks`, `clearMarks` (`primitiveUnavailable`); multi-command lists; heading/code splitting; list restructuring; table-row/cell structural editing; cross-parent merge; cross-container deletion or replacement; mark mutation; history/undo/redo; UI and Developer Playground integration |
+| Still refused | multi-command lists; heading/code splitting; list restructuring; table-row/cell structural editing; cross-parent merge; cross-container deletion or replacement; mark mutation across containers; history/undo/redo; UI and Developer Playground integration |
 
 WE-M1.4.3 regression coverage: `tests/m14-3-split-block.test.ts` (47), `tests/m14-3-merge-blocks.test.ts` (25),
 `tests/m14-3-structural-mapping.test.ts` (25), `tests/m14-3-structural-address-correction.test.ts` (20),
@@ -256,3 +264,33 @@ gate-domain requirement boundaries) — 89 new tests, with inherited assertions 
 relocation in `tests/m14-3-split-block.test.ts` now refuses (F01), five `maxAffectedOccurrences` boundaries in `tests/m14-3-structural-atomicity.test.ts` move by one (two by F03, three further by CP02) and three result-node tests in the
 same file measure the requirement in the canonical gate's domain (CP03); each change is justified individually in
 `WE-M1.4.3-R1-Completion.md` §5.
+
+## 14. WE-M1.4.4 — mark mutation coverage
+
+The vocabulary, the block-kind reach table in §2 and every row above §5 are unchanged: WE-M1.4.4 implements the two mark
+commands already authorized by the matrix. It adds no command, no mark kind and no registry capability. The positive
+coverage matrix below was published before any mutation behaviour was implemented, and the implementation is bounded by
+it.
+
+| Item | Implemented coverage |
+|---|---|
+| Text-bearing containers | `paragraph`, `heading`, `code` — the same set `classifyBlockType` reports as text-bearing. `list`, `blockquote`, `group`, `table`, `image`, `horizontalRule`, `pageBreak`, `opaque`, `ext:` and unknown kinds refuse `selection.containerNotTextBearing`, because a mark command needs the container's logical-offset index and none exists |
+| Mark kinds | all 25 pinned `KNOWN_MARK_TYPES`: 6 payload-validated (`underline` style+colour, `strike` double+colour, `link` required `href`+`title`+`target`, `color` required colour, `highlight` required colour, `style` required `styleId`) and 19 bare (`bold`, `italic`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`, `hidden`, `font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange`) which must carry no payload attribute; `description` is accepted on every kind |
+| Refused mark kinds | any `ext:<vendor>.<name>` name, any name outside the pinned vocabulary, and any payload the pinned rules reject — `transaction.markInvalid`, before any mark is copied. Applying an extension or unknown mark type would introduce the accepted `validation.markUnknown` warning, and a mark request carries no extension carrier at all |
+| `setMarks` semantics | replaces the whole mark record of each explicitly named kind — updated in place where the run already carries that kind, appended in request order where it does not — and preserves every other mark of the run verbatim, including its own order. Existing marks are never reordered, and no implicit toggle is introduced |
+| `clearMarks` semantics | removes the explicitly named kinds **by kind only**; the other attributes of a removal request are ignored, because the shared `MarkRequest` record is fully defaulted by normalization and a supplied attribute cannot be distinguished from a defaulted one. Clearing an absent mark reconstructs nothing. It is never "clear all formatting" |
+| Request proof | a `setMarks` request must satisfy the pinned payload rule for its kind, because it describes the whole record the engine leaves behind; a `clearMarks` request proves only its kind. A command naming one kind twice refuses `transaction.markInvalid` (the pinned `validation.markDuplicate` error). A request list longer than `MAX_MARK_REQUESTS_CEILING` refuses before any mark is copied |
+| Non-text occurrences | ordinary `text` runs are the only occurrences a mark command gives marks to. `lineBreak`, `tab`, `image`, `field`, `bookmark`, `noteRef`, `formula`, `symbol`, `contentControl`, `math`, `av:`, `ext:` and `opaque` occurrences inside the selection are preserved verbatim and receive no mark; a selection covering only such occurrences has no canonical effect and commits as a no-change |
+| Protected occurrences | the accepted CP0 predicates decide, unchanged: a run carrying its own `x`/`unknown` payload, a mark carrying a carrier or payload bag, an unknown or extension mark type, or a simultaneous `color` + `highlight` pair may only be kept whole and untouched. A command that would change such a run's mark set refuses `transaction.resultInvalid`; a command that provably changes nothing on it keeps the run verbatim |
+| Zero-length runs | never selected by a half-open interval, kept verbatim, never a merge participant, never re-created; no path in the module builds an empty run |
+| Local normalization | only runs this command created or reconstructed may fold, and only with an immediate equivalent neighbour; equivalence is the full record deep-equal including every mark subtree. Protected, opaque, atomic and zero-length occurrences are barriers, and every inspected neighbour is charged |
+| No-change contract | a command whose requested marks are already exactly present (setting) or already absent (clearing) returns the **origin snapshot identity** with `commandsApplied: 0` and no mapping step — distinct from a changed result, which owns a new snapshot and an identity-coordinate mapping |
+| Position mapping | logical text offsets and structural addresses are unchanged, so the published mapping carries one `mark` step whose replay is a coordinate identity; anchor/focus roles, offsets, affinity and direction are preserved and caret validity is recomputed against the result snapshot |
+| Still refused | cross-container mark mutation (`transaction.crossContainerUnsupported`), collapsed mark commands (`selection.selectionInvalid`), multi-command lists, pending typing marks, automatic registry creation or modification, and any new structural mutation kind |
+
+WE-M1.4.4 regression coverage: `tests/m14-4-entry-nested-mark-nodes.test.ts` (16, the WE-M1.4.3-R1 entry correction),
+`tests/m14-4-mark-formatting.test.ts` (45), `tests/m14-4-mark-protection.test.ts` (21), `tests/m14-4-mark-mapping.test.ts`
+(23), `tests/m14-4-mark-budget.test.ts` (31) — 136 new tests, plus four individually documented assertion corrections in
+`tests/m14-1-r1-null-validation.test.ts`, `tests/m14-1-r1-resource-budget.test.ts`, `tests/m14-1-r1-caller-capture.test.ts`
+and `tests/m14-1-r1-deep-ownership.test.ts`, each of which previously asserted the `primitiveUnavailable` boundary that
+this milestone moved.

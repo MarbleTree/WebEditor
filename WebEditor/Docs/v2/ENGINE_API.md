@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.12 | Date: 2026-12-07 | Status: current for WE-M1.4.3-R1 (structural mutation corrective hardening and its architectural closure: `splitBlock`, `mergeBlocks`)
+Revision: 1.13 | Date: 2026-12-07 | Status: current for WE-M1.4.4 (mark mutation: `setMarks`, `clearMarks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -44,6 +44,10 @@ requires positive semantic authorization (`text`, `lineBreak` and `tab` only), s
 becomes remaining-budget-aware and stops one occurrence past the allowance, and affected-occurrence accounting includes
 the created tail paragraph record while result-node growth is predicted before the corresponding result structures are
 allocated. No entry point, signature or result shape changes.
+Revision 1.13 records the WE-M1.4.4 mark mutation primitives on the same surface: `applyTransaction` now also executes
+`setMarks` and `clearMarks` for a non-collapsed selection inside one supported text-bearing container, `mapPosition` and
+`mapSelection` replay the new `mark` step kind as a coordinate identity, and the only remaining `transaction.primitiveUnavailable`
+refusal is a validated command list holding more than one command. No entry point, signature or result shape changes.
 
 ---
 
@@ -413,7 +417,9 @@ the engine's public surface.
 ### 9.1 Command vocabulary
 
 Seven command kinds, each a closed record (`insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`,
-`mergeBlocks`, `setMarks`, `clearMarks`). Unknown kinds, unknown keys inside a command record, malformed addresses,
+`mergeBlocks`, `setMarks`, `clearMarks`). All seven are now implemented: the only remaining `transaction.primitiveUnavailable`
+refusal is a validated command list holding more than one command (WE-M1.4.5). Unknown kinds, unknown keys inside a command
+record, malformed addresses,
 positions, selections, mark requests and new identities are refused with a named `transaction.*` or reused engine code
 before any working copy is built. Every public position and selection is expressed in the **origin** snapshot's
 coordinate space; a command never reinterprets an origin address as a working-copy address. The supported kinds and
@@ -545,11 +551,18 @@ selection is published rather than collapsed or refused. Caret validity is recom
 merge that creates a grapheme cluster across the former paragraph boundary can legitimately map a caret to `caret: false`;
 no mapped position is implicitly normalized or snapped.
 
+WE-M1.4.4 adds the `mark` step kind to the same replay surface. A mark command changes no logical offset and no structural
+address, so replaying a `mark` step is a **coordinate identity**: the position keeps its container, its offset and its affinity,
+and caret validity is still recomputed against the result snapshot. The step is recorded so the mapping remains derived from
+what executed rather than from a snapshot comparison, and so a later milestone can compose it with other steps. A changed
+formatting result therefore has an identity-coordinate mapping bound to a distinct owned result snapshot, which is how it is
+distinguished from a no-change transaction that returns the origin snapshot with `commandsApplied: 0`.
+
 ### 9.6 What WE-M1.4.2 does not do
 
-`applyTransaction` executes only `insertText`, `deleteSelection` and `replaceSelection`, and only as single-command
+`applyTransaction` executed only `insertText`, `deleteSelection` and `replaceSelection`, and only as single-command
 transactions: a multi-command list, a structural command (`splitBlock`, `mergeBlocks`, `moveBlock`, `wrapBlock`,
-`unwrapBlock`) or a mark command (`setMarks`, `clearMarks`) still refuses as a whole with
+`unwrapBlock`) or a mark command (`setMarks`, `clearMarks`) refused as a whole at that milestone with
 `transaction.primitiveUnavailable`, and no supported prefix of an unsupported list is ever executed. `mapPosition`
 replays insertion, deletion and replacement steps and refuses `unmappable` (with `transaction.mappingForeign` on the
 mapping entry point) for any step kind it cannot yet replay — no destination is guessed. Block splitting and merging
@@ -578,9 +591,10 @@ from the text-mutation module so the future structural and mark primitives reuse
 WE-M1.4.3 implements the two structural commands on the same entry point: `applyTransaction` executes `splitBlock`
 (paragraph blocks only, at a grapheme-safe container-relative logical offset, with an explicit `newId` for the tail) and
 `mergeBlocks` (compatible adjacent paragraphs where the second address is the immediate next sibling of the first).
-Still refused as a whole with `transaction.primitiveUnavailable`: any multi-command list, and the mark commands `setMarks`
-and `clearMarks`. Still out of scope: heading or code splitting, automatic list restructuring, table-row or table-cell
-structural editing, cross-parent merge, cross-container deletion or replacement, mark mutation, multi-command execution,
+At that milestone the remaining `transaction.primitiveUnavailable` refusals were any multi-command list and the mark
+commands `setMarks` and `clearMarks`, which WE-M1.4.4 implements. Still out of scope: heading or code splitting, automatic
+list restructuring, table-row or table-cell structural editing, cross-parent merge, cross-container deletion or replacement,
+cross-container mark mutation, multi-command execution,
 history and undo/redo, Developer Playground and production UI integration, and any upstream `DocumentPlatform` or DJSON
 specification change. Structural commands refuse for paragraph metadata they cannot preserve, for inline occurrences whose
 whole-occurrence relocation is not semantically authorized (WE-M1.4.3-R1 F01 authorizes only `text`, `lineBreak` and `tab`;
@@ -589,6 +603,25 @@ refuses), for protected or warning-bearing content straddling a split boundary, 
 growth exceeds `maxResultNodes`, all with `transaction.resultInvalid` or `transaction.budgetExceeded` and no result or mapping.
 Structural mapping replay is approved for single-command transactions only; ordered composition of structural
 transformations and address corrections remains WE-M1.4.5's work.
+
+WE-M1.4.4 implements the two mark commands on the same entry point: `applyTransaction` executes `setMarks` and `clearMarks`
+for a **non-collapsed** selection inside one supported text-bearing container (`paragraph`, `heading`, `code`). `setMarks`
+replaces the whole mark record of each explicitly named kind — updated in place where the run already carries that kind,
+appended in request order where it does not — and preserves every other mark verbatim; `clearMarks` removes the named kinds
+by kind only and reconstructs nothing when the kind is absent. All 25 pinned mark kinds are nameable, with the 6 payload-validated
+kinds (`underline`, `strike`, `link`, `color`, `highlight`, `style`) proved against their pinned payload rules and the 19 bare
+kinds refusing any payload attribute; `ext:`-prefixed and unknown kinds refuse `transaction.markInvalid` before any mark is
+copied. Non-text occurrences inside the selection (atomic, opaque, `ext:`, `av:`) are preserved verbatim and receive no mark;
+a text run protected by the accepted CP0 predicates (its own `x`/`unknown` payload, a mark payload bag, an unknown or `ext:`
+mark type, or a simultaneous `color` + `highlight` pair) may only be kept whole and untouched, so a command that would change
+its mark set refuses `transaction.resultInvalid`. A collapsed mark command refuses `selection.selectionInvalid`, a cross-container
+selection refuses `transaction.crossContainerUnsupported`, and a request that would create a canonical mark conflict or
+duplicate refuses `transaction.markInvalid` rather than being repaired. Logical text offsets and structural addresses never
+change, so the published mapping carries one `mark` step whose replay is a **coordinate identity** over a distinct owned result
+snapshot; a command with no canonical effect returns the origin snapshot identity under the accepted no-change contract.
+Result-node growth, including every nested canonical mark-value record such as a `ColorValue`, is predicted through the accepted
+shape gate before any result structure is allocated. Still out of scope: cross-container formatting, pending typing marks,
+automatic registry creation or modification, multi-command execution, history and undo/redo, and UI integration.
 
 ### 9.7 Minimal usage
 

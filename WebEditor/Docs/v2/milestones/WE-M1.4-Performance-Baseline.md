@@ -3,9 +3,11 @@
 **Status:** measured at the WE-M1.4.1 checkpoint; re-measured for the text mutation primitives at WE-M1.4.2 (see §11);
 re-measured for the structural mutation primitives at WE-M1.4.3 (see §15); re-measured with bounded-enumeration instrumentation
 for the WE-M1.4.3-R1 corrective patch (see §16); re-measured with five-figure enumeration work and isolated phase attribution
-for the WE-M1.4.3-R1 architectural closure (see §16.7)
-**Date:** 2026-12-07 (WE-M1.4.3-R1 structural measurements; §16.7 re-measured at the closure)
-**Engine build:** WE-M1.4.3-R1 closure | published bundle: 351,000 bytes | node 26.14.0 (§16.7) / 24.22.1 (§16) | unicode
+for the WE-M1.4.3-R1 architectural closure (see §16.7); measured for the mark mutation primitives at WE-M1.4.4 with exact
+charges and isolated phase attribution (see §17)
+**Date:** 2026-12-07 (WE-M1.4.4 mark-mutation measurements; WE-M1.4.3-R1 structural measurements 2026-12-06; §16.7 re-measured
+at the closure)
+**Engine build:** WE-M1.4.4 mark mutation | published bundle: 364,772 bytes | node 26.14.0 (§16.7, §17) / 24.22.1 (§16) | unicode
 17.0 | Intl.Segmenter: true
 
 ```text
@@ -14,7 +16,8 @@ node v26.14.0 · bundle 301974 bytes
 ```
 
 Re-measurement command: `node tools/measure-m1-4-transactions.mjs` from `WebEditor/EditorEngine`, against the
-**published** `dist/webeditor-engine.esm.js` bundle (not the TypeScript sources).
+**published** `dist/webeditor-engine.esm.js` bundle (not the TypeScript sources). The mark-mutation rows in §17 come from
+`node tools/measure-m1-4-4-mark-mutations.mjs`, run the same way against the published bundle.
 
 ## 1. What is and is not measured here
 
@@ -617,3 +620,91 @@ On the wide shape 71.05 of the 85.00 ms/op is working-copy acquisition, so every
 planning, the gate-domain prediction and the bounded enumeration — is about 13.95 ms/op; the 0.18 ms/op (0.2 %) difference
 between allowance 1 and allowance 1,024 isolates enumeration work from the rest; and a refusal raised before any copy is
 taken costs 0.04 ms/op. Allowance 0 is rejected as `validation.settingsInvalid` at ~0.01 ms/op, before any work at all.
+
+## 17. WE-M1.4.4 targeted mark-mutation measurements
+
+Measured with the new tool `tools/measure-m1-4-4-mark-mutations.mjs` on node v26.14.0 against the WE-M1.4.4 bundle (**364,772
+bytes**, +13,772 bytes / +3.92 % over the 351,000-byte WE-M1.4.3-R1 bundle, SHA-256
+`e0533f2431a3f521f41bd584e52cf49c62a85c99585efdd3a54d0e0c57344f2f`, byte-identical to the published `wwwroot/js/engine/index.mjs`
+asset and to the asset the live Blazor host serves). Exit code 0.
+
+### 17.1 Shapes measured
+
+| Shape | source bytes | structural nodes | default allowances | widened allowances |
+|---|---|---|---|---|
+| small document, one 6-code-point run | 251 | 6 | `setMarks` applies | applies; `clearMarks` of the just-set mark answers `no-change` / 0 applied; 1 mapping step |
+| long run, 1,200 code points, one run | 1,445 | 6 | applies | applies |
+| many-run paragraph, 1,200 runs | 36,309 | 1,205 | **refused** / 0 applied · `transaction.budgetExceeded` | applies |
+| run-heavy partial formatting, 200 runs, interior selection | 6,109 | 205 | applies | applies |
+| nested mark value, `color` with a `ColorValue` record | 251 | 6 | applies | applies |
+| bounded normalization chain, 600 equivalent runs one marked | 18,053 | 607 | applies | applies |
+
+The many-run refusal at default allowances is the expected consequence of the accepted `maxAffectedOccurrences` ceiling of
+1,024: a selection over 1,200 runs charges more than the ceiling can allow, so the command refuses rather than materializing
+the oversized result. It applies once the allowance is widened within its ceiling.
+
+### 17.2 Total transaction latency (warm, ms per operation)
+
+| Shape | `setMarks` ms/op | `clearMarks` ms/op |
+|---|---|---|
+| small document (251 B) | 0.2660 | 0.0977 |
+| long run, 1,200 code points (1,445 B) | 0.1873 | 0.0773 |
+| many-run paragraph, 1,200 runs (36,309 B) | 5.2901 | 2.4474 |
+| run-heavy partial formatting, 200 runs (6,109 B) | 0.9847 | 0.4132 |
+| nested mark value with `ColorValue` (251 B) | 0.1068 | 0.0512 |
+| bounded normalization chain, 600 runs (18,053 B) | 3.1141 | 1.2490 |
+
+`clearMarks` is consistently cheaper than `setMarks` on the same shape because it copies the surviving mark records instead of
+building new ones, and the clearing of an already-absent mark short-circuits to `no-change` before any reconstruction.
+
+### 17.3 Isolated phase timings (ms per operation, separated from the totals above)
+
+| Shape | working-copy acquisition alone (canonical print + accepted re-read) | collapsed-selection refusal before any copy | affected-occurrence refusal at allowance 1 | result-node refusal at allowance 1 | no-change `clearMarks` of an absent mark |
+|---|---|---|---|---|---|
+| small document | 0.0516 | 0.0086 | 0.0571 | 0.0604 | 0.0389 |
+| long run, 1,200 code points | 0.0573 | 0.0046 | 0.0672 | 0.0728 | 0.0621 |
+| many-run paragraph, 1,200 runs | 2.3331 | 0.0050 | 2.3196 | 3.7182 | 2.3894 |
+| run-heavy partial formatting, 200 runs | 0.3985 | 0.0027 | 0.4072 | 0.5725 | 0.4077 |
+| nested mark value | 0.0273 | 0.0056 | 0.0606 | 0.0403 | 0.0330 |
+| bounded normalization chain, 600 runs | 1.1948 | 0.0044 | 1.2058 | 1.4643 | 1.1676 |
+
+On the many-run shape the applying `setMarks` total is 5.2901 ms/op while working-copy acquisition alone is 2.3331 ms/op, so
+about 2.96 ms/op is everything after the copy — planning, the shape-gate prediction, reconstruction and normalization. The
+collapsed-selection refusal costs 0.0050 ms/op on the same 36 KB document, which is the preflight bound working: it is refused
+before a copy is taken, so its cost does not scale with the document. The allowance-1 refusals sit at or near the acquisition
+cost, and the result-node refusal is the most expensive of them (3.7182 ms/op on the many-run shape) because the prediction
+walks the affected subtree in the gate's accounting domain.
+
+### 17.4 Exact resource charges (boundary probed one unit below)
+
+| Shape | affected-occurrence charge | result-node requirement |
+|---|---|---|
+| bare mark over one run | 4 | 10 |
+| colour mark over one run (nested `ColorValue`) | 4 | **11** |
+| theme colour mark (nested `ColorValue` with a tint) | 4 | **11** |
+| `link` mark with title and target (no nested record) | 4 | 10 |
+| whole-run colour over an already-marked run | 2 | 10 |
+| long-run partition, 1,200 code points | 4 | 10 |
+| many-run selection, 200 runs | 259 | 336 |
+
+Every row refuses at one unit below its own figure with `transaction.budgetExceeded`, and the refusal reason names the figure
+("the command would read or reconstruct 259 inline occurrences … more than the 258 the affected-occurrence allowance permits";
+"the mark command is predicted to require 336 model nodes, more than the 335 the result model may hold"). The colour rows are
+the direct evidence of the WE-M1.4.3-R1 entry correction: a nested `ColorValue` costs one additional model node, which a
+`1 + marks.length` count would have missed, while a `link` mark — which carries no nested model record — stays at 10.
+
+A run of 1,200 code points costs the same 4 occurrences as a run of 6 code points, so the occurrence charge measures
+**occurrences**, not text length; the 200-run selection charges 259 because the window, the reconstructed runs and the
+normalization neighbours are all counted.
+
+### 17.5 What these numbers do and do not support
+
+Supported: mark mutation is dominated by the accepted working-copy acquisition (canonical print plus re-read), not by mark
+logic; predictable refusals are raised before result allocation and the collapsed-selection refusal is independent of document
+size; the occurrence charge is bounded by occurrence count rather than text length; and the nested mark-value node accounting
+matches the binding canonical gate, since the predicted figure and the gate's own figure refuse at the same boundary.
+
+Not supported and not claimed: no claim is made about browser-side latency, selection rendering or UI responsiveness — these
+measure the engine through its public API on synthetic documents; the heap deltas reported by the tool are noisy (several are
+negative because the garbage collector ran inside the sample) and are recorded, not interpreted; and totals from this section
+are comparable only with other node v26.14.0 rows in this document.

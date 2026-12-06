@@ -2,8 +2,10 @@
 
 **Status:** accepted foundation (implemented at WE-M1.4.1 and WE-M1.4.1-R1, authorized by WE-M1.4 directive revision 2.0;
 the three text mutation primitives are implemented at WE-M1.4.2 and accepted at the WE-M1.4.2-R1 closure; **the two structural
-mutation primitives are implemented at WE-M1.4.3** and submitted for architectural review before WE-M1.4.4 begins)
-**Date:** 2026-12-06 (WE-M1.4.3 structural amendments; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+mutation primitives are implemented at WE-M1.4.3** and accepted at the WE-M1.4.3-R1 architectural closure with its entry
+correction; **the two mark mutation primitives are implemented at WE-M1.4.4** and submitted for architectural review before
+WE-M1.4.5 begins)
+**Date:** 2026-12-07 (WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -382,3 +384,60 @@ Verification: four permanent suites `tests/m14-3-r1-inline-relocation.test.ts` (
 files / 1,577 tests**, exit 0, with all 1,488 inherited tests green and inherited assertions updated only where an accounting
 rule or the relocation policy changed, each justified individually in `WE-M1.4.3-R1-Completion.md` §5. WE-M1.4.4 remains
 unauthorized pending acceptance of this closure record.
+
+## WE-M1.4.4 amendments (mark mutation implementation)
+
+The architect authorized WE-M1.4.4 with one mandatory entry correction to the WE-M1.4.3-R1 record. No decision AD-01…AD-12
+was reversed, no command kind, lifecycle stage, allowance or public entry point was added, and the canonical validator was
+not modified.
+
+**Entry correction (nested mark-value accounting).** The structural split prediction added `1 + content[straddle].marks.length`,
+which counted only the immediate mark records of a reconstructed run and not the nested canonical model records a mark carries
+(such as `Mark.value: ColorValue`). The prediction now adds `countShapeNodes(content[straddle], 'InlineItem', countingLimits).modelNodes`
+for the complete additional inline subtree, reusing the accepted shared helper from `src/validation/model-shape.ts` rather than
+defining a second counting rule. Payload-node accounting on the mark path was verified against the same helper. Regression
+evidence: `tests/m14-4-entry-nested-mark-nodes.test.ts` (16 tests) — unmarked partition, a run carrying multiple simple marks, a
+run carrying a colour mark with a `ColorValue` record, other marks carrying nested model records, shared mark-object references
+charged by occurrence, the effective result-node allowance minus one / at it / plus one, predictable refusal before result
+allocation, and failure atomicity.
+
+**AD-08 realized.** `setMarks` and `clearMarks` execute for a non-collapsed selection inside one supported text-bearing
+container (`paragraph`, `heading`, `code`); a collapsed mark command refuses `selection.selectionInvalid` and a cross-container
+selection refuses `transaction.crossContainerUnsupported`. All 25 pinned mark kinds are nameable, with the 6 payload-validated
+kinds proved against their pinned payload rules and the 19 bare kinds refusing any payload attribute; `ext:`-prefixed and unknown
+kinds refuse `transaction.markInvalid` before any mark is copied, so no extension mark, registry definition or opaque payload can
+be authored. `setMarks` replaces the whole record of each named kind and preserves every other mark verbatim; `clearMarks` removes
+named kinds by kind only and reconstructs nothing when the kind is absent. Neither command toggles.
+
+**AD-09 realized.** A request that would create a canonical mark conflict or duplicate refuses `transaction.markInvalid` rather
+than being repaired, and a request that would introduce a new canonical warning never applies. The accepted CP0 protection
+predicates are reused, not restated: a run carrying its own `x`/`unknown` payload, a mark payload bag, an unknown or `ext:` mark
+type, or a simultaneous `color` + `highlight` pair may only be kept whole and untouched, so a command that would change its mark
+set refuses `transaction.resultInvalid` while a command that changes nothing keeps it verbatim. Non-text occurrences inside the
+selection are preserved verbatim and receive no mark; tolerated zero-length runs are preserved and no new empty run is created.
+
+**AD-10 and AD-12 realized.** Local normalization touches only runs this command created or reconstructed, requires full-record
+equivalence including every mark subtree, treats protected, opaque, atomic and zero-length occurrences as barriers, and charges
+every inspected and materialized occurrence. `maxAffectedOccurrences`, `maxStructuralChanges` and `maxResultNodes` are charged
+from the plan before any result structure is allocated, with result-node growth predicted through the accepted shape gate using
+the same resolved allowance the final canonical gate enforces; `maxAddressCorrections` and `maxInsertedCodePoints` are charged
+zero because mark mutation changes no offset and no address. Final canonical validation remains mandatory.
+
+**Mapping.** The `mark` step kind is added to the replay surface and replays as a coordinate identity, so a changed formatting
+result has an identity-coordinate mapping bound to a distinct owned snapshot, deliberately distinct from a no-change transaction
+that returns the origin snapshot with `commandsApplied: 0`. Before this milestone a `mark` step was an unknown kind and made every
+position in the container `unmappable`; the new replay case is what closed that gap.
+
+**Reported ambiguities (not invented policy).** (1) `MarkRequest` is fully defaulted by normalization, so a supplied attribute
+cannot be distinguished from a defaulted one: `setMarks` therefore replaces the whole record of a named kind and `clearMarks`
+ignores payload attributes on a removal request. (2) Atomic, opaque and other non-text occurrences inside a selection are left
+unmarked rather than refused, because the pinned contract defines no formatting semantics for them. (3) A protected run cannot be
+repaired — a `color` + `highlight` pair cannot be cleared — since clearing it would require interpreting the mark set the
+protection predicate refuses to interpret. (4) Bare `comment`, `insertion`, `deletion` and `formatChange` marks are canonically
+valid but carry no revision semantics in this milestone.
+
+Verification: five new permanent suites `tests/m14-4-entry-nested-mark-nodes.test.ts` (16), `tests/m14-4-mark-formatting.test.ts`
+(45), `tests/m14-4-mark-protection.test.ts` (21), `tests/m14-4-mark-mapping.test.ts` (23), `tests/m14-4-mark-budget.test.ts`
+(31); full suite **80 files / 1,713 tests**, exit 0, with all 1,577 inherited tests green and four inherited assertions updated
+with recorded justification — each previously asserted the `transaction.primitiveUnavailable` boundary this milestone moved, and
+one canonical hex-colour form was corrected. WE-M1.4.5 remains unauthorized pending architectural acceptance of WE-M1.4.4.
