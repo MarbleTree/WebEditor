@@ -9,7 +9,7 @@ resolves to no object; the value is corrected here and in §9. The same revision
 as the implementation under review, which is the **WE-M1.4.3** implementation commit, not the R1 one.
 **Implementation under review (R1):** `25d308b8c6d083421ffbbb843f77307dea3f2395`
 **Repository baseline (R1 architectural closure patch):** `036c25dfb63509675b505c3263e90157e2365d2d`
-**Closure implementation under review:** recorded in §9 once committed
+**Closure implementation under review:** `2cfda280188d21a5531df23b5113021213bf058b` (recorded in §9.1)
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (MarbleTree/DocumentPlatform, corpus `djson-v2-m2`, spec `djson-r0.4`, profile `m1-flow`)
 
 ---
@@ -217,7 +217,7 @@ across four new permanent suites) and 122 .NET tests, all passing.
 | .NET tests (`dotnet test WebEditor.slnx`) | Failed 0, Passed 122, Skipped 0, Total 122 |
 | Canonical byte stability | pinned by the existing canonical suites inside the full TypeScript run |
 | Targeted structural measurements | `session-state/m143-r1-cp01-measure.txt` (see §7) |
-| Linux CI | recorded in §9 below |
+| Linux CI | run `47627556569` (run number 52) conclusion **success** for the pushed closure head `62936f9f4ad6da032a348e6864877d7fda20a732`; recorded in §9.1 below |
 
 ---
 
@@ -323,15 +323,29 @@ R1's commits and CI runs, as observed:
 
 ### 9.1 R1 architectural closure evidence (CP01 / CP02 / CP03)
 
-Recorded once observed; §10 maps the work to the exit gate.
+All four items below are observed values, not projections; §10 maps the work to the exit gate.
 
 - Closure baseline: `036c25dfb63509675b505c3263e90157e2365d2d` (the repository head from which the closure work starts).
 - Closure implementation commit: `2cfda280188d21a5531df23b5113021213bf058b` — `src/transactions/structuralMutation.ts`,
   `src/validation/model-shape.ts`, `src/transactions/execution.ts`, the new `tests/m14-3-r1-cp03-node-prediction.test.ts`,
   the updated `tests/m14-3-r1-address-enumeration.test.ts`, `tests/m14-3-r1-resource-accounting.test.ts` and
   `tests/m14-3-structural-atomicity.test.ts`, and `tools/measure-m1-4-3-structural-mutations.mjs` (8 files, +1,215 / −197).
-- Closure documentation commit: pending — the commit that carries this report.
-- CI run for the closure head: pending.
+- Closure documentation commit: `62936f9f4ad6da032a348e6864877d7fda20a732` — this report plus the corrected contracts,
+  performance baseline, technical-debt register, security register, roadmap, migration log and structural plan (11 files,
+  +453 / −154).
+- CI run for the closure head: **`47627556569`** (run number 52, workflow `WE-M1 toolchain verification`,
+  `.github/workflows/we-m1-toolchain.yml`), event `push` to `master` carrying both closure commits, **conclusion
+  success**, for repository head `62936f9f4ad6da032a348e6864877d7fda20a732`. Because the single push carried the
+  implementation and documentation commits together, this run verifies `2cfda28…` as an ancestor of the pushed head;
+  no separate run exists for the implementation head alone. Job **engine** `146012382909` on `ubuntu-24.04`: every
+  substantive step success — checkout, pinned Node toolchain, `npm ci`, TypeScript strict type check, editor engine build
+  publishing the Blazor asset, upstream fixture provenance, Vitest unit tests, Chromium install, Playwright browser smoke
+  tests, live Blazor host browser interop test (the conditional browser-failure-diagnostics upload step is skipped, as no
+  step failed). Job **host** `146012770892` on `ubuntu-24.04`: every step success — engine bundle published into the Blazor
+  asset root, .NET restore, .NET host build, publish with the generated engine asset verified in the publish output, .NET
+  test suite (xUnit, bUnit, Blazor JS interop).
+- The follow-up commit that records this CI evidence triggers the next run of the same workflow; that run is not claimed
+  here.
 
 ---
 
@@ -370,7 +384,8 @@ allowances. No published snapshot or mapping appears on any refusal, and the ori
 fixtures with provenance verification; canonical byte-stability verification; production build and asset publication at
 351,000 bytes with SHA-256 `3605ef49f233ca90b0e8adacb39886b6bf85f34215bda9654c3188e942c7f548`; Playwright 2 tests; live
 Blazor interop 2 tests; .NET restore, build, publish and 122 tests with 0 failures; the targeted measurement tool runs to
-completion with exit 0 (§6, §7).
+completion with exit 0 (§6, §7); and Linux CI run `47627556569` for the pushed closure head completed with **conclusion
+success** on `ubuntu-24.04` (§9.1).
 
 **6. Documentation accurately describes the implemented guarantees.** The corrections required by the directive were applied:
 the visited-count claim is replaced by the five work figures (§3, §7, and performance baseline §16.4); the refusal-latency
