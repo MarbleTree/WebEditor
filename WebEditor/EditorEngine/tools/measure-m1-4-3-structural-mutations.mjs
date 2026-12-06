@@ -435,14 +435,61 @@ function reasonOf(transaction) {
     return transaction.diagnostics.length === 0 ? '' : transaction.diagnostics[0].message;
 }
 
-function visitedCount(transaction) {
-    const match = /visiting (\d+) ID-bearing occurrences/.exec(reasonOf(transaction));
+// WE-M1.4.3-R1 (CP01): the refusal reason reports the whole work record of the bounded enumeration, so every
+// figure is read back out of it rather than modelled here. Visited occurrences alone do not prove that child
+// enumeration and frame allocation are bounded, so all five are reported.
+// The widest block or inline collection anywhere in the loaded model. This is the quantity an eager traversal
+// would have turned into pending frames, so it is the denominator for the peak pending frame figure.
+function widestCollection(snapshot) {
+    let widest = 0;
+    const plain = JSON.parse(snapshot.canonicalText().text);
 
-    return match === null ? -1 : Number(match[1]);
+    const walk = (value) => {
+        if (Array.isArray(value)) {
+            if (value.length > widest) {
+                widest = value.length;
+            }
+
+            for (const child of value) {
+                walk(child);
+            }
+        } else if (value !== null && typeof value === 'object') {
+            for (const key of Object.keys(value)) {
+                walk(value[key]);
+            }
+        }
+    };
+
+    walk(plain);
+
+    return widest;
+}
+
+// How many structural addresses the command actually rewrites. A refusal has no mapping, which is itself the
+// point: the enumeration stopped before any correction record existed.
+function correctionsOf(transaction) {
+    return correctionCount(transaction.mapping);
+}
+
+function workOf(transaction) {
+    const reason = reasonOf(transaction);
+    const visited = /visiting (\d+) ID-bearing occurrences/.exec(reason);
+    const children = /having inspected (\d+) child entries/.exec(reason);
+    const frames = /created (\d+) traversal frames/.exec(reason);
+    const pending = /at most (\d+) pending at once/.exec(reason);
+    const records = /materialized (\d+) correction records/.exec(reason);
+
+    return {
+        visited: visited === null ? -1 : Number(visited[1]),
+        childrenInspected: children === null ? -1 : Number(children[1]),
+        framesCreated: frames === null ? -1 : Number(frames[1]),
+        peakPendingFrames: pending === null ? -1 : Number(pending[1]),
+        correctionRecords: records === null ? -1 : Number(records[1]),
+    };
 }
 
 console.log('');
-console.log('F02 bounded-enumeration instrumentation (visited counts come from the refusal reason)');
+console.log('F02/CP01 bounded-enumeration instrumentation (every figure comes from the refusal reason)');
 
 for (const shape of ENUMERATION_SHAPES) {
     const snapshot = load(shape.source);
@@ -454,19 +501,104 @@ for (const shape of ENUMERATION_SHAPES) {
 
     for (const allowance of [1, 8, 64, 1024]) {
         const refusal = engine.applyTransaction(snapshot, [command], withCorrectionAllowance(allowance));
-        const visited = visitedCount(refusal);
+        const work = workOf(refusal);
 
         console.log('allowance ' + allowance + ' | outcome: ' + outcomeOf(refusal) +
-            ' | visited: ' + (visited < 0 ? 'n/a (applied)' : visited + (visited === allowance + 1 ? ' = allowance + 1' : ' != allowance + 1')));
+            ' | visited: ' + (work.visited < 0 ? 'n/a (applied)' : work.visited + (work.visited === allowance + 1 ? ' = allowance + 1' : ' != allowance + 1')) +
+            ' | child entries: ' + work.childrenInspected + ' | frames created: ' + work.framesCreated +
+            ' | peak pending frames: ' + work.peakPendingFrames + ' | correction records: ' + work.correctionRecords);
     }
 
+    // The allocation claim CP01 makes is about frames pending, not about occurrences visited: a wide collection
+    // must not become a stack of one frame per sibling. The peak pending count next to the collection width is
+    // the direct evidence, so the width of the widest collection anywhere in the shape is measured out of the
+    // loaded model rather than assumed, and the number of corrections the command actually needs is reported so a
+    // row that cannot refuse at all is not mistaken for a bounded walk.
+    const widest = widestCollection(snapshot);
+    const atOne = engine.applyTransaction(snapshot, [command], withCorrectionAllowance(1));
+    const needed = correctionsOf(engine.applyTransaction(snapshot, [command], withCorrectionAllowance(65536)));
+
+    console.log('corrections needed: ' + needed + ' | widest collection in the shape: ' + widest + ' entries | peak pending frames at allowance 1: ' + workOf(atOne).peakPendingFrames);
+
     const boundedRows = [
-        measure('split refused at allowance 1 (enumeration stops at once)', 100,
+        // The allowance is labelled with the outcome the engine actually produced, so a shape that needs few
+        // corrections (the deep chain needs one) cannot be mistaken for a refusal.
+        measure('split at allowance 0 (' + outcomeOf(engine.applyTransaction(snapshot, [command], withCorrectionAllowance(0))) + ')', 100,
+            () => engine.applyTransaction(snapshot, [command], withCorrectionAllowance(0)).commandsApplied),
+        measure('split at allowance 1 (' + outcomeOf(atOne) + ')', 100,
             () => engine.applyTransaction(snapshot, [command], withCorrectionAllowance(1)).commandsApplied),
-        measure('split refused at allowance 1024', 100,
+        measure('split at allowance 1024', 100,
             () => engine.applyTransaction(snapshot, [command], withCorrectionAllowance(1024)).commandsApplied),
+        // CP01 attribution: the working copy is acquired before the correction preflight runs, so the price of
+        // that acquisition is priced here on its own, through the same public route the engine uses internally
+        // (canonical print, then the accepted reader). The difference between the two refusal rows below is the
+        // cost of everything after the copy exists: acquisition, planning, prediction and enumeration.
+        measure('working-copy acquisition alone (canonical print + accepted re-read)', 100,
+            () => engine.loadDocument(snapshot.canonicalText().text, null).nodeCount),
+        measure('split refused before any working copy (unresolved container)', 100,
+            () => engine.applyTransaction(snapshot, [splitBlock(addressOf(snapshot, shape.container), 999999, 'downstream', shape.newId)], withCorrectionAllowance(1)).commandsApplied),
     ];
 
     console.log('');
     report(boundedRows);
+}
+
+// ---------------------------------------------------------------------------
+// CP02/CP03 (WE-M1.4.3-R1): the resource charges, probed through the public API
+//
+// The affected-occurrence charge and the predicted result-node requirement are engine internals, but each has an
+// observable boundary: the smallest allowance at which the command applies. Probing that boundary prices the charge
+// without restating the rule, and the refusal reason at one below names the figure the engine itself used.
+// ---------------------------------------------------------------------------
+
+const ACCOUNTING_SHAPES = [
+    { name: 'empty paragraph split', source: document([section('s1', [paragraph('pEmpty', '[]'), paragraph('pZ', plainText('xy'))])]), command: (snapshot) => splitBlock(addressOf(snapshot, 'pEmpty'), 0, 'downstream', 'pTailEmpty') },
+    { name: 'split inside one text run', source: document([section('s1', [paragraph('pOne', plainText('abcdef')), paragraph('pZ', plainText('xy'))])]), command: (snapshot) => splitBlock(addressOf(snapshot, 'pOne'), 2, 'downstream', 'pTailOne') },
+    { name: 'boundary split of a three-run paragraph', source: document([section('s1', [paragraph('pThree', '[{"type":"text","text":"ab"},{"type":"text","text":"cd"},{"type":"text","text":"ef"}]'), paragraph('pZ', plainText('xy'))])]), command: (snapshot) => splitBlock(addressOf(snapshot, 'pThree'), 4, 'downstream', 'pTailThree') },
+    { name: 'merge of two single-run paragraphs', source: document([section('s1', [paragraph('pM1', plainText('ab')), paragraph('pM2', plainText('cd'))])]), command: (snapshot) => mergeBlocks(addressOf(snapshot, 'pM1'), addressOf(snapshot, 'pM2')) },
+    { name: 'merge retiring a paragraph with a layout record', source: document([section('s1', ['{"id":"pL1","type":"paragraph","layout":{"width":165,"height":40},"content":[{"text":"ab"}]}', '{"id":"pL2","type":"paragraph","layout":{"width":165,"height":40},"content":[{"text":"cd"}]}'].join(','))]), command: (snapshot) => mergeBlocks(addressOf(snapshot, 'pL1'), addressOf(snapshot, 'pL2')) },
+    { name: 'split whose tail copies a format record', source: document([section('s1', ['{"id":"pFmt","type":"paragraph","format":{"align":"center","indent":{"firstLine":12},"spacing":{"before":6,"after":6}},"content":[{"text":"abcdef"}]}', paragraph('pZ', plainText('xy'))].join(','))]), command: (snapshot) => splitBlock(addressOf(snapshot, 'pFmt'), 2, 'downstream', 'pTailFmt') },
+];
+
+function withAllowances(overrides) {
+    return { limits: Object.assign({ maxAddressCorrections: 65536, maxAffectedOccurrences: 65536, maxResultNodes: 65536 }, overrides) };
+}
+
+// The smallest allowance at which the command applies is the charge. Probing upward from zero is fine here: every
+// shape below is small, and the boundary is what matters, not the search cost.
+function smallestAllowance(snapshot, command, key) {
+    for (let allowance = 0; allowance <= 4096; allowance += 1) {
+        const overrides = {};
+        overrides[key] = allowance;
+        const result = engine.applyTransaction(snapshot, [command], withAllowances(overrides));
+
+        if (result.status === 'applied') {
+            return allowance;
+        }
+    }
+
+    return -1;
+}
+
+console.log('');
+console.log('CP02/CP03 resource charges (boundary probed through the public allowances)');
+
+for (const shape of ACCOUNTING_SHAPES) {
+    const snapshot = load(shape.source);
+    const applied = shape.command(snapshot);
+
+    const occurrenceCharge = smallestAllowance(snapshot, applied, 'maxAffectedOccurrences');
+    const resultNodes = smallestAllowance(snapshot, applied, 'maxResultNodes');
+
+    const occurrenceOverrides = { maxAffectedOccurrences: occurrenceCharge - 1 };
+    const nodeOverrides = { maxResultNodes: resultNodes - 1 };
+    const occurrenceRefusal = engine.applyTransaction(snapshot, [applied], withAllowances(occurrenceOverrides));
+    const nodeRefusal = engine.applyTransaction(snapshot, [applied], withAllowances(nodeOverrides));
+
+    console.log('');
+    console.log('shape: ' + shape.name + ' · ' + shape.source.length + ' source bytes · ' + structuralNodeCount(snapshot) + ' structural nodes');
+    console.log('affected-occurrence charge: ' + occurrenceCharge + ' | one below refuses: ' + outcomeOf(occurrenceRefusal));
+    console.log('  reason: ' + reasonOf(occurrenceRefusal));
+    console.log('result-node requirement: ' + resultNodes + ' (structural walk ' + structuralNodeCount(snapshot) + ') | one below refuses: ' + outcomeOf(nodeRefusal));
+    console.log('  reason: ' + reasonOf(nodeRefusal));
 }

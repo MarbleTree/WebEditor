@@ -10,6 +10,13 @@
 // a refusal at a small allowance against a large subtree names a small count, which no full walk could
 // produce. Timing measurements are not used as evidence here. TD-52 stays open for a compact correction
 // representation; this checkpoint keeps the accepted representation.
+//
+// WE-M1.4.3-R1 (CP01): visiting occurrences is only half the bound. A traversal frame carries cursors into its
+// own child containers, so a wide collection is reached one child at a time instead of being enqueued wholesale.
+// The refusal therefore reports the whole record of work performed - occurrences visited, child entries inspected,
+// traversal frames created and the most frames ever pending at once - and states that no correction record was
+// materialized. Those figures, not timing, are the permanent evidence that child enumeration and temporary
+// traversal allocation are bounded independently of the shape of the document.
 import { describe, test, expect } from 'vitest';
 
 import { loadDocument, createSnapshot, findById } from '../src/api';
@@ -79,6 +86,27 @@ function deepBody(depth: number): string {
     return paragraph('p1', 'abcdef') + ',' + inner + ',' + paragraph('pEnd', 'end');
 }
 
+// Wide AND deep at once: every group level carries `width` sibling paragraphs plus one further nested group, so
+// no allowance can be satisfied by draining one collection at a time, and the pending frames follow the path's
+// depth rather than the widest collection.
+function nestedWide(depth: number, width: number, prefix: string): string {
+    const children: string[] = [];
+
+    if (depth > 0) {
+        children.push(nestedWide(depth - 1, width, prefix + 'a'));
+    }
+
+    for (let index = 1; index <= width; index += 1) {
+        children.push(paragraph(prefix + 'p' + index, 'x'));
+    }
+
+    return '{"id":"' + prefix + 'g","type":"group","blocks":[' + children.join(',') + ']}';
+}
+
+function combinedBody(depth: number, width: number): string {
+    return paragraph('p1', 'abcdef') + ',' + nestedWide(depth, width, 'r') + ',' + paragraph('pEnd', 'end');
+}
+
 function document(body: string): string {
     return '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[' + body + ']}]}';
 }
@@ -97,6 +125,8 @@ function own(body: string): Snapshot {
 const wide = own(wideBody(30));
 const bigTable = own(tableBody(10, 3));
 const deep = own(deepBody(8));
+// Five group levels of five siblings each: 30 ID-bearing occurrences inside the group, one sibling after it.
+const combined = own(combinedBody(4, 5));
 
 function addressIn(snapshotToQuery: Snapshot, id: string): SnapshotAddress {
     const found = findById(snapshotToQuery, id, null);
@@ -226,6 +256,92 @@ describe('wide sibling collections are charged one occurrence each', () => {
 
         expect(result.status).toBe(TRANSACTION_STATUS.applied);
         expect(corrections(result.mapping as TransactionMapping).length).toBe(15);
+    });
+});
+
+describe('the refusal names every kind of work the bounded enumeration did', () => {
+    // CP01: the visited count alone is insufficient evidence. A wide and deep shape is the case where an eager
+    // traversal would allocate one pending frame per sibling at several levels at once, while the cursor-frame
+    // traversal holds one frame per level of the current path.
+    test('a wide and deep shape reports its own work and stops', () => {
+        const result = applyTransaction(combined, [split(addressIn(combined, 'p1'), 2, 'pTail')], settings(6));
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.budgetExceeded);
+        expect(refusalReason(result)).toContain('visiting 7 ID-bearing occurrences');
+        expect(refusalReason(result)).toContain('inspected 6 child entries');
+        expect(refusalReason(result)).toContain('created 7 traversal frames');
+        expect(refusalReason(result)).toContain('at most 6 pending at once');
+        expect(result.mapping === null).toBe(true);
+        expect(result.snapshot === null).toBe(true);
+    });
+
+    // The same shape at its full allowance: 30 occurrences inside the five group levels plus the one sibling after
+    // them. Nothing about the accepted correction representation or its order changes.
+    test('the same wide and deep shape sits at its allowance', () => {
+        const at = applyTransaction(combined, [split(addressIn(combined, 'p1'), 2, 'pTail')], settings(31));
+        const over = applyTransaction(combined, [split(addressIn(combined, 'p1'), 2, 'pTail')], settings(30));
+
+        expect(at.status).toBe(TRANSACTION_STATUS.applied);
+        expect(corrections(at.mapping as TransactionMapping).length).toBe(31);
+        expect(over.status).toBe(TRANSACTION_STATUS.refused);
+        expect(refusalReason(over)).toContain('visiting 31 ID-bearing occurrences');
+    });
+
+    // The width-independence claim, measured: thirty sibling paragraphs never become thirty pending frames, because
+    // the outer sibling loop and each frame's cursor reach one child at a time.
+    test('a thirty-wide sibling collection never holds more than one pending frame', () => {
+        const result = applyTransaction(wide, [split(addressIn(wide, 'p1'), 2, 'pTail')], settings(3));
+
+        expect(refusalReason(result)).toContain('visiting 4 ID-bearing occurrences');
+        expect(refusalReason(result)).toContain('inspected 0 child entries');
+        expect(refusalReason(result)).toContain('created 4 traversal frames with at most 1 pending at once');
+    });
+
+    // A table subtree is the shape where an eager child push would enqueue every row and every cell: the pending
+    // frames stay at the table's own depth (table, row, cell, paragraph) however many rows and cells exist.
+    test('a wide table subtree keeps pending frames at its own depth', () => {
+        const result = applyTransaction(bigTable, [split(addressIn(bigTable, 'p1'), 2, 'pTail')], settings(8));
+
+        expect(refusalReason(result)).toContain('visiting 9 ID-bearing occurrences');
+        expect(refusalReason(result)).toContain('inspected 8 child entries');
+        expect(refusalReason(result)).toContain('created 9 traversal frames with at most 4 pending at once');
+    });
+
+    // Child enumeration is bounded by the same allowance as occurrence processing: at an allowance of one the
+    // traversal inspects exactly one child entry and creates exactly two frames, in a document holding 71.
+    test('an allowance of one inspects one child entry in a 71-occurrence subtree', () => {
+        const result = applyTransaction(bigTable, [split(addressIn(bigTable, 'p1'), 2, 'pTail')], settings(1));
+
+        expect(refusalReason(result)).toContain('visiting 2 ID-bearing occurrences');
+        expect(refusalReason(result)).toContain('inspected 1 child entries and created 2 traversal frames with at most 2 pending at once');
+    });
+
+    // A merge runs the same preflight over the same collection, so the same bound and the same evidence apply.
+    test('a merge refusal reports the same bounded work', () => {
+        const result = applyTransaction(wide, [merge(addressIn(wide, 'p1'), addressIn(wide, 'p2'))], settings(28));
+
+        expect(refusalReason(result)).toContain('visiting 29 ID-bearing occurrences');
+        expect(refusalReason(result)).toContain('created 29 traversal frames with at most 1 pending at once');
+    });
+
+    // Nothing is materialized by a preflight that refuses: the enumeration allocates no structural path and no
+    // correction record, and the published mapping is null, so the claim is stated and separately observed.
+    test('no correction record is materialized by any bounded refusal', () => {
+        const refusals = [
+            applyTransaction(combined, [split(addressIn(combined, 'p1'), 2, 'pTail')], settings(6)),
+            applyTransaction(wide, [split(addressIn(wide, 'p1'), 2, 'pTail')], settings(3)),
+            applyTransaction(bigTable, [split(addressIn(bigTable, 'p1'), 2, 'pTail')], settings(8)),
+            applyTransaction(deep, [split(addressIn(deep, 'p1'), 2, 'pTail')], settings(5)),
+            applyTransaction(wide, [merge(addressIn(wide, 'p1'), addressIn(wide, 'p2'))], settings(28)),
+        ];
+
+        for (const result of refusals) {
+            expect(result.status).toBe(TRANSACTION_STATUS.refused);
+            expect(refusalReason(result)).toContain('materialized 0 correction records');
+            expect(result.mapping === null).toBe(true);
+            expect(result.snapshot === null).toBe(true);
+        }
     });
 });
 

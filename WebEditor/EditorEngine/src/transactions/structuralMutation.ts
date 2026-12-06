@@ -98,18 +98,23 @@
 // Budget units and charging rules. Each rule is stated here so the accounting in code is checkable
 // against a document rather than inferred from it.
 //
-//   maxAffectedOccurrences  unit: inline occurrences plus the created paragraph record
+//   maxAffectedOccurrences  unit: inline occurrences plus the paragraph records the command touches
 //     split: once for every origin occurrence in the paragraph the command partitions (the partition
 //     decision inspects every one of them, including the ones it only re-hosts), plus once for every
 //     result occurrence the command materializes - the two text-run slices of the straddling run when
-//     there is one, and the one created tail paragraph record (AD-S03: the created paragraph is an
-//     occurrence the command materializes, so it is charged rather than omitted). Every other origin
-//     occurrence survives as the same immutable record and is charged once, for being read and re-hosted.
+//     there is one - plus twice for the paragraph records: the retained origin paragraph, whose own
+//     content collection is rewritten, and the created tail paragraph (WE-M1.4.3-R1 CP02: the inherited
+//     charge counted the tail but omitted the origin paragraph, so the accepted resource table and the
+//     implementation disagreed by one for every shape).
 //     merge: once for every origin occurrence in each of the two paragraphs (both collections are read
-//     and the second is re-hosted), plus nothing, because no occurrence and no paragraph record is
-//     rebuilt - the retained paragraph keeps its own record.
-//     merge: once for every origin occurrence in each of the two paragraphs (both collections are read
-//     and the second is re-hosted), plus nothing, because no occurrence is rebuilt.
+//     and the second is re-hosted), plus twice for the paragraph records: the retained paragraph, whose
+//     content collection is extended, and the retired paragraph. No occurrence is rebuilt, because the
+//     merge concatenates the two collections without normalization.
+//     The affected-occurrence allowance and the structural-change allowance measure different resource
+//     dimensions - occurrences read or materialized versus structural nodes changed - and they may overlap:
+//     the created tail paragraph is charged by both, because it is an occurrence the command materializes
+//     and a node the command changes. Neither allowance is a proxy for the other, neither is derived from
+//     the other, and satisfying one says nothing about the other.
 //
 //   maxStructuralChanges    unit: structural nodes the transaction changed
 //     split: 3 - the original paragraph (its own content collection rewritten), the created tail
@@ -132,27 +137,38 @@
 //     not treat as ID-bearing. Every affected sibling and every ID-bearing node below it is corrected,
 //     which is the complete set: a split inserts at index i, so every sibling after i and everything
 //     below them shifts by one; a merge removes index i, so the same set shifts back by one. Compact
-//     prefix transformations are recorded as a future optimization, not implemented here.
-//     Enumeration is budget-aware (WE-M1.4.3-R1 F02): the counter is handed the allowance that is still
-//     unspent and returns as soon as the next ID-bearing occurrence would exceed it, so it visits at most
-//     allowance + 1 occurrences whatever the real size of the subtree below a sibling, it walks
-//     iteratively rather than recursing, and it allocates no structural path and no correction record
-//     while counting. The refusal reason reports the number of occurrences actually visited, which is
-//     permanent evidence that the enumeration stopped at its allowance.
+//     prefix transformations are recorded as a future optimization, not implemented here (TD-52 stays open).
+//     Enumeration is budget-aware (WE-M1.4.3-R1 F02, bounded further by CP01): the counter is handed the
+//     allowance that is still unspent and stops the moment the next ID-bearing occurrence would exceed it.
+//     A traversal frame carries its own container and collection cursors, so a container's children are
+//     materialized one at a time rather than every child of a collection being pushed onto the stack at once.
+//     That bounds three dimensions at once: the ID-bearing occurrences processed (at most allowance + 1),
+//     the child entries inspected (one per occurrence the traversal actually reaches, never one per sibling
+//     of a wide collection) and the traversal frames held at any moment (one per level of the current path,
+//     never one per pending sibling). It allocates no structural path and no correction record while counting.
+//     The refusal reason reports the actual work - occurrences visited, child entries inspected, frames
+//     created, peak pending frames and the correction records materialized - which is the permanent evidence
+//     that enumeration stopped at its allowance rather than after a full walk. A visited count alone would
+//     prove only that processing stopped, not that enumeration or temporary allocation stayed bounded.
 //
 //   maxResultNodes          unit: model nodes the result snapshot may hold
 //     enforced by the accepted snapshot construction path, which is handed the resolved allowance as
 //     its canonical walk bound. The engine therefore measures the actual result - the created
 //     paragraph, the reconstructed text run, the copied format and layout records and every re-hosted
 //     occurrence - rather than estimating growth from the number of created paragraphs (AD-S03).
-//     Predictable growth is additionally charged before allocation (WE-M1.4.3-R1 F03): the plan predicts
-//     the result's structural-walk count - the origin count plus the created paragraph record, plus one
-//     further inline node and one node per mark record of the straddling run when a text run is
-//     reconstructed, and minus the retired paragraph record for a merge - and refuses when that prediction
-//     already exceeds the allowance. The prediction is exact for the walk metric, but the accepted walk
-//     also requires one node of headroom and the canonical reader charges a smaller metric again, so an
-//     allowance sitting exactly at the prediction is still decided by the accepted construction path:
-//     preflight is a lower bound, never a replacement, and final canonical validation stays mandatory.
+//     Predictable growth is additionally charged before allocation (WE-M1.4.3-R1 F03, corrected by CP03):
+//     the prediction is stated in the accounting domain of the accepted canonical gate - `checkModelShape`'s
+//     model-node counter, reached through the shared `countShapeNodes` helper rather than a second definition
+//     of what a model node is - and not in the structural walk's domain, which counts a strict subset of the
+//     same tree and therefore under-charges the document's `meta` record and every copied `ParagraphFormat`
+//     and `BlockLayout` subtree. A split adds the created paragraph record, one further inline node plus one
+//     node per mark of the straddling run when a text run is reconstructed, and the whole format and layout
+//     subtrees the tail copies; a merge retires the second paragraph record together with its own format and
+//     layout subtrees. Because prediction and gate count the same domain, an allowance one below the actual
+//     requirement refuses in preflight and an allowance at it applies. The gate's separate payload counter, charged
+//     against the same allowance for preserved DOM and extension payloads, is checked alongside the model count.
+//     Final canonical validation stays mandatory and remains the authoritative backstop for every constraint
+//     this module does not predict.
 //
 //   maxInsertedCodePoints   0 for both commands: a structural command inserts no text.
 //   maxMarkRequests         0 for both commands: a structural command requests no mark change.
@@ -186,6 +202,8 @@ import { resolvePathValue } from '../traversal/address';
 import { AddressStep, CHILD_CONTAINERS, CONTAINER_CHILD, ID_BEARING_KINDS, StructuralPath, SnapshotAddress, contentIdOf, frozenStep, structuralPathsEqual } from '../traversal/types';
 import { ReferenceEdge } from '../references/types';
 import { Finding } from '../validation/diagnostics';
+import { countShapeNodes } from '../validation/model-shape';
+import { ModelLimits, MODEL_NODE_CEILING } from '../validation/limits';
 import { COMMAND_KIND, TRANSACTION_CODE, TRANSACTION_STATUS, SplitBlockCommand, MergeBlocksCommand } from './types';
 import { TransactionLimits } from './limits';
 import { markSetSemanticallySafe, protectedTextRun } from './textMutation';
@@ -470,61 +488,125 @@ function idBearingSubtree(value: unknown, kind: string, base: StructuralPath, ou
     }
 }
 
-/** One node of the bounded preflight traversal below. */
+/**
+ * One node of the bounded preflight traversal (WE-M1.4.3-R1 CP01). A frame carries its own container and
+ * collection cursors, mirroring the accepted cursor-frame pattern in `traversal/walker.ts`: a container's
+ * children are reached one at a time, so a wide collection never becomes a stack holding one frame per sibling.
+ */
 interface SubtreeFrame {
     value: unknown;
     kind: string;
+    /** True once this frame's own occurrence has been counted, so it is never counted twice. */
+    entered: boolean;
+    /** Which of this kind's child containers the frame is positioned on. */
+    containerIndex: number;
+    /** How far into that container's collection the frame has reached. */
+    cursor: number;
+}
+
+/** The work one bounded enumeration actually did, reported as permanent evidence on refusal. */
+interface EnumerationWork {
+    /** ID-bearing occurrences processed, capped at the unspent allowance plus one. */
+    visited: number;
+    /** Child entries of ID-bearing collections the traversal looked at. */
+    childrenInspected: number;
+    /** Traversal frames allocated for this subtree. */
+    framesCreated: number;
+    /** The most frames this enumeration ever held pending at one moment. */
+    peakPendingFrames: number;
 }
 
 /**
- * WE-M1.4.3-R1 (F02): the number of ID-bearing addresses at or below one occurrence, counted against the
- * allowance that is still unspent. The traversal is iterative and returns the moment the next occurrence
- * would exceed `remaining`, so it visits at most `remaining + 1` occurrences no matter how large the
- * subtree really is, and it allocates no structural path and no correction record while counting. The
- * returned number is the number of occurrences actually visited, which is what the refusal reason reports
- * as permanent evidence that enumeration stopped at its allowance rather than after a full walk.
+ * The next ID-bearing child of a frame, advancing the frame's own cursors. Nothing is materialized for the
+ * children the frame has not reached yet, which is what keeps child enumeration and frame allocation bounded
+ * independently of how wide a collection is.
  */
-function idBearingSubtreeCountWithin(value: unknown, kind: string, remaining: number): number {
-    let visited = 0;
-    const stack: SubtreeFrame[] = [{ value, kind }];
+function nextIdBearingChild(frame: SubtreeFrame): SubtreeFrame | null {
+    const containers = CHILD_CONTAINERS[frame.kind];
 
-    while (stack.length > 0) {
-        const frame = stack.pop() as SubtreeFrame;
+    if (containers === undefined) {
+        return null;
+    }
 
-        visited += 1;
+    const fields = frame.value as Record<string, unknown>;
 
-        if (visited > remaining) {
-            return visited;
-        }
+    while (frame.containerIndex < containers.length) {
+        const container = containers[frame.containerIndex];
 
-        const containers = CHILD_CONTAINERS[frame.kind];
-
-        if (containers === undefined) {
+        if (ID_BEARING_KINDS.indexOf(CONTAINER_CHILD[container]) < 0) {
+            frame.containerIndex += 1;
+            frame.cursor = 0;
             continue;
         }
 
-        const fields = frame.value as Record<string, unknown>;
+        const collection = fields[container];
 
-        for (let order = containers.length - 1; order >= 0; order -= 1) {
-            const container = containers[order];
+        if (!Array.isArray(collection)) {
+            frame.containerIndex += 1;
+            frame.cursor = 0;
+            continue;
+        }
 
-            if (ID_BEARING_KINDS.indexOf(CONTAINER_CHILD[container]) < 0) {
-                continue;
+        if (frame.cursor < collection.length) {
+            const index = frame.cursor;
+            frame.cursor += 1;
+
+            return { value: (collection as unknown[])[index], kind: CONTAINER_CHILD[container], entered: false, containerIndex: 0, cursor: 0 };
+        }
+
+        frame.containerIndex += 1;
+        frame.cursor = 0;
+    }
+
+    return null;
+}
+
+/**
+ * WE-M1.4.3-R1 (F02, bounded further by CP01): the number of ID-bearing addresses at or below one occurrence,
+ * counted against the allowance that is still unspent. The traversal is iterative and stops the moment the next
+ * occurrence would exceed `remaining`, so it processes at most `remaining + 1` occurrences no matter how large
+ * the subtree really is. Because a frame carries its own cursors, child enumeration is bounded by the same
+ * allowance rather than by the width of the widest collection on the path, and the frames held pending at any
+ * moment are bounded by the depth of the current path rather than by the number of pending siblings. No structural
+ * path and no correction record is allocated while counting. The returned record is the actual work performed,
+ * which the refusal reason reports as evidence that enumeration stopped at its allowance.
+ */
+function idBearingSubtreeCountWithin(value: unknown, kind: string, remaining: number): EnumerationWork {
+    let visited = 0;
+    let childrenInspected = 0;
+    let framesCreated = 1;
+    let peakPendingFrames = 1;
+    const stack: SubtreeFrame[] = [{ value, kind, entered: false, containerIndex: 0, cursor: 0 }];
+
+    while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+
+        if (!frame.entered) {
+            frame.entered = true;
+            visited += 1;
+
+            if (visited > remaining) {
+                break;
             }
+        }
 
-            const collection = fields[container];
+        const child = nextIdBearingChild(frame);
 
-            if (!Array.isArray(collection)) {
-                continue;
-            }
+        if (child === null) {
+            stack.pop();
+            continue;
+        }
 
-            for (let index = collection.length - 1; index >= 0; index -= 1) {
-                stack.push({ value: collection[index], kind: CONTAINER_CHILD[container] });
-            }
+        childrenInspected += 1;
+        framesCreated += 1;
+        stack.push(child);
+
+        if (stack.length > peakPendingFrames) {
+            peakPendingFrames = stack.length;
         }
     }
 
-    return visited;
+    return { visited, childrenInspected, framesCreated, peakPendingFrames };
 }
 
 /** The paragraph the story proves for one address, or a refusal outcome explaining its absence. */
@@ -553,19 +635,95 @@ function paragraphProof(origin: Snapshot, address: SnapshotAddress, label: strin
 }
 
 /** The whole of one structural command: plan, charge, execute, correct. Nothing is published here. */
-export function applyStructuralMutationCommand(workingModel: DocumentModel, origin: Snapshot, command: unknown, limits: TransactionLimits): StructuralMutationOutcome {
+export function applyStructuralMutationCommand(workingModel: DocumentModel, origin: Snapshot, command: unknown, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
     if (command !== null && typeof command === 'object' && (command as { kind?: string }).kind === COMMAND_KIND.splitBlock) {
-        return applySplit(workingModel, origin, command as SplitBlockCommand, limits);
+        return applySplit(workingModel, origin, command as SplitBlockCommand, limits, modelLimits);
     }
 
     if (command !== null && typeof command === 'object' && (command as { kind?: string }).kind === COMMAND_KIND.mergeBlocks) {
-        return applyMerge(workingModel, origin, command as MergeBlocksCommand, limits);
+        return applyMerge(workingModel, origin, command as MergeBlocksCommand, limits, modelLimits);
     }
 
     return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'this primitive executes paragraph structural commands only.');
 }
 
-function applySplit(workingModel: DocumentModel, origin: Snapshot, command: SplitBlockCommand, limits: TransactionLimits): StructuralMutationOutcome {
+/** What the shared correction preflight did, reported verbatim when it refuses. */
+interface CorrectionPreflight {
+    exceeded: boolean;
+    visited: number;
+    childrenInspected: number;
+    framesCreated: number;
+    peakPendingFrames: number;
+}
+
+/**
+ * The correction preflight both commands share: every affected sibling subtree is enumerated against the
+ * allowance that is still unspent before a single correction record exists, and the work actually performed is
+ * reported rather than inferred, so a refusal names the enumeration it really did.
+ */
+function correctableSiblingsWithin(collection: unknown[], fromIndex: number, siblingKind: string, allowance: number): CorrectionPreflight {
+    let visited = 0;
+    let childrenInspected = 0;
+    let framesCreated = 0;
+    let peakPendingFrames = 0;
+
+    for (let index = fromIndex; index < collection.length; index += 1) {
+        const work = idBearingSubtreeCountWithin(collection[index], siblingKind, allowance - visited);
+
+        visited += work.visited;
+        childrenInspected += work.childrenInspected;
+        framesCreated += work.framesCreated;
+
+        if (work.peakPendingFrames > peakPendingFrames) {
+            peakPendingFrames = work.peakPendingFrames;
+        }
+
+        if (visited > allowance) {
+            return { exceeded: true, visited, childrenInspected, framesCreated, peakPendingFrames };
+        }
+    }
+
+    return { exceeded: false, visited, childrenInspected, framesCreated, peakPendingFrames };
+}
+
+/** The refusal a correction preflight produces, carrying the enumeration's own evidence. */
+function correctionRefusal(label: string, allowance: number, preflight: CorrectionPreflight): StructuralMutationOutcome {
+    return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the ' + label + ' would correct more structural addresses than the ' + allowance + ' the transaction may publish; bounded enumeration stopped after visiting ' + preflight.visited + ' ID-bearing occurrences, one past the allowance, having inspected ' + preflight.childrenInspected + ' child entries and created ' + preflight.framesCreated + ' traversal frames with at most ' + preflight.peakPendingFrames + ' pending at once, so it never walked the rest of the subtree and materialized 0 correction records.');
+}
+
+/**
+ * The allowances the prediction traversal counts under. A gate run that trips reports a count capped at its own
+ * allowance, which would hide the very over-run the prediction exists to detect, so the node allowance is raised
+ * to the contract's ceiling while every other allowance stays the resolved record's. The traversal therefore visits
+ * exactly the nodes the final gate would visit, and the private working copy is already bounded by the working-copy
+ * allowance, so counting cannot be asked to walk an unbounded document.
+ */
+function countingLimitsOf(modelLimits: ModelLimits): ModelLimits {
+    return {
+        maxBlockDepth: modelLimits.maxBlockDepth,
+        maxListDepth: modelLimits.maxListDepth,
+        maxTableDepth: modelLimits.maxTableDepth,
+        maxNodes: MODEL_NODE_CEILING,
+        maxTextRunCodePoints: modelLimits.maxTextRunCodePoints,
+        maxInlineExtensionBytes: modelLimits.maxInlineExtensionBytes,
+        maxResourceInlineBytes: modelLimits.maxResourceInlineBytes,
+    };
+}
+
+/**
+ * The model nodes the canonical gate charges for a paragraph's format or layout subtree. A paragraph that carries
+ * no such record costs nothing at all, so the subtree is counted only when the record is actually present; the
+ * gate never visits an absent record, and counting its root would over-charge the prediction.
+ */
+function subtreeNodes(value: unknown, kind: string, modelLimits: ModelLimits): number {
+    if (value === null || value === undefined) {
+        return 0;
+    }
+
+    return countShapeNodes(value, kind, modelLimits).modelNodes;
+}
+
+function applySplit(workingModel: DocumentModel, origin: Snapshot, command: SplitBlockCommand, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
     const containerAddress = command.container;
     const proof = paragraphProof(origin, containerAddress, 'split');
 
@@ -620,6 +778,13 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the paragraph carries a semantic attachment this checkpoint cannot preserve across a split, so the split refuses rather than dropping the attachment or inventing a precedence rule.');
     }
 
+    // WE-M1.4.3-R1 (CP02): the cheapest honest lower bound on the charge is checked before any scanning, so an
+    // oversized inline collection is refused without a partition or relocation pass. A split always affects both
+    // paragraph records, so the paragraph's own run count plus two is already a floor on the charge.
+    if (content.length + 2 > limits.maxAffectedOccurrences) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the paragraph already holds ' + content.length + ' inline occurrences, so even a split on a boundary between whole runs would affect at least ' + (content.length + 2) + ' inline and paragraph occurrences, more than the ' + limits.maxAffectedOccurrences + ' the transaction may charge; the split refuses before scanning the occurrence partition.');
+    }
+
     // The occurrence partition (AD-S01). An occurrence ending at the offset stays in the head; an
     // occurrence starting at the offset moves to the tail, which is what moves a zero-length
     // occurrence sitting exactly at the offset. The rule is independent of affinity.
@@ -669,8 +834,11 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
         }
     }
 
+    // WE-M1.4.3-R1 (CP02): the charge is final. A split affects every inline occurrence of the origin paragraph
+    // (each is either re-hosted or partitioned), plus the two runs when the boundary partitions a text run, plus
+    // both paragraph records: the retained origin paragraph and the created tail paragraph.
     const createdRuns = straddle >= 0 ? 2 : 0;
-    const affectedOccurrences = content.length + createdRuns + 1;
+    const affectedOccurrences = content.length + createdRuns + 2;
     const structuralChanges = 3;
 
     if (affectedOccurrences > limits.maxAffectedOccurrences) {
@@ -681,15 +849,35 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would change ' + structuralChanges + ' structural nodes, more than the ' + limits.maxStructuralChanges + ' the transaction may change; the refusal happens before any result node is allocated.');
     }
 
-    // WE-M1.4.3-R1 (F03): predictable result-node growth is charged before the result is allocated. The
-    // walk the accepted allowance measures visits the document, every section, every block, every inline
-    // occurrence and every mark, so a split grows it by the created paragraph, and by one further inline
-    // node plus one node per mark record when the straddling run is rebuilt into two runs whose marks are
-    // shared by both halves. A merge only retires a paragraph, so it shrinks.
-    const predictedNodes = origin.structuralNodeCount() + 1 + (straddle >= 0 ? 1 + content[straddle].marks.length : 0);
+    // WE-M1.4.3-R1 (F03, corrected by CP03): the prediction is expressed in the accounting domain the final
+    // canonical gate uses, not the structural walk's. `countShapeNodes` runs that gate's own traversal over the
+    // private working copy, so the origin figure and the result figure differ by exactly the nodes this command
+    // creates: one paragraph record, plus - only when the boundary partitions a text run - one further inline
+    // record and one mark record per mark the partitioned run carries. The tail's format and layout are deep
+    // copies, and each copy costs exactly the nodes the gate counts inside that subtree: a format subtree is its
+    // own record plus its indent and spacing records, a layout subtree is its own record plus its width and height
+    // records. A record that carries no value costs nothing, which is why the copies are counted from the actual
+    // values instead of assumed, and why formatting and layout do cost nodes under this walk.
+    const countingLimits = countingLimitsOf(modelLimits);
+    const originShape = countShapeNodes(workingModel, 'Document', countingLimits);
+    let predicted = originShape.modelNodes + 1;
 
-    if (predictedNodes > limits.maxResultNodes) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would publish a result whose canonical walk accounts to ' + predictedNodes + ' nodes, more than the ' + limits.maxResultNodes + ' the transaction may hold; the refusal happens before the tail paragraph or either reconstructed run is allocated.');
+    if (straddle >= 0) {
+        predicted += 1 + content[straddle].marks.length;
+    }
+
+    predicted += subtreeNodes(block.format, 'ParagraphFormat', countingLimits);
+    predicted += subtreeNodes(block.layout, 'BlockLayout', countingLimits);
+
+    if (predicted > modelLimits.maxNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split is predicted to require ' + predicted + ' model nodes, more than the ' + modelLimits.maxNodes + ' the result model may hold; the split refuses before materializing either result paragraph, and the final canonical gate would have refused the same result.');
+    }
+
+    // The same gate keeps a second counter, for carrier and unknown payload nodes, and charges it against the
+    // same allowance. A split cannot reduce it: the tail paragraph carries no carrier and no unknown payload, so
+    // the working copy's payload count is already a lower bound on the result's.
+    if (originShape.payloadNodes > modelLimits.maxNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the private working copy already carries ' + originShape.payloadNodes + ' payload nodes, more than the ' + modelLimits.maxNodes + ' the result model may hold; a split creates no payload of its own and re-hosts the tail\'s carrier and unknown payload as none, so the split refuses before materializing either result paragraph.');
     }
 
     const ownStep = path[path.length - 1] as AddressStep;
@@ -708,16 +896,12 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
 
     const siblingKind = CONTAINER_CHILD[ownStep.container];
 
-    // Correction preflight: the enumeration is counted before a single correction record exists.
-    let correctionCount = 0;
+    // Correction preflight: the enumeration is counted, and its own work measured, before a single correction
+    // record exists.
+    const preflight = correctableSiblingsWithin(collection, ownStep.index + 1, siblingKind, limits.maxAddressCorrections);
 
-    for (let index = ownStep.index + 1; index < collection.length; index += 1) {
-        const remaining = limits.maxAddressCorrections - correctionCount;
-        correctionCount += idBearingSubtreeCountWithin(collection[index], siblingKind, remaining);
-
-        if (correctionCount > limits.maxAddressCorrections) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would correct more structural addresses than the ' + limits.maxAddressCorrections + ' the transaction may publish; bounded enumeration stopped after visiting ' + correctionCount + ' ID-bearing occurrences, one past the allowance, so it never walked the rest of the subtree and no correction record was allocated.');
-        }
+    if (preflight.exceeded) {
+        return correctionRefusal('split', limits.maxAddressCorrections, preflight);
     }
 
     // Execution. Only the ordinary text run straddling the boundary is rebuilt; every other run keeps
@@ -813,7 +997,7 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
     };
 }
 
-function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: MergeBlocksCommand, limits: TransactionLimits): StructuralMutationOutcome {
+function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: MergeBlocksCommand, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
     const firstAddress = command.first;
     const secondAddress = command.second;
     const firstPath = firstAddress.path;
@@ -910,30 +1094,44 @@ function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: Merg
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the two paragraphs do not carry equivalent understood paragraph formatting or layout, so the merge refuses rather than silently discarding one side\'s metadata.');
     }
 
-    for (const moved of secondBlock.content) {
-        if (!relocationAuthorized(moved)) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the retired paragraph holds an inline occurrence of kind ' + moved.type + ' that the whole-occurrence relocation policy does not authorize, so the merge refuses rather than re-hosting content whose contextual semantics are not established.');
-        }
-    }
-
-    const affectedOccurrences = firstBlock.content.length + secondBlock.content.length;
+    // WE-M1.4.3-R1 (CP02): the charge is exact and computable from the two collection lengths alone, so it is
+    // checked before the relocation scan. It counts every inline occurrence the merge reads or re-hosts plus both
+    // paragraph records: the retained first paragraph and the retired second paragraph. The separate structural-change
+    // allowance below measures a different resource dimension and may overlap this count.
+    const affectedOccurrences = firstBlock.content.length + secondBlock.content.length + 2;
     const structuralChanges = 3;
 
     if (affectedOccurrences > limits.maxAffectedOccurrences) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would read or re-host ' + affectedOccurrences + ' inline occurrences, more than the ' + limits.maxAffectedOccurrences + ' the transaction may touch; the refusal happens before any result node is allocated.');
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would read or re-host ' + affectedOccurrences + ' occurrences - every inline occurrence of both paragraphs and both paragraph records, the retained first and the retired second - more than the ' + limits.maxAffectedOccurrences + ' the transaction may touch; the refusal happens before any result node is allocated.');
     }
 
     if (structuralChanges > limits.maxStructuralChanges) {
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would change ' + structuralChanges + ' structural nodes, more than the ' + limits.maxStructuralChanges + ' the transaction may change; the refusal happens before any result node is allocated.');
     }
 
-    // WE-M1.4.3-R1 (F03): the merge creates no paragraph record and rebuilds no occurrence, so its only
-    // predictable walk growth is the retired paragraph itself. Charging it here means an allowance already
-    // below the result refuses before the concatenated collection exists.
-    const predictedNodes = origin.structuralNodeCount() - 1;
+    for (const moved of secondBlock.content) {
+        if (!relocationAuthorized(moved)) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the retired paragraph holds an inline occurrence of kind ' + moved.type + ' that the whole-occurrence relocation policy does not authorize, so the merge refuses rather than re-hosting content whose contextual semantics are not established.');
+        }
+    }
 
-    if (predictedNodes > limits.maxResultNodes) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would publish a result whose canonical walk accounts to ' + predictedNodes + ' nodes, more than the ' + limits.maxResultNodes + ' the transaction may hold; the refusal happens before the concatenated collection is allocated.');
+    // WE-M1.4.3-R1 (F03, corrected by CP03): the prediction is expressed in the accounting domain the final
+    // canonical gate uses. A merge retires the second paragraph record and, with it, the format and layout subtrees
+    // that hung below it; the retained first paragraph keeps its own, and no occurrence is created. Counting the
+    // retired subtrees through the same helper is what makes the figure agree with the gate rather than with the
+    // structural walk, which never visits those subtrees at all.
+    const countingLimits = countingLimitsOf(modelLimits);
+    const originShape = countShapeNodes(workingModel, 'Document', countingLimits);
+    const predicted = originShape.modelNodes - 1 - subtreeNodes(secondBlock.format, 'ParagraphFormat', countingLimits) - subtreeNodes(secondBlock.layout, 'BlockLayout', countingLimits);
+
+    if (predicted > modelLimits.maxNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge is predicted to require ' + predicted + ' model nodes, more than the ' + modelLimits.maxNodes + ' the result model may hold; the merge refuses before the concatenated collection is allocated, and the final canonical gate would have refused the same result.');
+    }
+
+    // The gate's payload counter is charged against the same allowance. A merge can only reduce it, because the
+    // retired paragraph's carrier and unknown payload are the only payload the operation removes.
+    if (originShape.payloadNodes > modelLimits.maxNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the private working copy already carries ' + originShape.payloadNodes + ' payload nodes, more than the ' + modelLimits.maxNodes + ' the result model may hold; a merge creates no payload of its own, so the merge refuses before the concatenated collection is allocated.');
     }
 
     const parent = resolvePathValue(workingModel, firstParent, depthBound);
@@ -950,15 +1148,10 @@ function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: Merg
 
     const siblingKind = CONTAINER_CHILD[firstOwn.container];
 
-    let correctionCount = 0;
+    const preflight = correctableSiblingsWithin(collection, secondOwn.index + 1, siblingKind, limits.maxAddressCorrections);
 
-    for (let index = secondOwn.index + 1; index < collection.length; index += 1) {
-        const remaining = limits.maxAddressCorrections - correctionCount;
-        correctionCount += idBearingSubtreeCountWithin(collection[index], siblingKind, remaining);
-
-        if (correctionCount > limits.maxAddressCorrections) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would correct more structural addresses than the ' + limits.maxAddressCorrections + ' the transaction may publish; bounded enumeration stopped after visiting ' + correctionCount + ' ID-bearing occurrences, one past the allowance, so it never walked the rest of the subtree and no correction record was allocated.');
-        }
+    if (preflight.exceeded) {
+        return correctionRefusal('merge', limits.maxAddressCorrections, preflight);
     }
 
     // Execution. The two inline collections are concatenated in logical order with no normalization,

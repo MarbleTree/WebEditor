@@ -176,7 +176,31 @@ export interface ShapeFaultSink {
 const MODEL_DEPTH_FACTOR = 4;
 const PAYLOAD_DEPTH_BOUND = 256;
 
-export function checkModelShape(model: unknown, sink: ShapeFaultSink, limits: ModelLimits): boolean {
+/**
+ * WE-M1.4.3-R1 (CP03): what the gate actually counted. `modelNodes` is the canonical model-node allowance
+ * domain - every node the gate charges against `limits.maxNodes` through the model counter, which is a strict
+ * superset of the structural walk's count because it also charges the document's `meta`, `settings` and
+ * `styles` records, paragraph format and block layout records and their nested value records, and registry
+ * entries. `payloadNodes` is the separate counter the gate keeps for preserved DOM and extension payloads, which
+ * is charged against the same `limits.maxNodes`. The structural mutation preflight needs both, so the gate
+ * reports them instead of only a boolean, and the counting traversal is shared rather than restated.
+ */
+export interface ShapeTally {
+    modelNodes: number;
+    payloadNodes: number;
+}
+
+/** The tally a gate run produced, alongside whether the model was accepted. */
+interface ShapeGateResult extends ShapeTally {
+    accepted: boolean;
+}
+
+/**
+ * The gate itself, parameterized by the kind the root value is read as. `checkModelShape` is the public entry
+ * and always reads the root as a `Document`; `countShapeNodes` below runs this same traversal over a subtree
+ * root. Nothing about the traversal's decisions changes between the two entry points.
+ */
+function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, limits: ModelLimits): ShapeGateResult {
     let faults = 0;
     let modelNodes = 0;
     let payloadNodes = 0;
@@ -211,7 +235,7 @@ export function checkModelShape(model: unknown, sink: ShapeFaultSink, limits: Mo
         close?: boolean;
     };
 
-    const stack: WorkItem[] = [{ value: model, kind: 'Document', path: '', depth: 0, close: false }];
+    const stack: WorkItem[] = [{ value: model, kind: rootKind, path: '', depth: 0, close: false }];
 
     // The objects on the current root-to-node path. A value that is its own ancestor is a cyclic
     // object graph, which the contract does not permit; content that merely appears twice in
@@ -698,5 +722,31 @@ export function checkModelShape(model: unknown, sink: ShapeFaultSink, limits: Mo
         }
     }
 
-    return faults === 0;
+    return { accepted: faults === 0, modelNodes, payloadNodes };
+}
+
+export function checkModelShape(model: unknown, sink: ShapeFaultSink, limits: ModelLimits): boolean {
+    return runShapeGate(model, 'Document', sink, limits).accepted;
+}
+
+/** A sink that discards findings, used when only the gate's tally is wanted. */
+const SILENT_SHAPE_SINK: ShapeFaultSink = {
+    add(): void {
+        // Counting only: a value handed to countShapeNodes has already been gate-checked, so any finding
+        // here would be a duplicate of one the caller already reported.
+    },
+};
+
+/**
+ * WE-M1.4.3-R1 (CP03): count the nodes the canonical gate would charge for one value, using the accepted
+ * traversal rather than a second definition of what a model node is. The sink is silent because a value this
+ * helper is handed has already been through the gate, so only the tally is wanted; the counting rules, the
+ * depth bound and the payload counter are the gate's own. `kind` names the gate-table entry the root is read
+ * as, which lets a caller count a `ParagraphFormat` or `BlockLayout` subtree the same way the whole-document
+ * walk counts it.
+ */
+export function countShapeNodes(value: unknown, kind: string, limits: ModelLimits): ShapeTally {
+    const tally = runShapeGate(value, kind, SILENT_SHAPE_SINK, limits);
+
+    return { modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes };
 }

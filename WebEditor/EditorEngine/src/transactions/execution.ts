@@ -309,9 +309,11 @@ function workingCopyModelLimitsOf(inherited: ModelLimits, limits: TransactionLim
 
 /**
  * WE-M1.4.2-R1 (CP03): the model allowances the result snapshot is built under, the same effective records
- * the origin was built under with only the node allowance narrowed by the result budget.
+ * the origin was built under with only the node allowance narrowed by the result budget. WE-M1.4.3-R1 (CP03)
+ * returns the complete resolved record rather than a partial override, because the structural primitive has to
+ * predict result-node growth in exactly the domain this record feeds to the canonical gate.
  */
-function resultModelLimitsOf(inherited: ModelLimits, limits: TransactionLimits): ModelLimitOverrides {
+function resultModelLimitsOf(inherited: ModelLimits, limits: TransactionLimits): ModelLimits {
     return {
         maxBlockDepth: inherited.maxBlockDepth,
         maxListDepth: inherited.maxListDepth,
@@ -320,7 +322,7 @@ function resultModelLimitsOf(inherited: ModelLimits, limits: TransactionLimits):
         maxTextRunCodePoints: inherited.maxTextRunCodePoints,
         maxInlineExtensionBytes: inherited.maxInlineExtensionBytes,
         maxResourceInlineBytes: inherited.maxResourceInlineBytes,
-    } as ModelLimitOverrides;
+    };
 }
 
 /**
@@ -525,12 +527,16 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // correction record exists, so a predictable over-budget mutation refuses without paying for the
     // oversized result. A precondition fault carries the typed status the selection contract already uses,
     // so the refusal keeps that status.
+    // WE-M1.4.3-R1 (CP03): the result model allowances are resolved here rather than at publication, because
+    // the structural primitive predicts result-node growth through the same accounting the canonical gate at
+    // step 10e enforces. One resolved record serves both, so the two cannot drift apart.
+    const resultModelLimits: ModelLimits = resultModelLimitsOf(inheritedModel, limits);
     let changed = false;
     let textStep: MappingStepRecord | null = null;
     let structuralOutcome: StructuralMutationOutcome | null = null;
 
     if (structural) {
-        const outcome = applyStructuralMutationCommand(copy.model as DocumentModel, origin, command, limits);
+        const outcome = applyStructuralMutationCommand(copy.model as DocumentModel, origin, command, limits, resultModelLimits);
 
         if (!outcome.ok) {
             return refuse(outcome.status, outcome.code, outcome.diagnostics[0].message, outcome.diagnostics, maxFindings);
@@ -584,8 +590,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // (TD-49 is resolved by this exact inheritance).
     // WE-M1.4.3-CP0 (C01): the diagnostic allowance is the origin's own allowance narrowed by a transaction
     // option, so the result snapshot can never report more findings than the origin was prepared to carry.
-    const resultModelLimits: ModelLimitOverrides = resultModelLimitsOf(inheritedModel, limits);
-
+    // The model allowances themselves were resolved above, before execution, and are reused here unchanged.
     const built = createSnapshot(copy.model as DocumentModel, {
         limits: resultModelLimits,
         wire,

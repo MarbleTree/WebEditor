@@ -17,7 +17,8 @@ import { SnapshotAddress } from '../src/traversal/types';
 import { SplitBlockCommand, MergeBlocksCommand, TransactionResult } from '../src/transactions/types';
 import { TRANSACTION_STATUS, TRANSACTION_CODE } from '../src/transactions/types';
 import { SEVERITY_WARNING } from '../src/validation/diagnostics';
-import { SHAPE_LIMIT_CODE } from '../src/validation/model-shape';
+import { countShapeNodes } from '../src/validation/model-shape';
+import { defaultModelLimits } from '../src/validation/limits';
 import { TRANSACTION_LIMIT_KEYS } from '../src/transactions/limits';
 
 const tinySource = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"text":"abcdef"}]},{"id":"p2","type":"paragraph","content":[{"text":"ghij"}]}]}]}';
@@ -80,6 +81,28 @@ function nothingPublished(result: TransactionResult): boolean {
     return result.snapshot === null && result.mapping === null;
 }
 
+/**
+ * The model nodes the canonical gate charges for a published snapshot. A snapshot does not expose its model, but
+ * it does print its canonical form, and canonical byte-stability is separately verified, so re-reading that form
+ * and running the gate's own counting traversal measures the node allowance the result really requires without
+ * restating any counting rule.
+ */
+function gateNodes(snapshot: Snapshot): number {
+    const canonical = snapshot.canonicalText();
+
+    if (!canonical.ok) {
+        throw new Error('a published snapshot must print canonically: ' + JSON.stringify(canonical.diagnostics));
+    }
+
+    const reparsed = loadDocument(canonical.text, null);
+
+    if (!reparsed.accepted) {
+        throw new Error('the canonical form must be accepted: ' + JSON.stringify(reparsed.diagnostics));
+    }
+
+    return countShapeNodes(reparsed.document as DocumentModel, 'Document', defaultModelLimits()).modelNodes;
+}
+
 // The accepted validation path re-run over a published snapshot, so a warning the mutation introduced
 // or dropped changes the code multiset.
 function warningCodes(candidate: Snapshot): string[] {
@@ -98,12 +121,12 @@ function warningCodes(candidate: Snapshot): string[] {
 }
 
 describe('the affected-occurrence allowance counts every occurrence a split reads or creates', () => {
-    // WE-M1.4.3-R1 (F03): the charge gains the created tail paragraph record, which the accepted resource
-    // table already lists as a newly created occurrence (`maxAffectedOccurrences` covers the tail paragraph
-    // and the reconstructed runs). The previous boundary of 3 omitted it, so both assertions move up by one.
-    test('a split inside one text run charges the origin run, both reconstructed runs and the tail record', () => {
-        const at = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 4 }));
-        const over = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 3 }));
+    // WE-M1.4.3-R1 (F03, finalized by CP02): the charge covers every inline occurrence the command reads or
+    // creates plus both paragraph records - the retained origin paragraph and the created tail. The inherited
+    // boundary of 4 omitted the retained record, so both assertions move up by one.
+    test('a split inside one text run charges the origin run, both reconstructed runs and both paragraph records', () => {
+        const at = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 5 }));
+        const over = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 4 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
@@ -111,18 +134,21 @@ describe('the affected-occurrence allowance counts every occurrence a split read
         expect(nothingPublished(over)).toBe(true);
     });
 
-    test('a split at a run boundary charges every origin run and the tail record', () => {
-        const at = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 4 }));
-        const over = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 3 }));
+    // CP02: a boundary split charges 5 - the three origin runs, no created run, and both paragraph records.
+    test('a split at a run boundary charges every origin run and both paragraph records', () => {
+        const at = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 5 }));
+        const over = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 4 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
         expect(firstCode(over)).toBe(TRANSACTION_CODE.budgetExceeded);
     });
 
-    test('a merge charges every occurrence of both paragraphs', () => {
-        const at = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxAffectedOccurrences: 2 }));
-        const over = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxAffectedOccurrences: 1 }));
+    // CP02: a merge charges 4 - one run from each paragraph plus both paragraph records, the retained first and
+    // the retired second.
+    test('a merge charges every occurrence of both paragraphs and both paragraph records', () => {
+        const at = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxAffectedOccurrences: 4 }));
+        const over = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxAffectedOccurrences: 3 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
@@ -191,41 +217,50 @@ describe('the address-correction allowance bounds enumeration before allocation'
 });
 
 describe('result-node growth is complete rather than one node per created paragraph', () => {
-    test('a split that rebuilds a run grows the result by two nodes', () => {
+    // CP03: the allowance that binds a published result is the canonical gate's model-node allowance, which is
+    // wider than the structural walk's count. The boundary assertions below therefore measure the requirement
+    // through the gate's own counting traversal, while the growth assertions keep reporting the walk, which is
+    // the figure the snapshot itself publishes.
+    test('a split that rebuilds a run grows the walk by two nodes and the gate by two nodes', () => {
         const generous = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxResultNodes: 4096 }));
 
         expect(generous.status).toBe(TRANSACTION_STATUS.applied);
 
         const published = generous.snapshot as Snapshot;
         const grown = published.structuralNodeCount();
+        const required = gateNodes(published);
 
         expect(grown - tiny.structuralNodeCount()).toBe(2);
+        expect(required - gateNodes(tiny)).toBe(2);
 
-        const at = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxResultNodes: grown + 1 }));
-        const over = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxResultNodes: grown }));
+        const at = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxResultNodes: required }));
+        const over = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxResultNodes: required - 1 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(over)).toBe(SHAPE_LIMIT_CODE);
+        expect(firstCode(over)).toBe(TRANSACTION_CODE.budgetExceeded);
+        expect(over.diagnostics[0].message).toContain('predicted to require ' + required + ' model nodes');
         expect(nothingPublished(over)).toBe(true);
     });
 
-    test('a split at a run boundary grows the result by one node', () => {
+    test('a split at a run boundary grows the walk by one node and the gate by one node', () => {
         const generous = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxResultNodes: 4096 }));
 
         expect(generous.status).toBe(TRANSACTION_STATUS.applied);
 
         const published = generous.snapshot as Snapshot;
         const grown = published.structuralNodeCount();
+        const required = gateNodes(published);
 
         expect(grown - wide.structuralNodeCount()).toBe(1);
+        expect(required - gateNodes(wide)).toBe(1);
 
-        const at = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxResultNodes: grown + 1 }));
-        const over = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxResultNodes: grown }));
+        const at = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxResultNodes: required }));
+        const over = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxResultNodes: required - 1 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(over)).toBe(SHAPE_LIMIT_CODE);
+        expect(firstCode(over)).toBe(TRANSACTION_CODE.budgetExceeded);
     });
 
     test('a merge shrinks the result rather than growing it', () => {
@@ -235,15 +270,18 @@ describe('result-node growth is complete rather than one node per created paragr
 
         const published = generous.snapshot as Snapshot;
         const shrunk = published.structuralNodeCount();
+        const required = gateNodes(published);
 
         expect(tiny.structuralNodeCount() - shrunk).toBe(1);
+        expect(gateNodes(tiny) - required).toBe(1);
 
-        const at = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxResultNodes: shrunk + 1 }));
-        const over = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxResultNodes: shrunk }));
+        const at = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxResultNodes: required }));
+        const over = applyTransaction(tiny, [merge(address(tiny, 'p1'), address(tiny, 'p2'))], settings({ maxResultNodes: required - 1 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(over)).toBe(SHAPE_LIMIT_CODE);
+        expect(firstCode(over)).toBe(TRANSACTION_CODE.budgetExceeded);
+        expect(nothingPublished(over)).toBe(true);
     });
 });
 
