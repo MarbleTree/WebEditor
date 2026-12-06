@@ -373,3 +373,100 @@ for (const shape of SHAPES) {
         report(mappingRows);
     }
 }
+
+// ---------------------------------------------------------------------------
+// F02 (WE-M1.4.3-R1): bounded structural-address enumeration
+//
+// Latency alone is not evidence that enumeration stopped at the allowance: a fast refusal could simply be
+// a fast walk. The refusal reason reports how many ID-bearing occurrences the bounded walk visited, so the
+// count is reported next to the latency and the two claims stay separate.
+// ---------------------------------------------------------------------------
+
+function tableSubtree(rows, cells) {
+    const columns = [];
+
+    for (let index = 0; index < cells; index += 1) {
+        columns.push('{"width":165}');
+    }
+
+    const rowJson = [];
+
+    for (let row = 0; row < rows; row += 1) {
+        const cellJson = [];
+
+        for (let cell = 0; cell < cells; cell += 1) {
+            cellJson.push('{"id":"c' + row + '_' + cell + '","blocks":[' + paragraph('cp' + row + '_' + cell, plainText('cell')) + ']}');
+        }
+
+        rowJson.push('{"id":"r' + row + '","cells":[' + cellJson.join(',') + ']}');
+    }
+
+    return '{"id":"tbl","type":"table","columns":[' + columns.join(',') + '],"rows":[' + rowJson.join(',') + ']}';
+}
+
+const ENUMERATION_SHAPES = [
+    {
+        name: 'wide sibling run (2000 paragraphs)',
+        source: document([section('s1', wideSiblings(2000))]),
+        container: 'p0',
+        offset: 2,
+        newId: 'pNew',
+    },
+    {
+        name: 'single large following subtree (table, 200 rows x 3 cells)',
+        source: document([section('s1', [paragraph('p0', plainText('abcdef')), tableSubtree(200, 3)])]),
+        container: 'p0',
+        offset: 2,
+        newId: 'pNew',
+    },
+    {
+        name: 'deeply nested parents (12 levels)',
+        source: documentWithRegistries([section('s1', nestedChain(12, [
+            paragraph('pDeepA', plainText('abcdef')),
+            paragraph('pDeepB', plainText('ghij')),
+        ].join(','), 'd'))], NUMBERING + ',' + INSTANCES),
+        container: 'pDeepA',
+        offset: 2,
+        newId: 'pNew',
+    },
+];
+
+function reasonOf(transaction) {
+    return transaction.diagnostics.length === 0 ? '' : transaction.diagnostics[0].message;
+}
+
+function visitedCount(transaction) {
+    const match = /visiting (\d+) ID-bearing occurrences/.exec(reasonOf(transaction));
+
+    return match === null ? -1 : Number(match[1]);
+}
+
+console.log('');
+console.log('F02 bounded-enumeration instrumentation (visited counts come from the refusal reason)');
+
+for (const shape of ENUMERATION_SHAPES) {
+    const snapshot = load(shape.source);
+    const command = splitBlock(addressOf(snapshot, shape.container), shape.offset, 'downstream', shape.newId);
+    const nodes = structuralNodeCount(snapshot);
+
+    console.log('');
+    console.log('shape: ' + shape.name + ' · ' + shape.source.length + ' source bytes · ' + nodes + ' structural nodes');
+
+    for (const allowance of [1, 8, 64, 1024]) {
+        const refusal = engine.applyTransaction(snapshot, [command], withCorrectionAllowance(allowance));
+        const visited = visitedCount(refusal);
+
+        console.log('allowance ' + allowance + ' | outcome: ' + outcomeOf(refusal) +
+            ' | visited: ' + (visited < 0 ? 'n/a (applied)' : visited + (visited === allowance + 1 ? ' = allowance + 1' : ' != allowance + 1')));
+    }
+
+    const boundedRows = [
+        measure('split refused at allowance 1 (enumeration stops at once)', 100,
+            () => engine.applyTransaction(snapshot, [command], withCorrectionAllowance(1)).commandsApplied),
+        measure('split refused at allowance 1024', 100,
+            () => engine.applyTransaction(snapshot, [command], withCorrectionAllowance(1024)).commandsApplied),
+    ];
+
+    console.log('');
+    report(boundedRows);
+}

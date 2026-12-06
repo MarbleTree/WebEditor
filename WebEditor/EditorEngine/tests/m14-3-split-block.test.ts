@@ -226,12 +226,18 @@ describe('splitBlock splits at valid boundaries around atomic occurrences', () =
         expect(runs(result.snapshot, 'pTail')).toStrictEqual(['text|cd|0']);
     });
 
-    test('a split before a bookmark keeps the bookmark whole in the tail', () => {
+    // WE-M1.4.3-R1 (F01): this assertion previously expected the bookmark to be re-hosted whole, which the
+    // negative filter allowed. The corrective directive requires positive authorization for whole-occurrence
+    // relocation, and `bookmark` is in the pinned reserved vocabulary while the fixture's `name` and `edge`
+    // fields land in the unknown bag, so the policy refuses the relocation instead of assuming a reserved
+    // kind survives a paragraph change.
+    test('a split before a reserved bookmark refuses rather than re-hosting it', () => {
         const result = applyTransaction(snapshot, [split(address('pNote'), 2, 'downstream', 'pTail')], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.applied);
-        expect(runs(result.snapshot, 'pNote')).toStrictEqual(['text|ab|0']);
-        expect(runs(result.snapshot, 'pTail')).toStrictEqual(['bookmark||0', 'text|cd|0']);
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
+        expect(result.snapshot).toBe(null);
+        expect(result.mapping).toBe(null);
     });
 
     test('there is no integer logical position inside a one-unit atomic occurrence', () => {

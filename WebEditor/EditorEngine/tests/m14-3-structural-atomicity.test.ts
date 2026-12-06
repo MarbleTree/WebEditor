@@ -98,9 +98,12 @@ function warningCodes(candidate: Snapshot): string[] {
 }
 
 describe('the affected-occurrence allowance counts every occurrence a split reads or creates', () => {
-    test('a split inside one text run charges the origin run plus both reconstructed runs', () => {
-        const at = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 3 }));
-        const over = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 2 }));
+    // WE-M1.4.3-R1 (F03): the charge gains the created tail paragraph record, which the accepted resource
+    // table already lists as a newly created occurrence (`maxAffectedOccurrences` covers the tail paragraph
+    // and the reconstructed runs). The previous boundary of 3 omitted it, so both assertions move up by one.
+    test('a split inside one text run charges the origin run, both reconstructed runs and the tail record', () => {
+        const at = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 4 }));
+        const over = applyTransaction(tiny, [split(address(tiny, 'p1'), 2, 'pNew')], settings({ maxAffectedOccurrences: 3 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);
@@ -108,9 +111,9 @@ describe('the affected-occurrence allowance counts every occurrence a split read
         expect(nothingPublished(over)).toBe(true);
     });
 
-    test('a split at a run boundary charges no reconstructed run', () => {
-        const at = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 3 }));
-        const over = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 2 }));
+    test('a split at a run boundary charges every origin run and the tail record', () => {
+        const at = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 4 }));
+        const over = applyTransaction(wide, [split(address(wide, 'p3'), 2, 'pNew')], settings({ maxAffectedOccurrences: 3 }));
 
         expect(at.status).toBe(TRANSACTION_STATUS.applied);
         expect(over.status).toBe(TRANSACTION_STATUS.refused);

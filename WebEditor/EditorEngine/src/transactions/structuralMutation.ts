@@ -54,6 +54,33 @@
 //   `start`, `restart`, `items`, `columns`, `rows` or `blocks`. The engine refuses rather than
 //   dropping the attachment or inventing a precedence or conflict-resolution rule.
 //
+//   Inline whole-occurrence relocation policy (WE-M1.4.3-R1 F01). A structural command re-hosts an
+//   inline occurrence whole into another paragraph, so authorization is stated positively against the
+//   pinned inline vocabulary rather than by exclusion. Canonical acceptance is not treated as evidence
+//   of relocation safety:
+//     authorized  `text`  - only when the accepted predicate `markSetSemanticallySafe()` proves the
+//                 mark set safe to carry, and neither the run nor any of its marks carries an `x`
+//                 extension map or an `unknown` bag, and no mark carries a `styleId` registry edge
+//     authorized  `lineBreak`, `tab` - understood occurrences with no payload of their own, accepted
+//                 only when the occurrence itself carries no carrier bag
+//     authorized  `image` - only when `image.resourceId` names nothing, because the pinned edge
+//                 inventory keys a resource reference at the occurrence's own address
+//     refused     `noteRef` (the pinned deferred vocabulary), `field`, `bookmark`, `symbol`, `math`
+//                 and `contentControl` (the pinned reserved vocabulary), `opaque`, every `ext:` name,
+//                 and every inline kind outside the pinned vocabulary - none has established
+//                 contextual semantics, so each refuses rather than being re-hosted
+//     refused     any occurrence above carrying a carrier bag on itself or inside one of its marks,
+//                 and any occurrence carrying a registry edge (a mark `styleId` or an
+//                 `image.resourceId`) whose source address the move would have to rewrite
+//   A protected text run, as the accepted `protectedTextRun()` predicate defines it, is therefore never
+//   relocated whole: the accepted mark-set predicate is the single authority, so a run whose mark set it
+//   cannot prove safe stays byte-identical in the paragraph that already holds it. Whole-occurrence
+//   relocation remains distinct from partitioning, modification, deletion and normalization, which keep
+//   their own refusals. Representations the pinned validator refuses outright (a `lineBreak` with a
+//   malformed `kind` or `clear`, an `opaque` with no `kind`, marks on a non-text occurrence) can never
+//   reach an accepted snapshot, so the validator refusal is documented rather than a mutation fixture
+//   being invented for them.
+//
 //   Reference policy: the pinned reference vocabulary is registry-only - the edge inventory a
 //   snapshot publishes keys every edge by its SOURCE node address and names the roles `styleId`,
 //   `numberingId`, `numberingInstanceId`, `format.numbering.numberingId`, `image.resourceId`, a mark's
@@ -71,11 +98,16 @@
 // Budget units and charging rules. Each rule is stated here so the accounting in code is checkable
 // against a document rather than inferred from it.
 //
-//   maxAffectedOccurrences  unit: inline occurrences
+//   maxAffectedOccurrences  unit: inline occurrences plus the created paragraph record
 //     split: once for every origin occurrence in the paragraph the command partitions (the partition
 //     decision inspects every one of them, including the ones it only re-hosts), plus once for every
-//     result occurrence the command materializes - the two text-run slices of the straddling run, and
-//     nothing else, because every other occurrence survives as the same immutable record.
+//     result occurrence the command materializes - the two text-run slices of the straddling run when
+//     there is one, and the one created tail paragraph record (AD-S03: the created paragraph is an
+//     occurrence the command materializes, so it is charged rather than omitted). Every other origin
+//     occurrence survives as the same immutable record and is charged once, for being read and re-hosted.
+//     merge: once for every origin occurrence in each of the two paragraphs (both collections are read
+//     and the second is re-hosted), plus nothing, because no occurrence and no paragraph record is
+//     rebuilt - the retained paragraph keeps its own record.
 //     merge: once for every origin occurrence in each of the two paragraphs (both collections are read
 //     and the second is re-hosted), plus nothing, because no occurrence is rebuilt.
 //
@@ -101,12 +133,26 @@
 //     which is the complete set: a split inserts at index i, so every sibling after i and everything
 //     below them shifts by one; a merge removes index i, so the same set shifts back by one. Compact
 //     prefix transformations are recorded as a future optimization, not implemented here.
+//     Enumeration is budget-aware (WE-M1.4.3-R1 F02): the counter is handed the allowance that is still
+//     unspent and returns as soon as the next ID-bearing occurrence would exceed it, so it visits at most
+//     allowance + 1 occurrences whatever the real size of the subtree below a sibling, it walks
+//     iteratively rather than recursing, and it allocates no structural path and no correction record
+//     while counting. The refusal reason reports the number of occurrences actually visited, which is
+//     permanent evidence that the enumeration stopped at its allowance.
 //
 //   maxResultNodes          unit: model nodes the result snapshot may hold
 //     enforced by the accepted snapshot construction path, which is handed the resolved allowance as
 //     its canonical walk bound. The engine therefore measures the actual result - the created
 //     paragraph, the reconstructed text run, the copied format and layout records and every re-hosted
 //     occurrence - rather than estimating growth from the number of created paragraphs (AD-S03).
+//     Predictable growth is additionally charged before allocation (WE-M1.4.3-R1 F03): the plan predicts
+//     the result's structural-walk count - the origin count plus the created paragraph record, plus one
+//     further inline node and one node per mark record of the straddling run when a text run is
+//     reconstructed, and minus the retired paragraph record for a merge - and refuses when that prediction
+//     already exceeds the allowance. The prediction is exact for the walk metric, but the accepted walk
+//     also requires one node of headroom and the canonical reader charges a smaller metric again, so an
+//     allowance sitting exactly at the prediction is still decided by the accepted construction path:
+//     preflight is a lower bound, never a replacement, and final canonical validation stays mandatory.
 //
 //   maxInsertedCodePoints   0 for both commands: a structural command inserts no text.
 //   maxMarkRequests         0 for both commands: a structural command requests no mark change.
@@ -302,17 +348,74 @@ function unsupportedAttachments(block: BlockModel): boolean {
 }
 
 /**
- * Can one inline occurrence be re-hosted into another paragraph whole? The pinned inline vocabulary is
- * `text`, `lineBreak`, `tab`, `image`, `noteRef`, `field`, `bookmark`, `symbol`, `math`, `contentControl`
- * and `opaque`, plus any `ext:` name. Every one of them except `opaque` and `ext:` names a construct whose
- * contextual meaning the contract establishes, and a structural command moves such an occurrence without
- * touching its record, so its own payload, marks and identity survive unchanged. `opaque` is the pinned
- * stand-in for content the contract preserves but never interprets, and `ext:` is preserved-but-unreported
- * extension content, so neither has established contextual semantics and either is refused rather than
- * relocated into a paragraph whose context would change.
+ * WE-M1.4.3-R1 (F01): can one inline occurrence be re-hosted into another paragraph whole? The answer is
+ * a positive policy read off the pinned vocabulary, never a negative filter over the kinds this module
+ * happens to dislike. Canonical acceptance alone is not evidence of relocation safety.
+ *
+ *   authorized  `text`             - `markSetSemanticallySafe()` proves the mark set can be carried
+ *                                    without changing what the validator reports, and no carrier bag sits
+ *                                    on the run or inside any of its marks
+ *   authorized  `lineBreak`, `tab` - understood occurrences whose only fields are their own, accepted
+ *                                    while they carry no carrier bag
+ *   refused     `image`            - the pinned validator requires a non-empty `image.resourceId` resolving
+ *                                    to an image resource, so every accepted image occurrence carries the
+ *                                    edge described below and cannot be re-hosted
+ *   refused     `noteRef`          - the pinned deferred vocabulary has no canonical semantics yet
+ *   refused     `field`, `bookmark`, `symbol`, `math`, `contentControl` - the pinned reserved vocabulary
+ *   refused     `opaque`, `ext:`   - preserved but never interpreted, so context is not established
+ *   refused     unknown kind       - outside the pinned vocabulary entirely
+ *   refused     carrier bags       - an `x` map or an `unknown` bag on the occurrence or inside one of its
+ *                                    marks is opaque metadata whose containing-paragraph context the move
+ *                                    would change
+ *   refused     registry edges     - the pinned edge inventory keys an `image.resourceId` edge at an inline
+ *                                    occurrence's own address and a mark `styleId` edge at that mark's own
+ *                                    address, so an occurrence carrying either would need its edge source
+ *                                    rewritten, which no reference rewriting authorizes
+ *
+ * A protected text run, as `protectedTextRun()` defines it, is therefore never relocated whole: the
+ * accepted mark-set predicate is the single authority for mark-set safety and is never restated here, so
+ * a run whose mark set that predicate cannot prove safe stays byte-identical in the paragraph that already
+ * holds it. Relaxing that is future work, not a rule duplicated in this module.
  */
-function relocatableOccurrence(item: InlineItemModel): boolean {
-    return item.type !== 'opaque' && item.type.indexOf('ext:') !== 0;
+function relocationAuthorized(item: InlineItemModel): boolean {
+    if (item.type.indexOf('ext:') === 0 || AUTHORIZED_INLINE_KINDS.indexOf(item.type) < 0) {
+        return false;
+    }
+
+    if (carrierBagPresent(item)) {
+        return false;
+    }
+
+    for (const mark of item.marks) {
+        if (carrierBagPresentAsRecord(mark)) {
+            return false;
+        }
+
+        if (mark.styleId !== null && mark.styleId.length > 0) {
+            return false;
+        }
+    }
+
+    return item.type !== 'text' || markSetSemanticallySafe(item.marks);
+}
+
+/** The inline kinds a structural command may re-host whole, restated from the pinned validator vocabulary. */
+const AUTHORIZED_INLINE_KINDS = ['lineBreak', 'tab', 'text'];
+
+/** True when an inline occurrence carries an extension carrier or an unknown payload bag of its own. */
+function carrierBagPresent(item: InlineItemModel): boolean {
+    return (item.x !== null && item.x !== undefined) || (item.unknown !== null && item.unknown !== undefined);
+}
+
+/** The carrier test above, applied to a mark record rather than an inline occurrence. */
+function carrierBagPresentAsRecord(record: unknown): boolean {
+    if (record === null || record === undefined || typeof record !== 'object') {
+        return false;
+    }
+
+    const fields = record as Record<string, unknown>;
+
+    return (fields.x !== null && fields.x !== undefined) || (fields.unknown !== null && fields.unknown !== undefined);
 }
 
 /** The registry edges one block occurrence itself carries, as sorted comparable strings. */
@@ -367,34 +470,61 @@ function idBearingSubtree(value: unknown, kind: string, base: StructuralPath, ou
     }
 }
 
-/** The number of ID-bearing addresses below one occurrence, without allocating any path record. */
-function idBearingSubtreeCount(value: unknown, kind: string): number {
-    let total = 1;
-    const containers = CHILD_CONTAINERS[kind];
+/** One node of the bounded preflight traversal below. */
+interface SubtreeFrame {
+    value: unknown;
+    kind: string;
+}
 
-    if (containers === undefined) {
-        return total;
-    }
+/**
+ * WE-M1.4.3-R1 (F02): the number of ID-bearing addresses at or below one occurrence, counted against the
+ * allowance that is still unspent. The traversal is iterative and returns the moment the next occurrence
+ * would exceed `remaining`, so it visits at most `remaining + 1` occurrences no matter how large the
+ * subtree really is, and it allocates no structural path and no correction record while counting. The
+ * returned number is the number of occurrences actually visited, which is what the refusal reason reports
+ * as permanent evidence that enumeration stopped at its allowance rather than after a full walk.
+ */
+function idBearingSubtreeCountWithin(value: unknown, kind: string, remaining: number): number {
+    let visited = 0;
+    const stack: SubtreeFrame[] = [{ value, kind }];
 
-    const fields = value as Record<string, unknown>;
+    while (stack.length > 0) {
+        const frame = stack.pop() as SubtreeFrame;
 
-    for (const container of containers) {
-        if (ID_BEARING_KINDS.indexOf(CONTAINER_CHILD[container]) < 0) {
+        visited += 1;
+
+        if (visited > remaining) {
+            return visited;
+        }
+
+        const containers = CHILD_CONTAINERS[frame.kind];
+
+        if (containers === undefined) {
             continue;
         }
 
-        const collection = fields[container];
+        const fields = frame.value as Record<string, unknown>;
 
-        if (!Array.isArray(collection)) {
-            continue;
-        }
+        for (let order = containers.length - 1; order >= 0; order -= 1) {
+            const container = containers[order];
 
-        for (const member of collection) {
-            total += idBearingSubtreeCount(member, CONTAINER_CHILD[container]);
+            if (ID_BEARING_KINDS.indexOf(CONTAINER_CHILD[container]) < 0) {
+                continue;
+            }
+
+            const collection = fields[container];
+
+            if (!Array.isArray(collection)) {
+                continue;
+            }
+
+            for (let index = collection.length - 1; index >= 0; index -= 1) {
+                stack.push({ value: collection[index], kind: CONTAINER_CHILD[container] });
+            }
         }
     }
 
-    return total;
+    return visited;
 }
 
 /** The paragraph the story proves for one address, or a refusal outcome explaining its absence. */
@@ -527,16 +657,39 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the text run the split boundary falls inside is protected, so partitioning it would divide content the engine cannot safely copy; the split refuses rather than doing that.');
     }
 
+    // WE-M1.4.3-R1 (F01): whole-occurrence relocation is proved during planning, before either result
+    // collection is materialized. The straddling run is not re-hosted - it is partitioned, and the checks
+    // above already proved its mark set safe to carry into both halves - so the set this rule governs is
+    // every occurrence from the partition point onwards.
+    const firstMoved = straddle >= 0 ? straddle + 1 : splitIndex;
+
+    for (let index = firstMoved; index < content.length; index += 1) {
+        if (!relocationAuthorized(content[index])) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the tail paragraph would receive an inline occurrence of kind ' + content[index].type + ' that the whole-occurrence relocation policy does not authorize, so the split refuses rather than re-hosting content whose contextual semantics are not established.');
+        }
+    }
+
     const createdRuns = straddle >= 0 ? 2 : 0;
-    const affectedOccurrences = content.length + createdRuns;
+    const affectedOccurrences = content.length + createdRuns + 1;
     const structuralChanges = 3;
 
     if (affectedOccurrences > limits.maxAffectedOccurrences) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would read or materialize ' + affectedOccurrences + ' inline occurrences, more than the ' + limits.maxAffectedOccurrences + ' the transaction may touch; the refusal happens before any result node is allocated.');
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would read or materialize ' + affectedOccurrences + ' occurrences - every origin inline occurrence, each reconstructed run and the created tail paragraph record - more than the ' + limits.maxAffectedOccurrences + ' the transaction may touch; the refusal happens before any result node is allocated.');
     }
 
     if (structuralChanges > limits.maxStructuralChanges) {
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would change ' + structuralChanges + ' structural nodes, more than the ' + limits.maxStructuralChanges + ' the transaction may change; the refusal happens before any result node is allocated.');
+    }
+
+    // WE-M1.4.3-R1 (F03): predictable result-node growth is charged before the result is allocated. The
+    // walk the accepted allowance measures visits the document, every section, every block, every inline
+    // occurrence and every mark, so a split grows it by the created paragraph, and by one further inline
+    // node plus one node per mark record when the straddling run is rebuilt into two runs whose marks are
+    // shared by both halves. A merge only retires a paragraph, so it shrinks.
+    const predictedNodes = origin.structuralNodeCount() + 1 + (straddle >= 0 ? 1 + content[straddle].marks.length : 0);
+
+    if (predictedNodes > limits.maxResultNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would publish a result whose canonical walk accounts to ' + predictedNodes + ' nodes, more than the ' + limits.maxResultNodes + ' the transaction may hold; the refusal happens before the tail paragraph or either reconstructed run is allocated.');
     }
 
     const ownStep = path[path.length - 1] as AddressStep;
@@ -559,10 +712,11 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
     let correctionCount = 0;
 
     for (let index = ownStep.index + 1; index < collection.length; index += 1) {
-        correctionCount += idBearingSubtreeCount(collection[index], siblingKind);
+        const remaining = limits.maxAddressCorrections - correctionCount;
+        correctionCount += idBearingSubtreeCountWithin(collection[index], siblingKind, remaining);
 
         if (correctionCount > limits.maxAddressCorrections) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would correct more structural addresses than the ' + limits.maxAddressCorrections + ' the transaction may publish; the refusal happens before any correction record is allocated.');
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the split would correct more structural addresses than the ' + limits.maxAddressCorrections + ' the transaction may publish; bounded enumeration stopped after visiting ' + correctionCount + ' ID-bearing occurrences, one past the allowance, so it never walked the rest of the subtree and no correction record was allocated.');
         }
     }
 
@@ -586,12 +740,6 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
     } else {
         for (let index = splitIndex; index < content.length; index += 1) {
             tailContent.push(content[index]);
-        }
-    }
-
-    for (const moved of tailContent) {
-        if (!relocatableOccurrence(moved)) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the tail paragraph would receive an inline occurrence whose contextual semantics the pinned contract does not establish, so the split refuses rather than relocating opaque or unsupported content.');
         }
     }
 
@@ -763,8 +911,8 @@ function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: Merg
     }
 
     for (const moved of secondBlock.content) {
-        if (!relocatableOccurrence(moved)) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the retired paragraph holds an inline occurrence whose contextual semantics the pinned contract does not establish, so the merge refuses rather than relocating opaque or unsupported content.');
+        if (!relocationAuthorized(moved)) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the retired paragraph holds an inline occurrence of kind ' + moved.type + ' that the whole-occurrence relocation policy does not authorize, so the merge refuses rather than re-hosting content whose contextual semantics are not established.');
         }
     }
 
@@ -777,6 +925,15 @@ function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: Merg
 
     if (structuralChanges > limits.maxStructuralChanges) {
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would change ' + structuralChanges + ' structural nodes, more than the ' + limits.maxStructuralChanges + ' the transaction may change; the refusal happens before any result node is allocated.');
+    }
+
+    // WE-M1.4.3-R1 (F03): the merge creates no paragraph record and rebuilds no occurrence, so its only
+    // predictable walk growth is the retired paragraph itself. Charging it here means an allowance already
+    // below the result refuses before the concatenated collection exists.
+    const predictedNodes = origin.structuralNodeCount() - 1;
+
+    if (predictedNodes > limits.maxResultNodes) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would publish a result whose canonical walk accounts to ' + predictedNodes + ' nodes, more than the ' + limits.maxResultNodes + ' the transaction may hold; the refusal happens before the concatenated collection is allocated.');
     }
 
     const parent = resolvePathValue(workingModel, firstParent, depthBound);
@@ -796,10 +953,11 @@ function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: Merg
     let correctionCount = 0;
 
     for (let index = secondOwn.index + 1; index < collection.length; index += 1) {
-        correctionCount += idBearingSubtreeCount(collection[index], siblingKind);
+        const remaining = limits.maxAddressCorrections - correctionCount;
+        correctionCount += idBearingSubtreeCountWithin(collection[index], siblingKind, remaining);
 
         if (correctionCount > limits.maxAddressCorrections) {
-            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would correct more structural addresses than the ' + limits.maxAddressCorrections + ' the transaction may publish; the refusal happens before any correction record is allocated.');
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the merge would correct more structural addresses than the ' + limits.maxAddressCorrections + ' the transaction may publish; bounded enumeration stopped after visiting ' + correctionCount + ' ID-bearing occurrences, one past the allowance, so it never walked the rest of the subtree and no correction record was allocated.');
         }
     }
 
