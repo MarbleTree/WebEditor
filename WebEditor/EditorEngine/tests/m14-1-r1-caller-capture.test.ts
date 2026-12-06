@@ -622,8 +622,10 @@ describe('a nested color accessor cannot answer differently to the proof and the
 
         const result = applyTransaction(snapshot, [setMarksCarrying(color)], null);
 
+        // WE-M1.4.4 assertion correction: the captured kind is what the engine stores and reads once, and the
+        // stored record then reaches the mark-semantics proof.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.markInvalid);
         expect(reads['color.kind']).toBe(1);
     });
 
@@ -661,8 +663,10 @@ describe('a nested color accessor cannot answer differently to the proof and the
 
         const result = applyTransaction(snapshot, [setMarksCarrying(color)], null);
 
+        // WE-M1.4.4 assertion correction: each nested field is read exactly once by the capture, and the
+        // stored copy is what the mark-semantics proof then reads.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.markInvalid);
         expect(reads['color.hex']).toBe(1);
         expect(reads['color.theme']).toBe(1);
         expect(reads['color.tint']).toBe(1);

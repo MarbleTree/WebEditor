@@ -252,7 +252,7 @@ const KNOWN_THEME_COLORS = [
     'hyperlink', 'followedHyperlink',
 ];
 
-function isColorWellFormed(color: ColorValue | null): boolean {
+export function isColorWellFormed(color: ColorValue | null): boolean {
     if (color === null) {
         return false;
     }
@@ -633,7 +633,7 @@ function hasTelTarget(rest: string): boolean {
     return hasDigit;
 }
 
-function isAllowedHref(href: string): boolean {
+export function isAllowedHref(href: string): boolean {
     if (href.length === 0) {
         return false;
     }
@@ -866,12 +866,12 @@ export const KNOWN_MARK_TYPES = Object.freeze([
     'style', 'comment', 'insertion', 'deletion', 'formatChange',
 ]);
 
-const PAYLOAD_VALIDATED_MARK_TYPES = [
+export const PAYLOAD_VALIDATED_MARK_TYPES = [
     'bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'smallCaps', 'allCaps', 'hidden',
     'link', 'color', 'highlight', 'style',
 ];
 
-const BARE_MARK_TYPES = ['bold', 'italic', 'code', 'smallCaps', 'allCaps', 'hidden', 'subscript', 'superscript'];
+export const BARE_MARK_TYPES = ['bold', 'italic', 'code', 'smallCaps', 'allCaps', 'hidden', 'subscript', 'superscript'];
 
 const KNOWN_ALIGNMENTS = ['left', 'center', 'right', 'justify', 'distribute'];
 

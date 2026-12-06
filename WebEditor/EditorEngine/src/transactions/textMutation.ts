@@ -115,7 +115,7 @@ function removableInlineType(type: string): boolean {
 }
 
 /** Deep structural equality of two plain model values, key-set based so key order never matters. */
-function plainValueEqual(first: unknown, second: unknown): boolean {
+export function plainValueEqual(first: unknown, second: unknown): boolean {
     if (first === second) {
         return true;
     }
@@ -185,7 +185,7 @@ function plainValueEqual(first: unknown, second: unknown): boolean {
 }
 
 /** True when two text runs carry the same complete formatting and semantic metadata. */
-function runMetadataEqual(first: InlineItemModel, second: InlineItemModel): boolean {
+export function runMetadataEqual(first: InlineItemModel, second: InlineItemModel): boolean {
     const a = first as unknown as Record<string, unknown>;
     const b = second as unknown as Record<string, unknown>;
     const aKeys = Object.keys(a);
@@ -240,7 +240,7 @@ function blankTextRun(text: string, marks: MarkModel[]): InlineItemModel {
 }
 
 /** One text run cut at code-point offsets, the accepted grapheme primitive doing the offset math. */
-function sliceText(text: string, fromCodePoint: number, toCodePoint: number): string {
+export function sliceText(text: string, fromCodePoint: number, toCodePoint: number): string {
     if (fromCodePoint === 0 && toCodePoint === codePointCount(text)) {
         return text;
     }
@@ -255,7 +255,7 @@ function sliceText(text: string, fromCodePoint: number, toCodePoint: number): st
  * only field a text command is authorized to change, and `blankTextRun` is reserved for text the
  * command actually inserts.
  */
-function sliceTextRun(source: InlineItemModel, text: string): InlineItemModel {
+export function sliceTextRun(source: InlineItemModel, text: string): InlineItemModel {
     const slice: InlineItemModel = { ...source, text };
 
     return slice;
@@ -266,7 +266,7 @@ function sliceTextRun(source: InlineItemModel, text: string): InlineItemModel {
  * The left run's fields are preserved and the right run's text is appended, so the merged run
  * carries the same metadata the pair carried.
  */
-function mergeTextRuns(left: InlineItemModel, right: InlineItemModel): InlineItemModel {
+export function mergeTextRuns(left: InlineItemModel, right: InlineItemModel): InlineItemModel {
     const merged: InlineItemModel = { ...left, text: left.text + right.text };
 
     return merged;

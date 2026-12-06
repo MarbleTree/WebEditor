@@ -233,8 +233,11 @@ describe('nested mark values are copied into engine-owned records', () => {
         const before = JSON.stringify(color);
         const result = applyTransaction(snapshot, [setMarksCarrying(color)], null);
 
+        // WE-M1.4.4 assertion correction: this fixture's colour is not well-formed for the pinned draft (its
+        // `hex` field carries the leading `#`), so the command is refused by the mark-semantics proof rather
+        // than by the unavailable-primitive guard. The ownership property is unchanged either way.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result.diagnostics)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result.diagnostics)).toBe(TRANSACTION_CODE.markInvalid);
         expect(JSON.stringify(color)).toBe(before);
         expect(Object.isFrozen(color)).toBe(false);
     });
@@ -250,7 +253,7 @@ describe('nested mark values are copied into engine-owned records', () => {
     });
 
     test('an accepted color record leaves the caller record writable', () => {
-        const color: Record<string, unknown> = { kind: 'hex', hex: '#ff0000', theme: '', tint: 0 };
+        const color: Record<string, unknown> = { kind: 'hex', hex: 'ff0000', theme: '', tint: 0 };
 
         const command = {
             kind: 'setMarks',
@@ -263,12 +266,30 @@ describe('nested mark values are copied into engine-owned records', () => {
 
         const result = applyTransaction(snapshot, [command], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result.diagnostics)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        // WE-M1.4.4: the colour is well-formed, so the command applies and the nested value is copied into an
+        // engine-owned record rather than kept.
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
         expect(Object.isFrozen(color)).toBe(false);
 
-        color.hex = '#000000';
+        const published = result.snapshot as Snapshot;
+        const read = published.inlineContentOf(address(published, 'p1'));
+
+        expect(read.status).toBe('found');
+
+        const occurrences = read.occurrences as unknown as { marks: { color: Record<string, unknown> | null }[] }[];
+
+        expect(JSON.stringify(occurrences[1].marks[0].color)).toBe(JSON.stringify({ kind: 'hex', hex: 'ff0000', theme: '', tint: 0 }));
+
+        color.hex = '000000';
 
         expect(Object.isFrozen(color)).toBe(false);
+
+        // The published model cannot be holding the caller's record, because the stored colour survives a
+        // mutation of it: the canonical text still carries the original colour and never the mutated one. The
+        // accepted canonical writer prints a hex colour as one `#`-prefixed string, so that is the form compared.
+        const after = published.canonicalText().text;
+
+        expect(after.indexOf('"#ff0000"')).toBeGreaterThan(-1);
+        expect(after.indexOf('"#000000"')).toBe(-1);
     });
 });

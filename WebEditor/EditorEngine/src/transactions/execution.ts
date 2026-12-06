@@ -24,11 +24,12 @@
 //  10. execution + final validation, then snapshot construction and mapping publication
 //
 // WE-M1.4.2 fills step 10 for the three authorized text commands - `insertText`, `deleteSelection`
-// and `replaceSelection` - over one supported text-bearing container. A single command whose kind is
-// outside that set (a structural or mark command) and any multi-command list still refuse with a typed
-// outcome rather than running a supported prefix: atomic multi-command execution is WE-M1.4.5. An
-// empty command list is a committed no-change outcome, which is fully specified here and never
-// manufactures a new snapshot.
+// and `replaceSelection` - over one supported text-bearing container. WE-M1.4.3 fills it for the two
+// structural commands, and WE-M1.4.4 for the two mark commands, `setMarks` and `clearMarks`. A single
+// command whose kind is outside that set (a range-formatting or pending-typing command) and any multi-command
+// list still refuse with a typed outcome rather than running a supported prefix: atomic multi-command
+// execution is WE-M1.4.5. An empty command list is a committed no-change outcome, which is fully specified
+// here and never manufactures a new snapshot.
 //
 // Nothing in this layer touches the DOM, browser input, rendering or Blazor (AD-02 architectural
 // constraint), and no transaction or mapping state is ever serialized into DJSON.
@@ -121,6 +122,7 @@ import { CommandBudget, CommandNormalization, normalizeCommands } from './valida
 import { createIdentityMapping, publishMapping } from './mapping';
 import { applyTextMutationCommand, isLogicallyEmptyTextEdit } from './textMutation';
 import { applyStructuralMutationCommand, StructuralMutationOutcome } from './structuralMutation';
+import { applyMarkMutationCommand } from './markMutation';
 import { DocumentModel } from '../model/kinds';
 import { AddressCorrection, MappingStepRecord } from './types';
 import { frozenSnapshotAddress } from '../traversal/types';
@@ -516,9 +518,10 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     const command = normalized.commands[0];
 
     const structural = command.kind === COMMAND_KIND.splitBlock || command.kind === COMMAND_KIND.mergeBlocks;
+    const mark = command.kind === COMMAND_KIND.setMarks || command.kind === COMMAND_KIND.clearMarks;
 
-    if (!structural && command.kind !== COMMAND_KIND.insertText && command.kind !== COMMAND_KIND.deleteSelection && command.kind !== COMMAND_KIND.replaceSelection) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute this command belongs to a later WE-M1.4 checkpoint; mark commands are not executable at this checkpoint.');
+    if (!structural && !mark && command.kind !== COMMAND_KIND.insertText && command.kind !== COMMAND_KIND.deleteSelection && command.kind !== COMMAND_KIND.replaceSelection) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute this command belongs to a later WE-M1.4 checkpoint.');
     }
 
     // 10b. Planning and execution over the private working copy. Both primitives charge the affected-occurrence
@@ -533,6 +536,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     const resultModelLimits: ModelLimits = resultModelLimitsOf(inheritedModel, limits);
     let changed = false;
     let textStep: MappingStepRecord | null = null;
+    let markStep: MappingStepRecord | null = null;
     let structuralOutcome: StructuralMutationOutcome | null = null;
 
     if (structural) {
@@ -544,6 +548,15 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
 
         changed = outcome.changed;
         structuralOutcome = outcome;
+    } else if (mark) {
+        const outcome = applyMarkMutationCommand(copy.model as DocumentModel, origin, command, limits, resultModelLimits);
+
+        if (!outcome.ok) {
+            return refuse(outcome.status, outcome.code, outcome.diagnostics[0].message, outcome.diagnostics, maxFindings);
+        }
+
+        changed = outcome.changed;
+        markStep = outcome.step;
     } else {
         const mutation = applyTextMutationCommand(copy.model as DocumentModel, origin, command, limits);
 
@@ -644,7 +657,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
             );
         }
     } else {
-        steps = [textStep as MappingStepRecord];
+        steps = [(textStep !== null ? textStep : markStep) as MappingStepRecord];
     }
 
     const mapping = publishMapping(origin, built.snapshot, steps, corrections);

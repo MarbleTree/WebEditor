@@ -128,8 +128,11 @@ describe('null is refused before any field is read out of it', () => {
     test('an explicit null mark value, which the vocabulary permits, is accepted', () => {
         const result = applyTransaction(snapshot, [setMarksWith([{ type: 'color', value: null }])], null);
 
+        // WE-M1.4.4 assertion correction: the command now reaches the mark-semantics proof instead of the
+        // unavailable-primitive guard, which is the stronger evidence that the vocabulary accepted the null
+        // value. The pinned mark rules then refuse it, because a `color` mark requires a colour payload.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.markInvalid);
     });
 });
 
@@ -236,7 +239,9 @@ describe('the documented record policy keeps null-prototype records accepted', (
 
         const result = applyTransaction(snapshot, [setMarksWith([bareMark])], null);
 
+        // WE-M1.4.4 assertion correction: a null-prototype request record is accepted by the vocabulary and
+        // reaches the mark-semantics proof, where the missing colour payload refuses it.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.markInvalid);
     });
 });

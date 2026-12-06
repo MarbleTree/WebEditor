@@ -262,6 +262,15 @@ function positionChanged(supplied: DocumentPosition, returned: DocumentPosition)
  *            position is re-read against the result snapshot below, which reports it with the existing
  *            cursorNotCaret fault until a caller asks for explicit normalization (AD-S02).
  *
+ * The mark step kind WE-M1.4.4 publishes is the degenerate case of the contract:
+ *
+ *   mark     the step records the range whose mark set changed, with both removedLength and insertedLength
+ *            zero, because mark mutation never changes the logical text. It therefore moves no offset, changes
+ *            no container and needs no affinity rule - every position in the document keeps its offset and
+ *            its container exactly. The recorded affinity is the one carried by the ordered range's start
+ *            endpoint, the same convention the text step kinds use (M14.2-F01 answer D), and it is purely
+ *            informational here: replaying a mark step never consults it.
+ *
  * Unaffected positions keep their logical offsets and take up the structural address the mapping corrected
  * them to, when the transaction published a correction for the container they sit in. A step already
  * rebound a position's container, so the correction table is not applied on top of that.
@@ -347,6 +356,12 @@ function applySteps(steps: MappingStepRecord[], corrections: AddressCorrection[]
                 offset = affinity === POSITION_AFFINITY.downstream ? step.startOffset + step.insertedLength : step.startOffset;
             }
 
+            continue;
+        }
+
+        if (step.kind === MAPPING_STEP_KIND.mark) {
+            // Mark mutation changes no text and moves no container, so this step is exact coordinate
+            // identity: the offset, the affinity and the container path all pass through untouched.
             continue;
         }
 

@@ -148,8 +148,11 @@ describe('nested mark-request normalization is bounded', () => {
     test('a mark list at the ceiling is normalized', () => {
         const result = applyTransaction(snapshot, [setMarks(1024)], null);
 
+        // WE-M1.4.4 assertion correction: the list is normalized in full and reaches the mark-semantics proof,
+        // which refuses the null colour payload. Reaching that proof is the evidence that the ceiling itself
+        // was normalized rather than refused as oversized.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.markInvalid);
     });
 });
 
