@@ -852,18 +852,23 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
     // WE-M1.4.3-R1 (F03, corrected by CP03): the prediction is expressed in the accounting domain the final
     // canonical gate uses, not the structural walk's. `countShapeNodes` runs that gate's own traversal over the
     // private working copy, so the origin figure and the result figure differ by exactly the nodes this command
-    // creates: one paragraph record, plus - only when the boundary partitions a text run - one further inline
-    // record and one mark record per mark the partitioned run carries. The tail's format and layout are deep
-    // copies, and each copy costs exactly the nodes the gate counts inside that subtree: a format subtree is its
-    // own record plus its indent and spacing records, a layout subtree is its own record plus its width and height
-    // records. A record that carries no value costs nothing, which is why the copies are counted from the actual
-    // values instead of assumed, and why formatting and layout do cost nodes under this walk.
+    // creates: one paragraph record, plus - only when the boundary partitions a text run - one further copy of
+    // that whole run subtree. The tail copy is a copy of the run's complete shape, so its cost is what the gate
+    // itself counts for that subtree: the inline record, one mark record per mark, and every nested canonical
+    // model record a mark carries, such as the `ColorValue` behind a `color` mark. Counting only the immediate
+    // mark records under-predicted a partitioned coloured run, which is the WE-M1.4.4 entry correction: the
+    // gate's own traversal is reused rather than a second counting definition being written. The tail's format
+    // and layout are deep copies, and each copy costs exactly the nodes the gate counts inside that subtree: a
+    // format subtree is its own record plus its indent and spacing records, a layout subtree is its own record
+    // plus its width and height records. A record that carries no value costs nothing, which is why the copies
+    // are counted from the actual values instead of assumed, and why formatting and layout do cost nodes under
+    // this walk.
     const countingLimits = countingLimitsOf(modelLimits);
     const originShape = countShapeNodes(workingModel, 'Document', countingLimits);
     let predicted = originShape.modelNodes + 1;
 
     if (straddle >= 0) {
-        predicted += 1 + content[straddle].marks.length;
+        predicted += countShapeNodes(content[straddle], 'InlineItem', countingLimits).modelNodes;
     }
 
     predicted += subtreeNodes(block.format, 'ParagraphFormat', countingLimits);
