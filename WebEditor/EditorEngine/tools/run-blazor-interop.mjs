@@ -19,6 +19,10 @@ const repoRoot = resolve(engineRoot, '..', '..');
 
 const HOST_URL = process.env.BLAZOR_HOST_URL ?? 'http://localhost:5190';
 const PAGE_URL = `${HOST_URL}/engine-interop`;
+// `dotnet run` restores and compiles the whole Blazor host before it starts listening, which on a
+// fresh CI container takes well over a minute. The wait is therefore five minutes by default and
+// can be overridden with BLAZOR_HOST_WAIT_MS.
+const HOST_WAIT_MS = Number(process.env.BLAZOR_HOST_WAIT_MS ?? 300_000);
 const PLAYWRIGHT_CLI = join(engineRoot, 'node_modules', 'playwright', 'cli.js');
 const CONFIG = join(engineRoot, 'playwright.blazor.config.ts');
 
@@ -58,14 +62,16 @@ function get(url) {
     });
 }
 
+// Returns the number of whole seconds the host took to start answering, or null if it never did.
 async function waitForHost(url) {
-    for (let attempt = 0; attempt < 60; attempt++) {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < HOST_WAIT_MS) {
         if (await probe(url)) {
-            return true;
+            return Math.round((Date.now() - startedAt) / 1000);
         }
         await sleep(1000);
     }
-    return false;
+    return null;
 }
 
 function spawnAndWait(command, args, options) {
@@ -94,12 +100,13 @@ async function main() {
     );
 
     try {
-        if (!await waitForHost(PAGE_URL)) {
-            console.error(`[blazor-interop] the Blazor host never answered at ${PAGE_URL}`);
+        const hostStartSeconds = await waitForHost(PAGE_URL);
+        if (hostStartSeconds === null) {
+            console.error(`[blazor-interop] the Blazor host never answered at ${PAGE_URL} within ${Math.round(HOST_WAIT_MS / 1000)} s; the host build (its own output above) never reached the point of listening`);
             return 1;
         }
 
-        console.log(`[blazor-interop] host is live; running Playwright spec against ${PAGE_URL}`);
+        console.log(`[blazor-interop] host is live after ${hostStartSeconds} s; running Playwright spec against ${PAGE_URL}`);
 
         // The Blazor static asset root is compiled into the .NET app, so the published bundle must already
         // be on disk when `dotnet run` compiles it. Checking before any browser work turns a missing or
