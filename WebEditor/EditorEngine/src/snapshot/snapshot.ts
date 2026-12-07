@@ -25,6 +25,7 @@ import { ReferenceEdge, ReferenceResult } from '../references/types';
 import { collectReferenceEdges, ReferenceIndexOutcome } from '../references/reference-index';
 import { resolveReferenceEdges, ReferenceOutcome } from '../references/resolver';
 import { SnapshotOptions, SnapshotLimitSummary, EffectiveSnapshotConstraints, InlineContentOutcome } from './types';
+import { SnapshotSurface } from './surface';
 import { inlineContentOf } from './inline-read';
 import { validateDocument } from '../validation/validator';
 
@@ -74,8 +75,13 @@ export function isOwnedSnapshot(candidate: unknown): boolean {
     return candidate !== null && typeof candidate === 'object' && OWNED_SNAPSHOTS.has(candidate);
 }
 
-/** The read-only query surface every published snapshot offers. */
-export interface Snapshot {
+/**
+ * The read-only query surface every published snapshot offers. The six members declared by SnapshotSurface
+ * (identity, limits, walk, findById, inlineContentOf, referenceEdges) are inherited from that interface, so
+ * the selection and mutation layers can ask for the narrow surface without losing anything on a published
+ * snapshot.
+ */
+export interface Snapshot extends SnapshotSurface {
     /** The opaque identity of this snapshot. Two snapshots with the same revision differ here. */
     readonly identity: string;
     readonly revision: number;

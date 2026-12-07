@@ -6,7 +6,7 @@
 // returned as ordered story spans: every fragment keeps its own source address and logical
 // boundaries, and the document is never flattened into one global offset space. Nothing here makes a
 // modified document, clipboard markup, or a mutation operation.
-import { Snapshot } from '../snapshot/snapshot';
+import { SnapshotSurface } from '../snapshot/surface';
 import {
     COLLAPSE_TARGET,
     DocumentPosition,
@@ -67,7 +67,7 @@ interface LocatedPair {
 }
 
 /** Prove both endpoints against this snapshot before any story state is read. */
-function locatePair(snapshot: Snapshot, selection: DocumentSelection): LocatedPair {
+function locatePair(snapshot: SnapshotSurface, selection: DocumentSelection): LocatedPair {
     const index = storyIndexOf(snapshot);
     const anchorEntry = textEntryForAddress(index, selection.anchor.container);
     const focusEntry = textEntryForAddress(index, selection.focus.container);
@@ -148,7 +148,7 @@ interface OrderedEnds {
     diagnostics: Finding[];
 }
 
-function orderedEnds(snapshot: Snapshot, selection: DocumentSelection): OrderedEnds {
+function orderedEnds(snapshot: SnapshotSurface, selection: DocumentSelection): OrderedEnds {
     const located = locatePair(snapshot, selection);
 
     if (located.status !== SELECTION_STATUS.ok) {
@@ -220,7 +220,7 @@ function frozenSelectionOf(selection: DocumentSelection): DocumentSelection {
     }) as unknown as DocumentSelection;
 }
 
-export function createSelection(snapshot: Snapshot, anchor: unknown, focus: unknown): SelectionResult {
+export function createSelection(snapshot: SnapshotSurface, anchor: unknown, focus: unknown): SelectionResult {
     const anchorPosition = suppliedPosition(anchor);
     const focusPosition = suppliedPosition(focus);
 
@@ -261,7 +261,7 @@ export function createSelection(snapshot: Snapshot, anchor: unknown, focus: unkn
     };
 }
 
-export function getSelectionRange(snapshot: Snapshot, selection: unknown): RangeResult {
+export function getSelectionRange(snapshot: SnapshotSurface, selection: unknown): RangeResult {
     const supplied = suppliedSelection(selection);
 
     if (supplied === null) {
@@ -319,7 +319,7 @@ export function getSelectionRange(snapshot: Snapshot, selection: unknown): Range
     };
 }
 
-export function collapseSelection(snapshot: Snapshot, selection: unknown, target: unknown, options: unknown): PositionResult {
+export function collapseSelection(snapshot: SnapshotSurface, selection: unknown, target: unknown, options: unknown): PositionResult {
     const recordFaults = rejectInvalidAllowanceRecord(options, 'the collapse options', COLLAPSE_OPTION_KEYS, SELECTION_CODE.optionsInvalid);
 
     if (recordFaults.length > 0) {
@@ -406,11 +406,11 @@ export function collapseSelection(snapshot: Snapshot, selection: unknown, target
     };
 }
 
-function suppliedAnchorEntry(snapshot: Snapshot, selection: DocumentSelection): StoryEntry {
+function suppliedAnchorEntry(snapshot: SnapshotSurface, selection: DocumentSelection): StoryEntry {
     return textEntryForAddress(storyIndexOf(snapshot), selection.anchor.container) as StoryEntry;
 }
 
-function suppliedFocusEntry(snapshot: Snapshot, selection: DocumentSelection): StoryEntry {
+function suppliedFocusEntry(snapshot: SnapshotSurface, selection: DocumentSelection): StoryEntry {
     return textEntryForAddress(storyIndexOf(snapshot), selection.focus.container) as StoryEntry;
 }
 
@@ -572,7 +572,7 @@ function occurrenceSpanCount(entry: StoryEntry, low: number, high: number): numb
     return count;
 }
 
-export function selectRange(snapshot: Snapshot, selection: unknown, options: unknown): SelectionContentResult {
+export function selectRange(snapshot: SnapshotSurface, selection: unknown, options: unknown): SelectionContentResult {
     const recordFaults = rejectInvalidAllowanceRecord(options, 'the selection content options', SELECT_RANGE_OPTION_KEYS, SELECTION_CODE.optionsInvalid);
 
     if (recordFaults.length > 0) {

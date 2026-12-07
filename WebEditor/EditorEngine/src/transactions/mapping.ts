@@ -81,6 +81,13 @@ interface MappingInternalState {
     result: Snapshot;
     steps: MappingStepRecord[];
     corrections: AddressCorrection[];
+    /**
+     * WE-M1.4.5 (TD-55): the corrections anchored to each step, in execution order. A structural address
+     * shift must be visible to the steps that run after it, so a replay applies a step's own group at that
+     * step's point rather than applying one global table after every step. The published `corrections` list
+     * stays the composed net origin -> result pairs; this array is the internal ordered form.
+     */
+    groups: AddressCorrection[][];
 }
 
 export function isOwnedMapping(candidate: unknown): boolean {
@@ -95,7 +102,7 @@ export function isOwnedMapping(candidate: unknown): boolean {
  * snapshots are proved owned before publication, because a mapping is only ever built from snapshots
  * the snapshot layer published.
  */
-export function publishMapping(origin: Snapshot, result: Snapshot, steps: MappingStepRecord[], corrections: AddressCorrection[]): TransactionMapping {
+export function publishMapping(origin: Snapshot, result: Snapshot, steps: MappingStepRecord[], corrections: AddressCorrection[], groups: AddressCorrection[][] | null = null): TransactionMapping {
     if (!isOwnedSnapshot(origin) || !isOwnedSnapshot(result)) {
         throw new TypeError('publishMapping binds a snapshot the snapshot layer never published; a mapping may only bind snapshots whose content and limits are verified.');
     }
@@ -116,6 +123,21 @@ export function publishMapping(origin: Snapshot, result: Snapshot, steps: Mappin
     }
 
     const frozenCorrections: AddressCorrection[] = [];
+    const suppliedGroups = groups === null ? legacyGroups(steps, corrections) : groups;
+    const frozenGroups: AddressCorrection[][] = [];
+
+    for (const group of suppliedGroups) {
+        const frozenGroup: AddressCorrection[] = [];
+
+        for (const correction of group) {
+            frozenGroup.push(Object.freeze({
+                origin: ownedAddress(correction.origin),
+                result: ownedAddress(correction.result),
+            }) as unknown as AddressCorrection);
+        }
+
+        frozenGroups.push(Object.freeze(frozenGroup) as unknown as AddressCorrection[]);
+    }
 
     for (const correction of corrections) {
         frozenCorrections.push(Object.freeze({
@@ -126,6 +148,7 @@ export function publishMapping(origin: Snapshot, result: Snapshot, steps: Mappin
 
     Object.freeze(frozenSteps);
     Object.freeze(frozenCorrections);
+    Object.freeze(frozenGroups);
 
     const published = Object.freeze({
         kind: 'transaction-mapping',
@@ -137,7 +160,7 @@ export function publishMapping(origin: Snapshot, result: Snapshot, steps: Mappin
     }) as unknown as TransactionMapping;
 
     OWNED_MAPPINGS.add(published);
-    MAPPING_STATE.set(published, { origin, result, steps: frozenSteps, corrections: frozenCorrections });
+    MAPPING_STATE.set(published, { origin, result, steps: frozenSteps, corrections: frozenCorrections, groups: frozenGroups });
 
     return published;
 }
@@ -219,6 +242,172 @@ function positionChanged(supplied: DocumentPosition, returned: DocumentPosition)
 }
 
 /**
+ * WE-M1.4.5 (TD-55): the ordered groups a caller that supplies none is answered with. One command's corrections
+ * belong to that command's step, and a mapping with no steps applies them after the empty replay exactly as
+ * the accepted single-command implementation did, so no existing mapping changes behaviour.
+ */
+function legacyGroups(steps: MappingStepRecord[], corrections: AddressCorrection[]): AddressCorrection[][] {
+    if (steps.length === 0) {
+        return [corrections];
+    }
+
+    const groups: AddressCorrection[][] = [];
+
+    for (let index = 0; index < steps.length; index += 1) {
+        groups.push(index === 0 ? corrections : []);
+    }
+
+    return groups;
+}
+
+interface ReplayState {
+    path: StructuralPath;
+    offset: number;
+    affinity: string;
+    /** True once a structural step has rebound the container, which suppresses correction layering. */
+    rebound: boolean;
+    /** True when a step this layer cannot replay was reached, or a step's target address is absent. */
+    failed: boolean;
+    /** True in address mode when a merge retired the container the address names. */
+    retired: boolean;
+}
+
+/**
+ * One step's accepted rule, shared by the published replay and by the transaction's command mapping (WE-M1.4.5).
+ * The rules are the ones the position-mapping contract pins; nothing here is derived from comparing documents.
+ *
+ * `addressMode` maps a structural command's container address rather than a caret. An address carries no offset,
+ * a split never retires the container it acted on (that container survives as the retained head), and a container
+ * a merge retired claims no destination: the transaction refuses such a command instead of following the merge
+ * rule into the retained paragraph, which would silently turn it into a command on a different container.
+ */
+function replayStep(step: MappingStepRecord, state: ReplayState, addressMode: boolean): void {
+    if (step.kind === MAPPING_STEP_KIND.split) {
+        if (!structuralPathsEqual(step.container.path, state.path)) {
+            return;
+        }
+
+        const tail = step.targetContainer;
+
+        if (tail === null) {
+            state.failed = true;
+
+            return;
+        }
+
+        if (addressMode) {
+            return;
+        }
+
+        if (state.offset > step.startOffset) {
+            state.path = tail.path;
+            state.offset -= step.startOffset;
+            state.rebound = true;
+        } else if (state.offset === step.startOffset && state.affinity === POSITION_AFFINITY.downstream) {
+            state.path = tail.path;
+            state.offset = 0;
+            state.rebound = true;
+        }
+
+        return;
+    }
+
+    if (step.kind === MAPPING_STEP_KIND.merge) {
+        const retired = step.targetContainer;
+
+        if (retired === null) {
+            state.failed = true;
+
+            return;
+        }
+
+        if (!structuralPathsEqual(retired.path, state.path)) {
+            return;
+        }
+
+        if (addressMode) {
+            state.retired = true;
+
+            return;
+        }
+
+        state.path = step.container.path;
+        state.offset += step.startOffset;
+        state.rebound = true;
+
+        return;
+    }
+
+    if (!structuralPathsEqual(step.container.path, state.path)) {
+        return;
+    }
+
+    if (step.kind === MAPPING_STEP_KIND.insert) {
+        if (state.offset > step.startOffset || (state.offset === step.startOffset && state.affinity === POSITION_AFFINITY.downstream)) {
+            state.offset += step.insertedLength;
+        }
+
+        return;
+    }
+
+    if (step.kind === MAPPING_STEP_KIND.delete) {
+        if (state.offset > step.endOffset) {
+            state.offset -= step.removedLength;
+        } else if (state.offset >= step.startOffset) {
+            state.offset = step.startOffset;
+        }
+
+        return;
+    }
+
+    if (step.kind === MAPPING_STEP_KIND.replace) {
+        if (state.offset > step.endOffset) {
+            state.offset += step.insertedLength - step.removedLength;
+        } else if (state.offset >= step.startOffset) {
+            state.offset = state.affinity === POSITION_AFFINITY.downstream ? step.startOffset + step.insertedLength : step.startOffset;
+        }
+
+        return;
+    }
+
+    if (step.kind === MAPPING_STEP_KIND.mark) {
+        // Mark mutation changes no text and moves no container, so this step is exact coordinate
+        // identity: the offset, the affinity and the container path all pass through untouched.
+        return;
+    }
+
+    state.failed = true;
+}
+
+/**
+ * Replay the steps in execution order, applying each step's anchored correction group immediately after that
+ * step and only while no structural step has rebound the container. The group at index `steps.length` is the
+ * tail group a stepless mapping carries.
+ */
+function replayThrough(steps: MappingStepRecord[], groups: AddressCorrection[][], state: ReplayState, addressMode: boolean): ReplayState {
+    for (let index = 0; index <= steps.length; index += 1) {
+        if (index < steps.length) {
+            replayStep(steps[index], state, addressMode);
+
+            if (state.failed || state.retired) {
+                return state;
+            }
+        }
+
+        if (index < groups.length && !state.rebound) {
+            for (const correction of groups[index]) {
+                if (structuralPathsEqual(correction.origin.path, state.path)) {
+                    state.path = correction.result.path;
+                    break;
+                }
+            }
+        }
+    }
+
+    return state;
+}
+
+/**
  * Replay the mapping's steps over one origin position, in the order the commands executed.
  *
  * The replay is derived from what the commands actually did, never from a comparison of two documents
@@ -275,113 +464,76 @@ function positionChanged(supplied: DocumentPosition, returned: DocumentPosition)
  * them to, when the transaction published a correction for the container they sit in. A step already
  * rebound a position's container, so the correction table is not applied on top of that.
  *
+ * WE-M1.4.5 (TD-55): a multi-command transaction's corrections are anchored to the step that published them,
+ * so a replay applies each step's own group at that step's point in the sequence. A structural address shift
+ * is therefore visible to the steps that run after it, which is what lets a position sitting in a container
+ * an earlier command moved be carried into a later step that acts on the moved container.
+ *
  * Affinity itself is preserved unless a caller explicitly overrides it, and the container is rebound to
  * the result snapshot's own identity, because a mapped address names a place in the result (AD-05).
  * A step kind this layer cannot replay claims no destination.
  */
-function applySteps(steps: MappingStepRecord[], corrections: AddressCorrection[], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
-    let offset = position.offset;
-    let affinity = position.affinity;
-    let path: StructuralPath = position.container.path;
-    let rebound = false;
+function applySteps(steps: MappingStepRecord[], groups: AddressCorrection[][], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
+    const state = replayThrough(
+        steps,
+        groups,
+        {
+            path: position.container.path,
+            offset: position.offset,
+            affinity: position.affinity,
+            rebound: false,
+            failed: false,
+            retired: false,
+        },
+        false,
+    );
 
-    for (const step of steps) {
-        if (step.kind === MAPPING_STEP_KIND.split) {
-            if (!structuralPathsEqual(step.container.path, path)) {
-                continue;
-            }
-
-            const tail = step.targetContainer;
-
-            if (tail === null) {
-                return null;
-            }
-
-            if (offset > step.startOffset) {
-                path = tail.path;
-                offset -= step.startOffset;
-                rebound = true;
-            } else if (offset === step.startOffset && affinity === POSITION_AFFINITY.downstream) {
-                path = tail.path;
-                offset = 0;
-                rebound = true;
-            }
-
-            continue;
-        }
-
-        if (step.kind === MAPPING_STEP_KIND.merge) {
-            const retired = step.targetContainer;
-
-            if (retired === null) {
-                return null;
-            }
-
-            if (!structuralPathsEqual(retired.path, path)) {
-                continue;
-            }
-
-            path = step.container.path;
-            offset += step.startOffset;
-            rebound = true;
-            continue;
-        }
-
-        if (!structuralPathsEqual(step.container.path, path)) {
-            continue;
-        }
-
-        if (step.kind === MAPPING_STEP_KIND.insert) {
-            if (offset > step.startOffset || (offset === step.startOffset && affinity === POSITION_AFFINITY.downstream)) {
-                offset += step.insertedLength;
-            }
-
-            continue;
-        }
-
-        if (step.kind === MAPPING_STEP_KIND.delete) {
-            if (offset > step.endOffset) {
-                offset -= step.removedLength;
-            } else if (offset >= step.startOffset) {
-                offset = step.startOffset;
-            }
-
-            continue;
-        }
-
-        if (step.kind === MAPPING_STEP_KIND.replace) {
-            if (offset > step.endOffset) {
-                offset += step.insertedLength - step.removedLength;
-            } else if (offset >= step.startOffset) {
-                offset = affinity === POSITION_AFFINITY.downstream ? step.startOffset + step.insertedLength : step.startOffset;
-            }
-
-            continue;
-        }
-
-        if (step.kind === MAPPING_STEP_KIND.mark) {
-            // Mark mutation changes no text and moves no container, so this step is exact coordinate
-            // identity: the offset, the affinity and the container path all pass through untouched.
-            continue;
-        }
-
+    if (state.failed || state.retired) {
         return null;
     }
 
-    if (!rebound) {
-        for (const correction of corrections) {
-            if (structuralPathsEqual(correction.origin.path, path)) {
-                path = correction.result.path;
-                break;
-            }
-        }
+    return Object.freeze({
+        container: frozenSnapshotAddress(resultSnapshotId, state.path),
+        offset: state.offset,
+        affinity: state.affinity,
+    }) as unknown as DocumentPosition;
+}
+
+/**
+ * WE-M1.4.5: map one command's origin caret through the transformations the preceding commands actually
+ * performed. The transaction layer uses this before it executes a command, and qualifies the answer with the
+ * private working view's identity, because the mapped caret names a place in the current working state rather
+ * than in the result snapshot. A step this layer cannot replay claims no destination.
+ */
+export function replayCommandPosition(steps: MappingStepRecord[], groups: AddressCorrection[][], position: DocumentPosition, targetSnapshotId: string): DocumentPosition | null {
+    return applySteps(steps, groups, position, targetSnapshotId);
+}
+
+/**
+ * WE-M1.4.5: map one command's origin structural address through the preceding actual transformations.
+ * `retired` distinguishes "this container no longer exists" from "this container moved", so a structural
+ * command whose target an earlier command retired refuses rather than acting on a different container.
+ */
+export function replayCommandAddress(steps: MappingStepRecord[], groups: AddressCorrection[][], path: StructuralPath): { ok: boolean; retired: boolean; path: StructuralPath | null } {
+    const state = replayThrough(
+        steps,
+        groups,
+        {
+            path,
+            offset: 0,
+            affinity: POSITION_AFFINITY.upstream,
+            rebound: false,
+            failed: false,
+            retired: false,
+        },
+        true,
+    );
+
+    if (state.failed || state.retired) {
+        return { ok: false, retired: state.retired, path: null };
     }
 
-    return Object.freeze({
-        container: frozenSnapshotAddress(resultSnapshotId, path),
-        offset,
-        affinity,
-    }) as unknown as DocumentPosition;
+    return { ok: true, retired: false, path: state.path };
 }
 
 export function mapPosition(mapping: unknown, position: unknown, options: unknown): MappedPositionResult {
@@ -471,7 +623,7 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         };
     }
 
-    const applied = applySteps(state.steps, state.corrections, originPosition, state.result.identity);
+    const applied = applySteps(state.steps, state.groups, originPosition, state.result.identity);
 
     if (applied === null) {
         return {

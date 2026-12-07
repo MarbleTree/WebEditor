@@ -5,7 +5,7 @@
 // a second document model, it is never serialized, and it never invents authored ids. Text-bearing
 // containers participate according to the pinned canonical profile; empty paragraphs keep exactly
 // one logical position at offset zero, and empty sections create no synthetic paragraph.
-import { Snapshot } from '../snapshot/snapshot';
+import { SnapshotSurface } from '../snapshot/surface';
 import { TraversalNode } from '../traversal/types';
 import { SnapshotAddress, structuralPathKey, structuralPathsEqual } from '../traversal/types';
 import { InlineContentOutcome, InlineOccurrenceRecord } from '../snapshot/types';
@@ -152,7 +152,7 @@ export interface StoryIndex {
  */
 const STORY_INDEXES = new WeakMap<object, StoryIndex>();
 
-export function storyIndexOf(snapshot: Snapshot): StoryIndex {
+export function storyIndexOf(snapshot: SnapshotSurface): StoryIndex {
     const cached = STORY_INDEXES.get(snapshot);
 
     if (cached !== undefined) {
@@ -165,7 +165,7 @@ export function storyIndexOf(snapshot: Snapshot): StoryIndex {
     return built;
 }
 
-function buildStoryIndex(snapshot: Snapshot): StoryIndex {
+function buildStoryIndex(snapshot: SnapshotSurface): StoryIndex {
     const walked = snapshot.walk(null);
     const blocks: TraversalNode[] = [];
 

@@ -144,7 +144,7 @@
 //   Enumeration and allocation are both bounded before an oversized result structure exists. Final canonical
 //   validation through the accepted snapshot path stays mandatory and is not a substitute for the above.
 import { BlockModel, ColorValue, DocumentModel, InlineItemModel, MarkModel } from '../model/kinds';
-import { Snapshot } from '../snapshot/snapshot';
+import { SnapshotSurface } from '../snapshot/surface';
 import { codePointCount } from '../selection/grapheme';
 import { DocumentPosition, SELECTION_CODE, SELECTION_STATUS } from '../selection/types';
 import { caretAt, classifyBlockType, storyIndexOf, textEntryForAddress } from '../selection/story';
@@ -645,7 +645,7 @@ function markRefuse(status: string, code: string, message: string, diagnostics: 
  * including both budget charges and the shape-gate prediction, so an over-budget command refuses before a
  * single result node exists.
  */
-function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command: SetMarksCommand | ClearMarksCommand, limits: TransactionLimits, modelLimits: ModelLimits): MarkMutationPlan {
+function planMarkMutation(origin: SnapshotSurface, workingModel: DocumentModel, command: SetMarksCommand | ClearMarksCommand, limits: TransactionLimits, modelLimits: ModelLimits): MarkMutationPlan {
     const empty: MarkMutationPlan = {
         ok: false,
         status: '',
@@ -1109,7 +1109,7 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
  * origin container's collection is never touched: the working copy is a separate canonical model, and the
  * origin snapshot stays byte-identical whatever the outcome.
  */
-function executeMarkMutation(workingModel: DocumentModel, origin: Snapshot, plan: MarkMutationPlan): MarkMutationOutcome {
+function executeMarkMutation(workingModel: DocumentModel, origin: SnapshotSurface, plan: MarkMutationPlan): MarkMutationOutcome {
     const containerAddress = plan.containerAddress;
     const located = resolvePathValue(workingModel, containerAddress.path, origin.limits.depthBound);
 
@@ -1278,7 +1278,7 @@ function executeMarkMutation(workingModel: DocumentModel, origin: Snapshot, plan
  * The whole of one mark command: plan, charge, predict, execute, normalize. The caller owns the private working
  * copy and decides what to do with the outcome; this function publishes nothing.
  */
-export function applyMarkMutationCommand(workingModel: DocumentModel, origin: Snapshot, command: TransactionCommand, limits: TransactionLimits, modelLimits: ModelLimits): MarkMutationOutcome {
+export function applyMarkMutationCommand(workingModel: DocumentModel, origin: SnapshotSurface, command: TransactionCommand, limits: TransactionLimits, modelLimits: ModelLimits): MarkMutationOutcome {
     if (command.kind !== COMMAND_KIND.setMarks && command.kind !== COMMAND_KIND.clearMarks) {
         return markRefuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'this primitive executes mark commands only.');
     }

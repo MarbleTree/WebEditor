@@ -5,6 +5,7 @@
 // immutable, malformed input refuses through a typed outcome, and a foreign address refuses with the
 // existing snapshot-mismatch status rather than resolving against this snapshot's content.
 import { Snapshot } from '../snapshot/snapshot';
+import { SnapshotSurface } from '../snapshot/surface';
 import { InlineContentOutcome } from '../snapshot/types';
 import { SnapshotAddress, structuralPathsEqual, frozenSnapshotAddress, isSnapshotAddress } from '../traversal/types';
 import { ancestorAddressesOf } from '../traversal/address';
@@ -111,7 +112,7 @@ interface PositionTarget {
  * Every entry point that takes a position classifies through this one read, so a foreign address
  * always answers with the existing snapshot-mismatch status (WE-M1.3-R1 M13-F04).
  */
-export function locate(snapshot: Snapshot, position: DocumentPosition): PositionTarget {
+export function locate(snapshot: SnapshotSurface, position: DocumentPosition): PositionTarget {
     const entry = textEntryForAddress(storyIndexOf(snapshot), position.container);
 
     if (entry !== null) {

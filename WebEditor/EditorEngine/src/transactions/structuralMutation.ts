@@ -194,7 +194,7 @@
 // warning-tracking subsystem is introduced.
 
 import { BlockModel, BlockLayoutModel, DocumentModel, InlineItemModel, ParagraphFormatModel } from '../model/kinds';
-import { Snapshot } from '../snapshot/snapshot';
+import { SnapshotSurface } from '../snapshot/surface';
 import { LOOKUP_STATUS } from '../identity/types';
 import { SELECTION_CODE } from '../selection/types';
 import { codePointOffsetToUtf16 } from '../selection/grapheme';
@@ -620,7 +620,7 @@ interface ParagraphProof {
     fault: StructuralMutationOutcome | null;
 }
 
-function paragraphProof(origin: Snapshot, address: SnapshotAddress, label: string): ParagraphProof {
+function paragraphProof(origin: SnapshotSurface, address: SnapshotAddress, label: string): ParagraphProof {
     const entry = textEntryForAddress(storyIndexOf(origin), address);
 
     if (entry === null) {
@@ -639,7 +639,7 @@ function paragraphProof(origin: Snapshot, address: SnapshotAddress, label: strin
 }
 
 /** The whole of one structural command: plan, charge, execute, correct. Nothing is published here. */
-export function applyStructuralMutationCommand(workingModel: DocumentModel, origin: Snapshot, command: unknown, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
+export function applyStructuralMutationCommand(workingModel: DocumentModel, origin: SnapshotSurface, command: unknown, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
     if (command !== null && typeof command === 'object' && (command as { kind?: string }).kind === COMMAND_KIND.splitBlock) {
         return applySplit(workingModel, origin, command as SplitBlockCommand, limits, modelLimits);
     }
@@ -727,7 +727,7 @@ function subtreeNodes(value: unknown, kind: string, modelLimits: ModelLimits): n
     return countShapeNodes(value, kind, modelLimits).modelNodes;
 }
 
-function applySplit(workingModel: DocumentModel, origin: Snapshot, command: SplitBlockCommand, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
+function applySplit(workingModel: DocumentModel, origin: SnapshotSurface, command: SplitBlockCommand, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
     const containerAddress = command.container;
     const proof = paragraphProof(origin, containerAddress, 'split');
 
@@ -1019,7 +1019,7 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
     };
 }
 
-function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: MergeBlocksCommand, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
+function applyMerge(workingModel: DocumentModel, origin: SnapshotSurface, command: MergeBlocksCommand, limits: TransactionLimits, modelLimits: ModelLimits): StructuralMutationOutcome {
     const firstAddress = command.first;
     const secondAddress = command.second;
     const firstPath = firstAddress.path;

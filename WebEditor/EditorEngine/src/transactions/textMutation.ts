@@ -78,7 +78,7 @@
 
 import { BlockModel, DocumentModel, InlineItemModel, MarkModel } from '../model/kinds';
 import { protectedMutationRun } from './protection';
-import { Snapshot } from '../snapshot/snapshot';
+import { SnapshotSurface } from '../snapshot/surface';
 import { codePointCount, codePointOffsetToUtf16 } from '../selection/grapheme';
 import { DocumentPosition, SELECTION_CODE, SELECTION_STATUS } from '../selection/types';
 import { caretAt, classifyBlockType, storyIndexOf, textEntryForAddress } from '../selection/story';
@@ -466,7 +466,7 @@ interface TextMutationOutcome {
  * Plan one text command against the origin snapshot. Everything the mutation will do is decided here,
  * including the budget charge, so an over-budget command refuses before a single result node exists.
  */
-function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command: TransactionCommand, limits: TransactionLimits): TextMutationPlan {
+function planTextMutation(origin: SnapshotSurface, workingModel: DocumentModel, command: TransactionCommand, limits: TransactionLimits): TextMutationPlan {
     const empty: TextMutationPlan = {
         ok: false,
         status: '',
@@ -821,7 +821,7 @@ function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command
  * allocates. The origin container's collection is never touched: the working copy is a separate
  * canonical model, and the origin snapshot stays byte-identical whatever the outcome.
  */
-function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan: TextMutationPlan, insertedText: string): TextMutationOutcome {
+function executeTextMutation(workingModel: DocumentModel, origin: SnapshotSurface, plan: TextMutationPlan, insertedText: string): TextMutationOutcome {
     const containerAddress = plan.containerAddress;
     const located = resolvePathValue(workingModel, containerAddress.path, origin.limits.depthBound);
 
@@ -1010,7 +1010,7 @@ function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan
  * The whole of one text command: plan, charge, execute, normalize. The caller owns the private working
  * copy and decides what to do with the outcome; this function publishes nothing.
  */
-export function applyTextMutationCommand(workingModel: DocumentModel, origin: Snapshot, command: TransactionCommand, limits: TransactionLimits): TextMutationOutcome {
+export function applyTextMutationCommand(workingModel: DocumentModel, origin: SnapshotSurface, command: TransactionCommand, limits: TransactionLimits): TextMutationOutcome {
     const plan = planTextMutation(origin, workingModel, command, limits);
 
     if (!plan.ok) {
@@ -1037,7 +1037,7 @@ export function applyTextMutationCommand(workingModel: DocumentModel, origin: Sn
  * false here sends the command back through the normal planning path, which re-runs this proof and
  * publishes the accepted `selection.cursorNotCaret` refusal.
  */
-function caretProvenEmptyEditAt(origin: Snapshot, container: SnapshotAddress, offset: number): boolean {
+function caretProvenEmptyEditAt(origin: SnapshotSurface, container: SnapshotAddress, offset: number): boolean {
     const entry = textEntryForAddress(storyIndexOf(origin), container);
 
     return entry !== null
@@ -1057,7 +1057,7 @@ function caretProvenEmptyEditAt(origin: Snapshot, container: SnapshotAddress, of
  * validates is skipped: the command has already passed its origin-snapshot semantic validation when
  * this predicate runs.
  */
-export function isLogicallyEmptyTextEdit(origin: Snapshot, command: TransactionCommand): boolean {
+export function isLogicallyEmptyTextEdit(origin: SnapshotSurface, command: TransactionCommand): boolean {
     if (command.kind === COMMAND_KIND.insertText) {
         const insert = command as InsertTextCommand;
 
