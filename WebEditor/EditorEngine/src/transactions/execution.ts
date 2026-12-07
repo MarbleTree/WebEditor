@@ -474,6 +474,30 @@ function pathKey(path: StructuralPath): string {
     return key;
 }
 
+/**
+ * Document order over two structural paths: step by step by container name then child index, with a prefix ordering
+ * before anything below it. Two occurrences never share an origin path, so this is a total order.
+ */
+function compareStructuralPaths(first: StructuralPath, second: StructuralPath): number {
+    const shared = first.length < second.length ? first.length : second.length;
+
+    for (let index = 0; index < shared; index += 1) {
+        if (first[index].container !== second[index].container) {
+            return first[index].container < second[index].container ? -1 : 1;
+        }
+
+        if (first[index].index !== second[index].index) {
+            return first[index].index < second[index].index ? -1 : 1;
+        }
+    }
+
+    if (first.length !== second.length) {
+        return first.length < second.length ? -1 : 1;
+    }
+
+    return 0;
+}
+
 /** The outcome of carrying one command's origin coordinates into the current working state. */
 interface CommandMapping {
     ok: boolean;
@@ -1014,6 +1038,22 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
 
             targetOccurrence = preStage.get(retiredKey) ?? null;
 
+            // The ledger is populated lazily, so an original paragraph no earlier command shifted is absent from it.
+            // Reading membership alone would retire that occurrence with no origin address, and a merge of two
+            // paragraphs no earlier command touched would publish no target address at all. An occupant absent from
+            // the ledger has never been moved by any stage, so its stage-relative path is also its origin path; a
+            // created occurrence is in the ledger unless it was already retired, and `createdInsideTransaction` covers
+            // that case too, so a created target keeps its accepted null address.
+            if (targetOccurrence === null) {
+                targetOccurrence = {
+                    originPath: createdInsideTransaction(preStage, retiredKey) ? null : stageStep.targetContainer,
+                    current: stageStep.targetContainer,
+                    retired: true,
+                    enumerated: true,
+                };
+                occurrences.push(targetOccurrence);
+            }
+
             for (const entry of preStage) {
                 if (entry[1] === targetOccurrence || entry[1].retired) {
                     continue;
@@ -1024,9 +1064,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
                 }
             }
 
-            if (targetOccurrence !== null) {
-                targetOccurrence.retired = true;
-            }
+            targetOccurrence.retired = true;
         }
 
         // One stage's corrections form a SIMULTANEOUS partial map from the paths that existed before it to the
@@ -1056,8 +1094,13 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         // it as though it did is the F03 defect this ledger removes.
         for (const correction of group) {
             const key = pathKey(correction.origin);
+            const tracked = preStage.get(key);
 
-            if (preStage.has(key)) {
+            if (tracked !== undefined) {
+                // A later stage reached an occurrence the ledger already tracks. Its origin and current paths stay
+                // as they are, but it is now genuinely enumerated, which is what the published net list requires of
+                // every occurrence it names.
+                tracked.enumerated = true;
                 continue;
             }
 
@@ -1201,16 +1244,33 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // address and that this transaction did not retire, each followed to where it ends up in the result. Content a
     // command created is excluded, and so is content a command retired, which is what F03 requires; the per-stage
     // corrections that enumerated them stay available to the replay even though they never appear here.
-    const corrections: AddressCorrection[] = [];
+    //
+    // WE-M1.4.5-R1 closure (C02): the list is published in ORIGIN document order. That is the ordering the accepted
+    // single-command behaviour already produced, because one stage's corrections are enumerated over the affected
+    // siblings in traversal order. Ledger insertion order is first-encounter order, which is deterministic but follows
+    // the accident of command sequencing: a transaction that splits a later paragraph before an earlier one would
+    // otherwise report the later paragraph first. Ordering the published list by origin path keeps the accepted
+    // guarantee for every transaction, and the per-stage groups the replay uses are unaffected.
+    const surviving: { originPath: StructuralPath; current: StructuralPath }[] = [];
 
     for (const occurrence of occurrences) {
-        if (!occurrence.enumerated || occurrence.originPath === null || occurrence.retired) {
+        const originPath = occurrence.originPath;
+
+        if (!occurrence.enumerated || originPath === null || occurrence.retired) {
             continue;
         }
 
+        surviving.push({ originPath, current: occurrence.current });
+    }
+
+    surviving.sort((first, second) => compareStructuralPaths(first.originPath, second.originPath));
+
+    const corrections: AddressCorrection[] = [];
+
+    for (const entry of surviving) {
         corrections.push(Object.freeze({
-            origin: origin.snapshotAddress(occurrence.originPath),
-            result: frozenSnapshotAddress(built.snapshot.identity, occurrence.current),
+            origin: origin.snapshotAddress(entry.originPath),
+            result: frozenSnapshotAddress(built.snapshot.identity, entry.current),
         }) as unknown as AddressCorrection);
     }
 

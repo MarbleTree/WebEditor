@@ -270,11 +270,14 @@ describe('net corrections carry occurrence provenance', () => {
         const result = applyTransaction(three, [splitBlock(three, 'p2', 2, 'pT'), splitBlock(three, 'p1', 2, 'pU')], null);
 
         // pT occupied blocks:2, the origin path p3 held, and was then shifted again. Only the two genuine origin
-        // occurrences appear, each followed to where it actually ends up, in the order the transaction first
-        // encountered them: p3 was enumerated by the first split, p2 only by the second.
+        // occurrences appear, each followed to where it actually ends up. WE-M1.4.5-R1 closure (C02) orders the
+        // published list by ORIGIN document path rather than by ledger insertion order: first-encounter order is
+        // deterministic but follows the accident of command sequencing, and the accepted ordering guarantee - the one
+        // a single command already produced - is document order, so p2 comes first even though only the second split
+        // enumerated it.
         expect(correctionShape(mappingOf(result))).toEqual([
-            'sections:0/blocks:2>sections:0/blocks:4',
             'sections:0/blocks:1>sections:0/blocks:2',
+            'sections:0/blocks:2>sections:0/blocks:4',
         ]);
     });
 
