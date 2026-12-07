@@ -47,6 +47,19 @@ function own(source: string): Snapshot {
     return made.snapshot;
 }
 
+// The accepted snapshot option proof takes the model and wire limit families and the diagnostic budget as one
+// options record, so an unset member is omitted rather than handed in as null.
+function ownWithLimits(source: string, limits: Record<string, number>, maxDiagnostics: number): Snapshot {
+    const loaded = loadDocument(source, null);
+    const made = createSnapshot(loaded.document as DocumentModel, { limits, maxDiagnostics } as never);
+
+    if (!loaded.accepted || !made.ok || made.snapshot === null) {
+        throw new Error('the model must be accepted as a snapshot: ' + JSON.stringify(loaded.diagnostics) + ' / ' + JSON.stringify(made.diagnostics));
+    }
+
+    return made.snapshot;
+}
+
 const three = own(threeSource);
 const protectedOrigin = own(protectedSource);
 
@@ -483,5 +496,64 @@ describe('a refused transaction leaves the origin exactly as it was', () => {
 
         expect(protectedOrigin.canonicalText().text).toBe(before);
         expect(protectedOrigin.canonicalText().text).toContain('"comment"');
+    });
+});
+
+describe('the inherited model, wire and diagnostic constraints still apply to a multi-command transaction', () => {
+    // A two-paragraph document built under a deliberately narrow snapshot option set, so the inherited families
+    // differ from the defaults and a transaction can be proved to inherit rather than replace them.
+    const pairSource = wrap(
+        '{"id":"p1","type":"paragraph","content":[{"text":"abcdef"}]},' +
+        '{"id":"p2","type":"paragraph","content":[{"text":"ghij"}]}',
+    );
+    const customOrigin = ownWithLimits(pairSource, { maxNodes: 4096, maxBlockDepth: 40, maxListDepth: 4, maxTableDepth: 2 }, 8);
+
+    test('a transaction allowance can tighten but never widen the inherited node allowance', () => {
+        const commands = [insertText(customOrigin, 'p1', 2, 'XY', 'downstream'), setBold(customOrigin, 'p2', 1, 3)];
+
+        const widened = applyTransaction(customOrigin, commands, settings({ maxResultNodes: 999999 }));
+        const tightened = applyTransaction(customOrigin, commands, settings({ maxResultNodes: 64 }));
+
+        expect(widened.status).toBe(TRANSACTION_STATUS.applied);
+        expect((widened.snapshot as Snapshot).limits.maxNodes).toBe(4096);
+        expect(tightened.status).toBe(TRANSACTION_STATUS.applied);
+        expect((tightened.snapshot as Snapshot).limits.maxNodes).toBe(64);
+    });
+
+    test('the origin own node allowance bounds the result however large the transaction allowance asks for', () => {
+        // The result of an insert plus a split needs 9 model nodes. An origin allowed only 8 refuses even though the
+        // caller asked for a far larger result allowance, because the accepted resolution takes the smaller figure.
+        const tight = ownWithLimits(pairSource, { maxNodes: 8, maxBlockDepth: 24, maxListDepth: 4, maxTableDepth: 2 }, 8);
+        const commands = [insertText(tight, 'p1', 2, 'XY', 'downstream'), splitBlock(tight, 'p2', 2, 'pT')];
+
+        const refused = applyTransaction(tight, commands, settings({ maxResultNodes: 999999 }));
+        const allowed = applyTransaction(tight, [insertText(tight, 'p1', 2, 'XY', 'downstream')], settings({ maxResultNodes: 999999 }));
+
+        expect(refused.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(refused)).toBe(TRANSACTION_CODE.budgetExceeded);
+        expect(firstMessage(refused)).toContain('more than the 8 the result model may hold');
+        expect(nothingPublished(refused)).toBe(true);
+        expect(allowed.status).toBe(TRANSACTION_STATUS.applied);
+    });
+
+    test('the result keeps the origin diagnostic allowance and the combined depth bound', () => {
+        const commands = [insertText(customOrigin, 'p1', 2, 'XY', 'downstream'), setBold(customOrigin, 'p2', 1, 3)];
+        const result = applyTransaction(customOrigin, commands, null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+
+        const published = result.snapshot as Snapshot;
+
+        expect(published.limits.maxDiagnostics).toBe(8);
+        expect(published.limits.depthBound).toBe(customOrigin.limits.depthBound);
+    });
+
+    test('a narrowed wire allowance refuses the whole transaction before any command runs', () => {
+        const commands = [insertText(three, 'p1', 2, 'XY', 'downstream'), setBold(three, 'p2', 1, 3)];
+        const result = applyTransaction(three, commands, { wire: { maxEncodedBytes: 1 } } as unknown);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(codes(result)).toContain('json.oversized');
+        expect(nothingPublished(result)).toBe(true);
     });
 });
