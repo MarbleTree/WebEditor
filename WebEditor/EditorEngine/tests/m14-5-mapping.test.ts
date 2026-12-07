@@ -49,7 +49,13 @@ function addressIn(snapshotToQuery: Snapshot, id: string): SnapshotAddress {
     return found.address;
 }
 
-function pathOf(container: SnapshotAddress): string {
+/** WE-M1.4.5-R1 (F02): a step container may be null when the step's container was both created and retired
+ * inside the transaction, so the readable form of "no name in either published snapshot" is a dash. */
+function pathOf(container: SnapshotAddress | null): string {
+    if (container === null) {
+        return '-';
+    }
+
     return container.path.map((step) => step.container + ':' + step.index).join('/');
 }
 
@@ -155,7 +161,8 @@ describe('the composed mapping keeps origin and result ownership exact', () => {
         const step = mappingOf(result).steps[0];
 
         expect(step.kind).toBe('split');
-        expect(step.container.snapshotId).toBe(three.identity);
+        const container = step.container;
+        expect(container !== null && container.snapshotId === three.identity).toBe(true);
         const created = step.targetContainer;
         expect(created !== null && created.snapshotId === published(result).identity).toBe(true);
     });
@@ -168,7 +175,8 @@ describe('the composed mapping keeps origin and result ownership exact', () => {
         const mapping = mappingOf(result);
 
         for (const step of mapping.steps) {
-            expect(step.container.snapshotId).toBe(three.identity);
+            const container = step.container;
+            expect(container !== null && container.snapshotId === three.identity).toBe(true);
 
             if (step.targetContainer !== null) {
                 // A split creates a container, so its after-side address belongs to the result. A merge retires

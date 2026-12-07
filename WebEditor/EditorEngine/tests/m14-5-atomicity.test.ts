@@ -269,11 +269,14 @@ describe('a multi-command transaction is all-or-nothing', () => {
     test('an oversized intermediate model refuses even though a later command would shrink it', () => {
         // The split leaves four paragraphs in the private working copy and the merge takes it back to three. The
         // working-copy allowance is a size bound on the intermediate state, so the peak is what matters.
-        const peak = applyTransaction(three, [splitBlock(three, 'p1', 2, 'pT'), mergeBlocks(three, 'p2', 'p3')], settings({ maxWorkingCopyNodes: 9 }));
-        const room = applyTransaction(three, [splitBlock(three, 'p1', 2, 'pT'), mergeBlocks(three, 'p2', 'p3')], settings({ maxWorkingCopyNodes: 10 }));
+        // WE-M1.4.5-R1 (F04): the bound is now stated in the canonical model-node domain the accepted counting
+        // definition uses, which charges the `meta` record the structural walk omits. The four-paragraph peak holds
+        // 11 model nodes where its structural walk counted 10, so the boundary moves from 10 to 11.
+        const peak = applyTransaction(three, [splitBlock(three, 'p1', 2, 'pT'), mergeBlocks(three, 'p2', 'p3')], settings({ maxWorkingCopyNodes: 10 }));
+        const room = applyTransaction(three, [splitBlock(three, 'p1', 2, 'pT'), mergeBlocks(three, 'p2', 'p3')], settings({ maxWorkingCopyNodes: 11 }));
 
         expect(peak.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstMessage(peak)).toContain('the working document holds more structures than the working-copy allowance permits');
+        expect(firstMessage(peak)).toContain('the working document holds more canonical model nodes than the working-copy allowance permits');
         expect(nothingPublished(peak)).toBe(true);
         expect(room.status).toBe(TRANSACTION_STATUS.applied);
     });
@@ -339,7 +342,10 @@ describe('the transaction allowances accumulate rather than reset', () => {
         expect(exact.status).toBe(TRANSACTION_STATUS.applied);
         expect(stepsOf(exact).length).toBe(2);
         expect(below.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstMessage(below)).toContain('no snapshot and no mapping are published');
+        // WE-M1.4.5-R1 (F05-B): the second command's plan proves it changes canonical content, so the exhausted
+        // mapping-step allowance now refuses inside the mark primitive before any run is rebuilt. The refusal names
+        // that earlier point; the transaction-level check stays as the backstop behind it.
+        expect(firstMessage(below)).toContain('already spent the whole mapping-step allowance');
     });
 
     test('the address-correction allowance is the sum over every command', () => {
@@ -412,18 +418,20 @@ describe('the transaction allowances accumulate rather than reset', () => {
     test('the node allowances are size bounds rather than sums of every model size', () => {
         // The peak working copy is larger than both the origin and the result, so a bound that fits the result
         // still refuses on the peak; a bound that fits the peak applies even though two models were materialized.
+        // WE-M1.4.5-R1 (F04): the peak is measured in canonical model nodes, so 10 is one short of the 11 the
+        // four-paragraph peak actually holds and 11 is the exact bound.
         const commands = [splitBlock(three, 'p1', 2, 'pT'), mergeBlocks(three, 'p2', 'p3')];
 
-        const peak = applyTransaction(three, commands, settings({ maxWorkingCopyNodes: 9 }));
-        const room = applyTransaction(three, commands, settings({ maxWorkingCopyNodes: 10 }));
+        const peak = applyTransaction(three, commands, settings({ maxWorkingCopyNodes: 10 }));
+        const room = applyTransaction(three, commands, settings({ maxWorkingCopyNodes: 11 }));
         const resultRoom = applyTransaction(three, commands, settings({ maxResultNodes: 20 }));
 
         expect(peak.status).toBe(TRANSACTION_STATUS.refused);
         expect(room.status).toBe(TRANSACTION_STATUS.applied);
         expect(resultRoom.status).toBe(TRANSACTION_STATUS.applied);
         // Two models were materialized and the allowance was charged against each one's own size, never against
-        // their sum: an allowance of 10 covers both separately and refuses only on the peak.
-        expect(firstMessage(peak)).toContain('the working document holds more structures than the working-copy allowance permits');
+        // their sum: an allowance of 11 covers both separately and refuses only on the peak.
+        expect(firstMessage(peak)).toContain('the working document holds more canonical model nodes than the working-copy allowance permits');
     });
 
     test('planning stays bounded and refuses before the oversized allocation exists', () => {
