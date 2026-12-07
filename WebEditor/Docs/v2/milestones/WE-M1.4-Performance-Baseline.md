@@ -4,9 +4,10 @@
 re-measured for the structural mutation primitives at WE-M1.4.3 (see §15); re-measured with bounded-enumeration instrumentation
 for the WE-M1.4.3-R1 corrective patch (see §16); re-measured with five-figure enumeration work and isolated phase attribution
 for the WE-M1.4.3-R1 architectural closure (see §16.7); measured for the mark mutation primitives at WE-M1.4.4 with exact
-charges and isolated phase attribution (see §17)
-**Date:** 2026-12-07 (WE-M1.4.4 mark-mutation measurements; WE-M1.4.3-R1 structural measurements 2026-12-06; §16.7 re-measured
-at the closure)
+charges and isolated phase attribution (see §17); re-measured with bounded planning-work counters and normalization-materialization
+evidence for the WE-M1.4.4-R1 corrective patch (see §18)
+**Date:** 2026-12-08 (WE-M1.4.4-R1 mark-mutation measurements; WE-M1.4.4 mark-mutation measurements 2026-12-07; WE-M1.4.3-R1
+structural measurements 2026-12-06; §16.7 re-measured at the closure)
 **Engine build:** WE-M1.4.4 mark mutation | published bundle: 364,772 bytes | node 26.14.0 (§16.7, §17) / 24.22.1 (§16) | unicode
 17.0 | Intl.Segmenter: true
 
@@ -669,11 +670,20 @@ building new ones, and the clearing of an already-absent mark short-circuits to 
 | bounded normalization chain, 600 runs | 1.1948 | 0.0044 | 1.2058 | 1.4643 | 1.1676 |
 
 On the many-run shape the applying `setMarks` total is 5.2901 ms/op while working-copy acquisition alone is 2.3331 ms/op, so
-about 2.96 ms/op is everything after the copy — planning, the shape-gate prediction, reconstruction and normalization. The
-collapsed-selection refusal costs 0.0050 ms/op on the same 36 KB document, which is the preflight bound working: it is refused
+about 2.96 ms/op is **everything else in the transaction lifecycle** — selection validation and coordinate resolution, planning,
+the shape-gate prediction, reconstruction, local normalization, mapping construction, snapshot construction and the final
+canonical validation gate. That difference is not attributable to any single named phase, and no phase decomposition of it was
+measured here (the same disclaimer is stated in §18.4, where it was corrected).
+The collapsed-selection refusal costs 0.0050 ms/op on the same 36 KB document, which is the preflight bound working: it is refused
 before a copy is taken, so its cost does not scale with the document. The allowance-1 refusals sit at or near the acquisition
 cost, and the result-node refusal is the most expensive of them (3.7182 ms/op on the many-run shape) because the prediction
 walks the affected subtree in the gate's accounting domain.
+
+Two rows in this section are corrected by §18. The bounded-normalization-chain shape was addressed at offsets 600..602, which
+did not cover the marked run, so its "applies" outcome and its 3.1141 / 1.2490 ms/op totals marked previously unmarked runs and
+its clear answered `no-change` — neither exercised the equivalent-run merge the shape was meant to measure; §18.1 measures the
+same shape at the corrected offsets 1090..1092. And the many-run result-node requirement of 336 was the WE-M1.4.4 pre-normalization
+materialization bound, not the final result-node count; §18.2 records the exact post-normalization figure of 81.
 
 ### 17.4 Exact resource charges (boundary probed one unit below)
 
@@ -685,7 +695,7 @@ walks the affected subtree in the gate's accounting domain.
 | `link` mark with title and target (no nested record) | 4 | 10 |
 | whole-run colour over an already-marked run | 2 | 10 |
 | long-run partition, 1,200 code points | 4 | 10 |
-| many-run selection, 200 runs | 259 | 336 |
+| many-run selection, 200 runs | 259 | 336 (superseded by 81 in §18.2) |
 
 Every row refuses at one unit below its own figure with `transaction.budgetExceeded`, and the refusal reason names the figure
 ("the command would read or reconstruct 259 inline occurrences … more than the 258 the affected-occurrence allowance permits";
@@ -707,4 +717,88 @@ matches the binding canonical gate, since the predicted figure and the gate's ow
 Not supported and not claimed: no claim is made about browser-side latency, selection rendering or UI responsiveness — these
 measure the engine through its public API on synthetic documents; the heap deltas reported by the tool are noisy (several are
 negative because the garbage collector ran inside the sample) and are recorded, not interpreted; and totals from this section
-are comparable only with other node v26.14.0 rows in this document.
+are comparable only with other node v26.14.0 rows in this document. In addition, the §17.2 and §17.3 chain rows addressed unmarked
+runs and so did not exercise normalization, and the §17.4 many-run node figure is a pre-normalization upper bound; both are superseded
+by §18.
+
+## 18. WE-M1.4.4-R1 re-measurement: bounded planning work and normalization materialization
+
+Measured with the same tool, `tools/measure-m1-4-4-mark-mutations.mjs`, extended for R1 with the M06 planning-work rows and the
+M07 normalization-materialization rows, on node v26.14.0 against the WE-M1.4.4-R1 bundle (**367,650 bytes**, +2,878 bytes / +0.79
+% over the 364,772-byte WE-M1.4.4 bundle, SHA-256
+`f078e0ddb3627b965d3e78329aa6f8a675b34803a0512a42a5d2200b320b07b5`, byte-identical to the published `wwwroot/js/engine/index.mjs`
+asset and to the asset the live Blazor host serves). Exit code 0.
+
+### 18.1 Totals and isolated acquisition, with the chain shape corrected
+
+| Shape | `setMarks` ms/op | `clearMarks` ms/op | working-copy acquisition alone ms/op |
+|---|---|---|---|
+| small document (251 B) | 0.2637 | 0.1317 | 0.0600 |
+| long run, 1,200 code points (1,445 B) | 0.1861 | 0.0664 | 0.0572 |
+| many-run paragraph, 1,200 runs (36,309 B) | 5.2043 | 2.3893 | 2.2494 |
+| run-heavy partial formatting, 200 runs (6,109 B) | 1.0189 | 0.4077 | 0.3894 |
+| nested mark value with `ColorValue` (251 B) | 0.1084 | 0.0478 | 0.0261 |
+| bounded normalization chain, 600 runs (18,053 B), selection 1090..1092 | 1.2462 (no-change) | 3.0081 (applied) | 1.0778 |
+
+The chain row now addresses the marked run, so `setMarks` of the already-set mark answers `no-change` and `clearMarks` is the
+operation that reconstructs and normalizes: 3.0081 ms/op against an acquisition cost of 1.0778 ms/op. The other rows agree with
+§17.2 and §17.3 within run-to-run noise, which is the expected result for a patch that changes planning order and materialization
+rather than the accepted full working-copy architecture.
+
+### 18.2 Exact resource charges after the R1 planning and prediction changes
+
+| Shape | affected-occurrence charge (with its work breakdown) | result-node requirement |
+|---|---|---|
+| bare mark over one run | 4 — 1 inspected, 0 entries, 3 planned runs, 1 collection, 0 candidates | 10 |
+| colour mark over one run (nested `ColorValue`) | 4 | **11** |
+| theme colour mark (nested `ColorValue` with a tint) | 4 | **11** |
+| `link` mark with title and target (no nested record) | 4 | 10 |
+| whole-run colour over an already-marked run | 2 — 1 inspected, 0 entries, 1 planned run, 1 collection, 0 candidates | 10 |
+| long-run partition, 1,200 code points | 4 | 10 |
+| many-run selection, 200 runs | 259 — 128 inspected, 128 entries, 130 planned runs, 128 collections, 1 candidate | **81** |
+
+Every row refuses at one unit below its own figure with `transaction.budgetExceeded`, and the refusal names the figure. The
+many-run result-node requirement falls from the 336 recorded in §17.4 to **81** because the prediction now counts the result region
+after local normalization, which merges the equivalent reconstructed runs; the affected-occurrence charge is unchanged at 259, since
+the work the planner actually performs did not decrease. The colour rows remain the direct evidence of the WE-M1.4.3-R1 entry
+correction: a nested `ColorValue` costs one additional model node, while a `link` mark — which carries no nested model record —
+stays at 10.
+
+### 18.3 M06 bounded planning work
+
+Timing alone cannot show that planning work is bounded, so the refusal reason now reports the work actually performed. Three shapes
+inside one 600-run container (605 structural nodes):
+
+| Selection | smallest applying affected-occurrence allowance | work reported one unit below | published |
+|---|---|---|---|
+| two runs at the end of the container | 5 | 2 inspected, 2 entries, 2 planned runs, 2 collections, 1 candidate | nothing |
+| twelve interior runs | 26 | 12 inspected, 12 entries, 12 planned runs, 12 collections, 2 candidates | nothing |
+| the whole container | 1,200 | 600 inspected, 599 entries, 600 planned runs, 600 collections, 0 candidates | nothing |
+
+The first row is the F02 evidence: a selection at the end of a 600-run container inspects **2** origin occurrences, not 600, because
+the affected-window boundaries are found by binary search over the container's prefix index. The second shows the charge tracking the
+selection (12 runs → 12 of each counter, plus 2 normalization neighbours). The third shows the whole-container case charging every
+occurrence once, with the entry count one lower because the last run needs no boundary entry. Each refusal states that planning stops
+at that point, so no result run, no normalized collection and no result node is allocated, and each reports `published: nothing`.
+
+### 18.4 M07 normalization materialization
+
+| Chain | runs before → after | text preserved exactly | utf16 units before → after |
+|---|---|---|---|
+| equivalent chain, 300 runs one marked, cleared (selection 1090..1092) | 601 → 599 | true | 2,182 → 2,182 |
+| distinct-metadata chain, 200 runs alternating marks, one cleared (selection 290..294) | 200 → 200 | true | 690 → 690 |
+
+The first row shows normalization firing (two runs merged) while the logical text is preserved byte-for-byte; the second shows the
+metadata-equivalence barrier holding, so an alternating-mark chain is not merged and no run is lost. The materialization evidence is
+structural, not timing: `normalizeLocalRuns` collects each merge group's text fragments and builds the merged run **once**, so the
+merged text is not re-concatenated per pair as the removed `mergeTextRuns` did. For completeness the chain was also timed:
+
+| Measurement | ms/op |
+|---|---|
+| `clearMarks` over a 601-run chain (total transaction latency) | 3.3943 |
+| working-copy acquisition alone over the same chain | 1.1956 |
+
+These two rows are **not a phase decomposition of one another**: the total also covers selection, planning, node prediction,
+reconstruction, local normalization, mapping and the final canonical gate, so the difference between them is that whole set of phases
+and not a single named one. No quadratic or linear string-materialization claim is made from these timings; the materialization
+behaviour is established by the run-count and exact-text rows above.

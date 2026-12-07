@@ -608,20 +608,37 @@ WE-M1.4.4 implements the two mark commands on the same entry point: `applyTransa
 for a **non-collapsed** selection inside one supported text-bearing container (`paragraph`, `heading`, `code`). `setMarks`
 replaces the whole mark record of each explicitly named kind — updated in place where the run already carries that kind,
 appended in request order where it does not — and preserves every other mark verbatim; `clearMarks` removes the named kinds
-by kind only and reconstructs nothing when the kind is absent. All 25 pinned mark kinds are nameable, with the 6 payload-validated
-kinds (`underline`, `strike`, `link`, `color`, `highlight`, `style`) proved against their pinned payload rules and the 19 bare
-kinds refusing any payload attribute; `ext:`-prefixed and unknown kinds refuse `transaction.markInvalid` before any mark is
-copied. Non-text occurrences inside the selection (atomic, opaque, `ext:`, `av:`) are preserved verbatim and receive no mark;
+by kind only and reconstructs nothing when the kind is absent. **Mutation authorization is an explicit vocabulary, not the
+pinned `KNOWN_MARK_TYPES` collection (WE-M1.4.4-R1, F03/AD-M04):** the 14 authorized kinds are `bold`, `italic`, `underline`,
+`strike`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`, `hidden`, `color`, `highlight`, `link` and `style`. Of
+those, the 6 payload-validated kinds (`underline`, `strike`, `link`, `color`, `highlight`, `style`) are proved against their
+pinned payload rules and the 8 bare kinds refuse any payload attribute. The 11 deferred known kinds (`font`, `fontSize`,
+`letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange`) are still
+**readable** — an existing document carrying them loads, and their records are preserved by unrelated operations — but **both**
+commands refuse a request naming one with `transaction.markInvalid`. `ext:`-prefixed and unknown kinds also refuse before any mark
+is copied. Non-text occurrences inside the selection (atomic, opaque, `ext:`, `av:`) are preserved verbatim and receive no mark;
 a text run protected by the accepted CP0 predicates (its own `x`/`unknown` payload, a mark payload bag, an unknown or `ext:`
 mark type, or a simultaneous `color` + `highlight` pair) may only be kept whole and untouched, so a command that would change
-its mark set refuses `transaction.resultInvalid`. A collapsed mark command refuses `selection.selectionInvalid`, a cross-container
-selection refuses `transaction.crossContainerUnsupported`, and a request that would create a canonical mark conflict or
-duplicate refuses `transaction.markInvalid` rather than being repaired. Logical text offsets and structural addresses never
-change, so the published mapping carries one `mark` step whose replay is a **coordinate identity** over a distinct owned result
-snapshot; a command with no canonical effect returns the origin snapshot identity under the accepted no-change contract.
-Result-node growth, including every nested canonical mark-value record such as a `ColorValue`, is predicted through the accepted
-shape gate before any result structure is allocated. Still out of scope: cross-container formatting, pending typing marks,
-automatic registry creation or modification, multi-command execution, history and undo/redo, and UI integration.
+its mark set refuses `transaction.resultInvalid`; a run carrying a revision-family mark is additionally a partition and merge
+barrier for these commands. A collapsed mark command refuses `selection.selectionInvalid`, a cross-container selection refuses
+`transaction.crossContainerUnsupported`, and a request that would create a canonical mark conflict or duplicate refuses
+`transaction.markInvalid` rather than being repaired. Logical text offsets and structural addresses never change, so the published
+mapping carries one `mark` step whose replay is a **coordinate identity** over a distinct owned result snapshot; a command with
+no canonical effect returns the origin snapshot identity under the accepted no-change contract. Result-node growth, including
+every nested canonical mark-value record such as a `ColorValue`, is predicted through the accepted shape gate before any result
+structure is allocated. Still out of scope: cross-container formatting, pending typing marks, revision tracking or annotation
+authoring, automatic registry creation or modification, multi-command execution, history and undo/redo, and UI integration.
+
+WE-M1.4.4-R1 hardens those two commands without changing their public contract. Local partition coordinates are clamped into
+each source run's span, so a selection spanning several runs can never produce a negative or out-of-range slice and the
+container's logical text is preserved exactly (including astral characters, combining sequences and ZWJ sequences). Planning is
+bounded: the affected window is located by binary search over the container's prefix index, its lower bound is refused before any
+replacement-plan entry exists, and origin occurrences, planned runs and normalization neighbours are charged incrementally with
+an immediate stop, so a refusal under a small allowance inspects only the occurrences that allowance permits. The predicted
+result-node count is measured **after** local normalization, so it is the canonical result-node figure rather than a pre-
+normalization upper bound, and normalization materializes each merged run's text once instead of re-concatenating at every fold
+step. No new command, allowance, code or entry point was added, and no deferred mark kind can be authored or removed through this
+API.
 
 ### 9.7 Minimal usage
 

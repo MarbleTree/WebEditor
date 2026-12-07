@@ -2,8 +2,10 @@
 
 **Status:** authorized by the WE-M1.4.4 directive (2026-12-07), which authorizes this checkpoint **with a mandatory
 entry correction** to the accepted WE-M1.4.3-R1 structural result-node prediction. §0 records that correction and its
-evidence; §21 records the implemented coverage as delivered. WE-M1.4.5 and every later checkpoint remain **not authorized**
-until architectural acceptance of WE-M1.4.4.
+evidence; §21 records the implemented coverage as delivered. **WE-M1.4.4-R1 — Mark Mutation Corrective Hardening** is
+separately authorized (2026-12-08) and amends this plan at §13; the F01–F05 corrections are implemented and the plan's
+§2.2 mark-kind matrix, §9 accounting and §11 verification statements now describe the R1 behaviour. WE-M1.4.5 and every
+later checkpoint remain **not authorized** until architectural acceptance of WE-M1.4.4.
 
 **Prepared from:** WE-M1.4 directive revision 2.0 (AD-08, AD-09, AD-10, AD-12), the accepted transaction contract
 (`WE-M1.4-TransactionContract.md`), the accepted command coverage matrix (`WE-M1.4-CommandCoverage.md`), the accepted
@@ -97,12 +99,18 @@ drift.
 Every refusal above answers `selection.containerNotTextBearing`, because a mark command needs the container's logical-offset
 index and none exists. The supported set is exactly what the accepted `classifyBlockType` reports as `text-bearing`.
 
-### 2.2 Mark-kind coverage — the whole pinned `KNOWN_MARK_TYPES` vocabulary (25 kinds)
+### 2.2 Mark-kind coverage — the explicit mutation-authorization vocabulary (WE-M1.4.4-R1, F03/AD-M04)
+
+Canonical **recognition** and mutation **authorization** are separate vocabularies. The pinned `KNOWN_MARK_TYPES` collection
+(25 kinds) is the reader's vocabulary and is unchanged; the mark commands act on the 14 kinds below. WE-M1.4.4 used the
+whole 25-kind collection as its mutation policy, which silently authorized families whose partitioning, merging and contextual
+semantics had never been reviewed; R1 replaces that policy.
 
 | Group | Kinds | Request rule |
 |---|---|---|
-| Payload-validated (6) | `underline` (style `single\|double\|dotted\|dashed\|wavy\|thick` or empty, plus a colour), `strike` (double flag plus a colour), `link` (`href` required — `https\|http\|mailto\|tel` or relative — plus `title`, `target`), `color` (colour required), `highlight` (colour required), `style` (`styleId` naming an existing character style) | the request must satisfy the pinned payload rule for that kind |
-| Bare (19) | `bold`, `italic`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`, `hidden`, `font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange` | written as bare names by the pinned draft; any payload attribute on one of them refuses `transaction.markInvalid` |
+| **Authorized**, payload-validated (6) | `underline` (style `single\|double\|dotted\|dashed\|wavy\|thick` or empty, plus a colour), `strike` (double flag plus a colour), `link` (`href` required — `https\|http\|mailto\|tel` or relative — plus `title`, `target`), `color` (colour required), `highlight` (colour required), `style` (`styleId` naming an existing character style) | the request must satisfy the pinned payload rule for that kind |
+| **Authorized**, bare (8) | `bold`, `italic`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`, `hidden` | written as bare names by the pinned draft; any payload attribute on one of them refuses `transaction.markInvalid` |
+| **Deferred** known (11) | `font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange` | recognized by the reader, **refused by both commands** with `transaction.markInvalid` in request proof. Their canonical meaning is not invented: an existing document carrying them stays readable and their records are preserved by unrelated operations where semantic preservation is established |
 | `description` | accepted on **every** kind | the pinned validator accepts it on every mark kind |
 | `ext:<vendor>.<name>`, any name outside the vocabulary | ❌ refuse | warning-bearing for the accepted validator (`validation.markUnknown`, `validation.extensionNameInvalid`), so applying one would introduce a canonical warning; a mark request carries no extension carrier at all, so it could not author one even if the type were accepted |
 
@@ -122,6 +130,13 @@ unknown payload bag in its own `x`/`unknown` fields; a run carrying a mark with 
 an unknown or extension mark type; or a run carrying a simultaneous `color` and `highlight` pair. A command that would change
 such a run's mark set refuses `transaction.resultInvalid`; a command that provably changes nothing on it keeps the run verbatim,
 so protected occurrences survive untouched rather than being refused wholesale.
+
+**WE-M1.4.4-R1 (AD-M02, AD-M03)** adds one barrier of its own to the mark commands: a run carrying a **revision-family** mark
+(`comment`, `insertion`, `deletion`, `formatChange`) is also a partition and merge barrier, because splitting such a run or
+folding it into a neighbour changes which text the revision covers, and safety could not be established. Conservative protection
+is the authorized policy. The shared `protectedTextRun()` predicate used by the accepted text and structural commands is
+**not** widened — that would change accepted behaviour without architectural justification — so the revision-family barrier is
+mark-command-local (TD-61).
 
 ---
 
@@ -283,9 +298,21 @@ latency is reported separately from isolated phase timings.
    yet protected, so the engine can detect a tolerated warning it is forbidden to remove. Conservative refusal is implemented;
    the repair rule is left to a later checkpoint. Recorded as TD-57.
 4. **Bare revision-family marks.** `comment`, `insertion`, `deletion` and `formatChange` are canonically valid as bare kinds
-   but carry no revision semantics in this checkpoint. Recorded as TD-58.
+   but carry no revision semantics in this checkpoint. WE-M1.4.4-R1 (AD-M04) resolves the authorization half of this: the
+   family is **deferred**, so neither command may name it, and a run carrying it is protected from partitioning and merging.
+   No revision tracking, annotation authoring or repair semantics was implemented. Recorded as TD-58 and TD-61.
 
-## 13. Exit gate
+## 13. WE-M1.4.4-R1 — corrective hardening amendments
+
+| Amendment | Effect on this plan |
+|---|---|
+| **F01** | §5's partition arithmetic is replaced by one shared clamped calculation (`partitionWindowRun`) used by planning, node prediction and execution; the §9 charge formula for reconstructed runs is `1 + (before > 0) + (after > 0)` over clamped coordinates |
+| **F02** | §5 and §9 are reordered: window boundaries come from binary search over the container's prefix index, the affected-window lower bound is refused **before** any plan entry exists, and charges are taken incrementally with an immediate stop. Planning work is reported through counters (§9), which is the evidence of boundedness |
+| **F03** | §2.2 above is the authorization matrix; §12 item 4 is resolved as a deferral |
+| **F04** | §9's `maxResultNodes` prediction is measured over the **normalized** result region (`originShape − originRegion + resultRegion` with the accepted `countShapeNodes`), so it is the canonical result-node count; the pre-normalization bound stays charged against `maxAffectedOccurrences`. The unpriced `maxTextRunCodePoints` length of a merged run is a documented conservative limitation (TD-62) |
+| **F05** | §7's normalization pass collects each merge group's fragments and materializes the merged run once; the pairwise fold was removed as dead code, and §11's performance statements distinguish total transaction latency from isolated phase timings rather than attributing a difference to one phase |
+
+## 14. Exit gate
 
 1. The structural nested-mark accounting entry correction passes — ✅ `a131166a93d02cf8298dd2e0721b5080388ca134`, 16 tests.
 2. Both mark commands satisfy their authorized scope — ✅ §2 matrix, 120 mark tests.

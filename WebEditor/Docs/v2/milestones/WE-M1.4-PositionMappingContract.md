@@ -279,3 +279,17 @@ rather than from a snapshot comparison, and so a later milestone can compose it 
 WE-M1.4.4 mapping regression coverage: `tests/m14-4-mark-mapping.test.ts` (23) — forward and backward selections, grapheme-safe
 endpoints, combining-character and ZWJ interior refusal, collapsed-selection refusal, cross-container refusal, identity-coordinate
 mapping through `mapPosition` and `mapSelection`, exact origin/result ownership, and original-snapshot identity on no-change.
+
+## 18. WE-M1.4.4-R1 implementation status (mapping preserved)
+
+WE-M1.4.4-R1 changes **no** mapping semantics: the `mark` step kind, its coordinate-identity replay, caret recomputation and
+the no-change distinction in §17 all stay as delivered. What R1 changes is the arithmetic the mapping is built on, so the
+identity claim needed re-proving rather than restating.
+
+| Item | Status after WE-M1.4.4-R1 |
+|---|---|
+| Coordinate validity | the before/selected/after coordinates a mark command derives from a selection are clamped into each window run's own span (`partitionWindowRun`), so a multi-run selection can no longer produce a negative tail length. The published `startOffset`/`endOffset` of the `mark` step are the ordered selection range, unchanged, and are now provably consistent with the slices that were taken |
+| Logical-text preservation | for every window run the concatenated produced text equals the original text exactly, including astral characters, combining sequences and ZWJ sequences, so the container's logical-offset index and every logical offset in it are unchanged. This is what makes the identity-coordinate mapping over a changed snapshot correct rather than merely asserted |
+| Selection direction and roles | re-proved over forward and backward selections in `tests/m14-4-r1-partition.test.ts`, together with exact logical-text preservation and the identity-coordinate mapping |
+| Deferred mark kinds | a request naming a deferred known kind refuses in request proof, before any plan, snapshot or mapping exists, so nothing is published and no step is recorded |
+| No-change distinction | unchanged, and re-proved for both commands: origin snapshot identity, `commandsApplied: 0`, no step |

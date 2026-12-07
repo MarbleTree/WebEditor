@@ -16,6 +16,11 @@ canonical validator, the `DocumentPlatform` specification and the DJSON profile 
 **Documentation commit:** `ed71b1a61f4b24cc63d7a71549a82a4f4da9731b` (14 files, +1,303 / −40).
 **CI evidence:** run `47698766658`, conclusion **success** (see §10).
 **Successor:** WE-M1.4.5 (planned subject to acceptance of this checkpoint; **not authorized** by this revision).
+**Corrective successor:** **WE-M1.4.4-R1 — Mark Mutation Corrective Hardening** (`WE-M1.4.4-R1-Completion.md`) is authorized
+and implemented against this checkpoint. It closes five defects (F01 local partition coordinates, F02 bounded planning, F03 positive
+mark authorization, F04 node prediction, F05 normalization materialization) without redesigning the architecture. Where this report
+and that one disagree, **WE-M1.4.4-R1 is authoritative**; the affected passages below are marked **superseded at R1** rather than
+silently rewritten, so the WE-M1.4.4 record stays reviewable.
 
 ---
 
@@ -97,9 +102,15 @@ run-style cache and no intermediate snapshot publication.
 Noncollapsed selections inside **one** supported text-bearing container — `paragraph`, `heading`, `code`, exactly the set
 `classifyBlockType` reports as text-bearing. Every other container kind refuses `selection.containerNotTextBearing`; a
 cross-container selection refuses `transaction.crossContainerUnsupported`; a collapsed mark command refuses
-`selection.selectionInvalid` (pending typing marks remain deferred). All 25 pinned `KNOWN_MARK_TYPES` kinds are supported:
-6 payload-validated (`underline`, `strike`, `link`, `color`, `highlight`, `style`) and 19 bare, which must carry no payload
-attribute; `description` is accepted on every kind; `ext:` and unknown names refuse `transaction.markInvalid`.
+`selection.selectionInvalid` (pending typing marks remain deferred). ~~All 25 pinned `KNOWN_MARK_TYPES` kinds are supported~~
+**superseded at R1 (F03 / AD-M04):** canonical recognition is not mutation authorization. WE-M1.4.4 accepted all 25 recognized
+kinds; WE-M1.4.4-R1 authorizes **14** of them for mutation — `bold`, `italic`, `underline`, `strike`, `subscript`, `superscript`,
+`code`, `smallCaps`, `allCaps`, `hidden`, `color`, `highlight`, `link`, `style` — and defers the other **11** (`font`, `fontSize`,
+`letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange`), which both
+commands now refuse with `transaction.markInvalid` while remaining readable and preserved. Of the authorized set, 6 are payload-validated
+(`underline`, `strike`, `link`, `color`, `highlight`, `style`) and 8 are bare and must carry no payload attribute; `description`
+is accepted on every kind; `ext:` and unknown names refuse `transaction.markInvalid`. The current matrix is `WE-M1.4-CommandCoverage.md`
+§15.
 
 ### 4.2 `setMarks`
 
@@ -133,12 +144,22 @@ only such occurrences commits as a no-change. Tolerated zero-length runs are nev
 participants and never re-created; no path in the module builds an empty run. A command that would change the number of zero-length
 runs in a container refuses `transaction.resultInvalid` rather than adding or removing a tolerated `validation.textEmpty` warning.
 
+**Added at R1 (AD-M04 / TD-61):** the four revision-family kinds (`comment`, `insertion`, `deletion`, `formatChange`) additionally
+act as a partition and merge barrier **for the mark commands only**, because their contextual semantics are not established here.
+The accepted `protectedTextRun` predicate was deliberately not widened, so text and structural commands treat a `font` or `language`
+run exactly as before; the asymmetry is recorded as technical debt rather than hidden.
+
 ### 4.5 Local normalization
 
 Only runs this command created or reconstructed may fold, and only against an immediate equivalent neighbour, where equivalence
 is the full record deep-equal including every mark subtree. No global normalization is performed; protected, opaque, atomic and
 zero-length occurrences are barriers, so the pass cannot absorb an unbounded run chain. Every inspected and materialized
 occurrence is charged.
+
+**Corrected at R1 (F05):** the window is `[first created − 1, last created + 1]` clamped to the container, and each merge group's
+text fragments are collected and materialized **once** by the shared `normalizeLocalRuns` helper — the removed `mergeTextRuns` path
+used to build intermediate run records and re-concatenate text per pair. The equivalence, barrier and accounting rules above are
+unchanged; only the materialization strategy changed.
 
 ### 4.6 Position and mapping
 
@@ -168,6 +189,11 @@ transaction returning the original snapshot.
 | `tests/m14-4-mark-budget.test.ts` | 31 — every applicable allowance at its boundary and beyond, nested mark-value node accounting, long selections and many-run documents, bounded normalization, exact inherited constraints, canonical validation failure, no published result or mapping on refusal, byte-identical origin after success and refusal, deterministic canonical output |
 
 **136 new tests.** The inherited **1,577 TypeScript tests across 75 files** and all **122 .NET tests** are preserved.
+
+**Superseded at R1:** WE-M1.4.4-R1 adds four permanent suites — `tests/m14-4-r1-partition.test.ts` (15), `tests/m14-4-r1-authorization.test.ts`
+(48), `tests/m14-4-r1-planning.test.ts` (12) and `tests/m14-4-r1-nodes-normalization.test.ts` (12), **87 new tests** — and corrects
+one further inherited assertion in `tests/m14-4-mark-formatting.test.ts`, the bare-kind sweep that had authorized all 25 recognized
+kinds (justified in place, §4.1 above). The suite is now **1,800 tests across 84 files**; see `WE-M1.4.4-R1-Completion.md` §8.
 
 **Inherited assertion corrections (7, in 4 files, each justified in place):** `tests/m14-1-r1-caller-capture.test.ts` (2),
 `tests/m14-1-r1-deep-ownership.test.ts` (2), `tests/m14-1-r1-null-validation.test.ts` (2) and
@@ -202,6 +228,9 @@ the status assertion is unchanged in every case, and the read-count assertions a
 Bundle growth: **364,772 bytes**, +13,772 bytes / **+3.92 %** over the 351,000-byte WE-M1.4.3-R1 bundle (348,038 at the
 WE-M1.4.3-R1 head before its closure patch, 346,044 at WE-M1.4.3, 328,929 at the CP0 head).
 
+This table is the WE-M1.4.4 pipeline record and is kept as submitted. The pipeline was re-run in full for WE-M1.4.4-R1, at **1,800
+TypeScript tests across 84 files** and a **367,650-byte** bundle; that evidence is `WE-M1.4.4-R1-Completion.md` §9 and §10.
+
 ---
 
 ## 7. Targeted mark-mutation measurements
@@ -218,15 +247,20 @@ Full rows are recorded in `milestones/WE-M1.4-Performance-Baseline.md` §17. The
 | bounded normalization chain, 600 runs (18,053 B) | 3.1141 | 1.2490 | 1.1948 |
 
 Total transaction latency is reported separately from isolated phase timings. On the many-run shape the applying total is
-5.2901 ms/op against 2.3331 ms/op for acquisition alone, so about 2.96 ms/op is planning, prediction, reconstruction and
-normalization. A collapsed-selection refusal costs 0.0050 ms/op on the same 36 KB document — refused before any copy is taken,
-so its cost does not scale with the document. Exact charges: 4 affected occurrences and 10 result nodes for a bare mark over
-one run; **11** result nodes for a colour mark with a nested `ColorValue` (the entry correction's evidence); 10 for a `link`
-mark, which carries no nested model record; 259 occurrences and 336 result nodes for a 200-run selection. Every row refuses at
-one unit below its own figure with `transaction.budgetExceeded`, and the refusal reason names the figure. A run of 1,200 code
-points costs the same 4 occurrences as a run of 6, so the charge measures occurrences, not text length. A 1,200-run selection
+5.2901 ms/op against 2.3331 ms/op for acquisition alone, so about 2.96 ms/op is **the rest of the transaction lifecycle** — selection
+validation and coordinate resolution, planning, prediction, reconstruction, local normalization, mapping and snapshot construction,
+and the final canonical gate — and not any single named phase. A collapsed-selection refusal costs 0.0050 ms/op on the same 36 KB
+document — refused before any copy is taken, so its cost does not scale with the document. Exact charges: 4 affected occurrences and
+10 result nodes for a bare mark over one run; **11** result nodes for a colour mark with a nested `ColorValue` (the entry correction's
+evidence); 10 for a `link` mark, which carries no nested model record; 259 occurrences and ~~336 result nodes~~ **81 result nodes
+superseded at R1 (F04)** for a 200-run selection — WE-M1.4.4 priced the pre-normalization materialization bound, while R1 prices the
+result region after local normalization, and the occurrence charge stays 259 because the planner still performs the same work. Every
+row refuses at one unit below its own figure with `transaction.budgetExceeded`, and the refusal reason names the figure. A run of 1,200
+code points costs the same 4 occurrences as a run of 6, so the charge measures occurrences, not text length. A 1,200-run selection
 charges 2,400 affected occurrences and refuses at the default `maxAffectedOccurrences` ceiling of 1,024; it applies once the
-allowance is widened within its ceiling.
+allowance is widened within its ceiling. The bounded-normalization-chain row in the table above addressed offsets 600..602, which
+did not cover the marked run, so it did not exercise normalization; `WE-M1.4-Performance-Baseline.md` §18.1 measures the same shape
+at the corrected offsets 1090..1092.
 
 ---
 
@@ -294,6 +328,12 @@ every position `unmappable`. It was closed in `applySteps` and pinned by the map
 | 7 | Snapshot ownership and failure atomicity remain intact | ✅ origin snapshot identity on no-change, owned result snapshot on change, byte-identical origin after success and refusal, nothing published on refusal |
 | 8 | All required verification passes | ✅ §6 table, plus Linux CI run `47698766658` conclusion success for the pushed head |
 | 9 | Documentation accurately describes the implemented guarantees | ✅ `WE-M1.4.4-MarkMutationPlan.md`, `WE-M1.4-CommandCoverage.md` §14, `WE-M1.4-TransactionContract.md` §17, `WE-M1.4-PositionMappingContract.md` §17, `ADR-011` amendments, `ENGINE_API.md` 1.13, `WE-M1.4.3-R1-Completion.md` §11, `WE-M1.4-Performance-Baseline.md` §17, `ROADMAP.md` 1.10, `WE-SECURITY-REGISTER.md` 1.17, `WE-TECHNICAL-DEBT.md` 1.18, `migration-log-v2.md` |
+
+**Disposition after WE-M1.4.4-R1:** conditions 1, 3, 4, 7 and 9 hold as recorded. Conditions 2, 5, 6 and 8 were re-opened by the
+R1 directive — the 25-kind coverage in condition 2 was too permissive (F03), the node prediction in condition 6 priced a pre-normalization
+bound (F04), planning work and temporary allocation were not bounded before the final allowance check (F02), local slice coordinates
+could go negative across runs (F01), and the normalization materialization and the performance attribution behind condition 8 were
+inaccurate (F05). All five are closed in `WE-M1.4.4-R1-Completion.md`, which is the report to review for this checkpoint's guarantees.
 
 **Recommendation for architectural review:** submit WE-M1.4.4 for acceptance against the nine exit-gate conditions. Priority
 order for the reviewer: (1) whether the entry correction satisfies WE-M1.4.3-R1's closure condition without reopening the

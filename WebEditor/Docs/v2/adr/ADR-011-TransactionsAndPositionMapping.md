@@ -407,7 +407,8 @@ selection refuses `transaction.crossContainerUnsupported`. All 25 pinned mark ki
 kinds proved against their pinned payload rules and the 19 bare kinds refusing any payload attribute; `ext:`-prefixed and unknown
 kinds refuse `transaction.markInvalid` before any mark is copied, so no extension mark, registry definition or opaque payload can
 be authored. `setMarks` replaces the whole record of each named kind and preserves every other mark verbatim; `clearMarks` removes
-named kinds by kind only and reconstructs nothing when the kind is absent. Neither command toggles.
+named kinds by kind only and reconstructs nothing when the kind is absent. Neither command toggles. **Corrected at WE-M1.4.4-R1
+(F03/AD-M04): only 14 of the 25 recognized kinds are mutation-authorized — see the R1 amendments below.**
 
 **AD-09 realized.** A request that would create a canonical mark conflict or duplicate refuses `transaction.markInvalid` rather
 than being repaired, and a request that would introduce a new canonical warning never applies. The accepted CP0 protection
@@ -441,3 +442,74 @@ Verification: five new permanent suites `tests/m14-4-entry-nested-mark-nodes.tes
 (31); full suite **80 files / 1,713 tests**, exit 0, with all 1,577 inherited tests green and four inherited assertions updated
 with recorded justification — each previously asserted the `transaction.primitiveUnavailable` boundary this milestone moved, and
 one canonical hex-colour form was corrected. WE-M1.4.5 remains unauthorized pending architectural acceptance of WE-M1.4.4.
+
+## WE-M1.4.4-R1 amendments (mark mutation corrective hardening)
+
+The architect authorized WE-M1.4.4-R1 for implementation against WE-M1.4.4's delivered code. No decision AD-01…AD-12 was
+reversed, no command kind, lifecycle stage, allowance or public entry point was added, the canonical validator was not modified,
+and the transaction architecture was not redesigned. WE-M1.4.3-R1 is **formally accepted and closed** by this revision: its
+entry correction `a131166a93d02cf8298dd2e0721b5080388ca134` satisfies the nested mark-value accounting requirement, and the
+architect independently verified Linux CI run `47698766658` (conclusion success) for documentation head
+`ed71b1a61f4b24cc63d7a71549a82a4f4da9731b`.
+
+**AD-M01 — Mark replacement.** `setMarks` performs **whole-record replacement** of the named kind; `clearMarks` performs
+**kind-only removal**. Unrelated marks are preserved. There is **no attribute-level merge and no toggle semantics**. TD-56
+stays open, because `MarkRequest` normalization still cannot distinguish a supplied attribute from a defaulted one.
+
+**AD-M02 — Non-text occurrences.** Atomic, opaque and other non-text occurrences inside a formatting selection are left
+**untouched**; formatting applies only to supported ordinary text. A selection covering only non-text occurrences may commit as
+**no-change**, and success therefore does **not** imply that every selected occurrence was formatted. Protected text that would
+require modification is never silently skipped — such an operation refuses **atomically**. TD-59 stays open.
+
+**AD-M03 — Protected-content repair.** Existing warning-bearing and unsupported semantic content receives **conservative
+refusal**: ordinary formatting commands are **not document-repair operations**. Explicit repair operations remain deferred
+(TD-57).
+
+**AD-M04 — Mutation authorization.** Canonical **recognition does not establish mutation authorization**. The authorized
+mark kinds are exactly `bold`, `italic`, `underline`, `strike`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`,
+`hidden`, `color`, `highlight`, `link`, `style` (14). The known kinds `font`, `fontSize`, `letterSpacing`, `scale`, `position`,
+`language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange` (11) are **deferred**: both commands refuse a request
+naming one, their existing semantics are not invented, documents carrying them stay readable, and their records are preserved by
+unrelated operations where semantic preservation is established. The revision family additionally becomes a partition and merge
+barrier for the mark commands, because partitioning or merging such a run changes which text the revision covers. TD-58 stays
+open and is reworded; the mark-command-local scope of that barrier is TD-61.
+
+**F01 — Valid local slice coordinates.** The WE-M1.4.4 partition arithmetic could produce a **negative** tail length for a run
+lying wholly inside a multi-run selection, and relied on out-of-range behaviour of the code-point slicer. One shared internal
+calculation (`partitionWindowRun`) now clamps both selection coordinates into the run's own span and is used by planning, node
+prediction and execution. Invariants proved in `tests/m14-4-r1-partition.test.ts` (15): nonnegative offsets within the source
+run's logical length, positive selected length, produced slice lengths summing to the original run length, concatenation exactly
+the original text, no Unicode normalization, no new zero-length runs, and no dependence on out-of-range helper behaviour.
+
+**F02 — Bounded mark planning.** WE-M1.4.4 materialized a replacement-plan entry and a resulting mark collection for the whole
+affected window **before** checking the final affected-occurrence allowance. R1 locates the window by binary search over the
+container's accepted prefix index, refuses the window's lower bound **before any plan entry exists**, charges origin occurrences,
+planned runs and normalization neighbours incrementally, and stops as soon as the effective allowance is exceeded. Planning work
+is reported through counters — origin occurrences inspected, replacement-plan entries created, planned reconstructed runs, mark-set
+materialization evidence, normalization candidates — measured at **2 of 600 occurrences inspected under an allowance of 5**. Timing
+is not treated as evidence of bounded work. The accepted full working-copy architecture is preserved; no new public allowance was
+introduced.
+
+**F04 — Node prediction basis.** The mark prediction measured reconstructed runs **before** local normalization, reporting a
+pre-normalization materialization bound as the result-node count. R1 measures the affected region **after** the normalization window
+and merge groups are known: `originShape.modelNodes − originRegionNodes + resultRegionNodes`, with both regions counted through the
+accepted `countShapeNodes` helper and no divergent counting definition. Three quantities are distinguished: the pre-normalization
+materialization bound (charged against `maxAffectedOccurrences`), the normalized canonical result-node count (the prediction) and
+the effective inherited model allowance (the narrowed `maxNodes` the final gate uses). `maxResultNodes` is **not** redefined. Measured
+consequence: the 200-run partial-formatting selection requires **81** result nodes where WE-M1.4.4 predicted 336. The accepted
+limitation — the prediction prices nodes, not the length of a merged run, so `maxTextRunCodePoints` remains a final-gate backstop
+rather than a preflight refusal — is recorded as TD-62.
+
+**F05 — Normalization materialization.** The bounded normalization window is retained, but the accepted pairwise fold
+re-materialized the accumulated text at every step; R1 collects each merge group's fragments and materializes the merged run **once**,
+in the shared pass used by both the text and mark paths, and the pairwise helper was removed as dead code. Metadata equivalence, the
+window bounds and every protected, atomic, opaque and zero-length barrier are preserved, and no global normalization was introduced.
+Performance documentation no longer attributes the difference between total transaction latency and isolated working-copy acquisition
+to acquisition alone, and makes no linear-or-quadratic materialization claim from synthetic timing.
+
+Verification: four new permanent suites `tests/m14-4-r1-partition.test.ts` (15), `tests/m14-4-r1-authorization.test.ts` (48),
+`tests/m14-4-r1-planning.test.ts` (12) and `tests/m14-4-r1-nodes-normalization.test.ts` (12); full suite **84 files / 1,800 tests**,
+exit 0, with all 1,713 inherited tests green and **one** inherited assertion updated with recorded justification — the bare-kind
+sweep in `tests/m14-4-mark-formatting.test.ts` asserted that all 19 bare pinned kinds are applied by `setMarks`, which encoded the
+F03 defect, and is now split into the authorized half (applied) and the deferred half (refused by both commands). WE-M1.4.4 and
+WE-M1.4.4-R1 are **not** described as finally accepted, and WE-M1.4.5 remains unauthorized pending that acceptance.

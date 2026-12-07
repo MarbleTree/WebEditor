@@ -1,6 +1,6 @@
 # WE-SECURITY-REGISTER — WebEditor v2 security register
 
-Revision: 1.17 | Date: 2026-12-07 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
+Revision: 1.18 | Date: 2026-12-08 | Scope: WebEditor v2 (WE-M1.0, WE-M1.1 and later)
 Authority for shared document semantics: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 (see `WebEditor/Docs/GOVERNANCE.md`).
 Revision 1.2 records the boundary strengthening delivered by WE-M1.1-R1 (SEC-08 engine half, SEC-11).
@@ -18,6 +18,8 @@ Revision 1.13 records the WE-M1.4.3-CP0 transaction foundation prerequisites (SE
 Revision 1.14 records the boundary strengthening delivered by WE-M1.4.3 structural mutation (SEC-11 extended to the structural address-correction allowance, which is priced by enumeration before any correction record is allocated; SEC-08 engine half extended so structural commands allocate nothing before their charges are taken, keep every relocated inline occurrence whole, and refuse protected, unsupported-attachment and unsupported-metadata cases before any result structure exists).
 Revision 1.15 records the corrective boundary strengthening delivered by WE-M1.4.3-R1 (SEC-11 extended so structural address-correction enumeration is remaining-budget-aware and stops one ID-bearing occurrence past the allowance without allocating a path or correction record, and so predictable result-node growth is predicted before the corresponding result structures are allocated; SEC-08 engine half extended so whole-occurrence inline relocation requires positive semantic authorization rather than a negative kind filter).
 Revision 1.16 records the WE-M1.4.3-R1 architectural closure patch (SEC-11 extended so the bounded address enumeration also bounds child entries inspected and pending traversal frames, not only processed occurrences, and so the result-node prediction is made in the same accounting domain as the binding canonical gate through a shared internal helper rather than a second counting definition; SEC-08 engine half extended so the finalized affected-occurrence charge covers the retained origin paragraph as well as the created or retired one, and so an oversized inline collection is refused before any occurrence scan).
+Revision 1.17 records the boundary strengthening delivered by WE-M1.4.4 mark mutation (SEC-11 extended so a mark request list is proved before use, with every kind, payload and duplicate refused before any mark is copied and the list bounded by the accepted `maxMarkRequests` ceiling; SEC-08 engine half extended so the mark module publishes nothing, protected text runs cannot be partitioned or silently invalidated by a formatting command, and result-node growth including nested mark-value records is predicted before the allocation it bounds).
+Revision 1.18 records the corrective boundary strengthening delivered by WE-M1.4.4-R1 (SEC-11 extended so mark mutation's authorization vocabulary is an explicit positive list rather than the canonical recognition vocabulary, and so mark planning work — window location, replacement-plan entries and normalization candidates — is bounded and reported by counters that stop at the allowance; SEC-08 engine half extended so local partition coordinates cannot leave a run's span, so an over-budget mark plan allocates nothing, and so merged text is materialized once instead of scaling with a run chain).
 
 Security requirements apply to WebEditor v2. Obsolete v1 behavior is not hardened; findings are carried forward
 only where the same boundary exists in v2. No finding below may be closed by weakening an existing test.
@@ -311,8 +313,9 @@ or process access.
 - **WE-M1.4.4 mark mutation (revision 1.17).** The two authorized mark commands introduce no new attack surface and no new
 SEC-xx finding: they add no command kind, no allowance, no option, no diagnostic code, no public entry point and no registry
 write path. The boundary strengthening is recorded against SEC-08 and SEC-11. **SEC-11:** the mark request list is proved
-before use — every kind must sit inside the pinned 25-kind vocabulary, the 6 payload-validated kinds are proved against their
-pinned payload rules and the 19 bare kinds must carry no payload attribute, a duplicated kind and an over-length list refuse
+before use — every kind must sit inside the authorized mutation vocabulary (**corrected at WE-M1.4.4-R1: 14 kinds, not the pinned
+25-kind recognition vocabulary**), the 6 payload-validated kinds are proved against their
+pinned payload rules and the bare kinds must carry no payload attribute, a duplicated kind and an over-length list refuse
 `transaction.markInvalid` before any mark is copied, and the list stays bounded by the accepted `maxMarkRequests` ceiling, so
 a malformed or oversized mark request cannot accumulate an unbounded temporary record set. The affected-occurrence, structural-change
 and result-node charges are taken from the plan before the allocation they bound, exactly as for the text and structural
@@ -335,6 +338,34 @@ tests — **1,713 tests across 80 files, 0 failures** — with strict `tsc` clea
 `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, and the published bundle at **364,772 bytes** served with SHA-256
 `e0533f2431a3f521f41bd584e52cf49c62a85c99585efdd3a54d0e0c57344f2f` verified identical to the bundle built in the same run, to the
 `wwwroot/js/engine/index.mjs` asset and to the asset the live Blazor host serves.
+
+- **WE-M1.4.4-R1 mark mutation corrective hardening (revision 1.18).** No new SEC-xx finding: the corrective revision adds no
+command kind, no allowance, no option, no diagnostic code, no public entry point and no registry write path. The strengthening is
+recorded against SEC-08 and SEC-11. **SEC-11 (positive authorization vocabulary):** canonical *recognition* of a mark kind no
+longer implies permission to mutate it. The mark commands act on an explicit 14-kind authorized list; the 11 deferred known kinds
+(`font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`, `insertion`, `deletion`,
+`formatChange`) refuse `transaction.markInvalid` for both commands in request proof, before any protection, partition or copy logic
+runs, so a caller cannot reach a mark family whose partitioning, merging or contextual semantics the engine has not established. A
+request naming a deferred kind publishes nothing: no snapshot, no mapping, no step. **SEC-08 (bounded planning work):** the affected
+window is located by binary search over the container's prefix index, its lower bound is refused **before any replacement-plan
+entry exists**, and origin occurrences, planned runs and normalization candidates are charged incrementally with an immediate stop.
+The engine reports the work it performed — origin occurrences inspected, replacement-plan entries created, planned reconstructed
+runs, mark-set materialization evidence, normalization candidates — and measurement shows **2 of 600 occurrences inspected under
+an allowance of 5**, so the temporary allocation is bounded by the allowance rather than by the document. **SEC-08 (coordinate
+integrity):** local partition coordinates are clamped into each source run's span, so a multi-run selection can no longer produce a
+negative or out-of-range slice and the container's logical text is preserved exactly, which is what keeps the identity-coordinate
+mapping sound. **SEC-08 (normalization materialization):** each merge group's text fragments are collected and the merged run is
+materialized **once**, replacing a pairwise fold that re-materialized the accumulated text at every step; the window bounds and every
+protected, atomic, opaque and zero-length barrier are preserved, and no global normalization pass exists. **SEC-08 (prediction basis
+/ canonical-gate agreement):** the predicted result-node count is measured after local normalization through the shared
+`countShapeNodes` gate walk, so prediction and the binding gate agree on the same quantity and no conservative pre-normalization
+refusal silently narrows an inherited allowance more than the recorded limitation (TD-62) states. Verified by the suites
+`tests/m14-4-r1-partition.test.ts` (15), `tests/m14-4-r1-authorization.test.ts` (48), `tests/m14-4-r1-planning.test.ts` (12) and
+`tests/m14-4-r1-nodes-normalization.test.ts` (12) on top of the unchanged 1,713 tests — **1,800 tests across 84 files, 0 failures**
+— with strict `tsc` clean, the 53 pinned upstream fixtures re-verified against `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, and the
+published bundle at **367,650 bytes** served with SHA-256 `f078e0ddb3627b965d3e78329aa6f8a675b34803a0512a42a5d2200b320b07b5` verified
+identical to the bundle built in the same run, to the `wwwroot/js/engine/index.mjs` asset and to the asset the live Blazor host
+serves.
     The published bundle is **351,000 bytes** (348,038 at the WE-M1.4.3-R1 head before the closure patch, 346,044 at the
     WE-M1.4.3 head, 328,929 at the CP0 head), same-origin and fingerprinted, served with SHA-256
     `3605ef49f233ca90b0e8adacb39886b6bf85f34215bda9654c3188e942c7f548` verified identical to the bundle built in the same
