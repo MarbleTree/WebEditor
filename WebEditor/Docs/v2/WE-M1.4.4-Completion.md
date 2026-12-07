@@ -149,6 +149,12 @@ act as a partition and merge barrier **for the mark commands only**, because the
 The accepted `protectedTextRun` predicate was deliberately not widened, so text and structural commands treat a `font` or `language`
 run exactly as before; the asymmetry is recorded as technical debt rather than hidden.
 
+**Superseded by the WE-M1.4.5 mandatory entry correction C01.** The barrier is no longer mark-command-local: `src/transactions/protection.ts`
+ownes one shared predicate `protectedMutationRun()` — ordinary protected content **or** a revision-family mark — consumed by the
+text, structural and mark primitives alike, so revision-family content is protected from every mutation primitive while `font`
+and `language` runs remain ordinary editable content. TD-61 is resolved at commit `336e154`; see `WE-M1.4.4-R1-Completion.md` §13.1
+and `WE-TECHNICAL-DEBT.md` §21.
+
 ### 4.5 Local normalization
 
 Only runs this command created or reconstructed may fold, and only against an immediate equivalent neighbour, where equivalence

@@ -471,8 +471,13 @@ mark kinds are exactly `bold`, `italic`, `underline`, `strike`, `subscript`, `su
 `language`, `direction`, `comment`, `insertion`, `deletion`, `formatChange` (11) are **deferred**: both commands refuse a request
 naming one, their existing semantics are not invented, documents carrying them stay readable, and their records are preserved by
 unrelated operations where semantic preservation is established. The revision family additionally becomes a partition and merge
-barrier for the mark commands, because partitioning or merging such a run changes which text the revision covers. TD-58 stays
-open and is reworded; the mark-command-local scope of that barrier is TD-61.
+barrier, because partitioning or merging such a run changes which text the revision covers. **WE-M1.4.5 entry correction C01
+resolves TD-61:** the barrier is no longer mark-command-local. `src/transactions/protection.ts` owns one shared predicate
+`protectedMutationRun()` — ordinary protected content **or** a revision-family mark — consumed by the text, structural and mark
+primitives alike, so revision-family content cannot have its text or marks modified, be partitioned or duplicated, be removed,
+be merged with another occurrence, be inherited into newly inserted text, or be relocated into a different semantic context,
+while untouched occurrences are preserved. The predicate stays contextual: a deferred known formatting kind such as `font`
+or `language` is not unsafe merely because authoring it is deferred. TD-58 stays open and is reworded.
 
 **F01 — Valid local slice coordinates.** The WE-M1.4.4 partition arithmetic could produce a **negative** tail length for a run
 lying wholly inside a multi-run selection, and relied on out-of-range behaviour of the code-point slicer. One shared internal

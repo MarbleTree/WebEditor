@@ -1,9 +1,13 @@
 # WE-M1.4.4-R1 — Mark Mutation Corrective Hardening: Completion Report
 
 **Directive revision:** WE-M1.4.4-R1 — Mark Mutation Corrective Hardening, revision 1.0, **authorized for implementation**.
-**Date:** 2026-12-08
-**Status:** **implementation complete, submitted for architectural review.** WE-M1.4.4 is **not** described as finally
-accepted; it remains under architectural review together with this corrective revision.
+**Date:** 2026-12-06 — the date this report was written, at documentation head `ae4b9db0570d6975c97358b23bddf32e5b8e1851`. The
+header previously read `2026-12-08`, which is later than both that commit (2026-12-06) and the CI run it reports in §9.1
+(started 2026-12-07T06:14:24Z); corrected by the WE-M1.4.5 entry correction **C02**, recorded in §13.
+**Status:** **implementation complete, and finally accepted and closed** by the architect's conditional acceptance of F01–F05
+together with the mandatory entry corrections **C01** (shared revision-family protection, TD-61) and **C02** (this
+documentation reconciliation). WE-M1.4.4 itself is **not** described as finally accepted by this document alone, and
+**WE-M1.4.5 is not** described as accepted anywhere in it — that milestone remains pending its own architectural review.
 **Scope:** F01–F05 only. The accepted transaction architecture, the canonical DJSON model as the only authoritative
 representation, the full working-copy architecture, the coordinate-identity mapping and the eight inherited allowances are
 **not redesigned**. WE-M1.4.5 was not started.
@@ -33,9 +37,9 @@ entry-correction regression suite is retained unchanged by this revision (it pas
 | ID | Decision | Implementation |
 |---|---|---|
 | **AD-M01** | **Mark replacement.** `setMarks` performs **whole-record replacement**: where a run already carries the requested kind, that single record is replaced by the record the request describes; where it does not, the record is appended in request order. `clearMarks` performs **kind-only removal** — a removal request is operative only through its kind, so a payload attribute on a removal request is ignored rather than required. Unrelated marks are preserved verbatim in their own order. There is **no attribute-level merge and no toggle semantics**: `setMarks` never removes, `clearMarks` never sets. | `markMutation.ts` `markFromRequest` (a request describes one complete record, built from the request and never merged with the existing record) and `applyMarkOperation` (whole-record replace / kind-only remove). TD-56 retained. |
-| **AD-M02** | **Non-text occurrences.** Atomic, opaque and other non-text occurrences inside a formatting selection are left **untouched**; formatting is applied only to supported ordinary text. A selection covering only non-text occurrences may commit as **no-change**. Success therefore does **not** imply that every selected occurrence was formatted. Protected **text** that would require modification is never silently skipped: such an operation refuses **atomically**. | The window walk applies to `type: 'text'` runs only; every other occurrence is preserved verbatim and charged as inspected. `markCommandProtectedRun` refuses rather than skips. TD-59 retained. |
-| **AD-M03** | **Protected-content repair.** Existing warning-bearing and unsupported semantic content gets **conservative refusal** — ordinary formatting commands are **not document-repair operations**. Explicit repair operations remain deferred. | `resultingSetFault` (a resulting mark set that would carry a canonical error, a new or worsened warning, an unknown/extension payload, or a changed zero-length-run count refuses `transaction.resultInvalid` before any result structure exists). TD-57 retained. |
-| **AD-M04** | **Mutation authorization.** Canonical **recognition does not establish mutation authorization**. An explicit formatting coverage list is authorized (F03 §5 below); deferred known kinds keep their existing meaning and are not given invented semantics. | `AUTHORIZED_MARK_TYPES`, `DEFERRED_MARK_TYPES` and `REVISION_FAMILY_MARK_TYPES` in `markMutation.ts`, replacing the use of `KNOWN_MARK_TYPES` as the mutation policy. TD-58 retained and reworded. |
+| **AD-M02** | **Non-text occurrences.** Atomic, opaque and other non-text occurrences inside a formatting selection are left **untouched**; formatting is applied only to supported ordinary text. A selection covering only non-text occurrences may commit as **no-change**. Success therefore does **not** imply that every selected occurrence was formatted. Protected **text** that would require modification is never silently skipped: such an operation refuses **atomically**. | The window walk applies to `type: 'text'` runs only; every other occurrence is preserved verbatim and charged as inspected. The shared protection predicate refuses rather than skips. **Corrected by C01:** the predicate is `protectedMutationRun()` in `src/transactions/protection.ts`, not the mark module's former private `markCommandProtectedRun`. TD-59 retained. |
+| **AD-M03** | **Protected-content repair.** Existing warning-bearing and unsupported semantic content gets **conservative refusal** — ordinary formatting commands are **not document-repair operations**. Explicit repair operations remain deferred. | `resultingSetFault` (a resulting mark set that would carry a canonical error, a new or worsened warning, an unknown/extension payload, or a changed zero-length-run count refuses `transaction.resultInvalid` before the command's own result collection is materialized). **Corrected by C02:** that is a statement about the command's result collection, not about every temporary structure the transaction allocates — see §4 item 6 and §11.2. TD-57 retained. |
+| **AD-M04** | **Mutation authorization.** Canonical **recognition does not establish mutation authorization**. An explicit formatting coverage list is authorized (F03 §5 below); deferred known kinds keep their existing meaning and are not given invented semantics. | `AUTHORIZED_MARK_TYPES` and `DEFERRED_MARK_TYPES` in `markMutation.ts`, replacing the use of `KNOWN_MARK_TYPES` as the mutation policy. **Corrected by C01:** `REVISION_FAMILY_MARK_TYPES` now lives in `src/transactions/protection.ts`, which is the single owner of the protection policy. TD-58 retained and reworded. |
 
 ---
 
@@ -92,17 +96,26 @@ refusal was correct but arrived after the work, which is exactly the pattern CP0
    prefix index (`firstSpanEndingAfter`, `firstSpanStartingAtOrAfter`), so boundary location is `O(log n)` in the container's
    run count rather than a scan of the whole container. A crossing guard clamps the tail boundary to the head boundary so
    the window is never negative.
-2. **Lower bound before allocation.** The affected-window lower bound (origin occurrences + minimum produced runs) is
-   compared against the effective allowance **before any plan entry exists**.
+2. **Lower bound before allocation.** The lower bound compared against the effective allowance **before any plan entry
+    exists** is the **affected-window occurrence count** — `tailStart − headCount`, the number of origin occurrences the
+    walk will actually inspect. It is *not* "origin occurrences plus minimum produced runs": produced-run counts are
+    charged incrementally in step 3, so the lower bound is exactly the window size and nothing more.
 3. **Incremental charging.** The window walk charges one unit per origin occurrence inspected, per reconstructed run
-   planned, and per normalization neighbour inspected, in the order the work would happen.
+    planned, and per normalization neighbour inspected, in the order the work would happen.
 4. **Immediate stop.** As soon as the running total exceeds the allowance the walk returns a refusal — no further run is
-   inspected and no further entry is created. Because every charge is one unit, a refusal reports exactly
-   `allowance + 1` affected occurrences, which makes the boundary tests exact rather than approximate.
+    inspected and no further entry is created. Because every charge is one unit, a refusal reports exactly
+    `allowance + 1` affected occurrences, which makes the boundary tests exact rather than approximate.
 5. **Normalization candidates charged before their work.** The neighbour inspection that normalization would perform is
-   charged during planning (`normalization candidates`), not during the normalization pass.
-6. **Temporary allocation bounded too.** Planning materializes only metadata-only `PredictedRun` records; the mark collections
-   themselves are materialized once, in execution, and are charged there. The work counters below are the evidence.
+    charged during planning (`normalization candidates`), not during the normalization pass. Where the window is non-empty
+    the two immediate boundary neighbours are inspected as well, which is a **constant-sized additional cost** — at most
+    two neighbours regardless of container size — and it is charged as such rather than being folded into the window count.
+6. **Temporary allocation bounded too — corrected by C02.** Planning materializes metadata-only `PredictedRun` records,
+    **and it also materializes temporary mark collections**: `applyMarkOperation(...)` is called during `planMarkMutation`
+    to compute each run's resulting mark set, because the warning-safety and canonical-conflict proofs (`resultingSetFault`)
+    have to be made before anything is allocated. So the earlier claim that "the mark collections themselves are materialized
+    once, in execution" is **not accurate**: they are materialized during planning, charged there, and then reused by
+    execution rather than rebuilt. What planning does *not* do is build the container's **result content collection** or any
+    snapshot — those appear only after every preflight proof passes. The work counters below are the evidence.
 7. **Determinism preserved.** The binary searches select the first matching index; the walk is left-to-right; the same input
    produces the same plan and the same refusal figure.
 8. **The accepted full working-copy architecture is unchanged** — no second editable model, no new public allowance.
@@ -130,6 +143,15 @@ predictable preflight refusal** — proved by asserting that the same allowance,
 command *and* refuses an unrelated snapshot-creating operation, so the refusal cannot have produced a result snapshot; and
 failure atomicity (byte-identical origin, no mapping, no published result).
 
+**Evidentiary scope of that last claim, corrected by C02.** The assertion shows that no **published result snapshot** escapes
+the refused transaction. Absence of a published snapshot is **not independently sufficient evidence** that no temporary
+result structure was allocated inside the transaction — the engine allocates planning entries, temporary mark collections
+and (for a transaction that passes preflight) a private working copy, and none of those is observable from the public surface.
+What the claim rests on is the *ordering* of the proofs in §4 items 2–5: the allowance comparison happens before the affected
+window's result entries exist, and the counters report how far the walk actually got. The public guarantee is that nothing
+escapes a refusal; the internal guarantee is that the *predictable* refusals happen before the corresponding oversized
+allocation.
+
 Timing measurements alone are explicitly **not** treated as evidence of bounded work; the counters above are the evidence.
 
 ---
@@ -141,7 +163,8 @@ policy. Canonical recognition was being read as mutation authorization, which si
 partitioning, merging and contextual semantics had never been reviewed — in particular the revision family
 (`comment`, `insertion`, `deletion`, `formatChange`).
 
-**Correction — a distinct explicit vocabulary** (`markMutation.ts:189–197`):
+**Correction — a distinct explicit vocabulary** (`markMutation.ts:189`, with the revision family now owned by
+`protection.ts`):
 
 | Authorization | Kinds |
 |---|---|
@@ -158,15 +181,29 @@ operations where semantic preservation is established.
 **Revision-family review (the reason for deferral).** A revision-family mark is attached to text whose meaning depends on
 adjacency: splitting such a run into before/selected/after parts, or merging it with an equivalent neighbour, changes which
 text the revision covers. Safety could not be established, so the family is handled in two ways: it is **not mutable**
-(requests naming it refuse), and a run **carrying** it is added to the mark command's merge/partition barrier
-(`carriesRevisionFamilyMark` → `markCommandProtectedRun`), so an unrelated formatting command cannot partition or merge that
-run either. This is conservative protection, which the directive authorizes.
+(requests naming it refuse), and a run **carrying** it is a partition, merge, removal, relocation and inheritance barrier
+(`carriesRevisionFamilyMark`, composed into the shared `protectedMutationRun`). **As originally written this second half
+applied only to the mark commands**, through a private `markCommandProtectedRun` predicate; that asymmetry was the defect
+C01 corrects, and the barrier is now shared by every mutation primitive (§13). This is conservative protection, which the
+directive authorizes.
 
-**Documented asymmetry (not silently expanded).** The accepted `protectedTextRun` predicate used by text and structural
-commands treats any run carrying a `KNOWN_MARK_TYPES` kind as protected, so `font` and `language` runs are already protected
-against text and structural mutation; the mark commands add only the revision-family barrier on top. Widening the shared
-predicate was **not** performed — it would change accepted text/structural behaviour without architectural justification, so
-the affected behaviour is documented here instead (TD-61).
+**Documented asymmetry — the passage C02 corrects.** The previous paragraph claimed that the accepted `protectedTextRun`
+predicate "treats any run carrying a `KNOWN_MARK_TYPES` kind as protected, so `font` and `language` runs are already protected
+against text and structural mutation". **That description of the predicate is not accurate.** `protectedTextRun(item)` is
+`carriersPresent(item) || !markSetSemanticallySafe(item.marks)`, and `markSetSemanticallySafe` rejects only an opaque mark
+or occurrence carrier, an `ext:` extension name, a mark type outside the pinned vocabulary, and a simultaneous `color` +
+`highlight` pair. A bare known kind — `font`, `language`, and the four revision-family kinds — passes it, so a `font` or
+`language` run was **ordinary editable content** for text and structural commands, and so was a revision-family run. The
+consequence is that the F03 deferral protected the revision family from *being authored* but not from *being mutated*, which
+is exactly the divergence TD-61 recorded.
+
+**C01 resolves TD-61.** `src/transactions/protection.ts` is now the single owner of the policy and exports
+`protectedMutationRun(item) = protectedTextRun(item) || carriesRevisionFamilyMark(item.marks)`; the text, structural and mark
+primitives all consume it, and the mark module's private copies are deleted. The widening is **conservative and additive**
+— it only ever refuses more, and the full inherited suite passed with **zero** assertion changes (§8, §13). The directive's
+constraint that deferred known formatting marks are **not** folded into the unsafe set is honoured: `font`, `fontSize`,
+`letterSpacing`, `scale`, `position`, `language` and `direction` remain ordinary editable content for text and structural
+commands, which `tests/m14-4-r1-c01-revision-protection.test.ts` proves directly.
 
 Existing applicable rules are retained: per-kind payload validation (the pinned well-formedness rules for `color`,
 `highlight`, `style`, `link`, `underline`, `strike`), registry reference validation, and warning-safety (`resultingSetFault`).
@@ -285,7 +322,9 @@ evidenced by the single-materialization code path and the run-count/text-preserv
 | `tests/m14-4-r1-authorization.test.ts` | 48 (F03) |
 | `tests/m14-4-r1-planning.test.ts` | 12 (F02) |
 | `tests/m14-4-r1-nodes-normalization.test.ts` | 12 (F04, F05) |
-| **new** | **87** |
+| **new at R1** | **87** |
+| `tests/m14-4-r1-c01-revision-protection.test.ts` | 68 (entry correction **C01**, §13) |
+| **total new across R1 + C01** | **155** |
 
 **Inherited suites are preserved unchanged** except for **one individually documented assertion correction**:
 
@@ -297,9 +336,14 @@ evidenced by the single-materialization code path and the run-count/text-preserv
   carrying them stays readable) is now proved by the deferred-content tests in the authorization suite, so no coverage is
   weakened.
 
-Counts: **1,800 TypeScript tests across 84 files** (1,713 across 80 at the baseline, plus 87 new across 4 new files) and
+Counts at R1: **1,800 TypeScript tests across 84 files** (1,713 across 80 at the baseline, plus 87 new across 4 new files) and
 **122 .NET tests**. The accepted structural entry-correction suite (16 tests) and all exact inherited model, wire and
 diagnostic constraints pass unchanged.
+
+Counts after the WE-M1.4.5 entry correction **C01**: **1,868 TypeScript tests across 85 files**, and **122 .NET tests**
+unchanged. **No inherited assertion required changing for C01** — the widened protection is purely additive, and every
+pre-existing expectation about a `font`, `language`, or ordinary run's editability still holds, which is itself the evidence
+that the widening is scoped to the revision family rather than to deferred marks in general.
 
 ---
 
@@ -373,10 +417,13 @@ nothing more.
    inherited limit is refused by the final canonical gate, not by prediction. Reported rather than papered over with a
    length-based estimate that would duplicate the validator's rule.
 2. **Planning instrumentation counts mark-set materialization evidence**, not allocated arrays: planning materializes
-   metadata-only plan entries, and the mark arrays themselves are built once in execution and charged there. The counters
-   distinguish the two so the evidence is not overstated.
-3. **The revision-family barrier is mark-command-local** (TD-61). Text and structural commands keep the accepted
-   `protectedTextRun` predicate. Widening it would change accepted behaviour and was not authorized by this revision.
+   metadata-only plan entries **and** the temporary mark collections `resultingSetFault` needs (C02 correction — the earlier
+   text said those were built only in execution), and the counters distinguish planning work from execution work so the
+   evidence is not overstated. Planning counters describe the **instrumented planning work**, not all transaction allocation.
+3. **The revision-family barrier was mark-command-local; it no longer is** (TD-61, **resolved by the WE-M1.4.5 entry
+   correction C01**). Text and structural commands previously kept the accepted `protectedTextRun` predicate, which does not
+   cover the revision family. `protectedMutationRun` in `src/transactions/protection.ts` is now the single policy and governs
+   partition, removal, modification, relocation, normalization and inheritance uniformly. See §13.
 4. **Deferred kinds remain readable but not mutable** (TD-58, reworded). An existing `font`/`language`/revision-family mark
    is preserved by unrelated operations where semantic preservation is established; it cannot be set or cleared.
 5. **No claim of a phase decomposition.** The acquisition column is one measured phase; the difference between the total and
@@ -389,7 +436,7 @@ nothing more.
    the measurement tool only; a successful transaction reports no planning-work figures, and no public work-report API was
    authorized by this revision. The bounded-work evidence therefore comes from the refusal figures and the measurement tool.
 8. **Retained deferred work:** TD-42 (full working-copy elision), TD-52 (compact structural mapping), TD-55, TD-56, TD-57,
-   TD-58, TD-59, TD-60, plus the new TD-61, TD-62 and TD-63.
+   TD-58, TD-59, TD-60, plus TD-62 and TD-63. **TD-61 is resolved** by the WE-M1.4.5 mandatory entry correction C01.
 9. **WE-M1.4.5 remains not authorized.** Neither WE-M1.4.4 nor WE-M1.4.4-R1 is described as finally accepted.
 
 ---
@@ -406,4 +453,83 @@ nothing more.
 | 6. Node prediction and normalization contracts accurate | F04 §6: exact post-normalization prediction (336 → 81), three quantities distinguished, TD-62 documented |
 | 7. Coordinate-identity mapping remains correct | identity-coordinate mapping asserted over every F01 case; no-change returns origin identity |
 | 8. All required verification passes | §9: tsc clean, 1,800/84, 122 .NET, 53 fixtures 19/34 with provenance, build+publish hash, Playwright, Blazor, measurements, plus Linux CI run `47762206593` conclusion **success** for the pushed head |
-| 9. Documentation accurate | 13 documents updated; the six "all 25 pinned kinds" claims corrected; performance attribution corrected |
+| 9. Documentation accurate | 13 documents updated; the six "all 25 pinned kinds" claims corrected; performance attribution corrected. **C02 (§13)** additionally corrects the F02 planning-allocation claims and the description of the shared `protectedTextRun` predicate, and verifies the report date. |
+
+---
+
+## 13. WE-M1.4.5 mandatory entry corrections — formal closure of WE-M1.4.4-R1
+
+The WE-M1.4.5 directive authorizes two **mandatory entry corrections** against this revision rather than a standalone
+WE-M1.4.4-R2 milestone. Both are complete, and WE-M1.4.4-R1 is recorded as **finally accepted and closed** on their strength.
+
+### 13.1 C01 — shared revision-family protection (TD-61 resolved)
+
+**Defect.** F03 established the revision-family barrier through a predicate private to `markMutation.ts`
+(`markCommandProtectedRun`). The shared `protectedTextRun` and `markSetSemanticallySafe` predicates used by the text and
+structural primitives do **not** cover the revision family, because `markSetSemanticallySafe` rejects only opaque carriers,
+`ext:` names, unknown mark types and a simultaneous `color` + `highlight` pair. Membership of `KNOWN_MARK_TYPES` therefore
+established nothing about protection. A run carrying `comment`, `insertion`, `deletion` or `formatChange` could be
+**partitioned, shortened, removed, re-hosted into another paragraph, merged with a neighbour, or used as a formatting-
+inheritance source** by a text or structural command, even though a mark command refused to touch it.
+
+**Correction.** One shared internal policy, in a new leaf module `src/transactions/protection.ts`:
+
+```ts
+protectedMutationRun(item) = protectedTextRun(item) || carriesRevisionFamilyMark(item.marks)
+```
+
+`textMutation.ts`, `structuralMutation.ts` and `markMutation.ts` all consume it; the mark module's private copies of
+`REVISION_FAMILY_MARK_TYPES`, `carriesRevisionFamilyMark` and `markCommandProtectedRun` are deleted. The predicate governs
+every mutation primitive at the sites each one already had a protection decision:
+
+| Operation the directive lists | Where the shared predicate now applies |
+|---|---|
+| Modify its text or marks | the text command's affected-window check; the mark command's window check |
+| Partition or duplicate the occurrence | the text command's split barrier (`beforeLength > 0 && afterLength > 0`); the structural split straddle check |
+| Remove the occurrence | the text command's modify/shorten/remove check (`beforeLength + afterLength < spanEnd − spanStart`) |
+| Merge it with another occurrence | `normalizeLocalRuns`'s barrier, shared by the text and mark normalization paths |
+| Inherit revision-family marks into newly inserted text | the text command's inheritance-source selection |
+| Relocate it into a different semantic context | `relocationAuthorized` in `structuralMutation.ts`, at the split relocation scan and the merge relocation scan |
+
+**Constraint honoured.** Deferred known formatting kinds (`font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`,
+`direction`) are **not** folded into the unsafe set merely because authoring them is deferred. They remain ordinary editable
+content, and a permanent test proves a `font`-marked run is still editable, still splittable and still normalizes with an
+equivalent created run.
+
+**Evidence.** `tests/m14-4-r1-c01-revision-protection.test.ts` — **68 tests**, over all four revision-family kinds: interior
+insertion, partial deletion, complete deletion, replacement, mark command, split inside the run, split that would re-host the
+whole run, and merge that would re-host the run — each refusing `transaction.resultInvalid` with nothing published and the
+origin bytes identical; plus downstream-boundary insertion that gains no revision mark, upstream-boundary insertion that
+inherits only the ordinary neighbour's formatting, deletion between two revision runs that never merges them, a merge whose
+retained paragraph keeps its revision run verbatim, an unrelated paragraph edit that leaves the revision paragraph untouched,
+the deferred-mark control cases, and the proof that a bare revision-family mark produces **no diagnostic** — so the protection
+cannot rest on a warning.
+
+**Inherited assertion changes: none.** The full inherited suite (1,800 tests across 84 files) passed unchanged, and the widened
+suite is 1,868 across 85 files. Nothing in the directive's list of individually justified superseded assertions was needed
+for C01.
+
+### 13.2 C02 — documentation reconciliation
+
+| Claim | Was | Is |
+|---|---|---|
+| §4 item 6 | the mark collections are materialized once, in execution | `applyMarkOperation(...)` runs during `planMarkMutation`, so temporary mark collections **are** materialized during planning — `resultingSetFault` needs them to prove warning safety before allocation. Execution reuses them. |
+| §4 item 2 | the lower bound is "origin occurrences + minimum produced runs" | the lower bound is the **affected-window occurrence count** (`tailStart − headCount`); produced-run counts are charged incrementally in item 3 |
+| §4 item 5 | normalization neighbours are charged during planning | true, and the immediate boundary-neighbour inspection additionally carries a **constant-sized** cost — at most two neighbours regardless of container size |
+| §4 required tests | "no result allocation on predictable preflight refusal" | no **published result snapshot** escapes the refusal; absence of a published snapshot is not independently sufficient evidence that no temporary structure was allocated. The boundedness claim rests on the ordering of the proofs and the counters. |
+| §2 AD-M03 | refuses "before any result structure exists" | refuses before the command's own **result collection** is materialized |
+| §5 | `protectedTextRun` treats any run carrying a `KNOWN_MARK_TYPES` kind as protected | `protectedTextRun(item) = carriersPresent(item) || !markSetSemanticallySafe(item.marks)`; a bare known kind — including `font`, `language` and the revision family — passes it, so those runs were **not** protected |
+| §11.2 | planning counters describe transaction allocation | they describe the **instrumented planning work**, not all transaction allocation |
+| Header date | 2026-12-08 | 2026-12-06, the date of documentation head `ae4b9db…`; the CI run it reports started 2026-12-07T06:14:24Z, so the previous date was in the future relative to its own evidence |
+
+**Retained unchanged, as directed:** the accepted **exact post-normalization node prediction** (F04, §6 — `predicted =
+originShape.modelNodes − originRegionNodes + resultRegionNodes`, the 336 → 81 measured consequence), **TD-62** and **TD-63**.
+
+### 13.3 Closure record
+
+| Item | Value |
+|---|---|
+| C01 implementation commit | `336e154` — `src/transactions/protection.ts` (new), `textMutation.ts`, `structuralMutation.ts`, `markMutation.ts`, `tests/m14-4-r1-c01-revision-protection.test.ts` |
+| Targeted verification | `tsc -p tsconfig.json` exit 0; `vitest run tests/m14-4-r1-c01-revision-protection.test.ts` → **68 passed** |
+| Full regression | `vitest run` → **1,868 passed / 85 files**, exit 0 |
+| Architectural disposition | WE-M1.4.4-R1 **finally accepted and closed**; no WE-M1.4.4-R2 milestone; **WE-M1.4.6 remains unauthorized** |
