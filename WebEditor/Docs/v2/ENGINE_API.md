@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.13 | Date: 2026-12-07 | Status: current for WE-M1.4.4 (mark mutation: `setMarks`, `clearMarks`)
+Revision: 1.14 | Date: 2026-12-07 | Status: current for WE-M1.4.5 (atomic multi-command execution over the WE-M1.4.4 command families: `insertText`, `deleteText`, `replaceText`, `splitParagraph`, `mergeParagraph`, `setMarks`, `clearMarks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -44,17 +44,18 @@ requires positive semantic authorization (`text`, `lineBreak` and `tab` only), s
 becomes remaining-budget-aware and stops one occurrence past the allowance, and affected-occurrence accounting includes
 the created tail paragraph record while result-node growth is predicted before the corresponding result structures are
 allocated. No entry point, signature or result shape changes.
+
+Revision 1.13 records the WE-M1.4.4 mark mutation primitives on the same surface: `applyTransaction` now also executes
+`setMarks` and `clearMarks` for a non-collapsed selection inside one supported text-bearing container, `mapPosition` and
+`mapSelection` replay the new `mark` step kind as a coordinate identity, and the only remaining `transaction.primitiveUnavailable`
+refusal is a validated command list holding more than one command. No entry point, signature or result shape changes.
+
 Revision 1.14 records WE-M1.4.5 atomic multi-command execution on the same surface: `applyTransaction` now executes a
 validated command list of **any length** in supplied order inside one transaction, over a single private canonical working
 copy, publishing at most one committed result snapshot and one composed forward mapping whose address corrections are
 interleaved with the steps they follow. No entry point, signature, result shape, allowance key or diagnostic code changed;
 `transaction.primitiveUnavailable` is retired for command lists (the code remains defined and is no longer produced by this
 path), and every public command coordinate still belongs to the origin snapshot. See §9.1 and §9.6.
-
-Revision 1.13 records the WE-M1.4.4 mark mutation primitives on the same surface: `applyTransaction` now also executes
-`setMarks` and `clearMarks` for a non-collapsed selection inside one supported text-bearing container, `mapPosition` and
-`mapSelection` replay the new `mark` step kind as a coordinate identity, and the only remaining `transaction.primitiveUnavailable`
-refusal is a validated command list holding more than one command. No entry point, signature or result shape changes.
 
 ---
 

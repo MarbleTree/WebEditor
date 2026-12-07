@@ -19,7 +19,8 @@ document representation; no parallel editable tree was introduced.
 (tests), `ba1b2dedf0d0be7b51bafcedc4dbbb4b943fd292` (measurement tool).
 **Verification headline:** strict `tsc` exit 0; **89 test files / 1,955 tests, 0 failures**; **122 .NET tests, 0 failures**;
 53 pinned upstream fixtures re-verified (19 accept / 34 refuse); published bundle **382,396 bytes**, SHA-256
-`7147608ab938df4ea7d080fd35eef55dad25b0a94d691ae1d09b12045678744f`.
+`7147608ab938df4ea7d080fd35eef55dad25b0a94d691ae1d09b12045678744f`; Linux CI run **`47862815377`** conclusion
+**success** (§12.1).
 
 ---
 
@@ -245,12 +246,14 @@ No other inherited assertion changed, and all 122 .NET tests pass unchanged.
 | .NET publish | `dotnet publish WebEditor/WebEditor.csproj -o dist-verification` | exit 0, `dist-verification/wwwroot/js/engine/index.mjs` at **382,396 bytes** |
 | .NET tests | `dotnet test WebEditor.slnx` | exit 0, **Total 122 / Passed 122 / Failed 0 / Skipped 0** in 28 s |
 | Asset identity | hash comparison | `dist/webeditor-engine.esm.js` and `WebEditor/wwwroot/js/engine/index.mjs` share `7147608ab938df4ea7d080fd35eef55dad25b0a94d691ae1d09b12045678744f` |
-| Linux CI | pushed `master` | see §12.1 |
+| Linux CI | pushed `master` head `a86682543dbe8af5902836609a9a881ad500ac85` | run **`47862815377`**, conclusion **success** (see §12.1) |
 
 ### 12.1 Commit and CI evidence
 
-Eight commits sit on `master` ahead of `origin/master` at the time of writing, all dated 2026-12-07 on top of the
-2026-12-06 baseline `01b60cf2e749b1900d92e13dde0ba6abcbe01ec9`:
+Nine commits sit on `master` on top of the 2026-12-06 baseline `01b60cf2e749b1900d92e13dde0ba6abcbe01ec9`, all dated
+2026-12-07. They were pushed together as
+`01b60cf2e749b1900d92e13dde0ba6abcbe01ec9..a86682543dbe8af5902836609a9a881ad500ac85`, so one CI run verifies all of
+them:
 
 | Commit | Content | Diff |
 |---|---|---|
@@ -262,11 +265,22 @@ Eight commits sit on `master` ahead of `origin/master` at the time of writing, a
 | `ca968b2b6d506df79ef9cd9e95f1dfd527b2effa` | atomicity, cumulative accounting, no-change suites | 2 files, +758 |
 | `df318c041bd5a338746791e61f1325322850bdf3` | inherited model / wire / diagnostic constraint coverage | 1 file, +72 |
 | `ba1b2dedf0d0be7b51bafcedc4dbbb4b943fd292` | `tools/measure-m1-4-5-multi-command.mjs` | 1 file, +569 |
+| `a86682543dbe8af5902836609a9a881ad500ac85` | documentation pass (this report, contracts, registers, API, measurement baseline) | 12 files, +745 / −37 |
 
-The carried-forward accepted CI evidence for the baseline this milestone builds on is Linux CI run
+The run of the `WE-M1 toolchain verification` workflow (`.github/workflows/we-m1-toolchain.yml`) for the pushed head
+`a86682543dbe8af5902836609a9a881ad500ac85` is **run `47862815377`** (run number 58), event `push`, branch `master`,
+run attempt 1, **conclusion `success`**, started 2026-12-07T16:09:04Z and completed 2026-12-07T16:11:30Z, both jobs on
+`ubuntu-24.04`. **Engine job `146781137105`**: every substantive step success — checkout, Node toolchain pin, `npm ci`,
+strict TypeScript type check, engine build with Blazor asset publication, upstream fixture provenance, Vitest unit tests,
+Chromium install, Playwright browser smoke tests, live Blazor host browser interop test; the conditional
+`Upload browser failure diagnostics` step is `skipped` because no step failed. **Host job `146782028620`**: every step
+success — engine bundle published into the Blazor asset root, .NET toolchain report, restore, build, publish with the
+generated engine asset verified present in the publish output, and the .NET test step (xUnit, bUnit, Blazor JS interop).
+This paragraph is written by a follow-up documentation-only commit, mirroring `01b60cf2e749b1900d92e13dde0ba6abcbe01ec9`
+for WE-M1.4.4-R1 and `1614fa886e96082976f8215fa8d57c883b3c75d6` for WE-M1.4.3-R1; that follow-up commit's own run is
+not recorded. The carried-forward accepted evidence for the baseline this milestone builds on remains Linux CI run
 **`47762206593`** (conclusion **success**, head `ae4b9db0570d6975c97358b23bddf32e5b8e1851`, started 2026-12-07T06:14:24Z),
-which the architect independently verified. The run for this milestone's pushed head is recorded in §12.1 of the follow-up
-documentation-only commit, mirroring `01b60cf2e749b1900d92e13dde0ba6abcbe01ec9` for WE-M1.4.4-R1.
+which the architect independently verified.
 
 ---
 
@@ -340,7 +354,7 @@ DJSON specification changed.
 | 6 | Transaction-wide resource accounting is enforced | **Yes** — all eight allowances measured at their cumulative boundaries. |
 | 7 | Failure atomicity is established | **Yes** — first / middle / final failure, gate failure, resource and protected-content refusals after earlier successes, all publishing nothing. |
 | 8 | No-change and content-restoring semantics documented and tested | **Yes** — §10 plus `tests/m14-5-no-change.test.ts`. |
-| 9 | All required verification passes | **Yes locally**; Linux CI for the pushed head is recorded by the follow-up commit (§12.1). |
+| 9 | All required verification passes | **Yes** — the full local pipeline is green and Linux CI run `47862815377` for the pushed head has conclusion **success** (§12.1). |
 | 10 | Documentation accurately describes the implemented guarantees | **Yes** for the eleven documents updated; this report states what is not claimed. |
 
 WE-M1.4.5 is **ready for architectural review**. WE-M1.4.6 remains **not authorized** pending that acceptance.
