@@ -1026,9 +1026,35 @@ export function applyTextMutationCommand(workingModel: DocumentModel, origin: Sn
     }
 
     // M14.2-F03: the plan proved this is a logically empty edit, so there is nothing to rebuild, no
-    // run to normalize and no result to compare. The caller keeps the origin snapshot identity.
+    // run to normalize and no result to compare. The caller keeps the origin snapshot identity. The fast path stays
+    // exactly as accepted: it charged no affected occurrence, because it never walked the window.
     if (plan.noChange) {
         return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null, affectedOccurrences: 0, structuralChanges: 0 };
+    }
+
+    // WE-M1.4.5-R1 (F05-B): past the empty-edit fast path the plan has proved this command changes canonical content
+    // and will therefore publish one mapping step. With no mapping-step allowance left the command refuses before
+    // the affected window is rebuilt, so the predictable publication failure is paid for where it becomes known
+    // rather than after the result exists. A caret-proven empty edit above never reaches this check, so a zero
+    // allowance cannot refuse a legitimate no-change command.
+    if (limits.maxMappingSteps < 1) {
+        return {
+            ok: false,
+            status: TRANSACTION_STATUS.refused,
+            code: TRANSACTION_CODE.budgetExceeded,
+            diagnostics: [
+                {
+                    code: TRANSACTION_CODE.budgetExceeded,
+                    severity: 'error',
+                    message: 'this text command is proved to change canonical content and would publish one mapping step, but the transaction has already spent the whole mapping-step allowance; the command refuses before rebuilding the affected window, so no result is materialized and nothing is published.',
+                    path: null,
+                },
+            ],
+            changed: false,
+            step: null,
+            affectedOccurrences: plan.affectedOccurrences,
+            structuralChanges: plan.structuralChanges,
+        };
     }
 
     const insertedText = plan.insertedLength === 0 ? '' : (command as InsertTextCommand | ReplaceSelectionCommand).text;

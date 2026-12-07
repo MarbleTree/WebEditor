@@ -23,7 +23,8 @@ import { Finding, DiagnosticSink, SEVERITY_ERROR } from '../validation/diagnosti
 import { ModelLimits, rejectInvalidWalkOptions } from '../validation/limits';
 import { walkStructure } from '../traversal/walker';
 import { resolveAddress } from '../traversal/address';
-import { SHAPE_LIMIT_CODE, SHAPE_CYCLE_CODE } from '../validation/model-shape';
+import { SHAPE_LIMIT_CODE, SHAPE_CYCLE_CODE, countShapeNodes } from '../validation/model-shape';
+import { countingLimitsOf } from './structuralMutation';
 import { SnapshotAddress, StructuralPath, WalkOptions, TraversalResult, isSnapshotAddress, frozenSnapshotAddress } from '../traversal/types';
 import { LOOKUP_STATUS, LookupResult, ContentIndexHandle } from '../identity/types';
 import { buildContentIndex } from '../identity/content-index';
@@ -50,10 +51,14 @@ export interface WorkingViewOutcome {
     ok: boolean;
     /** The current state's resolution surface, or null when the model no longer fits the allowance. */
     view: WorkingView | null;
-    /** True when the structural walk stopped because the model exceeds the working-copy allowance. */
+    /** True when the structural walk or the canonical shape gate stopped because the model exceeds the working-copy allowance. */
     overBudget: boolean;
     /** The structural nodes the walk visited, used for the intermediate-materialization bound. */
     nodes: number;
+    /** WE-M1.4.5-R1 (F04): the canonical model nodes the shape gate charged for this state. */
+    modelNodes: number;
+    /** WE-M1.4.5-R1 (F04): the preserved payload nodes the shape gate charged for this state. */
+    payloadNodes: number;
     diagnostics: Finding[];
 }
 
@@ -196,10 +201,19 @@ class WorkingViewImpl {
 /**
  * Build the current state's resolution surface over the private working model.
  *
- * The node allowance handed in is the working-copy allowance, so the walk doubles as the intermediate
- * materialization bound: a model that has grown past `maxWorkingCopyNodes` answers overBudget, and the
- * transaction refuses rather than executing another command against an oversized intermediate state that a
- * later command might have shrunk back down.
+ * Two different bounds are charged against the working-copy allowance, and WE-M1.4.5-R1 (F04) is the reason
+ * both are stated rather than one:
+ *
+ *   - the structural walk bounds the *resolution indexes* this function materializes;
+ *   - the accepted canonical shape gate bounds the *complete model*, which additionally charges the document's
+ *     `meta`, `settings` and `styles` records, paragraph format and block-layout records, nested mark-value
+ *     records and registry entries, and separately charges preserved payload nodes.
+ *
+ * A model can pass the first bound and fail the second, which is how a nested formatting or mark-value growth
+ * could otherwise hide in an intermediate state a later command might shrink away. The final canonical validation
+ * stays a mandatory backstop for the published result; this pass is a preflight on states a later command must
+ * resolve against, so it runs the gate's counting traversal through a silent sink and performs no semantic checks,
+ * because the mutation primitives already enforce semantic safety at each mutation.
  */
 export function createWorkingView(model: DocumentModel, maxNodes: number, modelLimits: ModelLimits, maxDiagnostics: number): WorkingViewOutcome {
     const token = nextWorkingToken();
@@ -222,20 +236,73 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
     if (walked.overBudget) {
         sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds more structures than the working-copy allowance permits, so the transaction refuses before executing another command against it.', null);
 
-        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, diagnostics };
+        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, modelNodes: 0, payloadNodes: 0, diagnostics };
     }
 
     if (walked.cycles > 0) {
         sink.add(SHAPE_CYCLE_CODE, SEVERITY_ERROR, 'the working document contains itself, so the transaction refuses rather than resolve coordinates against a cyclic object graph.', null);
 
-        return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, diagnostics };
+        return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, modelNodes: 0, payloadNodes: 0, diagnostics };
+    }
+
+    // WE-M1.4.5-R1 (F04): the complete canonical count of the intermediate state, charged against the working-copy
+    // allowance before any index is built. The node allowance is raised to the contract's ceiling for the count itself
+    // (the accepted prediction pattern) so an over-run reports its true size instead of a capped figure; the walk above
+    // already proved the model is small enough to count.
+    const tally = countShapeNodes(model, 'Document', countingLimitsOf(modelLimits));
+
+    if (tally.modelNodes > maxNodes || tally.payloadNodes > maxNodes) {
+        sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds more canonical model nodes than the working-copy allowance permits, so the transaction refuses before executing another command against an oversized intermediate state: ' + tally.modelNodes + ' canonical model nodes and ' + tally.payloadNodes + ' preserved payload nodes against an allowance of ' + maxNodes + ', where the structural walk alone visited only ' + walked.nodes.length + ' structures.', null);
+
+        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, diagnostics };
+    }
+
+    // WE-M1.4.5-R1 (F04): an intermediate text run longer than the inherited run allowance is a semantic violation
+    // the final validation would catch only if the run is still oversized at publication. A UTF-16 length at or under
+    // the allowance cannot hold more code points than the allowance, so the exact count is taken only for a run that
+    // already fails that cheaper bound.
+    const runAllowance = modelLimits.maxTextRunCodePoints;
+
+    for (let index = 0; index < walked.values.length; index += 1) {
+        if (walked.nodes[index].kind !== 'inline') {
+            continue;
+        }
+
+        const item = walked.values[index] as { text?: unknown } | null;
+        const text = item === null || item === undefined ? null : item.text;
+
+        if (typeof text !== 'string' || text.length <= runAllowance) {
+            continue;
+        }
+
+        let codePoints = 0;
+
+        for (let cursor = 0; cursor < text.length; cursor += 1) {
+            codePoints += 1;
+
+            const lead = text.charCodeAt(cursor);
+
+            if (lead >= 0xd800 && lead <= 0xdbff && cursor + 1 < text.length) {
+                const trail = text.charCodeAt(cursor + 1);
+
+                if (trail >= 0xdc00 && trail <= 0xdfff) {
+                    cursor += 1;
+                }
+            }
+        }
+
+        if (codePoints > runAllowance) {
+            sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds a text run longer than the inherited run allowance permits, so the transaction refuses rather than let a later command conceal an intermediate semantic violation: ' + codePoints + ' code points against an allowance of ' + runAllowance + '.', null);
+
+            return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, diagnostics };
+        }
     }
 
     const content = buildContentIndex(walked.nodes, maxNodes, sink);
     const references = collectReferenceEdges(walked.nodes, walked.values, model, token, maxNodes, sink);
 
     if (content.overBudget || content.duplicates > 0 || references.overBudget) {
-        return { ok: false, view: null, overBudget: content.overBudget || references.overBudget, nodes: walked.nodes.length, diagnostics };
+        return { ok: false, view: null, overBudget: content.overBudget || references.overBudget, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, diagnostics };
     }
 
     const depthBound = (modelLimits.maxBlockDepth + modelLimits.maxListDepth + modelLimits.maxTableDepth) * 4 + 16;
@@ -245,6 +312,8 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
         view: new WorkingViewImpl(token, model, walked.nodes.length, content.index, references.edges, depthBound, maxNodes, maxDiagnostics),
         overBudget: false,
         nodes: walked.nodes.length,
+        modelNodes: tally.modelNodes,
+        payloadNodes: tally.payloadNodes,
         diagnostics: [],
     };
 }

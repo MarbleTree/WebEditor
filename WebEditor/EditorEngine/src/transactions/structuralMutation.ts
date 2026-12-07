@@ -707,7 +707,7 @@ function correctionRefusal(label: string, allowance: number, preflight: Correcti
  * exactly the nodes the final gate would visit, and the private working copy is already bounded by the working-copy
  * allowance, so counting cannot be asked to walk an unbounded document.
  */
-function countingLimitsOf(modelLimits: ModelLimits): ModelLimits {
+export function countingLimitsOf(modelLimits: ModelLimits): ModelLimits {
     return {
         maxBlockDepth: modelLimits.maxBlockDepth,
         maxListDepth: modelLimits.maxListDepth,
@@ -929,6 +929,13 @@ function applySplit(workingModel: DocumentModel, origin: SnapshotSurface, comman
 
     if (preflight.exceeded) {
         return correctionRefusal('split', limits.maxAddressCorrections, preflight);
+    }
+
+    // WE-M1.4.5-R1 (F05-B): a split always creates a paragraph, so the plan has proved this command changes canonical
+    // content and will publish one mapping step. With no mapping-step allowance left the command refuses here, after
+    // every semantic and resource proof and before either result paragraph is materialized.
+    if (limits.maxMappingSteps < 1) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'this split is proved to change canonical content and would publish one mapping step, but the transaction has already spent the whole mapping-step allowance; the split refuses before materializing either result paragraph, so no result is allocated and nothing is published.');
     }
 
     // Execution. Only the ordinary text run straddling the boundary is rebuilt; every other run keeps
@@ -1187,6 +1194,13 @@ function applyMerge(workingModel: DocumentModel, origin: SnapshotSurface, comman
 
     if (preflight.exceeded) {
         return correctionRefusal('merge', limits.maxAddressCorrections, preflight);
+    }
+
+    // WE-M1.4.5-R1 (F05-B): a merge always retires a paragraph, so the plan has proved this command changes canonical
+    // content and will publish one mapping step. With no mapping-step allowance left the command refuses here, before
+    // the concatenated inline collections are built.
+    if (limits.maxMappingSteps < 1) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'this merge is proved to change canonical content and would publish one mapping step, but the transaction has already spent the whole mapping-step allowance; the merge refuses before materializing the combined paragraph, so no result is allocated and nothing is published.');
     }
 
     // Execution. The two inline collections are concatenated in logical order with no normalization,

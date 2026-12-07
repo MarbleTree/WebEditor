@@ -1299,8 +1299,19 @@ export function applyMarkMutationCommand(workingModel: DocumentModel, origin: Sn
 
     // M14.2-F03: the plan proved no run's mark set changes, so there is nothing to rebuild, no run to normalize
     // and no result to compare. The caller keeps the origin snapshot identity.
+    // WE-M1.4.5-R1 (F05-A): the plan still walked the affected window and charged this much against the affected-
+    // occurrence allowance before it could prove that answer, so a no-change mark command pays that work even though
+    // it changes nothing canonical. Only the reconstruction it never performed stays uncharged.
     if (plan.noChange) {
-        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null, affectedOccurrences: 0, structuralChanges: 0 };
+        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null, affectedOccurrences: plan.affectedOccurrences, structuralChanges: plan.structuralChanges };
+    }
+
+    // WE-M1.4.5-R1 (F05-B): createdRuns is greater than zero, so the plan has proved this command changes canonical
+    // content and will therefore publish one mapping step. With no mapping-step allowance left the command refuses
+    // here, before a single run is rebuilt, rather than paying for a result it cannot publish. A no-change command
+    // above never reaches this check, so a zero allowance cannot refuse one.
+    if (limits.maxMappingSteps < 1) {
+        return markRefuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'this mark command is proved to change canonical content and would publish one mapping step, but the transaction has already spent the whole mapping-step allowance; the command refuses before rebuilding any run, so no result is materialized and nothing is published.');
     }
 
     const executed = executeMarkMutation(workingModel, origin, plan);
