@@ -304,12 +304,28 @@ describe('the mapping and command allowances apply to mark commands unchanged', 
         expect(nothingPublished(result)).toBe(true);
     });
 
-    test('two mark commands refuse as a whole, because atomic multi-command execution is WE-M1.4.5', () => {
+    // WE-M1.4.5: this case used to pin two mark commands as refused with primitiveUnavailable because atomic
+    // multi-command execution did not exist. It now pins the composition, and it is also the content-restoring
+    // shape: the second command undoes the first, so the final canonical content equals the origin's, yet the
+    // transaction is applied and publishes an owned result snapshot and the actual two-step mapping.
+    test('two mark commands compose, and a mark undone by a later mark still publishes its actual mapping', () => {
         const command = setMarks(addressIn(single, 'p1'), 2, 4, [{ type: 'bold' }]);
         const result = applyTransaction(single, [command, clearMarks(addressIn(single, 'p1'), 2, 4, [{ type: 'bold' }])], null);
 
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(2);
+        expect(result.snapshot === null).toBe(false);
+        expect(result.snapshot === single).toBe(false);
+        expect(result.mapping === null).toBe(false);
+        expect(contentOf(result.snapshot, 'p1')).toEqual(contentOf(single, 'p1'));
+    });
+
+    test('two mark commands beyond the mapping-step allowance publish nothing', () => {
+        const command = setMarks(addressIn(single, 'p1'), 2, 4, [{ type: 'bold' }]);
+        const result = applyTransaction(single, [command, clearMarks(addressIn(single, 'p1'), 2, 4, [{ type: 'bold' }])], settings({ maxMappingSteps: 1 }));
+
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.budgetExceeded);
         expect(nothingPublished(result)).toBe(true);
         expect(result.commandsApplied).toBe(0);
     });

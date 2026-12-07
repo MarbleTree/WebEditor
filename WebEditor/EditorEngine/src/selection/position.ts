@@ -317,7 +317,7 @@ export function createPosition(snapshot: Snapshot, options: unknown): PositionRe
     };
 }
 
-export function resolvePosition(snapshot: Snapshot, position: unknown): PositionContextResult {
+export function resolvePosition(snapshot: SnapshotSurface, position: unknown): PositionContextResult {
     const supplied = suppliedPosition(position);
 
     if (supplied === null) {

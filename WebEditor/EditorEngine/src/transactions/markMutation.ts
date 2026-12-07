@@ -627,7 +627,13 @@ interface MarkMutationOutcome {
     /** False when the command ran and the result proved canonically unchanged. */
     changed: boolean;
     step: MappingStepRecord | null;
+    /** WE-M1.4.5: the charges the plan paid to the transaction-wide allowances. */
+    affectedOccurrences: number;
+    structuralChanges: number;
 }
+
+/** The execution pass reports everything except the charges, which belong to the plan. */
+type MarkMutationExecution = Omit<MarkMutationOutcome, 'affectedOccurrences' | 'structuralChanges'>;
 
 function markRefuse(status: string, code: string, message: string, diagnostics: Finding[] = []): MarkMutationOutcome {
     return {
@@ -637,6 +643,8 @@ function markRefuse(status: string, code: string, message: string, diagnostics: 
         diagnostics: diagnostics.length > 0 ? diagnostics : [{ code, severity: 'error', message, path: null }],
         changed: false,
         step: null,
+        affectedOccurrences: 0,
+        structuralChanges: 0,
     };
 }
 
@@ -1109,7 +1117,7 @@ function planMarkMutation(origin: SnapshotSurface, workingModel: DocumentModel, 
  * origin container's collection is never touched: the working copy is a separate canonical model, and the
  * origin snapshot stays byte-identical whatever the outcome.
  */
-function executeMarkMutation(workingModel: DocumentModel, origin: SnapshotSurface, plan: MarkMutationPlan): MarkMutationOutcome {
+function executeMarkMutation(workingModel: DocumentModel, origin: SnapshotSurface, plan: MarkMutationPlan): MarkMutationExecution {
     const containerAddress = plan.containerAddress;
     const located = resolvePathValue(workingModel, containerAddress.path, origin.limits.depthBound);
 
@@ -1286,15 +1294,28 @@ export function applyMarkMutationCommand(workingModel: DocumentModel, origin: Sn
     const plan = planMarkMutation(origin, workingModel, command as SetMarksCommand | ClearMarksCommand, limits, modelLimits);
 
     if (!plan.ok) {
-        return { ok: false, status: plan.status, code: plan.code, diagnostics: plan.diagnostics, changed: false, step: null };
+        return { ok: false, status: plan.status, code: plan.code, diagnostics: plan.diagnostics, changed: false, step: null, affectedOccurrences: 0, structuralChanges: 0 };
     }
 
     // M14.2-F03: the plan proved no run's mark set changes, so there is nothing to rebuild, no run to normalize
     // and no result to compare. The caller keeps the origin snapshot identity.
     if (plan.noChange) {
-        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null };
+        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null, affectedOccurrences: 0, structuralChanges: 0 };
     }
 
-    return executeMarkMutation(workingModel, origin, plan);
+    const executed = executeMarkMutation(workingModel, origin, plan);
+
+    // WE-M1.4.5: the plan charged these allowances even when the result proved unchanged, because the window
+    // was still read and materialized. See the transaction contract's cumulative accounting section.
+    return {
+        ok: executed.ok,
+        status: executed.status,
+        code: executed.code,
+        diagnostics: executed.diagnostics,
+        changed: executed.changed,
+        step: executed.step,
+        affectedOccurrences: plan.affectedOccurrences,
+        structuralChanges: plan.structuralChanges,
+    };
 }
 

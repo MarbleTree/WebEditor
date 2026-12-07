@@ -229,6 +229,9 @@ export interface StructuralMutationOutcome {
     affinity: string;
     /** Every ID-bearing address whose index changes, as an origin path and a result path. */
     corrections: { origin: StructuralPath; result: StructuralPath }[];
+    /** WE-M1.4.5: the charges the command paid to the transaction-wide allowances. */
+    affectedOccurrences: number;
+    structuralChanges: number;
 }
 
 function refuse(status: string, code: string, message: string): StructuralMutationOutcome {
@@ -245,6 +248,8 @@ function refuse(status: string, code: string, message: string): StructuralMutati
         endOffset: 0,
         affinity: '',
         corrections: [],
+        affectedOccurrences: 0,
+        structuralChanges: 0,
     };
 }
 
@@ -1016,6 +1021,8 @@ function applySplit(workingModel: DocumentModel, origin: SnapshotSurface, comman
         endOffset: offset,
         affinity: command.affinity,
         corrections,
+        affectedOccurrences,
+        structuralChanges,
     };
 }
 
@@ -1226,5 +1233,7 @@ function applyMerge(workingModel: DocumentModel, origin: SnapshotSurface, comman
         endOffset: firstEntry.logicalLength,
         affinity: '',
         corrections,
+        affectedOccurrences,
+        structuralChanges,
     };
 }

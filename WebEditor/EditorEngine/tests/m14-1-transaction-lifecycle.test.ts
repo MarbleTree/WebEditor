@@ -3,9 +3,10 @@
 // WE-M1.4.2 fills step 10 for the three authorized text commands, so a single `insertText`,
 // `deleteSelection` or `replaceSelection` over one supported text-bearing container now executes and
 // publishes a changed snapshot. The primitive-unavailable outcome this suite used to pin for those
-// commands is therefore replaced by the execution outcome; the outcome is still pinned for every
-// structural and mark command and for any command list holding more than one command. An empty
-// command list stays a committed no-change that hands back the origin snapshot's own identity.
+// commands is therefore replaced by the execution outcome; WE-M1.4.5 replaces it for every command list
+// holding more than one command as well, since atomic multi-command execution is now implemented. What
+// remains pinned here is the command budget itself: a list beyond the allowance refuses before normalization.
+// An empty command list stays a committed no-change that hands back the origin snapshot's own identity.
 // What is not pinned here is a changed result: no snapshot, mapping or working copy may escape a
 // refusal, and nothing about a refusal may touch the snapshot the caller was given.
 import { describe, test, expect } from 'vitest';
@@ -115,7 +116,7 @@ describe('an empty command list is a committed no-change', () => {
     });
 });
 
-describe('a validated command list refuses because the primitive does not exist yet', () => {
+describe('a validated command list executes through the authorized primitives', () => {
     test('a single insertion executes and publishes a result', () => {
         const result = applyTransaction(snapshot, [insertText(p1, 2, 'x')], null);
         expect(result.status).toBe(TRANSACTION_STATUS.applied);
@@ -126,14 +127,19 @@ describe('a validated command list refuses because the primitive does not exist 
         expect(result.commandsApplied).toBe(1);
     });
 
-    test('a multi-command transaction is refused as a whole', () => {
+    // WE-M1.4.5: this case used to pin a multi-command list as refused with primitiveUnavailable. Multi-command
+    // execution is authorized now, so the case pins the composition instead: the two commands run in the supplied
+    // order against one private working copy, and the transaction publishes one result snapshot and one mapping.
+    test('a multi-command transaction executes and publishes one result', () => {
         const result = applyTransaction(snapshot, [
             insertText(p1, 0, 'a'),
             { kind: 'deleteSelection', selection: selectionOf(p1, 1, 3) } as unknown,
         ], null);
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(result.snapshot).toBe(null);
-        expect(result.mapping).toBe(null);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.snapshot === null).toBe(false);
+        expect(result.snapshot === snapshot).toBe(false);
+        expect(isOwnedMapping(result.mapping)).toBe(true);
+        expect(result.commandsApplied).toBe(2);
     });
 
     test('the working copy is bounded by the resolved allowance', () => {
@@ -205,7 +211,8 @@ describe('the command budget is charged before any command is copied', () => {
 
     test('a list at the command boundary is accepted', () => {
         const result = applyTransaction(snapshot, [one, two], { limits: { maxCommands: 2 } });
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(codes(result)).toEqual([]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
     });
 
     test('one command beyond the boundary refuses before normalization', () => {
@@ -216,7 +223,8 @@ describe('the command budget is charged before any command is copied', () => {
 
     test('the default command budget accepts an ordinary list', () => {
         const result = applyTransaction(snapshot, [one, two, three], null);
-        expect(codes(result)).toEqual([TRANSACTION_CODE.primitiveUnavailable]);
+        expect(codes(result)).toEqual([]);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
     });
 
     test('an oversized command list refuses without allocating its normalized form', () => {

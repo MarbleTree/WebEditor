@@ -167,15 +167,17 @@ describe('a getter that answers differently on a later read cannot be re-decided
 
         const limits: Record<string, unknown> = {
             get maxCommands(): unknown {
-                return readOnce('maxCommands', [2, 1]);
+                return readOnce('maxCommands', [1, 2]);
             },
         };
 
         const commands = [insertTextCarrying(1, POSITION_AFFINITY.downstream, 'q'), insertTextCarrying(2, POSITION_AFFINITY.downstream, 'q')];
         const result = applyTransaction(snapshot, commands, { limits });
 
+        // WE-M1.4.5: the stingy first reading is the one the engine acts on. It refuses the two-command list
+        // against the command allowance, and the generous second answer a re-read would have given is never used.
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.budgetExceeded);
         expect(reads.maxCommands).toBe(1);
     });
 

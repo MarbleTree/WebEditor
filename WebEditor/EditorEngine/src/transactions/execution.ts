@@ -23,13 +23,22 @@
 //   9. working-copy acquisition    - bounded by the resolved node allowance
 //  10. execution + final validation, then snapshot construction and mapping publication
 //
+// WE-M1.4.5 splits step 10 further: 10a authorizes the command kinds across the WHOLE list before anything runs,
+// 10b resolves the result model allowances and the transaction-wide cumulative counters, 10c builds the private
+// working state and its current-state resolution surface, 10d runs each command in supplied order - mapping its
+// origin target through the preceding actual transformations, re-proving its preconditions against the current
+// state, executing it, recording its step and corrections, and rebuilding the resolution surface - and 10e to 10g
+// decide the no-change outcome, validate the final document and publish one composed mapping.
+//
 // WE-M1.4.2 fills step 10 for the three authorized text commands - `insertText`, `deleteSelection`
-// and `replaceSelection` - over one supported text-bearing container. WE-M1.4.3 fills it for the two
-// structural commands, and WE-M1.4.4 for the two mark commands, `setMarks` and `clearMarks`. A single
-// command whose kind is outside that set (a range-formatting or pending-typing command) and any multi-command
-// list still refuse with a typed outcome rather than running a supported prefix: atomic multi-command
-// execution is WE-M1.4.5. An empty command list is a committed no-change outcome, which is fully specified
-// here and never manufactures a new snapshot.
+// and `replaceSelection` - over one supported text-bearing container, WE-M1.4.3 for the two authorized structural
+// commands, and WE-M1.4.4 for the two authorized mark commands, `setMarks` and `clearMarks`. WE-M1.4.5 executes
+// a whole command list as ONE atomic transaction: the commands run in the order they were supplied, against one
+// private canonical working copy, and at most one result snapshot and one composed forward mapping are published.
+// A single command whose kind is outside that set (a range-formatting or pending-typing command), and any list
+// holding such a command, still refuse with a typed outcome rather than running a supported prefix. An empty
+// command list is a committed no-change outcome, which is fully specified here and never manufactures a new
+// snapshot.
 //
 // Nothing in this layer touches the DOM, browser input, rendering or Blazor (AD-02 architectural
 // constraint), and no transaction or mapping state is ever serialized into DJSON.
@@ -54,37 +63,48 @@
 //                         it past the snapshot allowance; ceiling 100000000
 //                         enforced twice - the applyTransaction preflight charges workingCopyNodeBound
 //                         before any copy exists, and the accepted reader charges its own node
-//                         allowance while acquiring the copy
+//                         allowance while acquiring the copy. WE-M1.4.5 adds a third: the working view's
+//                         structural walk is bounded by the same allowance, so an intermediate model that
+//                         outgrew it refuses before another command can run against it. It stays a size
+//                         constraint, never a sum of every intermediate model size.
 //                         status: enforced now
 //
 //   maxResultNodes        unit: model nodes the result snapshot may hold
 //                         default and ceiling as for maxWorkingCopyNodes
-//                         enforced in the snapshot publication path
-//                         status: deferred - WE-M1.4.2-WE-M1.4.5, because no result snapshot is
-//                         published before the mutation primitives exist
+//                         enforced in the snapshot publication path, and predicted by WE-M1.4.3's structural
+//                         primitive through the same canonical shape gate
+//                         status: enforced now - it is a size constraint on the one published result, charged
+//                         once, not a cumulative sum across the transaction's commands
 //
 //   maxStructuralChanges  unit: structural nodes the transaction may change
 //                         default 1024, maximum 65536
 //                         enforced in the mutation primitives
 //                         status: enforced now - the text primitives charge 1 per rewritten text-bearing
-//                         container, and WE-M1.4.3's structural primitives charge 3 per executed command
+//                         container, and WE-M1.4.3's structural primitives charge 3 per executed command. WE-M1.4.5
+//                         charges this cumulatively: each command is handed what is still unspent and its actual
+//                         charge is subtracted before the next command runs.
 //
 //   maxAffectedOccurrences unit: occurrences the transaction may touch
 //                         default 1024, maximum 65536
 //                         enforced in the mutation primitives
 //                         status: enforced now - WE-M1.4.2 charges the affected window and the created
-//                         runs, WE-M1.4.3 charges the partitioned paragraph and the re-hosted collection
+//                         runs, WE-M1.4.3 charges the partitioned paragraph and the re-hosted collection. WE-M1.4.5
+//                         charges this cumulatively, and repeated work on the same occurrence is charged again,
+//                         because the transaction really performs that work again.
 //
 //   maxMappingSteps       unit: mapping steps published
 //                         default 1024, maximum 65536
-//                         enforced in publishMapping, which refuses an over-budget step list
+//                         enforced in publishMapping, which refuses an over-budget step list, and charged by
+//                         applyTransaction as one step per command that changed the document
 //                         status: enforced now (the identity mapping is one step)
 //
 //   maxAddressCorrections unit: address corrections published
 //                         default 1024, maximum 65536
 //                         enforced in publishMapping, which refuses an over-budget correction list, and
 //                         prefighted in WE-M1.4.3's structural primitive, which counts the affected
-//                         enumeration before a single correction record is allocated
+//                         enumeration before a single correction record is allocated. WE-M1.4.5 hands the
+//                         primitive only the corrections still unspent and subtracts what the command published,
+//                         so the preflight bound is cumulative across the transaction.
 //                         status: enforced now
 //
 // The diagnostics run is bounded too: maxDiagnostics defaults to 1024, is capped at 1024, and every
@@ -100,7 +120,7 @@ import { LOOKUP_STATUS } from '../identity/types';
 import { SnapshotAddress, structuralPathsEqual, StructuralPath } from '../traversal/types';
 import { DocumentPosition, DocumentSelection, SELECTION_STATUS } from '../selection/types';
 import { frozenPosition, resolvePosition } from '../selection/position';
-import { createSelection } from '../selection/selection';
+import { createSelection, getSelectionRange } from '../selection/selection';
 import {
     COMMAND_KIND,
     TRANSACTION_CODE,
@@ -119,9 +139,10 @@ import {
 } from './types';
 import { TransactionLimits, TransactionSettings, transactionLimitsOf, normalizeTransactionSettings, MAX_MARK_REQUESTS_CEILING } from './limits';
 import { CommandBudget, CommandNormalization, normalizeCommands } from './validation';
-import { createIdentityMapping, publishMapping } from './mapping';
+import { createIdentityMapping, publishMapping, replayCommandAddress, replayCommandPosition } from './mapping';
+import { createWorkingView, WorkingView } from './workingState';
 import { applyTextMutationCommand, isLogicallyEmptyTextEdit } from './textMutation';
-import { applyStructuralMutationCommand, StructuralMutationOutcome } from './structuralMutation';
+import { applyStructuralMutationCommand } from './structuralMutation';
 import { applyMarkMutationCommand } from './markMutation';
 import { DocumentModel } from '../model/kinds';
 import { AddressCorrection, MappingStepRecord } from './types';
@@ -374,6 +395,234 @@ function acquireWorkingCopy(snapshot: Snapshot, modelOverrides: ModelLimitOverri
     return { ok: true, model: loaded.document, nodes: loaded.nodeCount, diagnostics: [] };
 }
 
+/**
+ * WE-M1.4.5: the command kinds this checkpoint has an authorized primitive for. Authorization is checked
+ * across the WHOLE command list before anything runs, so a list holding a later checkpoint's command cannot
+ * have its supported prefix executed on its own and left behind.
+ */
+function authorizedCommandKind(kind: string): boolean {
+    return kind === COMMAND_KIND.insertText
+        || kind === COMMAND_KIND.deleteSelection
+        || kind === COMMAND_KIND.replaceSelection
+        || kind === COMMAND_KIND.splitBlock
+        || kind === COMMAND_KIND.mergeBlocks
+        || kind === COMMAND_KIND.setMarks
+        || kind === COMMAND_KIND.clearMarks;
+}
+
+/** The message a primitive's refusal carries, or '' when it reported none. */
+function refusalMessage(diagnostics: Finding[]): string {
+    return diagnostics.length > 0 ? diagnostics[0].message : '';
+}
+
+/**
+ * One command's actual transformation, recorded as a mapping step in the coordinate space that existed while
+ * the command ran. Its container and, for a merge, its retired container are read from the space BEFORE the
+ * step; a split's created tail is read from the space AFTER it, which is what the accepted split rule expects.
+ * While the transaction runs these addresses carry the private working view's token, and every one of them is
+ * re-qualified with a snapshot identity at publication, so no transaction-local token can escape.
+ */
+interface TrackedAddress {
+    /** The origin snapshot's address, kept in the origin's own coordinate space. */
+    origin: StructuralPath;
+    /** Where that address sits now, followed through every later correction that moved it. */
+    current: StructuralPath;
+}
+
+/**
+ * A comparable key for a structural path.
+ *
+ * Paths are arrays of {container, index} steps, so two paths that name the same location are different objects. The
+ * key makes a path usable as a Map and Set member while the transaction composes one command's corrections into
+ * another's.
+ */
+function pathKey(path: StructuralPath): string {
+    let key = '';
+
+    for (const step of path) {
+        key += `${key === '' ? '' : '/'}${step.container}:${step.index}`;
+    }
+
+    return key;
+}
+
+/** The outcome of carrying one command's origin coordinates into the current working state. */
+interface CommandMapping {
+    ok: boolean;
+    command: TransactionCommand | null;
+    status: string;
+    code: string;
+    message: string;
+    diagnostics: Finding[];
+}
+
+/** The outcome of re-proving a mapped command's preconditions against the current working state. */
+interface MappedCommandCheck {
+    ok: boolean;
+    status: string;
+    code: string;
+    message: string;
+    diagnostics: Finding[];
+}
+
+/**
+ * WE-M1.4.5: carry one command's ORIGIN coordinates through the actual transformations the preceding commands
+ * performed, then rebuild the command so its addresses name places in the current working state (section 6 of
+ * the directive). The replay is the ordered one the published mapping uses, so a structural address shift an
+ * earlier command published is visible to this command at the point in the sequence where it happened.
+ *
+ * Nothing here re-reads an origin address as a working-copy address, and nothing invents an address for a
+ * container an earlier command created: only an origin coordinate that legitimately maps into one may name it.
+ * A logically collapsed selection maps as ONE caret using the focus affinity, and both endpoints take that caret,
+ * so two differing endpoint affinities cannot turn it into a noncollapsed selection. A noncollapsed selection
+ * maps its anchor and focus separately and keeps their roles. A target with no unambiguous destination, and a
+ * container an earlier command retired, claim nothing: the whole transaction refuses.
+ */
+function mapCommandIntoWorkingState(command: TransactionCommand, origin: Snapshot, workingToken: string, steps: MappingStepRecord[], groups: AddressCorrection[][]): CommandMapping {
+    const refused = (status: string, code: string, message: string, diagnostics: Finding[] = []): CommandMapping => ({ ok: false, command: null, status, code, message, diagnostics });
+
+    if (command.kind === COMMAND_KIND.insertText || command.kind === COMMAND_KIND.splitBlock) {
+        const positionCommand = command as InsertTextCommand | SplitBlockCommand;
+        const caret = replayCommandPosition(steps, groups, frozenPosition(positionCommand.container, positionCommand.offset, positionCommand.affinity), workingToken);
+
+        if (caret === null) {
+            return refused(TRANSACTION_STATUS.refused, TRANSACTION_CODE.mappingInvalid, 'this command\'s origin caret has no unambiguous destination in the current working state, because an earlier command in the same transaction transformed its container in a way this layer cannot replay; the transaction is refused rather than guessing where the caret went.');
+        }
+
+        if (command.kind === COMMAND_KIND.insertText) {
+            const insert = command as InsertTextCommand;
+
+            return { ok: true, command: Object.freeze({ kind: COMMAND_KIND.insertText, container: caret.container, offset: caret.offset, affinity: caret.affinity, text: insert.text }) as unknown as InsertTextCommand, status: '', code: '', message: '', diagnostics: [] };
+        }
+
+        const split = command as SplitBlockCommand;
+
+        return { ok: true, command: Object.freeze({ kind: COMMAND_KIND.splitBlock, container: caret.container, offset: caret.offset, affinity: caret.affinity, newId: split.newId }) as unknown as SplitBlockCommand, status: '', code: '', message: '', diagnostics: [] };
+    }
+
+    if (command.kind === COMMAND_KIND.mergeBlocks) {
+        const merge = command as MergeBlocksCommand;
+        const first = replayCommandAddress(steps, groups, merge.first.path);
+        const second = replayCommandAddress(steps, groups, merge.second.path);
+
+        for (const pair of [[first, 'first'], [second, 'second']] as [typeof first, string][]) {
+            if (pair[0].ok) {
+                continue;
+            }
+
+            if (pair[0].retired) {
+                return refused(TRANSACTION_STATUS.refused, TRANSACTION_CODE.containerUnresolved, 'the ' + pair[1] + ' paragraph this command names was retired by an earlier command in the same transaction, so it names no container in the current working state; the merge is refused rather than redirected to a surviving paragraph.');
+            }
+
+            return refused(TRANSACTION_STATUS.refused, TRANSACTION_CODE.mappingInvalid, 'the ' + pair[1] + ' paragraph this command names has no unambiguous destination in the current working state, because an earlier command moved its container in a way this layer cannot replay.');
+        }
+
+        return {
+            ok: true,
+            command: Object.freeze({
+                kind: COMMAND_KIND.mergeBlocks,
+                first: frozenSnapshotAddress(workingToken, first.path as StructuralPath),
+                second: frozenSnapshotAddress(workingToken, second.path as StructuralPath),
+            }) as unknown as MergeBlocksCommand,
+            status: '',
+            code: '',
+            message: '',
+            diagnostics: [],
+        };
+    }
+
+    const selectionCommand = command as DeleteSelectionCommand | ReplaceSelectionCommand | SetMarksCommand | ClearMarksCommand;
+    const anchor = selectionCommand.selection.anchor as DocumentPosition;
+    const focus = selectionCommand.selection.focus as DocumentPosition;
+    const range = getSelectionRange(origin, selectionCommand.selection);
+
+    if (range.status === SELECTION_STATUS.ok && range.collapsed) {
+        const caret = replayCommandPosition(steps, groups, frozenPosition(focus.container, focus.offset, focus.affinity), workingToken);
+
+        if (caret === null) {
+            return refused(TRANSACTION_STATUS.refused, TRANSACTION_CODE.mappingInvalid, 'this command\'s collapsed origin selection has no unambiguous destination in the current working state, because an earlier command in the same transaction transformed its container in a way this layer cannot replay.');
+        }
+
+        return finishSelectionMapping(command, caret, caret);
+    }
+
+    const mappedAnchor = replayCommandPosition(steps, groups, frozenPosition(anchor.container, anchor.offset, anchor.affinity), workingToken);
+    const mappedFocus = replayCommandPosition(steps, groups, frozenPosition(focus.container, focus.offset, focus.affinity), workingToken);
+
+    if (mappedAnchor === null || mappedFocus === null) {
+        return refused(TRANSACTION_STATUS.refused, TRANSACTION_CODE.mappingInvalid, 'one endpoint of this command\'s origin selection has no unambiguous destination in the current working state, because an earlier command in the same transaction transformed its container in a way this layer cannot replay.');
+    }
+
+    return finishSelectionMapping(command, mappedAnchor, mappedFocus);
+}
+
+/** Rebuild a selection-bearing command around its mapped endpoints, keeping its kind, text and mark requests. */
+function finishSelectionMapping(command: TransactionCommand, anchor: DocumentPosition, focus: DocumentPosition): CommandMapping {
+    const selection = Object.freeze({ anchor, focus }) as unknown as DocumentSelection;
+
+    if (command.kind === COMMAND_KIND.deleteSelection) {
+        return { ok: true, command: Object.freeze({ kind: COMMAND_KIND.deleteSelection, selection }) as unknown as DeleteSelectionCommand, status: '', code: '', message: '', diagnostics: [] };
+    }
+
+    if (command.kind === COMMAND_KIND.replaceSelection) {
+        const replace = command as ReplaceSelectionCommand;
+
+        return { ok: true, command: Object.freeze({ kind: COMMAND_KIND.replaceSelection, selection, text: replace.text }) as unknown as ReplaceSelectionCommand, status: '', code: '', message: '', diagnostics: [] };
+    }
+
+    const markCommand = command as SetMarksCommand | ClearMarksCommand;
+
+    return { ok: true, command: Object.freeze({ kind: markCommand.kind, selection, marks: markCommand.marks }) as unknown as SetMarksCommand | ClearMarksCommand, status: '', code: '', message: '', diagnostics: [] };
+}
+
+/**
+ * WE-M1.4.5: re-evaluate the mapped command's preconditions against the CURRENT working state. Caret validity,
+ * container class, protection barriers, ordered-range shape and the collapsed-mark refusal are all re-proved by
+ * the primitive itself against the working view, so a mapped caret an earlier command left inside a newly formed
+ * grapheme cluster refuses with the existing cursorNotCaret fault rather than being snapped to a boundary. The
+ * two checks here are the ones no primitive performs on a mapped target: a selection whose endpoints have become
+ * cross-container, and a merge whose two origin paragraphs have become one container.
+ */
+function validateMappedCommand(view: WorkingView, command: TransactionCommand): MappedCommandCheck {
+    const passed: MappedCommandCheck = { ok: true, status: '', code: '', message: '', diagnostics: [] };
+
+    if (command.kind === COMMAND_KIND.mergeBlocks) {
+        const merge = command as MergeBlocksCommand;
+
+        if (structuralPathsEqual(merge.first.path, merge.second.path)) {
+            return {
+                ok: false,
+                status: TRANSACTION_STATUS.refused,
+                code: TRANSACTION_CODE.selectionInvalid,
+                message: 'the two paragraphs this command names are different origin paragraphs that have become one container in the current working state; merging a paragraph with itself is refused rather than treated as a no-op.',
+                diagnostics: [],
+            };
+        }
+
+        return passed;
+    }
+
+    if (command.kind === COMMAND_KIND.insertText || command.kind === COMMAND_KIND.splitBlock) {
+        return passed;
+    }
+
+    const selectionCommand = command as DeleteSelectionCommand | ReplaceSelectionCommand | SetMarksCommand | ClearMarksCommand;
+    const anchor = selectionCommand.selection.anchor as DocumentPosition;
+    const focus = selectionCommand.selection.focus as DocumentPosition;
+
+    if (!structuralPathsEqual(anchor.container.path, focus.container.path)) {
+        return {
+            ok: false,
+            status: TRANSACTION_STATUS.refused,
+            code: TRANSACTION_CODE.crossContainerUnsupported,
+            message: 'an earlier command in the same transaction moved this command\'s mapped endpoints into different containers; cross-container delete, replacement and formatting remain outside this milestone, so the command is refused rather than divided into per-container edits.',
+            diagnostics: [],
+        };
+    }
+
+    return passed;
+}
+
 export function applyTransaction(snapshot: unknown, commands: unknown, options: unknown): TransactionResult {
     // 1. Ownership. An unproven snapshot is refused before a single field is read out of it.
     if (!isOwnedSnapshot(snapshot)) {
@@ -505,74 +754,262 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the accepted reader reported acceptance without a model, so there is no working copy to execute against.');
     }
 
-    // 9. WE-M1.4.1 authorizes the contracts, budgets and identity mapping; WE-M1.4.2 fills step 10 for
-    // the three authorized text commands and WE-M1.4.3 adds the two authorized structural commands,
-    // `splitBlock` and `mergeBlocks`. Everything else still refuses with a typed outcome.
+    // 9. WE-M1.4.1 authorizes the contracts, budgets and identity mapping; WE-M1.4.2 fills step 10 for the
+    // three authorized text commands, WE-M1.4.3 for the two authorized structural commands and WE-M1.4.4 for
+    // the two authorized mark commands. WE-M1.4.5 executes a whole command list as ONE transaction.
     //
-    // 10a. Atomicity. Multi-command execution is atomic only from WE-M1.4.5, so a list holding more than
-    // one command refuses as a whole and no supported prefix of it is ever executed.
-    if (normalized.commands.length > 1) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'atomic multi-command execution belongs to WE-M1.4.5; this checkpoint executes one supported text command and refuses any command list holding more than one command, so no supported prefix can run on its own.');
+    // 10a. Command-kind authorization for the WHOLE list, before anything runs. A list holding a command whose
+    // primitive belongs to a later checkpoint refuses as a whole, so no supported prefix of it can run on its
+    // own and leave a caller with a half-applied transaction.
+    for (const candidate of normalized.commands) {
+        if (!authorizedCommandKind(candidate.kind)) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute one of these commands belongs to a later WE-M1.4 checkpoint, so the whole list is refused rather than partially run.');
+        }
     }
 
-    const command = normalized.commands[0];
-
-    const structural = command.kind === COMMAND_KIND.splitBlock || command.kind === COMMAND_KIND.mergeBlocks;
-    const mark = command.kind === COMMAND_KIND.setMarks || command.kind === COMMAND_KIND.clearMarks;
-
-    if (!structural && !mark && command.kind !== COMMAND_KIND.insertText && command.kind !== COMMAND_KIND.deleteSelection && command.kind !== COMMAND_KIND.replaceSelection) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.primitiveUnavailable, 'the mutation primitive that would execute this command belongs to a later WE-M1.4 checkpoint.');
-    }
-
-    // 10b. Planning and execution over the private working copy. Both primitives charge the affected-occurrence
+    // 10b. Planning and execution over the private working copy. The primitives charge the affected-occurrence
     // and structural-change allowances from their plan before any result structure is allocated, and the
-    // structural primitive additionally counts the affected structural-address enumeration before any
-    // correction record exists, so a predictable over-budget mutation refuses without paying for the
-    // oversized result. A precondition fault carries the typed status the selection contract already uses,
-    // so the refusal keeps that status.
-    // WE-M1.4.3-R1 (CP03): the result model allowances are resolved here rather than at publication, because
-    // the structural primitive predicts result-node growth through the same accounting the canonical gate at
-    // step 10e enforces. One resolved record serves both, so the two cannot drift apart.
+    // structural primitive additionally counts the affected structural-address enumeration before any correction
+    // record exists, so a predictable over-budget mutation refuses without paying for the oversized result. A
+    // precondition fault carries the typed status the selection contract already uses, so the refusal keeps that
+    // status.
+    // WE-M1.4.3-R1 (CP03): the result model allowances are resolved here rather than at publication, because the
+    // structural primitive predicts result-node growth through the same accounting the canonical gate at step
+    // 10f enforces. One resolved record serves both, so the two cannot drift apart.
     const resultModelLimits: ModelLimits = resultModelLimitsOf(inheritedModel, limits);
-    let changed = false;
-    let textStep: MappingStepRecord | null = null;
-    let markStep: MappingStepRecord | null = null;
-    let structuralOutcome: StructuralMutationOutcome | null = null;
 
-    if (structural) {
-        const outcome = applyStructuralMutationCommand(copy.model as DocumentModel, origin, command, limits, resultModelLimits);
+    // Cumulative accounting. The eight allowances are transaction-wide and are never reset per command. maxCommands
+    // and maxInsertedCodePoints are already charged cumulatively over the whole list by normalizeCommands, and
+    // maxResultNodes is charged once at publication. The four allowances that are spent by work rather than by
+    // size - affected occurrences, structural changes, mapping steps and address corrections - are handed to each
+    // command as the amount still unspent, and the charge the command actually paid is subtracted before the next
+    // one runs. Repeated work on the same occurrence is charged again, because the transaction really performs
+    // that work again. maxWorkingCopyNodes and maxResultNodes stay size constraints, not sums of every intermediate
+    // model size.
+    let affectedRemaining = limits.maxAffectedOccurrences;
+    let structuralRemaining = limits.maxStructuralChanges;
+    let mappingStepsRemaining = limits.maxMappingSteps;
+    let correctionsRemaining = limits.maxAddressCorrections;
 
-        if (!outcome.ok) {
-            return refuse(outcome.status, outcome.code, outcome.diagnostics[0].message, outcome.diagnostics, maxFindings);
-        }
+    // 10c. The private working state, and the current-state resolution surface over it. The view is rebuilt after
+    // every command that changed the model, so no command can resolve against a story entry, caret table,
+    // container classification or reference edge derived from the origin snapshot once an earlier command has
+    // moved the content. The view runs no canonical validation and never passes snapshot ownership, so it cannot
+    // be published, mapped or handed to a caller.
+    // The view's own structural walk is bounded by the working-copy allowance, which makes it the bound on
+    // intermediate materialization as well: a model that has grown past the allowance refuses rather than running
+    // another command against an oversized intermediate state a later command might have shrunk back down.
+    const model = copy.model as DocumentModel;
 
-        changed = outcome.changed;
-        structuralOutcome = outcome;
-    } else if (mark) {
-        const outcome = applyMarkMutationCommand(copy.model as DocumentModel, origin, command, limits, resultModelLimits);
+    const initialView = createWorkingView(model, limits.maxWorkingCopyNodes, inheritedModel, maxFindings);
 
-        if (!outcome.ok) {
-            return refuse(outcome.status, outcome.code, outcome.diagnostics[0].message, outcome.diagnostics, maxFindings);
-        }
-
-        changed = outcome.changed;
-        markStep = outcome.step;
-    } else {
-        const mutation = applyTextMutationCommand(copy.model as DocumentModel, origin, command, limits);
-
-        if (!mutation.ok) {
-            return refuse(mutation.status, mutation.code, mutation.diagnostics[0].message, mutation.diagnostics, maxFindings);
-        }
-
-        changed = mutation.changed;
-        textStep = mutation.step;
+    if (!initialView.ok || initialView.view === null) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.workingCopyUnavailable, 'the working copy does not fit the working-copy allowance its own structural walk measures, so the transaction refuses before executing against it.', initialView.diagnostics, maxFindings);
     }
 
-    // 10c. A command that produces no canonical change keeps the origin snapshot identity and publishes
-    // the identity mapping. commandsApplied counts commands that actually changed the document, so an
-    // empty insertion, a collapsed selection and a replacement that rewrites identical text all report 0.
-    // A structural command always changes the document, so it never takes this exit.
-    if (!changed) {
+    let workingView = initialView.view as WorkingView;
+
+    // What actually executed, in execution order: one step per command that changed the document, and the address
+    // corrections that command published. Both carry the private working view's token while the transaction runs,
+    // and every one of them is re-qualified with a snapshot identity at publication.
+    const steps: MappingStepRecord[] = [];
+    const groups: AddressCorrection[][] = [];
+    // The net address correction the published mapping reports: each entry follows one origin address through
+    // every later correction that moved it.
+    const tracked: TrackedAddress[] = [];
+
+    let commandsApplied = 0;
+
+    for (let index = 0; index < normalized.commands.length; index += 1) {
+        const supplied = normalized.commands[index];
+
+        // 10d-1. Step 6 proved this command against the ORIGIN snapshot. Its target is now carried through the
+        // actual transformations the preceding commands performed, and only the mapped target is resolved against
+        // the current working state. An origin address is never read as a working-copy address, and a newly created
+        // container's address is never supplied by a caller: only an origin coordinate that legitimately maps into
+        // one may name it.
+        const mapped = mapCommandIntoWorkingState(supplied, origin, workingView.identity, steps, groups);
+
+        if (!mapped.ok) {
+            return refuse(mapped.status, mapped.code, mapped.message, mapped.diagnostics, maxFindings);
+        }
+
+        const command = mapped.command as TransactionCommand;
+
+        // 10d-2. The command's applicable semantic preconditions are re-evaluated against the current working state.
+        // Caret validity, container class, protection barriers, ordered-range shape and the collapsed-mark refusal
+        // are re-proved by the primitive itself against the working view, so a mapped caret an earlier command left
+        // inside a newly formed grapheme cluster refuses with the existing cursorNotCaret fault rather than being
+        // snapped to a boundary. The checks here are the two no primitive performs on a mapped target.
+        const checked = validateMappedCommand(workingView, command);
+
+        if (!checked.ok) {
+            return refuse(checked.status, checked.code, checked.message, checked.diagnostics, maxFindings);
+        }
+
+        // 10d-3. Execute the command against the private working model with the allowances that remain.
+        const remaining: TransactionLimits = {
+            ...limits,
+            maxAffectedOccurrences: affectedRemaining,
+            maxStructuralChanges: structuralRemaining,
+            maxMappingSteps: mappingStepsRemaining,
+            maxAddressCorrections: correctionsRemaining,
+        };
+
+        let stepKind = '';
+        let step: MappingStepRecord | null = null;
+        let containerPath: StructuralPath | null = null;
+        let targetPath: StructuralPath | null = null;
+        let startOffset = 0;
+        let endOffset = 0;
+        let affinity = '';
+        let changed = false;
+        let group: AddressCorrection[] = [];
+
+        if (command.kind === COMMAND_KIND.splitBlock || command.kind === COMMAND_KIND.mergeBlocks) {
+            const outcome = applyStructuralMutationCommand(model, workingView, command as SplitBlockCommand | MergeBlocksCommand, remaining, resultModelLimits);
+
+            if (!outcome.ok) {
+                return refuse(outcome.status, outcome.code, refusalMessage(outcome.diagnostics), outcome.diagnostics, maxFindings);
+            }
+
+            changed = outcome.changed;
+            stepKind = outcome.stepKind;
+            containerPath = outcome.containerPath;
+            targetPath = outcome.targetPath;
+            startOffset = outcome.startOffset;
+            endOffset = outcome.endOffset;
+            affinity = outcome.affinity;
+
+            for (const correction of outcome.corrections) {
+                group.push(Object.freeze({ origin: frozenSnapshotAddress(workingView.identity, correction.origin), result: frozenSnapshotAddress(workingView.identity, correction.result) }) as unknown as AddressCorrection);
+            }
+
+            affectedRemaining -= outcome.affectedOccurrences;
+            structuralRemaining -= outcome.structuralChanges;
+            correctionsRemaining -= group.length;
+        } else if (command.kind === COMMAND_KIND.setMarks || command.kind === COMMAND_KIND.clearMarks) {
+            const outcome = applyMarkMutationCommand(model, workingView, command as SetMarksCommand | ClearMarksCommand, remaining, resultModelLimits);
+
+            if (!outcome.ok) {
+                return refuse(outcome.status, outcome.code, refusalMessage(outcome.diagnostics), outcome.diagnostics, maxFindings);
+            }
+
+            changed = outcome.changed;
+            step = outcome.step;
+            stepKind = outcome.step === null ? '' : outcome.step.kind;
+
+            affectedRemaining -= outcome.affectedOccurrences;
+            structuralRemaining -= outcome.structuralChanges;
+        } else {
+            const mutation = applyTextMutationCommand(model, workingView, command as InsertTextCommand | DeleteSelectionCommand | ReplaceSelectionCommand, remaining);
+
+            if (!mutation.ok) {
+                return refuse(mutation.status, mutation.code, refusalMessage(mutation.diagnostics), mutation.diagnostics, maxFindings);
+            }
+
+            changed = mutation.changed;
+            step = mutation.step;
+            stepKind = mutation.step === null ? '' : mutation.step.kind;
+
+            affectedRemaining -= mutation.affectedOccurrences;
+            structuralRemaining -= mutation.structuralChanges;
+        }
+
+        // A command that proved out but changed nothing contributes no step, no correction and no mapping-step
+        // charge, and the working view stays valid because the model did not move.
+        if (!changed) {
+            continue;
+        }
+
+        // 10d-4. One executed command publishes one mapping step, so the transaction-wide allowance is charged
+        // here before the step reaches the publisher.
+        if (mappingStepsRemaining < 1) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'these commands would publish more mapping steps than the resolved mapping-step allowance permits; no snapshot and no mapping are published.');
+        }
+
+        mappingStepsRemaining -= 1;
+
+        if (step !== null) {
+            steps.push(step);
+        } else {
+            steps.push(Object.freeze({
+                kind: stepKind,
+                container: frozenSnapshotAddress(workingView.identity, containerPath as StructuralPath),
+                startOffset,
+                endOffset,
+                removedLength: 0,
+                insertedLength: 0,
+                targetContainer: targetPath === null ? null : frozenSnapshotAddress(workingView.identity, targetPath),
+                affinity,
+            }) as unknown as MappingStepRecord);
+        }
+
+        groups.push(group);
+        commandsApplied += 1;
+
+        // 10d-5. The net correction the published mapping reports. One command's corrections form a simultaneous
+        // partial map from the paths that existed before it to the paths that exist after it, so every tracked address
+        // is moved by looking its current path up in that map once; applying the corrections one at a time instead
+        // would let a shift a command published for a newly created container be mistaken for the shift of an origin
+        // address that happens to sit at the same path. A correction whose origin path is not where any tracked address
+        // currently sits names content that has no origin address - a container an earlier command created - unless that
+        // path is already claimed as some tracked address's origin, in which case the address it names has already
+        // moved elsewhere and the correction adds no entry.
+        const before = new Set<string>();
+        const claimed = new Set<string>();
+
+        for (const entry of tracked) {
+            before.add(pathKey(entry.current));
+            claimed.add(pathKey(entry.origin));
+        }
+
+        const remap = new Map<string, StructuralPath>();
+
+        for (const correction of group) {
+            remap.set(pathKey(correction.origin.path), correction.result.path);
+        }
+
+        for (const entry of tracked) {
+            const destination = remap.get(pathKey(entry.current));
+
+            if (destination !== undefined) {
+                entry.current = destination;
+            }
+        }
+
+        for (const correction of group) {
+            const key = pathKey(correction.origin.path);
+
+            if (before.has(key) || claimed.has(key)) {
+                continue;
+            }
+
+            tracked.push({ origin: correction.origin.path, current: correction.result.path });
+            claimed.add(key);
+        }
+
+        // 10d-6. Rebuild the current-state resolution surface over the model this command changed, so the next
+        // command resolves against the state that actually exists rather than the one a previous command started
+        // from. The rebuild is skipped after the LAST command: the model it produced is the transaction's result,
+        // which is bounded by the result-node allowance at step 10f, not an intermediate state another command
+        // would have to resolve against.
+        if (index + 1 < normalized.commands.length) {
+            const nextView = createWorkingView(model, limits.maxWorkingCopyNodes, inheritedModel, maxFindings);
+
+            if (!nextView.ok || nextView.view === null) {
+                return refuse(TRANSACTION_STATUS.refused, nextView.overBudget ? TRANSACTION_CODE.workingCopyUnavailable : TRANSACTION_CODE.resultInvalid, nextView.overBudget ? 'the model this command produced no longer fits the working-copy allowance, so the transaction refuses rather than running a later command against an oversized intermediate state.' : 'the working model this transaction mutated no longer resolves to a usable current state, so the transaction refuses rather than executing against a stale or cyclic document.', nextView.diagnostics, maxFindings);
+            }
+
+            workingView = nextView.view as WorkingView;
+        }
+    }
+
+    // 10e. No-change. A command list that performed no canonical change keeps the ORIGIN snapshot identity and
+    // publishes the identity mapping, so an empty list, a list of individually no-change commands, and a list
+    // mixing applied and no-change commands all hand back the snapshot the caller was given. commandsApplied counts
+    // commands that actually changed the document.
+    if (commandsApplied === 0) {
         return {
             status: TRANSACTION_STATUS.noChange,
             snapshot: origin,
@@ -583,28 +1020,14 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         };
     }
 
-    // 10d. Mapping allowance. One executed text command publishes exactly one step, so the allowance is
-    // charged here before the step reaches the publisher. A text command never corrects an address, so
-    // maxAddressCorrections is charged zero and needs no check.
-    if (1 > limits.maxMappingSteps) {
-        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the executed mutation would publish one mapping step, more than the resolved mapping-step allowance permits; no snapshot and no mapping are published.');
-    }
-
-    // 10e. Final canonical validation and result snapshot construction, both through the accepted path.
-    // The result-node allowance is handed to the canonical walk bound, so an over-budget result refuses
-    // rather than publishing an oversized snapshot. The revision follows the accepted option semantics:
-    // an explicit setting wins, otherwise the origin revision is retained.
-    // WE-M1.4.2-R1 (CP03): the model allowances the result snapshot is built under are the origin's own
-    // effective records, narrowed only where a transaction allowance says so. Nothing is reconstructed from
-    // the published combined `depthBound`, so an origin built with a non-default distribution of the depth
-    // family, a custom text-run allowance, or a custom inline-extension or resource-inline payload allowance
-    // propagates those constraints to the result exactly. A transaction allowance can tighten an inherited
-    // allowance but never widen it, so a mutation cannot silently relax a constraint the origin satisfied
-    // (TD-49 is resolved by this exact inheritance).
-    // WE-M1.4.3-CP0 (C01): the diagnostic allowance is the origin's own allowance narrowed by a transaction
-    // option, so the result snapshot can never report more findings than the origin was prepared to carry.
-    // The model allowances themselves were resolved above, before execution, and are reused here unchanged.
-    const built = createSnapshot(copy.model as DocumentModel, {
+    // 10f. Final canonical validation and result snapshot construction, both through the accepted path. The
+    // result-node allowance is handed to the canonical walk bound, so an over-budget result refuses rather than
+    // publishing an oversized snapshot. The revision follows the accepted option semantics: an explicit setting
+    // wins, otherwise the origin revision is retained. The model allowances were resolved above, before execution,
+    // and are reused here unchanged, and the diagnostic allowance is the origin's own allowance narrowed by a
+    // transaction option, so the result snapshot can never report more findings than the origin was prepared to
+    // carry.
+    const built = createSnapshot(model, {
         limits: resultModelLimits,
         wire,
         maxDiagnostics: resultMaxDiagnostics,
@@ -621,52 +1044,61 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         return refuse(TRANSACTION_STATUS.invalid, TRANSACTION_CODE.resultInvalid, 'the accepted snapshot construction path reported success without publishing a snapshot, so the transaction refuses rather than handing out nothing.');
     }
 
-    // 10f. Publication. The mapping records what actually executed; it is never inferred by comparing the
-    // origin and result snapshots. The pair is deep-owned by the mapping layer. A structural command also
-    // publishes the structural addresses whose index changed: the origin-qualified address it was corrected
-    // from and the result-qualified address it now has. A split's target container is the result-qualified
-    // tail; a merge's is the origin-qualified container it retired.
-    let steps: MappingStepRecord[];
-    const corrections: AddressCorrection[] = [];
+    // 10g. Publication. The mapping records what actually executed, in the order the commands ran; it is never
+    // inferred by comparing the origin and result snapshots, and never derived from a text diff. Each step's
+    // correction group is anchored to the step that published it, so a replay applies a structural address shift
+    // at that shift's point in the sequence rather than as one global phase after every text and mark step (TD-55).
+    // Every address is re-qualified here: a path that existed before its step carries the ORIGIN snapshot's identity
+    // and a path that only exists after its step - a split's created tail, a correction's result - carries the
+    // RESULT snapshot's identity, so no transaction-local working token reaches a published record.
+    const publishedSteps: MappingStepRecord[] = [];
+    const publishedGroups: AddressCorrection[][] = [];
 
-    if (structuralOutcome !== null) {
-        const plan = structuralOutcome;
-        const targetContainer = plan.stepKind === 'merge'
-            ? origin.snapshotAddress(plan.targetPath as StructuralPath)
-            : frozenSnapshotAddress(built.snapshot.identity, plan.targetPath as StructuralPath);
+    for (let index = 0; index < steps.length; index += 1) {
+        const recorded = steps[index];
+        const isSplit = recorded.kind === 'split';
 
-        steps = [
-            Object.freeze({
-                kind: plan.stepKind,
-                container: origin.snapshotAddress(plan.containerPath as StructuralPath),
-                startOffset: plan.startOffset,
-                endOffset: plan.endOffset,
-                removedLength: 0,
-                insertedLength: 0,
-                targetContainer,
-                affinity: plan.affinity,
-            }) as unknown as MappingStepRecord,
-        ];
+        publishedSteps.push(Object.freeze({
+            kind: recorded.kind,
+            container: origin.snapshotAddress(recorded.container.path),
+            startOffset: recorded.startOffset,
+            endOffset: recorded.endOffset,
+            removedLength: recorded.removedLength,
+            insertedLength: recorded.insertedLength,
+            targetContainer: recorded.targetContainer === null ? null : (isSplit ? frozenSnapshotAddress(built.snapshot.identity, recorded.targetContainer.path) : origin.snapshotAddress(recorded.targetContainer.path)),
+            affinity: recorded.affinity,
+        }) as unknown as MappingStepRecord);
 
-        for (const correction of plan.corrections) {
-            corrections.push(
-                Object.freeze({
-                    origin: origin.snapshotAddress(correction.origin as StructuralPath),
-                    result: frozenSnapshotAddress(built.snapshot.identity, correction.result as StructuralPath),
-                }) as unknown as AddressCorrection,
-            );
+        const qualified: AddressCorrection[] = [];
+
+        for (const correction of groups[index]) {
+            qualified.push(Object.freeze({
+                origin: origin.snapshotAddress(correction.origin.path),
+                result: frozenSnapshotAddress(built.snapshot.identity, correction.result.path),
+            }) as unknown as AddressCorrection);
         }
-    } else {
-        steps = [(textStep !== null ? textStep : markStep) as MappingStepRecord];
+
+        publishedGroups.push(qualified);
     }
 
-    const mapping = publishMapping(origin, built.snapshot, steps, corrections);
+    // The net correction list the published mapping reports. The accepted representation keeps an address that ends
+    // where it started, so the set covers every ID-bearing address the enumeration reached, in document order.
+    const corrections: AddressCorrection[] = [];
+
+    for (const entry of tracked) {
+        corrections.push(Object.freeze({
+            origin: origin.snapshotAddress(entry.origin),
+            result: frozenSnapshotAddress(built.snapshot.identity, entry.current),
+        }) as unknown as AddressCorrection);
+    }
+
+    const mapping = publishMapping(origin, built.snapshot, publishedSteps, corrections, publishedGroups);
 
     return {
         status: TRANSACTION_STATUS.applied,
         snapshot: built.snapshot,
         mapping,
-        commandsApplied: 1,
+        commandsApplied,
         diagnostics: [],
         truncated: false,
     };

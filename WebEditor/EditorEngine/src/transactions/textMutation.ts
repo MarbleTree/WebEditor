@@ -460,7 +460,15 @@ interface TextMutationOutcome {
     /** False when the command ran and normalization proved the document is canonically unchanged. */
     changed: boolean;
     step: MappingStepRecord | null;
+    /** WE-M1.4.5: the charges the plan paid to the transaction-wide allowances, reported so a multi-command
+     * transaction can subtract them before handing the next command what is left. */
+    affectedOccurrences: number;
+    structuralChanges: number;
 }
+
+/** The execution pass reports everything except the charges, which belong to the plan and are attached by the
+ * command entry point that owns it. */
+type TextMutationExecution = Omit<TextMutationOutcome, 'affectedOccurrences' | 'structuralChanges'>;
 
 /**
  * Plan one text command against the origin snapshot. Everything the mutation will do is decided here,
@@ -821,7 +829,7 @@ function planTextMutation(origin: SnapshotSurface, workingModel: DocumentModel, 
  * allocates. The origin container's collection is never touched: the working copy is a separate
  * canonical model, and the origin snapshot stays byte-identical whatever the outcome.
  */
-function executeTextMutation(workingModel: DocumentModel, origin: SnapshotSurface, plan: TextMutationPlan, insertedText: string): TextMutationOutcome {
+function executeTextMutation(workingModel: DocumentModel, origin: SnapshotSurface, plan: TextMutationPlan, insertedText: string): TextMutationExecution {
     const containerAddress = plan.containerAddress;
     const located = resolvePathValue(workingModel, containerAddress.path, origin.limits.depthBound);
 
@@ -1014,18 +1022,31 @@ export function applyTextMutationCommand(workingModel: DocumentModel, origin: Sn
     const plan = planTextMutation(origin, workingModel, command, limits);
 
     if (!plan.ok) {
-        return { ok: false, status: plan.status, code: plan.code, diagnostics: plan.diagnostics, changed: false, step: null };
+        return { ok: false, status: plan.status, code: plan.code, diagnostics: plan.diagnostics, changed: false, step: null, affectedOccurrences: 0, structuralChanges: 0 };
     }
 
     // M14.2-F03: the plan proved this is a logically empty edit, so there is nothing to rebuild, no
     // run to normalize and no result to compare. The caller keeps the origin snapshot identity.
     if (plan.noChange) {
-        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null };
+        return { ok: true, status: '', code: '', diagnostics: [], changed: false, step: null, affectedOccurrences: 0, structuralChanges: 0 };
     }
 
     const insertedText = plan.insertedLength === 0 ? '' : (command as InsertTextCommand | ReplaceSelectionCommand).text;
+    const executed = executeTextMutation(workingModel, origin, plan, insertedText);
 
-    return executeTextMutation(workingModel, origin, plan, insertedText);
+    // WE-M1.4.5: the plan charged these allowances even when execution proved the document unchanged, because
+    // the reading and materializing work was still performed. A later command in the same transaction is
+    // charged against what is left, not against a fresh allowance.
+    return {
+        ok: executed.ok,
+        status: executed.status,
+        code: executed.code,
+        diagnostics: executed.diagnostics,
+        changed: executed.changed,
+        step: executed.step,
+        affectedOccurrences: plan.affectedOccurrences,
+        structuralChanges: plan.structuralChanges,
+    };
 }
 
 /**

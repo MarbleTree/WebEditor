@@ -338,18 +338,19 @@ describe('empty edits cannot bypass endpoint or address preconditions', () => {
         expect(result.snapshot).toBe(null);
     });
 
-    // The empty-edit short-circuit only applies to a single-command list, so a list holding a
-    // supported empty edit next to anything else still refuses as a whole.
-    test('an empty edit cannot execute as the prefix of a longer list', () => {
+    // WE-M1.4.5: the caret-proven empty-edit short-circuit is a single-command fast path. Inside a longer list the
+    // empty edit is simply a command that changes nothing: it contributes no step and no commandsApplied count, and
+    // the list still executes the real change against one private working copy.
+    test('an empty edit inside a longer list changes nothing of its own', () => {
         const result = applyTransaction(snapshot, [
             { kind: 'insertText', container: address('pPlain'), offset: 3, affinity: 'downstream', text: '' } as unknown as InsertTextCommand,
             { kind: 'insertText', container: address('pPlain'), offset: 3, affinity: 'downstream', text: 'X' } as unknown as InsertTextCommand,
         ], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
-        expect(result.snapshot).toBe(null);
-        expect(result.mapping).toBe(null);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.commandsApplied).toBe(1);
+        expect(result.snapshot === null).toBe(false);
+        expect(result.snapshot === snapshot).toBe(false);
     });
 });
 

@@ -6,6 +6,10 @@
 // afterwards. A nested allowance is never resolved before its shape is proved, a record whose shape
 // failed is never read again, and a caller record an accessor could answer differently from is read
 // exactly once, so no later step can re-decide a budget under a different reading of the same record.
+//
+// WE-M1.4.5 supersedes the primitiveUnavailable outcome several cases here used as evidence that an allowance
+// was sufficient. A three-command list is authorized now, so those cases assert the run reached execution instead;
+// the normalization order they pin is unchanged.
 import { describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, findById } from '../src/api';
 import { applyTransaction } from '../src/transactions/index';
@@ -173,7 +177,7 @@ describe('null-prototype settings records are accepted per the documented policy
         expect(firstCode(result)).toBe(TRANSACTION_CODE.budgetExceeded);
     });
 
-    test('the same record shape with a sufficient allowance reaches the primitive refusal', () => {
+    test('the same record shape with a sufficient allowance reaches execution', () => {
         const options = Object.create(null) as unknown as Record<string, unknown>;
         const limits = Object.create(null) as unknown as Record<string, unknown>;
 
@@ -182,8 +186,8 @@ describe('null-prototype settings records are accepted per the documented policy
 
         const result = applyTransaction(snapshot, threeCommands, options);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(result.diagnostics).toEqual([]);
     });
 });
 
@@ -201,8 +205,7 @@ describe('the engine consumes its own normalized settings, never the caller reco
 
         const result = applyTransaction(snapshot, threeCommands, { limits: watched });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
         expect(reads).toBe(1);
     });
 
@@ -218,8 +221,7 @@ describe('the engine consumes its own normalized settings, never the caller reco
 
         const result = applyTransaction(snapshot, threeCommands, { limits: tricky });
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
         expect(tricky.maxCommands).toBe(1);
     });
 
@@ -229,8 +231,7 @@ describe('the engine consumes its own normalized settings, never the caller reco
 
         const result = applyTransaction(snapshot, threeCommands, options);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
         expect(Object.isFrozen(options)).toBe(false);
         expect(Object.isFrozen(limits)).toBe(false);
 

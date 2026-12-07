@@ -1,9 +1,14 @@
 // WE-M1.4.2: atomicity and canonical preservation.
 //
 // Every outcome leaves the origin snapshot byte-identical, a failed command publishes neither a
-// snapshot nor a mapping, an unsupported command list cannot execute a supported prefix, a
+// snapshot nor a mapping, a command list whose later command fails cannot execute a supported prefix, a
 // no-change result keeps the origin snapshot identity, and a changed result is canonically valid
 // and byte-stable. Nothing the caller owns is modified or frozen by the transaction.
+//
+// WE-M1.4.5 supersedes one assertion group here. WE-M1.4.2 pinned a multi-command list as refused with
+// primitiveUnavailable because atomic multi-command execution did not exist yet; that milestone is now
+// implemented, so the group asserts the guarantee it was standing in for instead: a list whose later command
+// fails applies nothing at all.
 import { describe, test, expect } from 'vitest';
 
 import { loadDocument, createSnapshot, findById } from '../src/api';
@@ -149,41 +154,48 @@ describe('a failed command publishes neither a snapshot nor a mapping', () => {
     });
 });
 
-describe('an unsupported command list cannot execute a supported prefix', () => {
-    test('an insertion paired with a structural command refuses as a whole', () => {
+describe('a multi-command list cannot execute a supported prefix when a later command fails', () => {
+    // WE-M1.4.5: these three cases replace the WE-M1.4.2 assertions that a multi-command list refused as a whole
+    // with primitiveUnavailable. Multi-command execution is authorized now, so the prefix question is answered
+    // directly: the earlier command's change is discarded when a later command refuses.
+    test('an insertion does not escape when a later structural command is refused', () => {
         const result = applyTransaction(snapshot, [
             { kind: COMMAND_KIND.insertText, container: p1, offset: 2, affinity: 'downstream', text: 'X' } as unknown as InsertTextCommand,
-            { kind: COMMAND_KIND.splitBlock, container: p1, offset: 2, affinity: 'downstream', newId: 'p9' } as unknown as SplitBlockCommand,
+            { kind: COMMAND_KIND.splitBlock, container: p1, offset: 2, affinity: 'downstream', newId: 'p2' } as unknown as SplitBlockCommand,
         ], null);
 
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.identityInvalid);
         expect(result.snapshot).toBe(null);
         expect(result.mapping).toBe(null);
         expect(result.commandsApplied).toBe(0);
-        expect(canonical(snapshot)).toBe(canonical(snapshot));
-    });
-
-    test('two text commands refuse as a whole', () => {
-        const result = applyTransaction(snapshot, [
-            { kind: COMMAND_KIND.insertText, container: p1, offset: 1, affinity: 'downstream', text: 'A' } as unknown as InsertTextCommand,
-            { kind: COMMAND_KIND.insertText, container: p1, offset: 2, affinity: 'downstream', text: 'B' } as unknown as InsertTextCommand,
-        ], null);
-
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
-        expect(result.snapshot).toBe(null);
         expect(textIn(snapshot, 'p1')).toBe('abcdef');
     });
 
-    test('a mark command paired with a text command refuses as a whole', () => {
+    test('an insertion does not escape when a later command exhausts the mapping-step allowance', () => {
+        const result = applyTransaction(snapshot, [
+            { kind: COMMAND_KIND.insertText, container: p1, offset: 1, affinity: 'downstream', text: 'A' } as unknown as InsertTextCommand,
+            { kind: COMMAND_KIND.insertText, container: p1, offset: 2, affinity: 'downstream', text: 'B' } as unknown as InsertTextCommand,
+        ], { limits: { maxMappingSteps: 1 } as unknown as Record<string, unknown> });
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.budgetExceeded);
+        expect(result.snapshot).toBe(null);
+        expect(result.mapping).toBe(null);
+        expect(result.commandsApplied).toBe(0);
+        expect(textIn(snapshot, 'p1')).toBe('abcdef');
+    });
+
+    test('an insertion does not escape when a later mark command is refused', () => {
         const result = applyTransaction(snapshot, [
             { kind: COMMAND_KIND.insertText, container: p1, offset: 1, affinity: 'downstream', text: 'A' } as unknown as InsertTextCommand,
             { kind: 'setMarks', selection: selectionOf(p1, 1, 2), marks: [{ type: 'strong' }] } as unknown as InsertTextCommand,
         ], null);
 
         expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.primitiveUnavailable);
+        expect(firstCode(result)).toBe(TRANSACTION_CODE.markInvalid);
+        expect(result.snapshot).toBe(null);
+        expect(textIn(snapshot, 'p1')).toBe('abcdef');
     });
 });
 
