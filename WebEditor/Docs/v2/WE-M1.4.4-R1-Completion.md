@@ -9,8 +9,10 @@ representation, the full working-copy architecture, the coordinate-identity mapp
 **not redesigned**. WE-M1.4.5 was not started.
 **Implementation under review:** `a31fd7c768aa6592fd77fc83f734a96362384ed8` (WE-M1.4.4).
 **This patch's implementation commit:** `96c769c3844e4148ee6a6c1ba2cf932fa56b1247` (8 files, +2,140 / −226).
+**Documentation commit:** `ae4b9db0570d6975c97358b23bddf32e5b8e1851` (13 files, +828 / −56).
 **Repository baseline:** `6683dbc5311bc77028d3d567fb0bdb5c0e8d910a` (WE-M1.4.4 documentation and CI-evidence head).
 **Pinned upstream contract:** `MarbleTree/DocumentPlatform@78975aabd08a42ba13f0040e03e40c9b61fbcd0d` (unchanged).
+**CI evidence:** run `47762206593`, conclusion **success** (see §9.1).
 
 ---
 
@@ -314,7 +316,7 @@ diagnostic constraints pass unchanged.
 | Live Blazor interop | `npm run test:blazor` | 2 passed |
 | .NET | `dotnet restore` / `build` / `publish -o dist-verification` / `test WebEditor.slnx` | **122 passed**, published asset hash matches the build output |
 | Targeted measurements | `node tools/measure-m1-4-4-mark-mutations.mjs` | exit 0 against the published bundle (M01–M07, §10) |
-| Linux CI | `WE-M toolchain verification` for the pushed head | see §9.1 below |
+| Linux CI | `WE-M toolchain verification` for the pushed head | run `47762206593`, **conclusion success** (details in §9.1) |
 
 Node `v26.14.0`. The bundle grew from 364,772 bytes (WE-M1.4.4) to **367,650 bytes** (+2,878 bytes) for the authorization
 vocabulary, the bounded planning instrumentation and the single-materialization normalization path. Removing the dead `mergeTextRuns`
@@ -325,9 +327,11 @@ path did not change the bundle at all, which is independent evidence that it was
 | Item | Value |
 |---|---|
 | Implementation commit | `96c769c3844e4148ee6a6c1ba2cf932fa56b1247` — 8 files, +2,140 / −226: `markMutation.ts`, `textMutation.ts`, the four new R1 suites, the corrected bare-kind sweep in `m14-4-mark-formatting.test.ts`, and the measurement tool |
-| Documentation commit | recorded after submission (this report, the plan amendments, the four contract/coverage documents, `ADR-011`, `ENGINE_API.md`, the two registers, the performance baseline §18, `WE-M1.4.4-Completion.md`, `ROADMAP.md` and `migration-log-v2.md`) |
+| Documentation commit | `ae4b9db0570d6975c97358b23bddf32e5b8e1851` — 13 files, +828 / −56: this report, `WE-M1.4.4-MarkMutationPlan.md`, `WE-M1.4-CommandCoverage.md`, `WE-M1.4-TransactionContract.md`, `WE-M1.4-PositionMappingContract.md`, `ADR-011`, `ENGINE_API.md`, `WE-SECURITY-REGISTER.md`, `WE-TECHNICAL-DEBT.md`, `WE-M1.4-Performance-Baseline.md` §18, `WE-M1.4.4-Completion.md`, `ROADMAP.md` and `migration-log-v2.md` |
+| Push | `6683dbc5311bc77028d3d567fb0bdb5c0e8d910a..ae4b9db0570d6975c97358b23bddf32e5b8e1851` on `master` — the implementation and documentation commits travelled together, so one run verifies both |
 | Carried-forward CI | run `47698766658`, conclusion **success**, head `ed71b1a61f4b24cc63d7a71549a82a4f4da9731b` (the WE-M1.4.4 documentation head this patch builds on, independently verified by the architect) |
-| This patch's CI run | recorded by the follow-up documentation-only commit, mirroring the WE-M1.4.3-R1 and WE-M1.4.4 pattern; that follow-up commit's own run is not recorded here |
+| This patch's CI run | run `47762206593` (run number 56) of `WE-M toolchain verification` (`.github/workflows/we-m1-toolchain.yml`), event `push`, head `ae4b9db0570d6975c97358b23bddf32e5b8e1851`, **conclusion success**, started 2026-12-07T06:14:24Z and completed 2026-12-07T06:17:16Z, both jobs on `ubuntu-24.04`. Engine job `146439066217`: every substantive step success — checkout, Node toolchain pin, `npm ci`, strict TypeScript type check, engine build with Blazor asset publication, upstream fixture provenance, Vitest unit tests, Chromium install, Playwright browser smoke tests, live Blazor host browser interop test; the conditional `Upload browser failure diagnostics` step is `skipped` because no step failed. Host job `146439639359`: every step success — engine bundle published into the Blazor asset root, .NET toolchain report, restore, build, publish with the generated engine asset verified present in the publish output, and the .NET test step (xUnit, bUnit, Blazor JS interop) |
+| CI-evidence commit | this row and the migration-log CI bullet are recorded by a follow-up documentation-only commit, mirroring `1614fa886e96082976f8215fa8d57c883b3c75d6` for WE-M1.4.3-R1 and `6683dbc5311bc77028d3d567fb0bdb5c0e8d910a` for WE-M1.4.4; that follow-up commit's own run is not recorded here |
 
 ---
 
@@ -381,9 +385,12 @@ nothing more.
 6. **No claim of linear string materialization from timing.** The quadratic property attributed to the superseded pairwise
    fold is a structural reading of that code path; the correction is evidenced by the single-materialization path and the
    run-count/text-preservation rows.
-7. **Retained deferred work:** TD-42 (full working-copy elision), TD-52 (compact structural mapping), TD-55, TD-56, TD-57,
-   TD-58, TD-59, TD-60, plus the new TD-61 and TD-62.
-8. **WE-M1.4.5 remains not authorized.** Neither WE-M1.4.4 nor WE-M1.4.4-R1 is described as finally accepted.
+7. **Planning work figures are not a public surface** (TD-63). The work counters appear in the refusal reason's prose and in
+   the measurement tool only; a successful transaction reports no planning-work figures, and no public work-report API was
+   authorized by this revision. The bounded-work evidence therefore comes from the refusal figures and the measurement tool.
+8. **Retained deferred work:** TD-42 (full working-copy elision), TD-52 (compact structural mapping), TD-55, TD-56, TD-57,
+   TD-58, TD-59, TD-60, plus the new TD-61, TD-62 and TD-63.
+9. **WE-M1.4.5 remains not authorized.** Neither WE-M1.4.4 nor WE-M1.4.4-R1 is described as finally accepted.
 
 ---
 
@@ -398,5 +405,5 @@ nothing more.
 | 5. Protected-content and warning-safety guarantees intact | AD-M02/AD-M03, revision-family barrier, conflict-pair protection, 48 + 12 tests |
 | 6. Node prediction and normalization contracts accurate | F04 §6: exact post-normalization prediction (336 → 81), three quantities distinguished, TD-62 documented |
 | 7. Coordinate-identity mapping remains correct | identity-coordinate mapping asserted over every F01 case; no-change returns origin identity |
-| 8. All required verification passes | §9: tsc clean, 1,800/84, 122 .NET, 53 fixtures 19/34 with provenance, build+publish hash, Playwright, Blazor, measurements |
+| 8. All required verification passes | §9: tsc clean, 1,800/84, 122 .NET, 53 fixtures 19/34 with provenance, build+publish hash, Playwright, Blazor, measurements, plus Linux CI run `47762206593` conclusion **success** for the pushed head |
 | 9. Documentation accurate | 13 documents updated; the six "all 25 pinned kinds" claims corrected; performance attribution corrected |
