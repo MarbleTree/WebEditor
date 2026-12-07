@@ -210,6 +210,12 @@ has not been rebound by a structural step — apply group *i*'s corrections. The
 exactly one group attached to exactly one step, so the behaviour is byte-identical to the accepted
 implementation, which the existing 1,800-plus tests pin.
 
+> **WE-M1.4.5-R1 (F01) amendment.** "While the position has not been rebound" was implemented as a flag on the
+> replay state that no stage cleared, so a rebound suppressed the correction groups of **every later** stage as
+> well. The rule is now stage-local: replaying stage *i* clears the flag and captures whether *that* stage rebounded
+> the container, so only the group anchored to the rebounding stage is skipped. The protection against applying one
+> stage's correction twice is exactly what remains. See `WE-M1.4.5-R1-Completion.md` §3.
+
 The accepted per-kind rules are unchanged and are reused verbatim: insert shifts positions after the
 insertion with affinity deciding attachment at the boundary; delete collapses positions inside the
 interval to its start; replace is one atomic step; split maps offsets into the retained head or created
@@ -228,6 +234,13 @@ finds the tracked origin path whose current path equals `from_k` and repoints it
 qualified origin→result. So the public record stays "where an origin structural address ended up", while
 the internal replay stays ordered.
 
+> **WE-M1.4.5-R1 (F03) amendment.** A path is a location, not an occurrence: a split-created tail can occupy a
+> path an origin occurrence once held, and an enumerated occurrence can later be retired by a merge. The running
+> path map is replaced by a transaction-local **occurrence ledger** carrying `originPath` (null for content this
+> transaction created), `current`, `retired` and `enumerated`. A net entry is published only for an occurrence that
+> is enumerated, has a genuine origin address and was not retired, while every actual stage correction still pays
+> the enumeration allowance. See `WE-M1.4.5-R1-Completion.md` §5.
+
 ### 6.4 Step coordinate spaces
 
 A step's `container`/`targetContainer` paths are recorded in the coordinate space of the state that
@@ -235,6 +248,15 @@ preceded that step, because that is the space ordered replay compares against. T
 re-qualified with the **origin** snapshot's identity at publication, so no transaction-local token escapes
 into a published mapping. This is recorded as a documented limitation (TD-64) rather than presented as an
 origin-qualified address: the paths of steps after the first structural command are not origin addresses.
+
+> **WE-M1.4.5-R1 (F02) amendment — TD-64 resolved.** Re-qualifying a stage-relative path with the origin identity
+> claims an address the transaction never established. Stage-relative pre- and post-transformation paths are now
+> kept in engine-owned internal `StageReplay` records, and each **published** address is qualified by the snapshot
+> that actually names it, decided through the occurrence ledger: origin-qualified for an occurrence with an origin
+> address, result-qualified for created content that survives into the result, and `null` for a container created
+> and retired inside the transaction. `MappingStepRecord.container` therefore becomes `SnapshotAddress | null`. The
+> full representation, the compatibility impact and the rejected alternatives are in `WE-M1.4.5-R1-MappingPlan.md`
+> §1–§3 and `WE-M1.4.5-R1-Completion.md` §4.
 
 ---
 
@@ -294,6 +316,13 @@ The eight public allowances are unchanged; no new public allowance is introduced
 | `maxWorkingCopyNodes` | A **size** bound on the single private copy, not a sum. Re-checked after every command against the current model's structural node count. |
 | `maxResultNodes` | A **size** bound on the final published snapshot, not a sum. |
 
+> **WE-M1.4.5-R1 (F04, F05) amendments.** `maxWorkingCopyNodes` is measured in the **canonical model-node** domain
+> the accepted counting definition uses (`countShapeNodes`), not the narrower structural-walk domain, and the
+> inherited per-run text-length rule is scanned over the intermediate model as well. A no-change mark command now
+> charges the affected occurrences it actually inspected instead of zero, and a command whose completed plan proves a
+> canonical change refuses a spent `maxMappingSteps` allowance **inside its primitive**, before materializing a result
+> it could not publish. See `WE-M1.4.5-R1-Completion.md` §6 and §7.
+
 The mechanism is: each command receives a `TransactionLimits` record whose four cumulative allowances are
 the *remaining* values, so each primitive's existing preflight checks are already checks against the
 remaining budget, and the primitive reports its actual charge so the transaction can subtract it. This
@@ -312,6 +341,14 @@ cumulative allowance; it is documented as such.
 `maxNodes = maxWorkingCopyNodes`. If the walk reports over-budget, the transaction refuses with
 `transaction.budgetExceeded` and publishes nothing. So an intermediate model that exceeds the working-copy
 allowance cannot survive merely because a later command would shrink the document back down.
+
+> **WE-M1.4.5-R1 (F04) amendment.** The structural walk stays as the cheap first bound, and the accepted shape
+> gate `countShapeNodes(model, 'Document', limits)` plus the inherited run-length rule are then applied to the
+> actual working model, because a structural walk counts strictly fewer things than the canonical model-node count
+> (a plain two-paragraph fixture walks 6 structures and holds 7 model nodes; a colour partition holds 11 model
+> nodes where the walk counts 9). The gate's own diagnostic code is `validation.limit-exceeded`. Its ordering is
+> disclosed as debt **TD-65**: it runs when the view is rebuilt, so an oversized intermediate state is materialized
+> once and then refused before the next command runs. See `WE-M1.4.5-R1-Completion.md` §6.
 
 ---
 
@@ -364,6 +401,13 @@ is therefore bounded by three things:
    against a model that differs from the one it mutates.
 3. The final canonical validation is mandatory, so an intermediate violation that no primitive could see
    still refuses the transaction rather than publishing.
+
+> **WE-M1.4.5-R1 (F04) amendment.** Item 3 is now stronger than "the final validation catches it": the rebuild
+> itself enforces the complete canonical model-node allowance and the inherited per-run text-length rule on **every
+> intermediate state**, so a later command cannot conceal an intermediate resource violation and an oversized
+> intermediate state cannot be carried into the next command. What is still not claimed is that every intermediate
+> model is fully canonically validated — the shape gate and run scan are resource and inherited-constraint bounds,
+> not a substitute for the final validation backstop.
 
 What is *not* claimed: that every intermediate model is canonically valid. A split followed by a merge
 passes through a state with an extra paragraph; that state is never published, never validated as a

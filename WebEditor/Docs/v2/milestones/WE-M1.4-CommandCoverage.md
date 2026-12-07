@@ -344,3 +344,22 @@ refused, and that §6's coordinate semantics are implemented rather than forward
 Regression coverage: `tests/m14-5-composition.test.ts` (22), `tests/m14-5-mapping.test.ts` (20), `tests/m14-5-atomicity.test.ts`
 (31) and `tests/m14-5-no-change.test.ts` (12) — **85 new tests**. Suite totals: **1,955 TypeScript tests across 89 files**
 and **122 .NET tests**. See `WE-M1.4.5-Completion.md`.
+
+## 17. WE-M1.4.5-R1 — mapping composition and transaction safety coverage
+
+The authorized vocabulary is unchanged again: **no command kind, no mark kind, no allowance and no public entry point**.
+R1 corrects how the seven commands' transformations are replayed, recorded, bounded and charged when more than one of
+them runs in a single transaction.
+
+| Correction | Coverage |
+|---|---|
+| Stage-local rebound (F01) | split then an earlier split shifting the created tail; split rebound then merge-induced address shifts; merge rebound then split-induced shifts; merge rebound then another merge shift; several successive structural corrections after a rebound; rebound then text insertion, deletion or replacement; upstream and downstream affinity at split boundaries; forward, backward and logically collapsed selections; nested paragraph containers; and the decisive case where the wrongly targeted paragraph would also have accepted the offset, proving the correction prevents silent mutation of unrelated content rather than merely avoiding a refusal |
+| Stage-relative records (F02) | a later command acting on a container shifted by an earlier one; a later command acting on a split-created tail through a legitimately mapped origin position; a split-created tail shifting again before publication; a previously moved container later retired; a stage-relative path absent from the origin; a stage-relative path absent from the result; a stage-relative path naming unrelated content in the origin or result; published address ownership; internal record immutability; no working-view token leakage; single-command compatibility; deterministic canonical output |
+| Correction provenance (F03) | a split-created tail shifted by a later split; a split at the last origin paragraph then a later structural shift; an origin path reused by a created occurrence; a previously corrected origin occurrence later retired by a merge; multiple adjacent sibling shifts; nested descendant corrections; a net identity correction; a correction group containing both created and surviving original occurrences; the cumulative correction allowance being distinct from the net published count; exact origin and result ownership |
+| Intermediate bounds (F04) | intermediate growth from nested mark-value records; a structural occurrence count that fits while the complete canonical node count exceeds the allowance; intermediate growth followed by a shrinking command; the exact intermediate allowance and one node beyond it; text growth across multiple commands; normalization producing an oversized text run; an intermediate inherited-constraint violation followed by a potentially repairing command; the final result allowance being enforced independently; refusal before oversized allocation where established; failure atomicity |
+| Cumulative accounting (F05) | repeated no-change mark commands; repeated no-change commands over a large affected window; mixed applied and no-change commands; the cumulative affected-occurrence allowance being exhausted by actual planning work; a no-change command with a spent mapping-step allowance (it commits); a changed command with a spent mapping-step allowance (it refuses before materializing); repeated work on the same occurrence; correction work exceeding the allowance despite a smaller net correction list; exact cumulative boundaries; failure atomicity |
+
+Regression coverage: `tests/m14-5-r1-rebound.test.ts` (13), `tests/m14-5-r1-records.test.ts` (17),
+`tests/m14-5-r1-intermediate.test.ts` (12) and `tests/m14-5-r1-accounting.test.ts` (17) — **59 new tests**.
+Suite totals: **2,014 TypeScript tests across 93 files** and **122 .NET tests**. Six inherited assertions are
+individually documented in `WE-M1.4.5-R1-Completion.md` §5. See `WE-M1.4.5-R1-Completion.md`.

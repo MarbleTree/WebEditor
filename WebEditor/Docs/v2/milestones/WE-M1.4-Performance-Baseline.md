@@ -6,12 +6,14 @@ for the WE-M1.4.3-R1 corrective patch (see §16); re-measured with five-figure e
 for the WE-M1.4.3-R1 architectural closure (see §16.7); measured for the mark mutation primitives at WE-M1.4.4 with exact
 charges and isolated phase attribution (see §17); re-measured with bounded planning-work counters and normalization-materialization
 evidence for the WE-M1.4.4-R1 corrective patch (see §18); measured for atomic multi-command execution at WE-M1.4.5 with
-cumulative charges, correction-stage counts and early/late refusal pricing (see §19)
-**Date:** 2026-12-07 (WE-M1.4.5 multi-command measurements; the WE-M1.4.4-R1 mark-mutation rows in §18 were recorded at the
-2026-12-06 WE-M1.4.4-R1 head, WE-M1.4.4 mark-mutation measurements 2026-12-07, WE-M1.4.3-R1 structural measurements 2026-12-06;
-§16.7 re-measured at the closure)
-**Engine build:** WE-M1.4.5 multi-command execution | published bundle: 382,396 bytes | node 26.14.0 (§16.7, §17, §19) / 24.22.1
-(§16) | unicode 17.0 | Intl.Segmenter: true
+cumulative charges, correction-stage counts and early/late refusal pricing (see §19); re-measured for the WE-M1.4.5-R1
+corrective hardening with stage-replay charges, occurrence-provenance audits, intermediate shape boundaries and no-change
+planning charges (see §20)
+**Date:** 2026-12-07 (WE-M1.4.5-R1 measurements; the WE-M1.4.5 multi-command rows in §19 were recorded at the 2026-12-07
+WE-M1.4.5 head, the WE-M1.4.4-R1 mark-mutation rows in §18 at the 2026-12-06 WE-M1.4.4-R1 head, WE-M1.4.4 mark-mutation
+measurements 2026-12-07, WE-M1.4.3-R1 structural measurements 2026-12-06; §16.7 re-measured at the closure)
+**Engine build:** WE-M1.4.5-R1 mapping and safety hardening | published bundle: 388,157 bytes (WE-M1.4.5 was 382,396) | node 26.14.0
+(§16.7, §17, §19, §20) / 24.22.1 (§16) | unicode 17.0 | Intl.Segmenter: true
 
 ```text
 WE-M1.4.1 transaction and mapping baseline
@@ -21,7 +23,8 @@ node v26.14.0 · bundle 301974 bytes
 Re-measurement command: `node tools/measure-m1-4-transactions.mjs` from `WebEditor/EditorEngine`, against the
 **published** `dist/webeditor-engine.esm.js` bundle (not the TypeScript sources). The mark-mutation rows in §17 come from
 `node tools/measure-m1-4-4-mark-mutations.mjs`, run the same way against the published bundle; the multi-command rows in §19
-come from `node tools/measure-m1-4-5-multi-command.mjs`, run the same way against the same published bundle.
+come from `node tools/measure-m1-4-5-multi-command.mjs`, run the same way against the same published bundle; the corrective
+hardening rows in §20 come from `node tools/measure-m1-4-5-r1.mjs`, run the same way against the published bundle.
 
 ## 1. What is and is not measured here
 
@@ -898,6 +901,159 @@ once and consumed repeatedly.
 A refusal that a primitive can predict costs about **a third** of the applied transaction, because it stops before the working
 copy is acquired; a refusal that only the cumulative allowance can detect pays for the commands that ran before it. Both publish
 nothing, which is the atomicity requirement, and the difference is the cost of the work that legitimately happened first.
+
+## 20. WE-M1.4.5-R1 re-measurement: stage replay, provenance, intermediate bounds and actual charges
+
+```text
+WE-M1.4.5-R1 mapping and safety measurements
+node v26.14.0 · bundle 388157 bytes
+tool: tools/measure-m1-4-5-r1.mjs (R01-R08)
+```
+
+This pass prices the *corrections* rather than the milestone's headline benefit. Every row is taken against the published
+bundle, and the counters are the engine's own charge values read back through the transaction's reported usage — not estimates.
+
+### 20.1 Multiple structural rebounds and correction stages (R01)
+
+| Case | Outcome |
+|---|---|
+| four commands, two structural stages, stage-local rebound | applied / 4 applied · steps 4 · net address corrections 4 |
+| stage correction charge (smallest applying `maxAddressCorrections`) | 8 |
+| structural-change charge | 8 · mapping-step charge 4 |
+
+| Consumption | ops | ms/op | heap delta over the batch |
+|---|---|---|---|
+| multi-stage transaction total (widened allowances) | 100 | 0.7475 | +2 133 kB |
+| the same commands as separate single-command transactions | 100 | 1.0718 | +24 533 kB |
+
+The stage charge (8) exceeds the published net correction count (4), which is the F03 requirement: each stage's enumeration
+work is charged again even though the published list is the composed net effect. Rebound protection is now confined to the stage
+that performed it, so the second stage's corrections are applied rather than suppressed — the shape that previously lost them.
+
+### 20.2 Public repeated mapping over the composed multi-stage mapping (R02)
+
+| Consumption | ops | ms/op |
+|---|---|---|
+| `mapPosition` × 1000 over the composed mapping | 20 | 3.8312 |
+| `mapSelection` × 1000 over the composed mapping | 20 | 10.6158 |
+
+Mapping ownership is reported as origin snapshot / result snapshot, engine-owned `true`: the composed mapping stays bound to the
+exact two snapshots it was published over, and the stage-relative replay records behind it are engine-owned and immutable.
+
+### 20.3 Net correction composition and occurrence provenance (R03)
+
+| Case | Outcome | stage charge | provenance audit |
+|---|---|---|---|
+| split-created tail shifted by a later split | applied / 4 applied · net corrections 4 | 8 | 4 entries name the same authored occurrence in both snapshots · 0 name no occurrence in one snapshot · 0 name different occurrences |
+| split, then a merge retires a previously corrected occurrence | applied / 3 applied · net corrections 3 | 9 | 3 · 0 · 0 |
+| nested descendants shifted by a structural command | applied / 2 applied · net corrections 5 | 5 | 5 · 0 · 0 |
+
+Each published entry was resolved in **both** snapshots and compared by node identity, so the audit proves origin provenance
+rather than path-key membership: no created occurrence is published as if it had an origin address, and no retired occurrence
+survives as a net origin-to-result correction.
+
+### 20.4 Intermediate canonical shape accounting (R04)
+
+| Case | Outcome |
+|---|---|
+| shape (structural walk domain) | 8 structures |
+| colour pair (adds nested `ColorValue` records) | applied / 2 applied · steps 2 |
+| smallest applying `maxWorkingCopyNodes` (canonical model-node domain) | **12** |
+| one node below that boundary | refused / 0 applied · `validation.limit-exceeded` |
+| bold pair boundary (no nested value records) | 11 |
+
+The two counting domains are separated by measurement, not by prose: the same document is **10** structures in the walk domain
+and **12** canonical model nodes once nested mark-value records are counted, so a walk-only bound would have accepted an
+intermediate model the accepted canonical gate rejects. The refusal message states both numbers and names the domain that binds.
+
+| Consumption | ops | ms/op |
+|---|---|---|
+| colour pair at the applying working-copy allowance | 100 | 0.3032 |
+| colour pair one node below the allowance (refused before the next command runs) | 100 | 0.1339 |
+
+### 20.5 Repeated no-change planning work (R05)
+
+| Case | Charge |
+|---|---|
+| three no-change mark commands over a three-run window | cumulative affected-occurrence charge **9** · no-change / 0 applied · origin snapshot kept |
+| twenty no-change commands over the same window | **60** |
+| mapping-step boundary for the same list | 1 (the public allowance floor — no step is published, so this is a floor rather than a charge) |
+
+| Consumption | ops | ms/op |
+|---|---|---|
+| three no-change mark commands (planning work, no canonical change) | 200 | 0.1151 |
+| three applied mark commands over the same window | 200 | 0.3123 |
+
+A no-change command pays a third of the applied command's cost and a **third of the allowance charge per command** (3 of 9), which
+is the F05-A requirement: the inspection work actually happened, so it is charged, while `commandsApplied` and the published step
+list stay at zero.
+
+### 20.6 Predictable mapping-step refusal before materialization (R06)
+
+| Case | Outcome |
+|---|---|
+| second command proved to change content, allowance spent | refused / 0 applied · `transaction.budgetExceeded` · "…would publish one mapping step, but the transaction has already spent the whole mapping-step allowance; the command refuses before rebuilding any run, so no result is materialized and nothing is published." |
+| same list with an allowance of two | applied / 2 applied · steps 2 |
+| no-change second command with the allowance spent | applied / 1 applied · steps 1 (a no-change command is never refused for budget reasons) |
+
+| Consumption | ops | ms/op |
+|---|---|---|
+| proved-changing command refused once the allowance is spent | 200 | 0.2004 |
+| the same list when both commands may run | 200 | 0.2487 |
+
+The refusal is cheaper than the applied transaction by roughly the run-rebuild it skipped, which is the F05-B requirement stated
+as a measurement.
+
+### 20.7 Early versus late refusal (R07)
+
+| Case | Outcome | ops | ms/op |
+|---|---|---|---|
+| early refusal (protected target, command 1) | refused / 0 applied · `transaction.resultInvalid` · publishes nothing | 200 | 0.1239 |
+| late refusal (three commands executed, cumulative allowance trips) | refused / 0 applied · `transaction.budgetExceeded` · publishes nothing | 200 | 0.4012 |
+| all four commands applied | applied / 4 applied | 200 | 0.5213 |
+
+### 20.8 Small, wide and deeply nested mixed transactions (R08)
+
+Actual charges, read back from the engine:
+
+| Shape | source bytes | structural nodes | outcome | charges |
+|---|---|---|---|---|
+| small mixed transaction (text + mark + split) | 470 | 12 | applied / 3 applied · steps 3 · net corrections 2 | affected 13 · structural 5 · steps 3 · corrections 2 · workingCopyNodes 16 |
+| wide document (600 paragraphs, three splits and a format) | 45 556 | 1 204 | applied / 4 applied · steps 4 · net corrections 590 | affected 19 · structural 10 · steps 4 · corrections **1 190** · workingCopyNodes 1 211 |
+| many-run document (600 runs, three formatting commands) | 18 109 | 605 | applied / 3 applied · steps 3 · net corrections 0 | affected 15 · structural 3 · steps 3 · corrections 1 · workingCopyNodes 608 |
+| deeply nested parents (12 levels, split then format then split) | 2 129 | 48 | applied / 3 applied · steps 3 · net corrections 2 | affected 14 · structural 7 · steps 3 · corrections 2 · workingCopyNodes 61 |
+
+The wide row is the clearest provenance result: **1 190** correction-enumeration charges compose down to **590** published net
+records, and `workingCopyNodes` (1 211) is a size bound on the largest intermediate model, not a sum of intermediate sizes.
+
+Phase proxies (explicitly **not** a decomposition of the totals above — the public surface exposes no per-phase hook, so each row
+is the nearest observable public operation):
+
+| Shape | transaction total | working-copy proxy | current-state derivation proxy | final-validation proxy | snapshot-construction proxy |
+|---|---|---|---|---|---|
+| small mixed transaction | 0.3748 | 0.0578 | 0.0206 | 0.0270 | 0.0665 |
+| wide document (600 paragraphs) | 33.2259 | 5.2587 | 0.0164 | 1.4619 | 5.8069 |
+| many-run document (600 runs) | 8.5314 | 1.3761 | 0.0207 | 0.3543 | 1.3989 |
+| deeply nested parents (12 levels) | 2.0533 | 0.2964 | 0.1118 | 0.0738 | 0.3207 |
+
+Current-state derivation stays flat (0.0164–0.1118 ms/op) across every shape, so the stage-relative replay records R1 added cost
+no measurable per-command work; working-copy acquisition and snapshot construction continue to dominate and scale with the model.
+
+### 20.9 Bundle growth
+
+| Milestone | Published bundle |
+|---|---|
+| WE-M1.4.5 | 382 396 bytes |
+| WE-M1.4.5-R1 | **388 157 bytes** (gzip 83 832, sha256 `398b032027f2c317e9f4ca7e2750e25cf3c95d90f33fd986f19efc68a79103a6`) |
+
+The delta is **+5 761 bytes (+1.51 %)** for the stage-relative replay records, the occurrence ledger, the intermediate shape gate
+and the preflight refusals. The published Blazor asset `wwwroot/js/engine/index.mjs` is byte-identical to the built bundle.
+
+### 20.10 Limitations the rows above do not remove
+
+The working-copy bound is still the conservative origin-node allowance plus one (TD-42); the final-result node prediction stays a
+lower bound (TD-62); the intermediate shape gate runs when the working view is rebuilt, so an oversized intermediate model is
+materialized once before it is refused (TD-65); and a command still cannot name a container this transaction created.
 
 ### 19.6 Cumulative charges (Q08, smallest applying allowance over the whole list)
 

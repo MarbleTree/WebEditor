@@ -5,8 +5,9 @@ the three text mutation primitives are implemented at WE-M1.4.2 and accepted at 
 mutation primitives are implemented at WE-M1.4.3** and accepted at the WE-M1.4.3-R1 architectural closure with its entry
 correction; **the two mark mutation primitives are implemented at WE-M1.4.4** and hardened at WE-M1.4.4-R1, which is **finally
 accepted and closed** through its mandatory entry corrections C01 and C02; **atomic multi-command execution is implemented at
-WE-M1.4.5** and submitted for architectural review before WE-M1.4.6 begins)
-**Date:** 2026-12-07 (WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+WE-M1.4.5** and hardened at **WE-M1.4.5-R1** (mapping composition and transaction safety hardening), both submitted for
+architectural review before WE-M1.4.6 begins)
+**Date:** 2026-12-07 (WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -552,3 +553,26 @@ with all 1,868 inherited tests green and **thirteen** inherited assertions acros
 documented individually in `WE-M1.4.5-Completion.md` §8. WE-M1.4.5 is **not** described as finally accepted anywhere in this
 ADR; it is ready for architectural review, and WE-M1.4.6 remains unauthorized pending that review. Full report:
 `WE-M1.4.5-Completion.md`; plan: `WE-M1.4.5-MultiCommandPlan.md`.
+
+## WE-M1.4.5-R1 amendments (mapping composition and transaction safety hardening)
+
+No decision AD-01…AD-12 is reversed, amended or reinterpreted. WE-M1.4.5-R1 **corrects the realisation** of AD-03, AD-04
+and AD-12 in three ways the approved architecture already required and the WE-M1.4.5 implementation had not fully delivered,
+and it adds no public entry point, no command kind, no status, no diagnostic code and no allowance key.
+
+| Area | Correction |
+|---|---|
+| Replay lifecycle (AD-04) | F01: rebound suppression is **stage-local**. A structural step that relocates a position suppresses only the correction group anchored to that same stage; every later stage corrects the relocated position normally. Before the correction the flag persisted across stages, so a rebound by an earlier command silently skipped the address shifts a later command produced — a mapped target could land in unrelated content that would have **accepted** the offset. Public mapping and subsequent-command resolution share the same corrected `replayThrough` |
+| Mapping representation (AD-03) | F02, resolving TD-64: stage-relative pre- and post-transformation paths are kept in engine-owned frozen `StageReplay` records, and each **published** address is qualified by the snapshot that actually names it. `MappingStepRecord.container` becomes `SnapshotAddress \| null` — the only public record change, with its compatibility impact recorded in `WE-M1.4.5-R1-MappingPlan.md` and `migration-log-v2.md`. No transaction-local working-view token escapes, and single-command mapping behaviour is byte-identical |
+| Correction provenance | F03: net origin→result corrections are composed through a transaction-local **occurrence ledger** (`originPath`, `current`, `retired`, `enumerated`) rather than path-key membership, so a created occurrence is never published as if it had an origin address and a retired occurrence is never published as a surviving correction, while all actual correction-enumeration work is still charged |
+| Intermediate bounds (AD-01/AD-09) | F04: the working-copy size bound is measured in the **complete canonical model-node** domain through the accepted shape gate, and the inherited per-run text-length rule is enforced on every intermediate state, because a structural walk counts strictly fewer things than the canonical model-node count. Final canonical validation stays mandatory |
+| Accounting (AD-12) | F05: a command that performs chargeable planning work may not bypass the affected-occurrence allowance by returning no-change; a command whose completed plan proves a canonical change refuses a spent mapping-step allowance **before** materializing a result it could not publish; and refusal prose reports the remaining allowance, which is what the implementation compares against |
+| Consequence for callers | a mapping's published addresses are now trustworthy per-snapshot rather than per-stage, a step container can be `null` when its container was created and retired inside the transaction, and an intermediate state can no longer exceed the inherited canonical model-node allowance unnoticed. A command still cannot name a container this transaction created |
+
+Verification: four new permanent suites `tests/m14-5-r1-rebound.test.ts` (13), `tests/m14-5-r1-records.test.ts` (17),
+`tests/m14-5-r1-intermediate.test.ts` (12) and `tests/m14-5-r1-accounting.test.ts` (17); full suite **93 files / 2,014 tests**,
+exit 0, with all 1,955 inherited tests green and **six** further inherited assertions in `tests/m14-5-atomicity.test.ts` and
+`tests/m14-5-mapping.test.ts` superseded with recorded justification (the model-node bound domain, the preflight refusal point,
+and the nullable step container). WE-M1.4.5 and WE-M1.4.5-R1 are **not** described as finally accepted anywhere in this ADR;
+they are ready for architectural review, and WE-M1.4.6 remains unauthorized pending that review. Full report:
+`WE-M1.4.5-R1-Completion.md`; plan: `WE-M1.4.5-R1-MappingPlan.md`.

@@ -324,7 +324,7 @@ documented rather than designed. No other policy was invented.
 
 | Limitation | Status |
 |---|---|
-| **TD-64** — a split's created-tail path is post-step coordinate space and can become stale relative to the final result when a later command shifts that tail | **New debt, recorded in `WE-TECHNICAL-DEBT.md` §22.** Not claimed resolved. |
+| **TD-64** — a split's created-tail path is post-step coordinate space and can become stale relative to the final result when a later command shifts that tail | **New debt at this checkpoint, recorded in `WE-TECHNICAL-DEBT.md` §22.** Not claimed resolved **by WE-M1.4.5**. WE-M1.4.5-R1 (F02) resolves it: internal replay records are stage-relative and every published address is qualified by the snapshot that actually names it — see `WE-M1.4.5-R1-Completion.md` §4 and `WE-TECHNICAL-DEBT.md` §23. |
 | **TD-42** — the full-copy working copy is not optimized | **Retained**, and its cost is now paid once per transaction rather than once per command; the measurement rows show it scaling with the model. |
 | **TD-52** — compact structural mapping | **Retained unchanged.** |
 | Cross-container delete, replace and formatting | Still refused; a mapped selection that becomes cross-container refuses. |
@@ -350,7 +350,7 @@ DJSON specification changed.
 | 2 | All authorized command families compose in supplied order | **Yes** — seven kinds, mixed-family transactions pinned. |
 | 3 | Origin-coordinate ownership is preserved | **Yes** — normalization and proof against the origin, mapping through actual transformations. |
 | 4 | Current-state resolution never consumes stale origin-derived information | **Yes** — `workingState.ts` over the private copy, rebuilt on every content change; the primitives' surface is the six-member `SnapshotSurface`. |
-| 5 | Ordered mapping composition is correct | **Yes** for the accepted rules — per-command correction groups replayed in sequence; **TD-64** recorded as a limitation. |
+| 5 | Ordered mapping composition is correct | **Yes** for the accepted rules — per-command correction groups replayed in sequence; **TD-64** recorded as a limitation at this checkpoint and hardened by **WE-M1.4.5-R1** (stage-local rebound, stage-relative records, occurrence provenance). |
 | 6 | Transaction-wide resource accounting is enforced | **Yes** — all eight allowances measured at their cumulative boundaries. |
 | 7 | Failure atomicity is established | **Yes** — first / middle / final failure, gate failure, resource and protected-content refusals after earlier successes, all publishing nothing. |
 | 8 | No-change and content-restoring semantics documented and tested | **Yes** — §10 plus `tests/m14-5-no-change.test.ts`. |

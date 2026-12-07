@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.14 | Date: 2026-12-07 | Status: current for WE-M1.4.5 (atomic multi-command execution over the WE-M1.4.4 command families: `insertText`, `deleteText`, `replaceText`, `splitParagraph`, `mergeParagraph`, `setMarks`, `clearMarks`)
+Revision: 1.15 | Date: 2026-12-07 | Status: current for WE-M1.4.5-R1 (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteText`, `replaceText`, `splitParagraph`, `mergeParagraph`, `setMarks`, `clearMarks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -56,6 +56,17 @@ copy, publishing at most one committed result snapshot and one composed forward 
 interleaved with the steps they follow. No entry point, signature, result shape, allowance key or diagnostic code changed;
 `transaction.primitiveUnavailable` is retired for command lists (the code remains defined and is no longer produced by this
 path), and every public command coordinate still belongs to the origin snapshot. See §9.1 and §9.6.
+
+Revision 1.15 records WE-M1.4.5-R1 mapping composition and transaction safety hardening. **No entry point, signature,
+allowance key or diagnostic code changes, and one public record field widens:** `MappingStepRecord.container` becomes
+`SnapshotAddress | null`, because a step whose container was both created and retired inside the same transaction has no
+name in either published snapshot and publishing a plausible-but-unestablished address would claim an ownership the
+transaction never established. Consequence for callers: code that reads `step.container.path` must now handle `null`
+(`targetContainer` was already nullable, so this is the same convention). Every address a caller **can** read is now
+qualified by the snapshot that actually names it — origin-qualified, result-qualified, or null — and the stage-relative
+paths that ordered replay needs stay inside engine-owned frozen internal records. Mapping replay is also corrected so that
+a structural relocation suppresses only that stage's own correction group, and the intermediate working model is now bounded
+by the complete canonical model-node allowance rather than the narrower structural-walk count. See §9.2 and §9.5.
 
 ---
 
@@ -453,7 +464,7 @@ frozen — caller records stay writable and unmodified, while engine-owned norma
 |---|---|
 | always | `status`, `transaction: TransactionResult \| null`, `mapping: TransactionMapping \| null`, `diagnostics: Finding[]`, `truncated: boolean` |
 | statuses | `applied`, `no-change`, `refused`, `snapshot-mismatch` (the existing identity status, reused not invented) |
-| `TransactionResult` | `originSnapshotId`, `resultSnapshotId`, `commandsApplied`, `steps: MappingStepRecord[]`, `addressCorrections: AddressCorrection[]`, `budget: TransactionBudgetUsed` |
+| `TransactionResult` | `originSnapshotId`, `resultSnapshotId`, `commandsApplied`, `steps: MappingStepRecord[]`, `addressCorrections: AddressCorrection[]`, `budget: TransactionBudgetUsed`. From WE-M1.4.5-R1 a step's `container` is `SnapshotAddress | null` (see the revision 1.15 note); `targetContainer` was already nullable |
 
 `applied` carries a new validated snapshot and a usable mapping; `no-change` returns the **original snapshot identity**
 with an identity mapping and `commandsApplied: 0`; `refused` publishes neither. A failed command or a failed final
@@ -539,12 +550,17 @@ exceeds the allowance. Measured consequence: a 2,000-paragraph document refuses 
 WE-M1.4.5 makes the eight allowances **transaction-wide**: they are charged cumulatively across the whole command list and are
 never reset per command, so a list of *n* commands pays *n* times for the work each command performs. Repeated work on the same
 occurrence is charged again when the transaction performs that work again (formatting one occurrence and then clearing it charges
-the occurrence twice). `maxMappingSteps` counts one step per executed command that actually changes canonical content, and
+the occurrence twice). From WE-M1.4.5-R1 a command that performs chargeable planning work may not bypass the affected-occurrence
+allowance by returning no-change — a no-change mark command charges the origin occurrences it actually inspected — and a
+command whose completed plan proves a canonical change refuses a spent `maxMappingSteps` allowance inside its own primitive,
+before materializing a result it could not publish, while a no-change command pays no mapping step at all. `maxMappingSteps` counts one step per executed command that actually changes canonical content, and
 `maxAddressCorrections` pays for every correction the bounded enumeration must visit across **all** structural commands in the
 list, which is why two splits publish 2 records but pay for 4. `maxWorkingCopyNodes` and `maxResultNodes` stay **size** constraints
 rather than cumulative sums: the working-copy allowance bounds the intermediate model at every point in the list, so an oversized
-intermediate model refuses even when a later command would shrink it, and the result allowance bounds only the final model. No new
-allowance key was introduced.
+intermediate model refuses even when a later command would shrink it, and the result allowance bounds only the final model. From
+WE-M1.4.5-R1 the intermediate bound is measured in the **complete canonical model-node domain** through the accepted shape gate
+(the structural walk remains only the cheap first bound, and it counts strictly fewer things), and the inherited per-run text-length
+rule is enforced on every intermediate state as well. No new allowance key was introduced.
 
 ### 9.5 Mapping
 
@@ -558,8 +574,13 @@ through the accepted selection contract; `normalize` is applied only when explic
 selection normalization applies to the single caret against the result snapshot. Nothing a caller can reach is published
 inside a mapping: addresses, structural path steps, step and correction records and nested mark values are engine-owned
 frozen copies, and caller records stay writable and unmodified. `changed`, `anchorChanged` and `focusChanged` are
-full-position comparisons (path, offset or affinity) taken after explicit normalization. See
-`milestones/WE-M1.4-PositionMappingContract.md` §2, §6, §7 and §10.
+full-position comparisons (path, offset or affinity) taken after explicit normalization. From WE-M1.4.5-R1 the replay is
+**stage-local** in two respects: a structural step that relocates a position suppresses only that stage's own correction
+group, so a later command's address shifts still apply; and each published address is qualified by the snapshot that actually
+names it, decided through the transaction's occurrence ledger, so a stage-relative path is never presented as an origin or
+result address. The published `addressCorrections` list names only occurrences that were enumerated, have a genuine origin
+address and were not retired by this transaction. See
+`milestones/WE-M1.4-PositionMappingContract.md` §2, §6, §7, §10 and §20.
 
 WE-M1.4.3 adds the `split` and `merge` step kinds to the same replay surface. Split at `P` keeps offsets before `P` in the
 original paragraph, moves offsets after `P` to the tail at offset − `P`, keeps `upstream` affinity at the original end and
