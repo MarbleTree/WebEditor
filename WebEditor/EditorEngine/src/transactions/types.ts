@@ -18,7 +18,7 @@ import { WireLimitOverrides } from '../validation/limits';
 import { TransactionLimitOverrides } from './limits';
 import { LOOKUP_STATUS } from '../identity/types';
 import { Finding, SEVERITY_ERROR } from '../validation/diagnostics';
-import { SnapshotAddress } from '../traversal/types';
+import { SnapshotAddress, StructuralPath } from '../traversal/types';
 import { ColorValue } from '../model/kinds';
 import { COLLAPSE_TARGET, DocumentPosition, DocumentSelection, PositionContext, SELECTION_DIRECTION } from '../selection/types';
 
@@ -200,18 +200,33 @@ export const MAPPING_STEP_KIND = {
 
 /**
  * One executed command's actual position transformation, recorded from what ran. A text step is the
- * half-open origin range `[startOffset, endOffset)` it removed and the logical length it inserted; a
- * structural step also names the result container the tail moved into, or null when nothing moved.
+ * half-open range `[startOffset, endOffset)` it removed and the logical length it inserted; a structural
+ * step also names the container the tail moved into, or the container it retired.
+ *
+ * WE-M1.4.5-R1 (F02) amends the address contract. In a multi-command transaction a step's container is
+ * recorded in the coordinate space that existed while that step ran, which is neither the origin's space
+ * nor the result's space once an earlier command has moved anything. The published record therefore carries
+ * the address that space's occurrence resolves to, and `null` when the content it names has no name in
+ * either published snapshot - a container an earlier command created and a later one retired.
  */
 export interface MappingStepRecord {
     readonly kind: string;
-    /** The origin-qualified container the step acted in. */
-    readonly container: SnapshotAddress;
+    /**
+     * The container the step acted in, qualified by the snapshot that actually names it: origin-qualified
+     * when the occurrence has an origin occurrence, result-qualified when it was created inside this
+     * transaction and survives into the result, or null when it was created and retired inside it.
+     */
+    readonly container: SnapshotAddress | null;
     readonly startOffset: number;
     readonly endOffset: number;
     readonly removedLength: number;
     readonly insertedLength: number;
-    /** The result-qualified container a split moved content into, or null. */
+    /**
+     * A split's created tail, result-qualified when that tail survives into the result and null when a
+     * later command retired it; a merge's retired container, origin-qualified when it has an origin
+     * occurrence and null when the retired container was itself created inside this transaction; null for
+     * every text and mark step.
+     */
     readonly targetContainer: SnapshotAddress | null;
     /** The affinity the executed command used at an ambiguous boundary. */
     readonly affinity: string;
@@ -225,6 +240,39 @@ export interface MappingStepRecord {
 export interface AddressCorrection {
     readonly origin: SnapshotAddress;
     readonly result: SnapshotAddress;
+}
+
+/**
+ * WE-M1.4.5-R1 (F02): the engine-owned replay record for one executed stage. A stage's step and correction
+ * group are recorded in the coordinate spaces that existed immediately before and immediately after that
+ * stage ran, so they are carried as bare structural paths: a stage-relative path is not an origin address
+ * and not a result address, and giving it a snapshot identity would claim something the transaction never
+ * established. These records are copied and frozen by the publication path, are reachable only from the
+ * engine's own mapping state, and never appear in a public record.
+ */
+export interface StageStepRecord {
+    readonly kind: string;
+    /** The container the stage acted in, in the PRE-stage space. */
+    readonly container: StructuralPath;
+    readonly startOffset: number;
+    readonly endOffset: number;
+    readonly removedLength: number;
+    readonly insertedLength: number;
+    /** A split's created tail in the POST-stage space; a merge's retired container in the PRE-stage space. */
+    readonly targetContainer: StructuralPath | null;
+    readonly affinity: string;
+}
+
+/** One stage's structural address correction, in that stage's own PRE-stage and POST-stage spaces. */
+export interface StageCorrection {
+    readonly origin: StructuralPath;
+    readonly result: StructuralPath;
+}
+
+/** The ordered replay data a published mapping carries internally. */
+export interface StageReplay {
+    readonly steps: StageStepRecord[];
+    readonly groups: StageCorrection[][];
 }
 
 /** The public shape of a published mapping. The implementation that produces it is module-private. */

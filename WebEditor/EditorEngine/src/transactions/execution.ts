@@ -145,7 +145,7 @@ import { applyTextMutationCommand, isLogicallyEmptyTextEdit } from './textMutati
 import { applyStructuralMutationCommand } from './structuralMutation';
 import { applyMarkMutationCommand } from './markMutation';
 import { DocumentModel } from '../model/kinds';
-import { AddressCorrection, MappingStepRecord } from './types';
+import { AddressCorrection, MappingStepRecord, MAPPING_STEP_KIND, StageCorrection, StageReplay, StageStepRecord } from './types';
 import { frozenSnapshotAddress } from '../traversal/types';
 
 /**
@@ -416,17 +416,45 @@ function refusalMessage(diagnostics: Finding[]): string {
 }
 
 /**
- * One command's actual transformation, recorded as a mapping step in the coordinate space that existed while
- * the command ran. Its container and, for a merge, its retired container are read from the space BEFORE the
- * step; a split's created tail is read from the space AFTER it, which is what the accepted split rule expects.
- * While the transaction runs these addresses carry the private working view's token, and every one of them is
- * re-qualified with a snapshot identity at publication, so no transaction-local token can escape.
+ * WE-M1.4.5-R1 (F03): one ID-bearing OCCURRENCE the transaction has reason to know about, tracked by identity
+ * rather than by path key. Path membership cannot establish provenance: a container an earlier command created
+ * can occupy a path an origin occurrence used to hold, and a container a merge retired can keep a path key that
+ * later stages then move on behalf of something else entirely.
+ *
+ * `originPath` is null for content an earlier command in this transaction created, which is what keeps a created
+ * occurrence from ever being published as if it had an origin address. `retired` is set when a merge removed the
+ * occurrence, which is what keeps a retired occurrence from being published as a surviving origin -> result
+ * correction. `enumerated` records that some stage's correction group named it, which is the accepted rule for
+ * which addresses the net list covers.
+ *
+ * `current` is kept in the space that exists right now, so it is stage-relative while the transaction runs and
+ * becomes a result path once the result snapshot is built.
  */
-interface TrackedAddress {
-    /** The origin snapshot's address, kept in the origin's own coordinate space. */
-    origin: StructuralPath;
-    /** Where that address sits now, followed through every later correction that moved it. */
+interface Occurrence {
+    originPath: StructuralPath | null;
     current: StructuralPath;
+    retired: boolean;
+    enumerated: boolean;
+}
+
+/**
+ * True when `key` names a location inside a container this transaction created, so the occurrence it names has
+ * no origin address even though no earlier stage enumerated it.
+ */
+function createdInsideTransaction(preStage: Map<string, Occurrence>, key: string): boolean {
+    for (const entry of preStage) {
+        if (entry[1].originPath !== null) {
+            continue;
+        }
+
+        const ancestor = entry[0];
+
+        if (ancestor !== '' && key !== ancestor && key.startsWith(ancestor + '/')) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**
@@ -478,7 +506,7 @@ interface MappedCommandCheck {
  * maps its anchor and focus separately and keeps their roles. A target with no unambiguous destination, and a
  * container an earlier command retired, claim nothing: the whole transaction refuses.
  */
-function mapCommandIntoWorkingState(command: TransactionCommand, origin: Snapshot, workingToken: string, steps: MappingStepRecord[], groups: AddressCorrection[][]): CommandMapping {
+function mapCommandIntoWorkingState(command: TransactionCommand, origin: Snapshot, workingToken: string, steps: StageStepRecord[], groups: StageCorrection[][]): CommandMapping {
     const refused = (status: string, code: string, message: string, diagnostics: Finding[] = []): CommandMapping => ({ ok: false, command: null, status, code, message, diagnostics });
 
     if (command.kind === COMMAND_KIND.insertText || command.kind === COMMAND_KIND.splitBlock) {
@@ -810,13 +838,18 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     let workingView = initialView.view as WorkingView;
 
     // What actually executed, in execution order: one step per command that changed the document, and the address
-    // corrections that command published. Both carry the private working view's token while the transaction runs,
-    // and every one of them is re-qualified with a snapshot identity at publication.
-    const steps: MappingStepRecord[] = [];
-    const groups: AddressCorrection[][] = [];
-    // The net address correction the published mapping reports: each entry follows one origin address through
-    // every later correction that moved it.
-    const tracked: TrackedAddress[] = [];
+    // corrections that command published. WE-M1.4.5-R1 (F02) records these as STAGE-RELATIVE paths rather than
+    // working-view-qualified addresses: from the second command onward the space a stage ran in is neither the
+    // origin's nor the result's, so there is no snapshot identity that could honestly qualify them, and no
+    // transaction-local token is created for a later stage to leak.
+    const steps: StageStepRecord[] = [];
+    const groups: StageCorrection[][] = [];
+    // WE-M1.4.5-R1 (F03): the occurrences the transaction knows about, in first-encounter order, which is the
+    // order the published net correction list uses.
+    const occurrences: Occurrence[] = [];
+    // The occurrence each published step acted in and each step's created or retired container resolves to, so
+    // publication can answer which snapshot actually names that step's content.
+    const provenance: { container: Occurrence | null; target: Occurrence | null }[] = [];
 
     let commandsApplied = 0;
 
@@ -864,7 +897,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         let endOffset = 0;
         let affinity = '';
         let changed = false;
-        let group: AddressCorrection[] = [];
+        let group: StageCorrection[] = [];
 
         if (command.kind === COMMAND_KIND.splitBlock || command.kind === COMMAND_KIND.mergeBlocks) {
             const outcome = applyStructuralMutationCommand(model, workingView, command as SplitBlockCommand | MergeBlocksCommand, remaining, resultModelLimits);
@@ -881,8 +914,9 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
             endOffset = outcome.endOffset;
             affinity = outcome.affinity;
 
+            // WE-M1.4.5-R1 (F02): the correction pair stays in this stage's own PRE-stage and POST-stage spaces.
             for (const correction of outcome.corrections) {
-                group.push(Object.freeze({ origin: frozenSnapshotAddress(workingView.identity, correction.origin), result: frozenSnapshotAddress(workingView.identity, correction.result) }) as unknown as AddressCorrection);
+                group.push(Object.freeze({ origin: correction.origin, result: correction.result }) as unknown as StageCorrection);
             }
 
             affectedRemaining -= outcome.affectedOccurrences;
@@ -930,64 +964,129 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
 
         mappingStepsRemaining -= 1;
 
-        if (step !== null) {
-            steps.push(step);
-        } else {
-            steps.push(Object.freeze({
+        // 10d-5. WE-M1.4.5-R1 (F02): record the stage in the coordinate spaces it actually ran in. The container
+        // and, for a merge, the retired container are read from the space BEFORE this stage; a split's created tail
+        // from the space AFTER it. They are bare structural paths, because no published snapshot names where this
+        // stage sat once an earlier command moved anything.
+        const stageStep: StageStepRecord = step === null
+            ? Object.freeze({
                 kind: stepKind,
-                container: frozenSnapshotAddress(workingView.identity, containerPath as StructuralPath),
+                container: containerPath as StructuralPath,
                 startOffset,
                 endOffset,
                 removedLength: 0,
                 insertedLength: 0,
-                targetContainer: targetPath === null ? null : frozenSnapshotAddress(workingView.identity, targetPath),
+                targetContainer: targetPath,
                 affinity,
-            }) as unknown as MappingStepRecord);
-        }
+            }) as unknown as StageStepRecord
+            : Object.freeze({
+                kind: step.kind,
+                container: (step.container as SnapshotAddress).path,
+                startOffset: step.startOffset,
+                endOffset: step.endOffset,
+                removedLength: step.removedLength,
+                insertedLength: step.insertedLength,
+                targetContainer: step.targetContainer === null ? null : (step.targetContainer as SnapshotAddress).path,
+                affinity: step.affinity,
+            }) as unknown as StageStepRecord;
 
-        groups.push(group);
-        commandsApplied += 1;
+        // 10d-6. WE-M1.4.5-R1 (F03): the occupancy that existed before this stage ran. A stage correction is
+        // attributed to the OCCURRENCE standing at that path, not to the path key itself, so a container an earlier
+        // command created is never mistaken for the origin occurrence that used to hold the path.
+        const preStage = new Map<string, Occurrence>();
 
-        // 10d-5. The net correction the published mapping reports. One command's corrections form a simultaneous
-        // partial map from the paths that existed before it to the paths that exist after it, so every tracked address
-        // is moved by looking its current path up in that map once; applying the corrections one at a time instead
-        // would let a shift a command published for a newly created container be mistaken for the shift of an origin
-        // address that happens to sit at the same path. A correction whose origin path is not where any tracked address
-        // currently sits names content that has no origin address - a container an earlier command created - unless that
-        // path is already claimed as some tracked address's origin, in which case the address it names has already
-        // moved elsewhere and the correction adds no entry.
-        const before = new Set<string>();
-        const claimed = new Set<string>();
-
-        for (const entry of tracked) {
-            before.add(pathKey(entry.current));
-            claimed.add(pathKey(entry.origin));
-        }
-
-        const remap = new Map<string, StructuralPath>();
-
-        for (const correction of group) {
-            remap.set(pathKey(correction.origin.path), correction.result.path);
-        }
-
-        for (const entry of tracked) {
-            const destination = remap.get(pathKey(entry.current));
-
-            if (destination !== undefined) {
-                entry.current = destination;
-            }
-        }
-
-        for (const correction of group) {
-            const key = pathKey(correction.origin.path);
-
-            if (before.has(key) || claimed.has(key)) {
+        for (const occurrence of occurrences) {
+            if (occurrence.retired) {
                 continue;
             }
 
-            tracked.push({ origin: correction.origin.path, current: correction.result.path });
-            claimed.add(key);
+            preStage.set(pathKey(occurrence.current), occurrence);
         }
+
+        const containerOccurrence = preStage.get(pathKey(stageStep.container)) ?? null;
+        let targetOccurrence: Occurrence | null = null;
+
+        // A merge retires the occurrence it names, and every known occurrence nested inside it. A retired
+        // occurrence stops moving with later stages and never reaches the published net correction list, because
+        // it has no address in the result.
+        if (stageStep.kind === MAPPING_STEP_KIND.merge && stageStep.targetContainer !== null) {
+            const retiredKey = pathKey(stageStep.targetContainer);
+
+            targetOccurrence = preStage.get(retiredKey) ?? null;
+
+            for (const entry of preStage) {
+                if (entry[1] === targetOccurrence || entry[1].retired) {
+                    continue;
+                }
+
+                if (entry[0] !== retiredKey && entry[0].startsWith(retiredKey + '/')) {
+                    entry[1].retired = true;
+                }
+            }
+
+            if (targetOccurrence !== null) {
+                targetOccurrence.retired = true;
+            }
+        }
+
+        // One stage's corrections form a SIMULTANEOUS partial map from the paths that existed before it to the
+        // paths that exist after it, so every known occurrence is moved by looking its current path up in that map
+        // exactly once; applying the corrections one at a time would let a shift move the same occurrence twice.
+        const remap = new Map<string, StructuralPath>();
+
+        for (const correction of group) {
+            remap.set(pathKey(correction.origin), correction.result);
+        }
+
+        for (const occurrence of occurrences) {
+            if (occurrence.retired) {
+                continue;
+            }
+
+            const destination = remap.get(pathKey(occurrence.current));
+
+            if (destination !== undefined) {
+                occurrence.current = destination;
+            }
+        }
+
+        // A correction whose origin path no known occurrence occupied names an origin container this stage moved
+        // that no earlier stage had enumerated, so it enters the ledger with that path as its origin. The exception
+        // is a path inside a container this transaction created: that occurrence has no origin address, and publishing
+        // it as though it did is the F03 defect this ledger removes.
+        for (const correction of group) {
+            const key = pathKey(correction.origin);
+
+            if (preStage.has(key)) {
+                continue;
+            }
+
+            occurrences.push({
+                originPath: createdInsideTransaction(preStage, key) ? null : correction.origin,
+                current: correction.result,
+                retired: false,
+                enumerated: true,
+            });
+        }
+
+        // A split creates an occurrence. It has no origin address, so it can never be published as a net origin ->
+        // result correction, but it is followed through every later stage, because the step that created it needs
+        // the result address the tail ends up at.
+        if (stageStep.kind === MAPPING_STEP_KIND.split && stageStep.targetContainer !== null) {
+            targetOccurrence = {
+                originPath: null,
+                current: stageStep.targetContainer,
+                retired: false,
+                enumerated: false,
+            };
+
+            occurrences.push(targetOccurrence);
+        }
+
+        steps.push(stageStep);
+        groups.push(group);
+        provenance.push({ container: containerOccurrence, target: targetOccurrence });
+        commandsApplied += 1;
 
         // 10d-6. Rebuild the current-state resolution surface over the model this command changed, so the next
         // command resolves against the state that actually exists rather than the one a previous command started
@@ -1045,54 +1144,77 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     }
 
     // 10g. Publication. The mapping records what actually executed, in the order the commands ran; it is never
-    // inferred by comparing the origin and result snapshots, and never derived from a text diff. Each step's
-    // correction group is anchored to the step that published it, so a replay applies a structural address shift
-    // at that shift's point in the sequence rather than as one global phase after every text and mark step (TD-55).
-    // Every address is re-qualified here: a path that existed before its step carries the ORIGIN snapshot's identity
-    // and a path that only exists after its step - a split's created tail, a correction's result - carries the
-    // RESULT snapshot's identity, so no transaction-local working token reaches a published record.
+    // inferred by comparing the origin and result snapshots, and never derived from a text diff. The ordered
+    // correction groups stay INTERNAL and stage-relative (TD-55), so a replay applies a structural address shift
+    // at that shift's point in the sequence rather than as one global phase after every text and mark step.
+    //
+    // WE-M1.4.5-R1 (F02): a published address is qualified by the snapshot that actually NAMES it, which the
+    // occurrence ledger decides. A stage-relative path is not an origin address and not a result address, so
+    // stamping one with either identity would claim an address the transaction never established. Each step's
+    // container resolves through the occurrence that stood there: origin-qualified when that occurrence has an
+    // origin address, result-qualified when it is content this transaction created that survives into the result,
+    // and null when it was created and retired inside this transaction and so has no name in either snapshot.
     const publishedSteps: MappingStepRecord[] = [];
-    const publishedGroups: AddressCorrection[][] = [];
 
     for (let index = 0; index < steps.length; index += 1) {
         const recorded = steps[index];
-        const isSplit = recorded.kind === 'split';
+        const entry = provenance[index];
+        let containerAddress: SnapshotAddress | null = null;
+
+        if (entry.container === null) {
+            // No stage ever enumerated this step's container, so no stage moved it: its path is still the address
+            // the origin snapshot gives it.
+            containerAddress = origin.snapshotAddress(recorded.container);
+        } else if (entry.container.originPath !== null) {
+            containerAddress = origin.snapshotAddress(entry.container.originPath);
+        } else if (!entry.container.retired) {
+            containerAddress = frozenSnapshotAddress(built.snapshot.identity, entry.container.current);
+        }
+
+        let targetAddress: SnapshotAddress | null = null;
+
+        if (entry.target !== null) {
+            if (recorded.kind === MAPPING_STEP_KIND.split) {
+                // The created tail has no origin address; it is named by the result, or by nothing at all once
+                // a later command has retired it.
+                targetAddress = entry.target.retired ? null : frozenSnapshotAddress(built.snapshot.identity, entry.target.current);
+            } else if (entry.target.originPath !== null) {
+                // A merge's retired container is named by the origin, unless it was itself created in this
+                // transaction, in which case it never had an origin address to name it by.
+                targetAddress = origin.snapshotAddress(entry.target.originPath);
+            }
+        }
 
         publishedSteps.push(Object.freeze({
             kind: recorded.kind,
-            container: origin.snapshotAddress(recorded.container.path),
+            container: containerAddress,
             startOffset: recorded.startOffset,
             endOffset: recorded.endOffset,
             removedLength: recorded.removedLength,
             insertedLength: recorded.insertedLength,
-            targetContainer: recorded.targetContainer === null ? null : (isSplit ? frozenSnapshotAddress(built.snapshot.identity, recorded.targetContainer.path) : origin.snapshotAddress(recorded.targetContainer.path)),
+            targetContainer: targetAddress,
             affinity: recorded.affinity,
         }) as unknown as MappingStepRecord);
-
-        const qualified: AddressCorrection[] = [];
-
-        for (const correction of groups[index]) {
-            qualified.push(Object.freeze({
-                origin: origin.snapshotAddress(correction.origin.path),
-                result: frozenSnapshotAddress(built.snapshot.identity, correction.result.path),
-            }) as unknown as AddressCorrection);
-        }
-
-        publishedGroups.push(qualified);
     }
 
-    // The net correction list the published mapping reports. The accepted representation keeps an address that ends
-    // where it started, so the set covers every ID-bearing address the enumeration reached, in document order.
+    // The net correction list the published mapping reports: the enumerated occurrences that have a genuine origin
+    // address and that this transaction did not retire, each followed to where it ends up in the result. Content a
+    // command created is excluded, and so is content a command retired, which is what F03 requires; the per-stage
+    // corrections that enumerated them stay available to the replay even though they never appear here.
     const corrections: AddressCorrection[] = [];
 
-    for (const entry of tracked) {
+    for (const occurrence of occurrences) {
+        if (!occurrence.enumerated || occurrence.originPath === null || occurrence.retired) {
+            continue;
+        }
+
         corrections.push(Object.freeze({
-            origin: origin.snapshotAddress(entry.origin),
-            result: frozenSnapshotAddress(built.snapshot.identity, entry.current),
+            origin: origin.snapshotAddress(occurrence.originPath),
+            result: frozenSnapshotAddress(built.snapshot.identity, occurrence.current),
         }) as unknown as AddressCorrection);
     }
 
-    const mapping = publishMapping(origin, built.snapshot, publishedSteps, corrections, publishedGroups);
+    const mapping = publishMapping(origin, built.snapshot, publishedSteps, corrections, { steps, groups } as unknown as StageReplay);
 
     return {
         status: TRANSACTION_STATUS.applied,

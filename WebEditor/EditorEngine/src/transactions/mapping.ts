@@ -42,6 +42,9 @@ import {
     AddressCorrection,
     DEFAULT_COLLAPSE_TARGET,
     MAPPING_STEP_KIND,
+    StageCorrection,
+    StageReplay,
+    StageStepRecord,
     MAP_POSITION_OPTION_KEYS,
     MAP_SELECTION_OPTION_KEYS,
     MAPPING_STATUS,
@@ -82,12 +85,18 @@ interface MappingInternalState {
     steps: MappingStepRecord[];
     corrections: AddressCorrection[];
     /**
-     * WE-M1.4.5 (TD-55): the corrections anchored to each step, in execution order. A structural address
-     * shift must be visible to the steps that run after it, so a replay applies a step's own group at that
-     * step's point rather than applying one global table after every step. The published `corrections` list
-     * stays the composed net origin -> result pairs; this array is the internal ordered form.
+     * WE-M1.4.5 (TD-55): the ordered replay data. A structural address shift must be visible to the steps that
+     * run after it, so a replay applies a stage's own group at that stage's point rather than applying one
+     * global table after every step.
+     *
+     * WE-M1.4.5-R1 (F02): the ordered form is stage-relative and carries bare structural paths, not snapshot
+     * addresses. A stage's paths name places in the state that existed around that stage, which is neither the
+     * origin's space nor the result's space once an earlier command moved anything, so stamping them with a
+     * published snapshot identity would claim an address the transaction never established. The published
+     * `corrections` list stays the composed net origin -> result pairs.
      */
-    groups: AddressCorrection[][];
+    stageSteps: StageStepRecord[];
+    groups: StageCorrection[][];
 }
 
 export function isOwnedMapping(candidate: unknown): boolean {
@@ -102,7 +111,7 @@ export function isOwnedMapping(candidate: unknown): boolean {
  * snapshots are proved owned before publication, because a mapping is only ever built from snapshots
  * the snapshot layer published.
  */
-export function publishMapping(origin: Snapshot, result: Snapshot, steps: MappingStepRecord[], corrections: AddressCorrection[], groups: AddressCorrection[][] | null = null): TransactionMapping {
+export function publishMapping(origin: Snapshot, result: Snapshot, steps: MappingStepRecord[], corrections: AddressCorrection[], replay: StageReplay | null = null): TransactionMapping {
     if (!isOwnedSnapshot(origin) || !isOwnedSnapshot(result)) {
         throw new TypeError('publishMapping binds a snapshot the snapshot layer never published; a mapping may only bind snapshots whose content and limits are verified.');
     }
@@ -122,21 +131,37 @@ export function publishMapping(origin: Snapshot, result: Snapshot, steps: Mappin
         }) as unknown as MappingStepRecord);
     }
 
-    const frozenCorrections: AddressCorrection[] = [];
-    const suppliedGroups = groups === null ? legacyGroups(steps, corrections) : groups;
-    const frozenGroups: AddressCorrection[][] = [];
+    const supplied = replay === null ? legacyStage(steps, corrections) : replay;
 
-    for (const group of suppliedGroups) {
-        const frozenGroup: AddressCorrection[] = [];
+    const stageSteps: StageStepRecord[] = [];
+
+    for (const recorded of supplied.steps) {
+        stageSteps.push(Object.freeze({
+            kind: recorded.kind,
+            container: copyPath(recorded.container),
+            startOffset: recorded.startOffset,
+            endOffset: recorded.endOffset,
+            removedLength: recorded.removedLength,
+            insertedLength: recorded.insertedLength,
+            targetContainer: recorded.targetContainer === null ? null : copyPath(recorded.targetContainer),
+            affinity: recorded.affinity,
+        }) as unknown as StageStepRecord);
+    }
+
+    const frozenCorrections: AddressCorrection[] = [];
+    const frozenGroups: StageCorrection[][] = [];
+
+    for (const group of supplied.groups) {
+        const frozenGroup: StageCorrection[] = [];
 
         for (const correction of group) {
             frozenGroup.push(Object.freeze({
-                origin: ownedAddress(correction.origin),
-                result: ownedAddress(correction.result),
-            }) as unknown as AddressCorrection);
+                origin: copyPath(correction.origin),
+                result: copyPath(correction.result),
+            }) as unknown as StageCorrection);
         }
 
-        frozenGroups.push(Object.freeze(frozenGroup) as unknown as AddressCorrection[]);
+        frozenGroups.push(Object.freeze(frozenGroup) as unknown as StageCorrection[]);
     }
 
     for (const correction of corrections) {
@@ -160,7 +185,7 @@ export function publishMapping(origin: Snapshot, result: Snapshot, steps: Mappin
     }) as unknown as TransactionMapping;
 
     OWNED_MAPPINGS.add(published);
-    MAPPING_STATE.set(published, { origin, result, steps: frozenSteps, corrections: frozenCorrections, groups: frozenGroups });
+    MAPPING_STATE.set(published, { origin, result, steps: frozenSteps, corrections: frozenCorrections, stageSteps, groups: frozenGroups });
 
     return published;
 }
@@ -241,30 +266,64 @@ function positionChanged(supplied: DocumentPosition, returned: DocumentPosition)
     return !structuralPathsEqual(returned.container.path, supplied.container.path);
 }
 
+/** A structural path copied into the engine's own frozen form, so no caller array is reachable. */
+function copyPath(path: StructuralPath): StructuralPath {
+    const copied: StructuralPath[] = [];
+
+    for (const step of path) {
+        copied.push(Object.freeze({ container: step.container, index: step.index }) as unknown as StructuralPath);
+    }
+
+    return Object.freeze(copied) as unknown as StructuralPath;
+}
+
 /**
- * WE-M1.4.5 (TD-55): the ordered groups a caller that supplies none is answered with. One command's corrections
- * belong to that command's step, and a mapping with no steps applies them after the empty replay exactly as
- * the accepted single-command implementation did, so no existing mapping changes behaviour.
+ * WE-M1.4.5 (TD-55) / WE-M1.4.5-R1 (F02): the ordered stage records a caller that supplies none is answered
+ * with. One command's corrections belong to that command's step, and a mapping with no steps applies them after
+ * the empty replay exactly as the accepted single-command implementation did, so no existing mapping changes
+ * behaviour. For a single-command mapping the published addresses and the stage-relative paths coincide, because
+ * the only stage's PRE-space is the origin and its POST-space is the result.
  */
-function legacyGroups(steps: MappingStepRecord[], corrections: AddressCorrection[]): AddressCorrection[][] {
+function legacyStage(steps: MappingStepRecord[], corrections: AddressCorrection[]): StageReplay {
+    const stageSteps: StageStepRecord[] = [];
+
+    for (const step of steps) {
+        stageSteps.push({
+            kind: step.kind,
+            container: step.container === null ? [] : step.container.path,
+            startOffset: step.startOffset,
+            endOffset: step.endOffset,
+            removedLength: step.removedLength,
+            insertedLength: step.insertedLength,
+            targetContainer: step.targetContainer === null ? null : step.targetContainer.path,
+            affinity: step.affinity,
+        } as unknown as StageStepRecord);
+    }
+
+    const groups: StageCorrection[][] = [];
+
     if (steps.length === 0) {
-        return [corrections];
+        groups.push(corrections.map((correction) => ({ origin: correction.origin.path, result: correction.result.path }) as unknown as StageCorrection));
+    } else {
+        groups.push(corrections.map((correction) => ({ origin: correction.origin.path, result: correction.result.path }) as unknown as StageCorrection));
+
+        for (let index = 1; index < steps.length; index += 1) {
+            groups.push([]);
+        }
     }
 
-    const groups: AddressCorrection[][] = [];
-
-    for (let index = 0; index < steps.length; index += 1) {
-        groups.push(index === 0 ? corrections : []);
-    }
-
-    return groups;
+    return { steps: stageSteps, groups } as unknown as StageReplay;
 }
 
 interface ReplayState {
     path: StructuralPath;
     offset: number;
     affinity: string;
-    /** True once a structural step has rebound the container, which suppresses correction layering. */
+    /**
+     * WE-M1.4.5-R1 (F01): true only for the stage that rebound the container. A split's created tail sits at
+     * the path the next sibling held before the split, so that stage's own correction group must not be layered
+     * on top of the rebound; a later stage's corrections are ordinary and must still be applied.
+     */
     rebound: boolean;
     /** True when a step this layer cannot replay was reached, or a step's target address is absent. */
     failed: boolean;
@@ -281,9 +340,9 @@ interface ReplayState {
  * a merge retired claims no destination: the transaction refuses such a command instead of following the merge
  * rule into the retained paragraph, which would silently turn it into a command on a different container.
  */
-function replayStep(step: MappingStepRecord, state: ReplayState, addressMode: boolean): void {
+function replayStep(step: StageStepRecord, state: ReplayState, addressMode: boolean): void {
     if (step.kind === MAPPING_STEP_KIND.split) {
-        if (!structuralPathsEqual(step.container.path, state.path)) {
+        if (!structuralPathsEqual(step.container, state.path)) {
             return;
         }
 
@@ -300,11 +359,11 @@ function replayStep(step: MappingStepRecord, state: ReplayState, addressMode: bo
         }
 
         if (state.offset > step.startOffset) {
-            state.path = tail.path;
+            state.path = tail;
             state.offset -= step.startOffset;
             state.rebound = true;
         } else if (state.offset === step.startOffset && state.affinity === POSITION_AFFINITY.downstream) {
-            state.path = tail.path;
+            state.path = tail;
             state.offset = 0;
             state.rebound = true;
         }
@@ -321,7 +380,7 @@ function replayStep(step: MappingStepRecord, state: ReplayState, addressMode: bo
             return;
         }
 
-        if (!structuralPathsEqual(retired.path, state.path)) {
+        if (!structuralPathsEqual(retired, state.path)) {
             return;
         }
 
@@ -331,14 +390,14 @@ function replayStep(step: MappingStepRecord, state: ReplayState, addressMode: bo
             return;
         }
 
-        state.path = step.container.path;
+        state.path = step.container;
         state.offset += step.startOffset;
         state.rebound = true;
 
         return;
     }
 
-    if (!structuralPathsEqual(step.container.path, state.path)) {
+    if (!structuralPathsEqual(step.container, state.path)) {
         return;
     }
 
@@ -380,24 +439,33 @@ function replayStep(step: MappingStepRecord, state: ReplayState, addressMode: bo
 }
 
 /**
- * Replay the steps in execution order, applying each step's anchored correction group immediately after that
- * step and only while no structural step has rebound the container. The group at index `steps.length` is the
- * tail group a stepless mapping carries.
+ * Replay the stages in execution order, applying each stage's anchored correction group immediately after that
+ * stage. The group at index `steps.length` is the tail group a stepless mapping carries.
+ *
+ * WE-M1.4.5-R1 (F01): the rebound suppression is stage-local. Replaying stage `i` clears the flag first, so
+ * only the group anchored to the stage that rebound the container is skipped - applying that same stage's
+ * group would shift the position twice, because the created tail occupies the path the next sibling held
+ * beforehand. Every later stage corrects the rebound position normally, which is what keeps a position an
+ * earlier command moved inside a created tail visible to a later command's structural address shifts.
  */
-function replayThrough(steps: MappingStepRecord[], groups: AddressCorrection[][], state: ReplayState, addressMode: boolean): ReplayState {
+function replayThrough(steps: StageStepRecord[], groups: StageCorrection[][], state: ReplayState, addressMode: boolean): ReplayState {
     for (let index = 0; index <= steps.length; index += 1) {
+        let rebounded = false;
+
         if (index < steps.length) {
+            state.rebound = false;
             replayStep(steps[index], state, addressMode);
+            rebounded = state.rebound;
 
             if (state.failed || state.retired) {
                 return state;
             }
         }
 
-        if (index < groups.length && !state.rebound) {
+        if (index < groups.length && !rebounded) {
             for (const correction of groups[index]) {
-                if (structuralPathsEqual(correction.origin.path, state.path)) {
-                    state.path = correction.result.path;
+                if (structuralPathsEqual(correction.origin, state.path)) {
+                    state.path = correction.result;
                     break;
                 }
             }
@@ -473,7 +541,7 @@ function replayThrough(steps: MappingStepRecord[], groups: AddressCorrection[][]
  * the result snapshot's own identity, because a mapped address names a place in the result (AD-05).
  * A step kind this layer cannot replay claims no destination.
  */
-function applySteps(steps: MappingStepRecord[], groups: AddressCorrection[][], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
+function applySteps(steps: StageStepRecord[], groups: StageCorrection[][], position: DocumentPosition, resultSnapshotId: string): DocumentPosition | null {
     const state = replayThrough(
         steps,
         groups,
@@ -505,7 +573,7 @@ function applySteps(steps: MappingStepRecord[], groups: AddressCorrection[][], p
  * private working view's identity, because the mapped caret names a place in the current working state rather
  * than in the result snapshot. A step this layer cannot replay claims no destination.
  */
-export function replayCommandPosition(steps: MappingStepRecord[], groups: AddressCorrection[][], position: DocumentPosition, targetSnapshotId: string): DocumentPosition | null {
+export function replayCommandPosition(steps: StageStepRecord[], groups: StageCorrection[][], position: DocumentPosition, targetSnapshotId: string): DocumentPosition | null {
     return applySteps(steps, groups, position, targetSnapshotId);
 }
 
@@ -514,7 +582,7 @@ export function replayCommandPosition(steps: MappingStepRecord[], groups: Addres
  * `retired` distinguishes "this container no longer exists" from "this container moved", so a structural
  * command whose target an earlier command retired refuses rather than acting on a different container.
  */
-export function replayCommandAddress(steps: MappingStepRecord[], groups: AddressCorrection[][], path: StructuralPath): { ok: boolean; retired: boolean; path: StructuralPath | null } {
+export function replayCommandAddress(steps: StageStepRecord[], groups: StageCorrection[][], path: StructuralPath): { ok: boolean; retired: boolean; path: StructuralPath | null } {
     const state = replayThrough(
         steps,
         groups,
@@ -623,7 +691,7 @@ export function mapPosition(mapping: unknown, position: unknown, options: unknow
         };
     }
 
-    const applied = applySteps(state.steps, state.groups, originPosition, state.result.identity);
+    const applied = applySteps(state.stageSteps, state.groups, originPosition, state.result.identity);
 
     if (applied === null) {
         return {
