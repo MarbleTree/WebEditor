@@ -36,8 +36,22 @@
 //   unknown kinds are not canonical kinds. All of them refuse with `selection.containerNotTextBearing`,
 //   because a mark command needs the container's logical-offset index and none exists.
 //
-//   Mark kinds: the whole pinned `KNOWN_MARK_TYPES` vocabulary - twenty-five kinds - split by the payload
-//   rules the pinned validator itself applies. Six kinds carry a payload and each has its own rule:
+//   Mark kinds: the pinned `KNOWN_MARK_TYPES` vocabulary - twenty-five kinds - is split by an explicit
+//   mutation-authorization policy (WE-M1.4.4-R1 F03, AD-M04): canonical recognition of a kind's shape does not
+//   authorize a formatting command to author or remove it.
+//
+//     authorized (14)  bold, italic, underline, strike, subscript, superscript, code, smallCaps, allCaps,
+//                      hidden, color, highlight, link, style
+//     deferred   (11)  font, fontSize, letterSpacing, scale, position, language, direction, comment,
+//                      insertion, deletion, formatChange
+//
+//   A `setMarks` or `clearMarks` request naming a deferred kind refuses with `transaction.markInvalid`; the pinned
+//   draft defines no authoring, removal, partitioning or contextual semantics for it (TD-58). A document may still
+//   carry a deferred kind: it stays readable, and an unrelated command copies its record verbatim. The four
+//   revision-family kinds (`comment`, `insertion`, `deletion`, `formatChange`) additionally make a run a partition
+//   and merge barrier, because their semantics are contextual to the surrounding text (TD-59).
+//
+//   Payload rules: six authorized kinds carry a payload and each has its own pinned rule:
 //
 //     `underline`    style (single|double|dotted|dashed|wavy|thick, or empty) and a colour
 //     `strike`       the double flag and a colour
@@ -46,14 +60,13 @@
 //     `highlight`   a colour, required
 //     `style`       a styleId naming an existing character style
 //
-//   The remaining nineteen kinds (`bold`, `italic`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`,
-//   `hidden`, `font`, `fontSize`, `letterSpacing`, `scale`, `position`, `language`, `direction`, `comment`,
-//   `insertion`, `deletion`, `formatChange`) are written as bare names by the pinned draft, so a `setMarks`
-//   request naming any payload attribute for one of them refuses with `transaction.markInvalid`. `description`
-//   is the one attribute the pinned validator accepts on every mark kind, so it is accepted on every kind here.
+//   The remaining eight authorized kinds (`bold`, `italic`, `subscript`, `superscript`, `code`, `smallCaps`, `allCaps`,
+//   `hidden`) are written as bare names by the pinned draft, so a `setMarks` request naming any payload attribute
+//   for one of them refuses with `transaction.markInvalid`. `description` is the one attribute the pinned validator
+//   accepts on every mark kind, so it is accepted on every kind here.
 //
-//   Refused mark kinds: any `ext:<vendor>.<name>` name, any name outside the pinned vocabulary, and any
-//   payload the pinned rules reject. An extension or unknown mark type is warning-bearing for the accepted
+//   Refused mark kinds: any `ext:<vendor>.<name>` name, any name outside the pinned vocabulary, any deferred kind,
+//   and any payload the pinned rules reject. An extension or unknown mark type is warning-bearing for the accepted
 //   validator (`validation.markUnknown`, `validation.extensionNameInvalid`), so applying one would introduce
 //   a canonical warning; a mark command carries no extension carrier at all, so it could not author one
 //   even if the type were accepted.
@@ -84,7 +97,9 @@
 //   payload bag, one carrying an unknown or extension mark type, or one carrying a simultaneous `color`
 //   and `highlight` pair - may only be kept whole and untouched. A command that would change such a run's
 //   mark set refuses with `transaction.resultInvalid`; a command that provably changes nothing on it keeps
-//   the run verbatim, so protected occurrences survive untouched rather than being refused wholesale.
+//   the run verbatim, so protected occurrences survive untouched rather than being refused wholesale. WE-M1.4.4-R1
+//   (F03) adds the revision-family kinds to the mark command's own protection predicate; the accepted predicate
+//   stays as the text and structural commands established it.
 //
 //   Zero-length text runs: the accepted reader tolerates them and reports `validation.textEmpty` for each.
 //   A half-open interval never selects one, so it stays in the result verbatim, never takes part in a merge
@@ -95,13 +110,22 @@
 //
 //   maxAffectedOccurrences  charged with every origin occurrence in the affected window, every run the
 //                           command reconstructs, and every normalization neighbour the bounded pass may
-//                           inspect. Charged from the plan, before any result structure is allocated.
+//                           inspect. Charged incrementally, one unit at a time, and planning stops the moment
+//                           the running figure passes the allowance, so neither the replacement plan nor any
+//                           result structure is allocated past that point (WE-M1.4.4-R1 F02). The window
+//                           boundaries are found by binary search over the story's cumulative offsets, so a
+//                           small selection near the end of a large container costs no scan of the runs before
+//                           it.
 //   maxStructuralChanges    charged with 1 for the rewritten content collection of the one text-bearing
 //                           container, and 0 for a command that reconstructs nothing.
 //   maxResultNodes          charged by prediction through the accepted shape gate: the working copy's own
-//                           node count plus exactly the mark-subtree growth the command creates. The same
-//                           resolved allowance the final canonical gate enforces, so the two cannot drift
-//                           apart (WE-M1.4.3-R1 CP03).
+//                           node count, less the nodes of the runs the command replaces, plus the nodes of the
+//                           runs it leaves behind after the same bounded normalization grouping the execution
+//                           performs. The predicted figure is therefore the final canonical node count, and
+//                           `maxResultNodes` keeps its inherited meaning; the pre-normalization run count is a
+//                           separate materialization bound, charged where it is charged - against the
+//                           affected-occurrence allowance (WE-M1.4.4-R1 F04). The same resolved allowance the
+//                           final canonical gate enforces, so the two cannot drift apart (WE-M1.4.3-R1 CP03).
 //   maxWorkingCopyNodes     charged by `applyTransaction` before the copy is acquired, unchanged by this
 //                           milestone.
 //   maxMappingSteps         one step for an applied mark command, charged by `applyTransaction`.
@@ -144,7 +168,9 @@ import {
 import { TransactionLimits } from './limits';
 import {
     markSetSemanticallySafe,
-    mergeTextRuns,
+    normalizeLocalRuns,
+    normalizationGroups,
+    normalizationWindow,
     plainValueEqual,
     protectedTextRun,
     runMetadataEqual,
@@ -154,6 +180,21 @@ import {
 
 /** The underline styles the pinned draft accepts for an `underline` mark's `style` attribute. */
 const UNDERLINE_STYLES = ['single', 'double', 'dotted', 'dashed', 'wavy', 'thick'];
+
+/**
+ * WE-M1.4.4-R1 (F03, AD-M04): the explicit mark-mutation authorization vocabulary, kept distinct from the
+ * canonical recognition vocabulary `KNOWN_MARK_TYPES`. The two sets are the whole of that vocabulary, so a
+ * kind that is known and not authorized is deferred by policy rather than by accident.
+ */
+const AUTHORIZED_MARK_TYPES = ['bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'code', 'smallCaps', 'allCaps', 'hidden', 'color', 'highlight', 'link', 'style'];
+const DEFERRED_MARK_TYPES = ['font', 'fontSize', 'letterSpacing', 'scale', 'position', 'language', 'direction', 'comment', 'insertion', 'deletion', 'formatChange'];
+
+/**
+ * The deferred kinds whose meaning is contextual to the text around them. Authoring or removing a mark on such
+ * a run, partitioning it, or merging two of them would need semantics the pinned contract does not define, so
+ * the run is protected for the mark commands (TD-59). Revision tracking and annotation authoring stay deferred.
+ */
+const REVISION_FAMILY_MARK_TYPES = ['comment', 'insertion', 'deletion', 'formatChange'];
 
 /** The shape-gate limits used for prediction: every allowance inherited, the node allowance at its ceiling. */
 function countingLimitsOf(modelLimits: ModelLimits): ModelLimits {
@@ -205,6 +246,46 @@ function characterStyleExists(model: DocumentModel, styleId: string): boolean {
 }
 
 /**
+ * Why a known mark kind is not authorized for mutation, or '' when it is. Kept separate from the vocabulary
+ * check above so the two refusals say different things: one is "not canonical", the other is "canonical, but the
+ * engine is not authorized to write it".
+ */
+function deferredMarkFault(type: string): string {
+    if (AUTHORIZED_MARK_TYPES.indexOf(type) >= 0 || DEFERRED_MARK_TYPES.indexOf(type) < 0) {
+        return '';
+    }
+
+    return 'the mark type ' + type + ' is a known canonical kind whose mutation semantics are deferred (TD-58): the pinned contract recognizes its shape but defines no authoring, removal, partitioning or contextual semantics for it, so a mark command refuses rather than inventing them. A document may still carry it, and an unrelated command preserves its record verbatim.';
+}
+
+/** True when one of a run's marks is a revision-family kind, whose contextual semantics no partition or merge preserves. */
+function carriesRevisionFamilyMark(marks: MarkModel[]): boolean {
+    if (marks === null || marks === undefined) {
+        return false;
+    }
+
+    for (const mark of marks) {
+        if (REVISION_FAMILY_MARK_TYPES.indexOf(mark.type) >= 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * The mark commands' protection predicate: the accepted CP0 predicates plus the revision-family barrier.
+ *
+ * The accepted `protectedTextRun` is deliberately not widened - the text and structural commands keep the protection
+ * policy they established, and their behaviour over a revision-family run is unchanged (AD-M04). The extra barrier
+ * belongs to mark mutation alone, where authoring or removing a mark on such a run is the operation that would
+ * need semantics the pinned contract does not define.
+ */
+function markCommandProtectedRun(item: InlineItemModel): boolean {
+    return protectedTextRun(item) || carriesRevisionFamilyMark(item.marks);
+}
+
+/**
  * Why one normalized mark request is outside the pinned mark vocabulary or its pinned payload rules, or ''
  * when it is inside both. The rules below mirror the accepted validator's own `markPayload` decisions exactly,
  * so a request the canonical path would reject is refused here with `transaction.markInvalid` before a single
@@ -225,6 +306,14 @@ function requestFault(request: MarkRequest, workingModel: DocumentModel, setting
 
     if (isExtensionName(type) || KNOWN_MARK_TYPES.indexOf(type) < 0) {
         return 'the mark type ' + type + ' is outside the pinned canonical mark vocabulary; an extension or unknown mark is warning-bearing for the accepted validator, so a mark command refuses rather than introducing a canonical warning.';
+    }
+
+    // WE-M1.4.4-R1 (F03, AD-M04): canonical recognition does not establish mutation authorization. The refusal
+    // comes before the `clearMarks` early exit, so both commands refuse a deferred kind by name.
+    const deferred = deferredMarkFault(type);
+
+    if (deferred !== '') {
+        return deferred;
     }
 
     if (!setting) {
@@ -430,6 +519,114 @@ function resultingSetFault(marks: MarkModel[]): string {
     return '';
 }
 
+interface PredictedRun {
+    /** The origin run this conceptual result run is rebuilt from. */
+    item: InlineItemModel;
+    /** The mark collection the conceptual result run carries. */
+    marks: MarkModel[];
+    /** A record whose non-text fields are the result run's metadata, used for merge equivalence and counting. */
+    record: InlineItemModel;
+    /** Code points of the conceptual result run's text. */
+    textLength: number;
+    /** True when the command reconstructs this run, so it can take part in a merge. */
+    created: boolean;
+}
+
+/** One conceptual run of the result, as the F04 prediction counts it. */
+function predictedRunOf(item: InlineItemModel, marks: MarkModel[], created: boolean): PredictedRun {
+    // A run whose mark collection the command did not change is the origin record itself; a changed one is the
+    // origin record with the new collection, which is the shape execution builds.
+    const record = marks === item.marks ? item : { ...item, marks };
+
+    return {
+        item,
+        marks,
+        record,
+        textLength: record.type === 'text' ? codePointCount(record.text) : 0,
+        created,
+    };
+}
+
+/**
+ * WE-M1.4.4-R1 (F01): the clamped local partition of one run inside the affected window, computed once and
+ * shared by planning, prediction and execution.
+ *
+ * Both selection offsets are clamped into the run's own span before anything is subtracted, so every local
+ * offset is nonnegative and within the run's logical length, the three lengths sum to exactly the run's length
+ * (which is what makes the concatenated slices exactly the original text), and the covered middle has positive
+ * length for every run the window contains. The expression this replaces measured the tail from the range end
+ * without clamping, so a run lying wholly inside a multi-run selection produced a negative tail and asked the
+ * code-point slicer for an end offset past the end of the run; the slices came out right only because that
+ * helper happens to stop at the end of the string, which is behaviour this module must not depend on.
+ */
+function partitionWindowRun(spanStart: number, spanEnd: number, startOffset: number, endOffset: number): { beforeLength: number; middleLength: number; afterLength: number } {
+    const coveredStart = startOffset > spanStart ? startOffset : spanStart;
+    const coveredEnd = endOffset < spanEnd ? endOffset : spanEnd;
+
+    return {
+        beforeLength: coveredStart - spanStart,
+        middleLength: coveredEnd - coveredStart,
+        afterLength: spanEnd - coveredEnd,
+    };
+}
+
+/** The runs one partitioned source run becomes: a front slice, the covered middle and a back slice. */
+function producedRunCount(partition: { beforeLength: number; middleLength: number; afterLength: number }): number {
+    let produced = 1;
+
+    if (partition.beforeLength > 0) {
+        produced += 1;
+    }
+
+    if (partition.afterLength > 0) {
+        produced += 1;
+    }
+
+    return produced;
+}
+
+/**
+ * WE-M1.4.4-R1 (F02): the first occurrence whose span ends after the range start.
+ *
+ * The story's `prefix` array is the cumulative logical offset of each occurrence, so it is non-decreasing and
+ * this predicate is monotone: a binary search finds the boundary in O(log n) instead of walking every occurrence
+ * before the selection, which is what keeps a small selection near the end of a large container bounded work.
+ */
+function firstSpanEndingAfter(prefix: number[], offset: number, total: number): number {
+    let low = 0;
+    let high = total;
+
+    while (low < high) {
+        const middle = (low + high) >>> 1;
+
+        if (prefix[middle + 1] > offset) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+
+    return low;
+}
+
+/** The first occurrence whose span starts at or after the range end; the same monotone search as above. */
+function firstSpanStartingAtOrAfter(prefix: number[], offset: number, total: number): number {
+    let low = 0;
+    let high = total;
+
+    while (low < high) {
+        const middle = (low + high) >>> 1;
+
+        if (prefix[middle] >= offset) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+
+    return low;
+}
+
 interface MarkMutationPlan {
     ok: boolean;
     /** The selection-contract status a precondition faulted with, or `refused` for a budget. */
@@ -612,45 +809,68 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
 
     // The affected window. Everything before `headCount` ends at or before the range start and is kept
     // verbatim; everything from `tailStart` begins at or after the range end and is kept verbatim.
-    let headCount = total;
+    //
+    // WE-M1.4.4-R1 (F02): both boundaries are found by binary search over the story's cumulative offsets rather
+    // than by a scan from the start of the container, so a small selection near the end of a large container
+    // costs logarithmic search rather than the whole container.
+    const headCount = firstSpanEndingAfter(prefix, startOffset, total);
+    let tailStart = firstSpanStartingAtOrAfter(prefix, endOffset, total);
 
-    for (let index = 0; index < total; index += 1) {
-        if (prefix[index + 1] > startOffset) {
-            headCount = index;
-            break;
-        }
-    }
-
-    let tailStart = total;
-
-    for (let index = 0; index < total; index += 1) {
-        if (prefix[index] >= endOffset) {
-            tailStart = index;
-            break;
-        }
-    }
-
-    // An empty text run contributes no logical length, so the prefix can repeat an offset and the two scans
+    // An empty text run contributes no logical length, so the prefix can repeat an offset and the two searches
     // can cross. The window is then empty, and the runs around the caret stay untouched.
     if (tailStart < headCount) {
         tailStart = headCount;
     }
 
+    // WE-M1.4.4-R1 (F02): the window's own size is the cheapest honest lower bound on the charge - a run inside
+    // the window is at least read - so it is proved before a replacement plan exists. This is the accepted CP02
+    // pattern: bound the enumeration before allocating the structure it would produce.
+    const windowOccurrences = tailStart - headCount;
+
+    if (windowOccurrences > limits.maxAffectedOccurrences) {
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the affected window of this selection already covers ' + windowOccurrences + ' inline occurrences, so the mark command would read or reconstruct ' + windowOccurrences + ' inline occurrences before a replacement plan is allocated - more than the ' + limits.maxAffectedOccurrences + ' the affected-occurrence allowance permits; the refusal happens before the plan, any temporary mark collection or any result node exists.');
+    }
+
     // Walk the window once to decide each run's mark set, prove the protected-content policy and count the
     // runs the command reconstructs, before anything is allocated.
+    //
+    // WE-M1.4.4-R1 (F02): the walk charges one unit per origin occurrence it inspects, one per run it plans to
+    // rebuild and one per normalization neighbour it may inspect, and it stops the moment the running figure
+    // passes the allowance. Because every charge is a single unit, the figure a refusal reports is the figure
+    // the command would actually have charged, and no replacement entry, temporary mark collection or result
+    // run is allocated past the point the allowance is passed. The counters below are the planning work the
+    // refusal reports, so the bound is evidenced rather than asserted.
     const replacement: (MarkModel[] | null)[] = [];
     let createdRuns = 0;
+    let inspected = 0;
+    let plannedEntries = 0;
+    let markCollections = 0;
+    let normalizationCandidates = 0;
+    let charged = 0;
+
+    const overAllowance = (): MarkMutationPlan => refusePlan(
+        TRANSACTION_STATUS.refused,
+        TRANSACTION_CODE.budgetExceeded,
+        'the mark command would read or reconstruct ' + charged + ' inline occurrences - ' + inspected + ' origin occurrences inspected, ' + plannedEntries + ' replacement-plan entries created, ' + createdRuns + ' runs planned for reconstruction, ' + markCollections + ' temporary mark collections materialized and ' + normalizationCandidates + ' normalization candidates - more than the ' + limits.maxAffectedOccurrences + ' the affected-occurrence allowance permits; planning stops at this point, so no result run, no normalized collection and no result node is allocated.');
 
     for (let index = headCount; index < tailStart; index += 1) {
         const item = content[index];
         const spanStart = prefix[index];
         const spanEnd = prefix[index + 1];
 
+        inspected += 1;
+        charged += 1;
+
+        if (charged > limits.maxAffectedOccurrences) {
+            return overAllowance();
+        }
+
         // An occurrence that is not an ordinary text run is preserved verbatim and receives no mark: the
         // pinned model attaches marks per occurrence, and the pinned contract defines no formatting semantics
         // for atomic, opaque or extension occurrences. Nothing about them is interpreted.
         if (item.type !== 'text') {
             replacement.push(null);
+            plannedEntries += 1;
             continue;
         }
 
@@ -658,16 +878,21 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
         // never selects it. It stays in the result verbatim, never takes part in a merge and is never re-created.
         if (spanEnd === spanStart) {
             replacement.push(null);
+            plannedEntries += 1;
             continue;
         }
 
+        // The temporary mark collection this produces is bounded by the occurrences already charged above - one
+        // per window run - so it is reported rather than charged a second time.
         const applied = applyMarkOperation(item.marks, requests, built, setting);
+        markCollections += 1;
 
         // A run whose mark set the command does not change stays verbatim. This is what keeps `clearMarks` of
         // an absent mark from reconstructing anything, and what lets a protected occurrence survive untouched
         // when the command provably does not touch it.
         if (!applied.changed) {
             replacement.push(null);
+            plannedEntries += 1;
             continue;
         }
 
@@ -677,9 +902,11 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
         // semantics the pinned contract does not define, so the command refuses. A protected run the command
         // provably does not change was already kept verbatim above. The check comes before the resulting-set
         // check so a protected occurrence always refuses under the protected-content policy rather than under
-        // the mark-set policy, whichever of the two conditions made it protected.
-        if (protectedTextRun(item)) {
-            return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the selection covers a text run that is protected because it carries opaque, unknown or warning-bearing metadata, and the command would change its mark set; the command refuses rather than modifying or reinterpreting content whose semantic preservation cannot be established.');
+        // the mark-set policy, whichever of the two conditions made it protected. WE-M1.4.4-R1 (F03, AD-M04):
+        // the mark commands' predicate additionally protects a run carrying a revision-family mark, whose
+        // contextual semantics no partition or merge is proved to preserve.
+        if (markCommandProtectedRun(item)) {
+            return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the selection covers a text run that is protected because it carries opaque, unknown or warning-bearing metadata, or a revision-family mark whose contextual semantics the pinned contract does not define, and the command would change its mark set; the command refuses rather than modifying or reinterpreting content whose semantic preservation cannot be established.');
         }
 
         const setFault = resultingSetFault(applied.marks);
@@ -688,53 +915,56 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
             return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.markInvalid, setFault);
         }
 
-        const beforeLength = Math.min(startOffset, spanEnd) - spanStart;
-        const afterLength = spanEnd - Math.max(spanStart, endOffset);
-
         // A partially covered run becomes a front slice with its original marks, a covered middle with the
         // new marks, and a back slice with its original marks. Each side exists only when it is non-empty, so
         // the command never manufactures an empty run, and the original logical text is preserved exactly.
-        let produced = 0;
+        const partition = partitionWindowRun(spanStart, spanEnd, startOffset, endOffset);
+        const produced = producedRunCount(partition);
 
-        if (beforeLength > 0) {
-            produced += 1;
+        for (let unit = 0; unit < produced; unit += 1) {
+            createdRuns += 1;
+            charged += 1;
+
+            if (charged > limits.maxAffectedOccurrences) {
+                return overAllowance();
+            }
         }
 
-        produced += 1;
-
-        if (afterLength > 0) {
-            produced += 1;
-        }
-
-        createdRuns += produced;
         replacement.push(applied.marks);
+        plannedEntries += 1;
     }
-
-    const windowOccurrences = tailStart - headCount;
 
     // M14.2-F02: local normalization is bounded to the runs this command created plus their two immediate
     // neighbours, so a merged run can never keep absorbing neighbours along an unlimited chain. A neighbour
     // that could take part in a merge is charged here, before anything is allocated, so the affected-occurrence
     // allowance cannot be bypassed through normalization. Both neighbours sit outside the window by construction.
-    let normalizationCandidates = 0;
-
     if (createdRuns > 0) {
         const leftNeighbour = headCount - 1;
         const rightNeighbour = tailStart;
 
         if (leftNeighbour >= 0 && content[leftNeighbour].type === 'text') {
             normalizationCandidates += 1;
+            charged += 1;
+
+            if (charged > limits.maxAffectedOccurrences) {
+                return overAllowance();
+            }
         }
 
         if (rightNeighbour < total && content[rightNeighbour].type === 'text') {
             normalizationCandidates += 1;
+            charged += 1;
+
+            if (charged > limits.maxAffectedOccurrences) {
+                return overAllowance();
+            }
         }
     }
 
-    const affectedOccurrences = windowOccurrences + createdRuns + normalizationCandidates;
+    const affectedOccurrences = charged;
 
     if (affectedOccurrences > limits.maxAffectedOccurrences) {
-        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the command would read or reconstruct ' + affectedOccurrences + ' inline occurrences - the origin occurrences in the affected window, every run it rebuilds and every normalization neighbour it may inspect - more than the ' + limits.maxAffectedOccurrences + ' the affected-occurrence allowance permits; the refusal happens before any result node is allocated.');
+        return overAllowance();
     }
 
     // The one structural node a mark command can change is the content collection of the one text-bearing
@@ -772,50 +1002,108 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
         return untouched;
     }
 
-    // WE-M1.4.3-R1 (F03, CP03): the prediction is expressed in the accounting domain the final canonical gate
-    // uses. `countShapeNodes` runs that gate's own traversal, so the origin figure and the result figure differ
-    // by exactly the nodes this command creates. A reconstructed run keeps its inline shell - the inline record
-    // itself, its `image` placement subtree and everything the gate charges outside its mark collection - and
-    // differs only in its mark collection, so the shell is counted once per produced run and the mark collection
-    // is counted from the actual value: one mark record per mark plus every nested canonical model record a
-    // mark carries, such as the `ColorValue` behind a `color` mark. This is the WE-M1.4.4 entry correction
-    // applied to mark mutation: the gate's own traversal is reused rather than a second counting definition.
+    // WE-M1.4.4-R1 (F04): the prediction counts the runs the result actually has, after local normalization has
+    // merged the equivalent runs this command created. The accepted WE-M1.4.4 prediction measured the reconstructed
+    // runs before normalization, so a command whose runs then merged was refused for a node count its result would
+    // never have reached. `maxResultNodes` keeps its inherited meaning - the effective inherited canonical model
+    // allowance - and the pre-normalization materialization bound stays a separate figure, `createdRuns`, charged
+    // against the affected-occurrence allowance above.
+    //
+    // The count is exact rather than an upper bound, and it stays bounded: only the window's runs and their two
+    // immediate neighbours can differ from the origin, so the prediction walks at most the window plus two
+    // conceptual runs however large the container is, which is what keeps a small selection near the end of a
+    // large container cheap. Prediction and execution share `normalizationWindow` and `normalizationGroups`, so the
+    // grouping the prediction counts and the normalization the execution performs cannot drift apart.
+    //
+    // `countShapeNodes` runs the final gate's own traversal, so the origin figure and the result figure differ by
+    // exactly the nodes this command creates: an inline shell per surviving run plus the mark collection it carries,
+    // including every nested canonical model record a mark carries, such as the `ColorValue` behind a `color` mark.
     const countingLimits = countingLimitsOf(modelLimits);
     const originShape = countShapeNodes(workingModel, 'Document', countingLimits);
-    let predicted = originShape.modelNodes;
+
+    // The conceptual region the result differs from the origin inside: the window's runs as the plan will rebuild
+    // them, plus the immediate neighbour on each side when one exists, because a neighbour can be absorbed into a
+    // merge. Neighbours are never created, so the normalization window always falls inside the region.
+    const region: PredictedRun[] = [];
+
+    if (headCount > 0) {
+        region.push(predictedRunOf(content[headCount - 1], content[headCount - 1].marks, false));
+    }
 
     for (let index = headCount; index < tailStart; index += 1) {
+        const item = content[index];
         const slot = index - headCount;
+        const marks = replacement[slot];
 
-        if (replacement[slot] === null) {
+        if (marks === null) {
+            region.push(predictedRunOf(item, item.marks, false));
             continue;
         }
 
-        const item = content[index];
-        const runNodes = countShapeNodes(item, 'InlineItem', countingLimits).modelNodes;
-        const sourceMarkNodes = markSetNodes(item.marks, countingLimits);
-        const shell = runNodes - sourceMarkNodes;
-        const newMarkNodes = markSetNodes(replacement[slot] as MarkModel[], countingLimits);
+        const partition = partitionWindowRun(prefix[index], prefix[index + 1], startOffset, endOffset);
 
-        predicted -= runNodes;
-
-        let produced = 0;
-
-        if (Math.min(startOffset, prefix[index + 1]) - prefix[index] > 0) {
-            produced += 1;
+        // A partitioned run contributes its untouched-text slices with the source run's own mark collection and
+        // its covered middle with the planned collection. The slices are separate runs, so they can merge in turn.
+        if (partition.beforeLength > 0) {
+            region.push(predictedRunOf(item, item.marks, true));
         }
 
-        produced += 1;
+        region.push(predictedRunOf(item, marks, true));
 
-        if (prefix[index + 1] - Math.max(prefix[index], endOffset) > 0) {
-            produced += 1;
+        if (partition.afterLength > 0) {
+            region.push(predictedRunOf(item, item.marks, true));
         }
-
-        predicted += produced * shell + sourceMarkNodes * (produced - 1) + newMarkNodes;
     }
 
+    if (tailStart < total) {
+        region.push(predictedRunOf(content[tailStart], content[tailStart].marks, false));
+    }
+
+    const regionCreated = region.map((entry) => entry.created);
+
+    // The origin side of the delta is the container's own runs in the same span: the window plus its two immediate
+    // neighbours. A partitioned origin run is counted once here even though it contributes several conceptual
+    // result runs below, which is what makes the difference the nodes the command actually adds.
+    let originRegionNodes = 0;
+
+    if (headCount > 0) {
+        originRegionNodes += countShapeNodes(content[headCount - 1], 'InlineItem', countingLimits).modelNodes;
+    }
+
+    for (let index = headCount; index < tailStart; index += 1) {
+        originRegionNodes += countShapeNodes(content[index], 'InlineItem', countingLimits).modelNodes;
+    }
+
+    if (tailStart < total) {
+        originRegionNodes += countShapeNodes(content[tailStart], 'InlineItem', countingLimits).modelNodes;
+    }
+
+    const window = normalizationWindow(regionCreated);
+    let resultRegionNodes = 0;
+
+    if (window === null) {
+        resultRegionNodes = originRegionNodes;
+    } else {
+        const groups = normalizationGroups(
+            region.map((entry) => entry.record.type === 'text' && entry.textLength > 0),
+            regionCreated,
+            region.map((entry) => markCommandProtectedRun(entry.record)),
+            window.start,
+            window.end,
+            (first, second) => runMetadataEqual(region[first].record, region[second].record));
+
+        for (const group of groups) {
+            // A merged run keeps the leading member's metadata and mark collection, which is the record the
+            // execution materializes, so the lead's own node count is the merged run's node count. The text value
+            // itself charges no node of its own.
+            resultRegionNodes += countShapeNodes(region[group[0]].record, 'InlineItem', countingLimits).modelNodes;
+        }
+    }
+
+    const predicted = originShape.modelNodes - originRegionNodes + resultRegionNodes;
+
     if (predicted > modelLimits.maxNodes) {
-        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the mark command is predicted to require ' + predicted + ' model nodes, more than the ' + modelLimits.maxNodes + ' the result model may hold; the command refuses before materializing any reconstructed run, and the final canonical gate would have refused the same result.');
+        return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.budgetExceeded, 'the mark command is predicted to require ' + predicted + ' model nodes after local normalization, more than the ' + modelLimits.maxNodes + ' the result model may hold; the command refuses before materializing any reconstructed run, and the final canonical gate would have refused the same result.');
     }
 
     // The same gate keeps a second counter, for carrier and unknown payload nodes, and charges it against the
@@ -897,27 +1185,28 @@ function executeMarkMutation(workingModel: DocumentModel, origin: Snapshot, plan
             continue;
         }
 
-        const spanStart = prefix[index];
-        const spanEnd = prefix[index + 1];
-        const beforeLength = Math.min(plan.startOffset, spanEnd) - spanStart;
-        const afterLength = spanEnd - Math.max(spanStart, plan.endOffset);
+        // WE-M1.4.4-R1 (F01): the partition comes from the same clamped calculation planning and prediction use, so
+        // every local offset is nonnegative and within this run's own logical length, the three lengths sum to
+        // exactly the run's length, and the covered middle has positive length. The slices below therefore concatenate
+        // to exactly the original text and no slice is ever asked for an offset past the end of the run.
+        const partition = partitionWindowRun(prefix[index], prefix[index + 1], plan.startOffset, plan.endOffset);
         const runLength = codePointCount(item.text);
 
         // M14.2-F01: an existing run is rebuilt from the source run, so every authored field of that run
         // survives; only the text value and the mark collection differ. The front and back slices keep the
         // source run's own mark collection, so unrelated marks and applicable metadata are preserved exactly.
-        if (beforeLength > 0) {
-            next.push(sliceTextRun(item, sliceText(item.text, 0, beforeLength)));
+        if (partition.beforeLength > 0) {
+            next.push(sliceTextRun(item, sliceText(item.text, 0, partition.beforeLength)));
             created.push(true);
         }
 
-        const middle: InlineItemModel = { ...item, text: sliceText(item.text, beforeLength, runLength - afterLength), marks: replacement as MarkModel[] };
+        const middle: InlineItemModel = { ...item, text: sliceText(item.text, partition.beforeLength, partition.beforeLength + partition.middleLength), marks: replacement as MarkModel[] };
 
         next.push(middle);
         created.push(true);
 
-        if (afterLength > 0) {
-            next.push(sliceTextRun(item, sliceText(item.text, runLength - afterLength, runLength)));
+        if (partition.afterLength > 0) {
+            next.push(sliceTextRun(item, sliceText(item.text, partition.beforeLength + partition.middleLength, runLength)));
             created.push(true);
         }
     }
@@ -927,70 +1216,21 @@ function executeMarkMutation(workingModel: DocumentModel, origin: Snapshot, plan
         created.push(false);
     }
 
-    // M14.2-F02: local normalization is bounded. The window is the span of runs this command created plus
-    // their two immediate neighbours, so a merged run never keeps absorbing neighbours along an unlimited
-    // chain and unrelated pre-existing run boundaries stay intact. Two adjacent runs merge only when their
-    // complete formatting and semantic metadata are equivalent and at least one of them is a run this command
-    // created - a pair the origin document already chose to keep separate is never merged, because that would
-    // be global normalization of unrelated content. M14.2-F04: a zero-length text run is a second barrier, and
-    // WE-M1.4.2-R1 (CP01): so is a protected run. The window is rebuilt in one pass rather than spliced per
-    // merge, so a long chain costs no repeated array splicing or string concatenation.
-    let firstCreated = next.length;
-    let lastCreated = -1;
-
-    for (let index = 0; index < created.length; index += 1) {
-        if (!created[index]) {
-            continue;
-        }
-
-        if (index < firstCreated) {
-            firstCreated = index;
-        }
-
-        lastCreated = index;
-    }
-
-    if (lastCreated >= firstCreated) {
-        const windowStart = firstCreated > 0 ? firstCreated - 1 : 0;
-        const windowEnd = lastCreated + 1 < next.length ? lastCreated + 1 : next.length - 1;
-        const normalized: InlineItemModel[] = [];
-        let index = 0;
-
-        while (index < next.length) {
-            const current = next[index];
-
-            if (index >= windowStart && index <= windowEnd && current.type === 'text' && current.text !== '') {
-                let accumulated = current;
-                let accumulatedCreated = created[index];
-                let cursor = index + 1;
-
-                while (cursor <= windowEnd && cursor < next.length) {
-                    const candidate = next[cursor];
-
-                    if (candidate.type !== 'text' || candidate.text === '' || (!accumulatedCreated && !created[cursor]) || !runMetadataEqual(accumulated, candidate) || protectedTextRun(accumulated) || protectedTextRun(candidate)) {
-                        break;
-                    }
-
-                    accumulated = mergeTextRuns(accumulated, candidate);
-                    accumulatedCreated = true;
-                    cursor += 1;
-                }
-
-                normalized.push(accumulated);
-                index = cursor;
-                continue;
-            }
-
-            normalized.push(current);
-            index += 1;
-        }
-
-        for (let position = 0; position < normalized.length; position += 1) {
-            next[position] = normalized[position];
-        }
-
-        next.length = normalized.length;
-    }
+    // M14.2-F02: local normalization is bounded. The window is the span of runs this command created plus their
+    // two immediate neighbours, so a merged run never keeps absorbing neighbours along an unlimited chain and
+    // unrelated pre-existing run boundaries stay intact. Two adjacent runs merge only when their complete formatting
+    // and semantic metadata are equivalent and at least one of them is a run this command created - a pair the
+    // origin document already chose to keep separate is never merged, because that would be global normalization of
+    // unrelated content. M14.2-F04: a zero-length text run is a second barrier, and WE-M1.4.2-R1 (CP01): so is a
+    // protected run.
+    //
+    // WE-M1.4.4-R1 (F05): the window is rebuilt through the shared `normalizeLocalRuns` helper the text commands
+    // use, which collects each merge group's text fragments and materializes the merged run once instead of folding
+    // the chain pairwise - the same record, the same canonical output, one allocation and linear text per chain
+    // instead of one intermediate record and one fresh concatenation per step. The mark commands add the F03
+    // revision-family barrier, so a run carrying a mark whose contextual semantics the pinned contract does not
+    // define is never merged with its neighbour.
+    normalizeLocalRuns(next, created, markCommandProtectedRun);
 
     // WE-M1.4.2-R1 (CP04): warning safety, established from the mutation invariants rather than from a
     // diagnostics count. `validation.textEmpty` is the only canonical warning this mutation can manufacture

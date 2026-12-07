@@ -262,14 +262,162 @@ export function sliceTextRun(source: InlineItemModel, text: string): InlineItemM
 }
 
 /**
- * M14.2-F01: merge two runs whose complete metadata `runMetadataEqual` already proved equivalent.
- * The left run's fields are preserved and the right run's text is appended, so the merged run
- * carries the same metadata the pair carried.
+ * WE-M1.4.4-R1 (F05): the normalization window, computed once so planning, node prediction and execution all
+ * bound the same span. The window is the runs the command created plus one neighbour on each side, clamped to
+ * the collection - the accepted M14.2-F02 bound. Returning the bounds from one place is what lets the result-node
+ * prediction price the grouping the execution will actually perform.
  */
-export function mergeTextRuns(left: InlineItemModel, right: InlineItemModel): InlineItemModel {
-    const merged: InlineItemModel = { ...left, text: left.text + right.text };
+export function normalizationWindow(created: boolean[]): { start: number; end: number } | null {
+    let firstCreated = created.length;
+    let lastCreated = -1;
 
-    return merged;
+    for (let index = 0; index < created.length; index += 1) {
+        if (!created[index]) {
+            continue;
+        }
+
+        if (index < firstCreated) {
+            firstCreated = index;
+        }
+
+        lastCreated = index;
+    }
+
+    if (lastCreated < firstCreated) {
+        return null;
+    }
+
+    return {
+        start: firstCreated > 0 ? firstCreated - 1 : 0,
+        end: lastCreated + 1 < created.length ? lastCreated + 1 : created.length - 1,
+    };
+}
+
+/**
+ * WE-M1.4.4-R1 (F05): which runs of the window merge, reported as index groups.
+ *
+ * The predicates are the accepted ones, unchanged: a group forms only between non-empty ordinary text runs,
+ * only when at least one member is a run the command created, never across a barrier (a protected run, WE-M1.4.2-R1
+ * CP01, or a zero-length run, M14.2-F04) and only between runs whose complete metadata `runMetadataEqual` proves
+ * equivalent. A group of one is a run that stays exactly as it is. Reporting the grouping instead of performing
+ * it is what lets the node prediction and the execution agree on the final run count, and what lets the materialization
+ * below collect fragments instead of folding the chain pairwise.
+ */
+export function normalizationGroups(
+    mergeable: boolean[],
+    created: boolean[],
+    barrier: boolean[],
+    windowStart: number,
+    windowEnd: number,
+    metadataEqual: (first: number, second: number) => boolean,
+): number[][] {
+    const groups: number[][] = [];
+    let cursor = windowStart;
+
+    while (cursor <= windowEnd) {
+        const start = cursor;
+        const members = [start];
+        let groupCreated = created[start];
+        cursor += 1;
+
+        while (cursor <= windowEnd) {
+            if (
+                !mergeable[start] ||
+                !mergeable[cursor] ||
+                (!groupCreated && !created[cursor]) ||
+                barrier[start] ||
+                barrier[cursor] ||
+                !metadataEqual(start, cursor)
+            ) {
+                break;
+            }
+
+            members.push(cursor);
+            groupCreated = true;
+            cursor += 1;
+        }
+
+        groups.push(members);
+    }
+
+    return groups;
+}
+
+/**
+ * WE-M1.4.4-R1 (F05): perform the local normalization, materializing each merged run exactly once.
+ *
+ * The accepted loop folded a chain of n equivalent runs pairwise, so it allocated an intermediate run record per
+ * merge step and re-concatenated the accumulated text each time: n records and quadratic text materialization for
+ * one chain. This collects the group's text fragments and writes the merged run once, which yields the same record
+ * the accepted pairwise fold yields - the leading run's metadata, the members' text in order - with n
+ * fragments and linear text. The window, the barriers, the metadata equivalence and the one-pass rebuild are
+ * untouched, so the canonical output is byte-identical.
+ */
+export function normalizeLocalRuns(
+    items: InlineItemModel[],
+    created: boolean[],
+    barrier: (item: InlineItemModel) => boolean): number {
+    const window = normalizationWindow(created);
+
+    if (window === null) {
+        return 0;
+    }
+
+    const mergeable: boolean[] = [];
+    const blocked: boolean[] = [];
+
+    for (const item of items) {
+        mergeable.push(item.type === 'text' && item.text !== '');
+        blocked.push(barrier(item));
+    }
+
+    const groups = normalizationGroups(
+        mergeable,
+        created,
+        blocked,
+        window.start,
+        window.end,
+        (first, second) => runMetadataEqual(items[first], items[second]));
+
+    const normalized: InlineItemModel[] = [];
+    let absorbed = 0;
+    let cursor = 0;
+
+    while (cursor < window.start) {
+        normalized.push(items[cursor]);
+        cursor += 1;
+    }
+
+    for (const group of groups) {
+        if (group.length === 1) {
+            normalized.push(items[group[0]]);
+            continue;
+        }
+
+        const fragments: string[] = [];
+
+        for (const member of group) {
+            fragments.push(items[member].text);
+        }
+
+        normalized.push({ ...items[group[0]], text: fragments.join('') });
+        absorbed += group.length - 1;
+    }
+
+    cursor = window.end + 1;
+
+    while (cursor < items.length) {
+        normalized.push(items[cursor]);
+        cursor += 1;
+    }
+
+    for (let index = 0; index < normalized.length; index += 1) {
+        items[index] = normalized[index];
+    }
+
+    items.length = normalized.length;
+
+    return absorbed;
 }
 
 /**
@@ -860,68 +1008,10 @@ function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan
     // is never merged, because that would be global normalization of unrelated content. M14.2-F04:
     // a zero-length text run is a second barrier. The accepted reader tolerates such a run and reports
     // the `validation.textEmpty` warning for it, and no text command ever creates one, so absorbing it
-    // would silently repair an unrelated tolerated condition; it stays verbatim. The window is rebuilt
-    // in one pass rather than spliced per merge, so a long chain costs no repeated array splicing or
-    // string concatenation.
-    let firstCreated = next.length;
-    let lastCreated = -1;
-
-    for (let index = 0; index < created.length; index += 1) {
-        if (!created[index]) {
-            continue;
-        }
-
-        if (index < firstCreated) {
-            firstCreated = index;
-        }
-
-        lastCreated = index;
-    }
-
-    if (lastCreated >= firstCreated) {
-        const windowStart = firstCreated > 0 ? firstCreated - 1 : 0;
-        const windowEnd = lastCreated + 1 < next.length ? lastCreated + 1 : next.length - 1;
-        const normalized: InlineItemModel[] = [];
-        let index = 0;
-
-        while (index < next.length) {
-            const current = next[index];
-
-            if (index >= windowStart && index <= windowEnd && current.type === 'text' && current.text !== '') {
-                let accumulated = current;
-                let accumulatedCreated = created[index];
-                let cursor = index + 1;
-
-                while (cursor <= windowEnd && cursor < next.length) {
-                    const candidate = next[cursor];
-
-                    // WE-M1.4.2-R1 (CP01): a protected run is a second merge barrier. Two runs carrying
-                    // equal unknown payloads are not proved safe to merge, so the pair stays separate
-                    // rather than becoming one run whose payload semantics were never defined.
-                    if (candidate.type !== 'text' || candidate.text === '' || (!accumulatedCreated && !created[cursor]) || !runMetadataEqual(accumulated, candidate) || protectedTextRun(accumulated) || protectedTextRun(candidate)) {
-                        break;
-                    }
-
-                    accumulated = mergeTextRuns(accumulated, candidate);
-                    accumulatedCreated = true;
-                    cursor += 1;
-                }
-
-                normalized.push(accumulated);
-                index = cursor;
-                continue;
-            }
-
-            normalized.push(current);
-            index += 1;
-        }
-
-        for (let position = 0; position < normalized.length; position += 1) {
-            next[position] = normalized[position];
-        }
-
-        next.length = normalized.length;
-    }
+    // would silently repair an unrelated tolerated condition; it stays verbatim. WE-M1.4.2-R1 (CP01): so
+    // is a protected run. WE-M1.4.4-R1 (F05) routes the merge through the shared routine above, so the
+    // text and mark commands normalize through one path and each merged run is materialized once.
+    normalizeLocalRuns(next, created, protectedTextRun);
 
     // WE-M1.4.2-R1 (CP04): warning safety, established from the mutation invariants rather than from a
     // diagnostics count. `validation.textEmpty` is the only canonical warning this mutation can

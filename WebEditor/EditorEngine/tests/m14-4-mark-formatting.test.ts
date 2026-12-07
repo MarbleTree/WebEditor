@@ -381,14 +381,32 @@ describe('supported mark values are carried as complete canonical records', () =
         expect(runs(result.snapshot, 'p1')).toStrictEqual(['text|abcdef|style/styleId=Em']);
     });
 
-    test('every bare kind the pinned draft writes as a name is accepted without a payload', () => {
-        const bare = ['bold', 'italic', 'code', 'smallCaps', 'allCaps', 'hidden', 'subscript', 'superscript', 'font', 'fontSize', 'letterSpacing', 'scale', 'position', 'language', 'direction', 'comment', 'insertion', 'deletion', 'formatChange'];
+    // WE-M1.4.4-R1 (F03, AD-M04): canonical recognition no longer establishes mutation authorization, so the
+    // single assertion that previously proved every bare kind the pinned draft writes as a name is applied by
+    // this command is split. The authorized kinds still apply unchanged; the deferred known kinds refuse, for
+    // both commands, under the mark-request code. That the reader still accepts those kinds, and that an existing
+    // document carrying them stays readable, is proved by the deferred-content tests in the protection suite.
+    test('every bare kind the pinned draft writes as a name is recognized, and only the authorized ones are applied', () => {
+        const authorized = ['bold', 'italic', 'code', 'smallCaps', 'allCaps', 'hidden', 'subscript', 'superscript'];
+        const deferred = ['font', 'fontSize', 'letterSpacing', 'scale', 'position', 'language', 'direction', 'comment', 'insertion', 'deletion', 'formatChange'];
 
-        for (const type of bare) {
+        for (const type of authorized) {
             const result = applyTransaction(plain, [setMarks(addressIn(plain, 'p1'), 0, 6, [{ type }], '')], null);
 
             expect(result.status).toBe(TRANSACTION_STATUS.applied);
             expect(runs(result.snapshot, 'p1')).toStrictEqual(['text|abcdef|' + type]);
+        }
+
+        for (const type of deferred) {
+            const setting = applyTransaction(plain, [setMarks(addressIn(plain, 'p1'), 0, 6, [{ type }], '')], null);
+            const clearing = applyTransaction(plain, [clearMarks(addressIn(plain, 'p1'), 0, 6, [{ type }])], null);
+
+            expect(setting.status).toBe(TRANSACTION_STATUS.refused);
+            expect(firstCode(setting)).toBe(TRANSACTION_CODE.markInvalid);
+            expect(nothingPublished(setting)).toBe(true);
+            expect(clearing.status).toBe(TRANSACTION_STATUS.refused);
+            expect(firstCode(clearing)).toBe(TRANSACTION_CODE.markInvalid);
+            expect(nothingPublished(clearing)).toBe(true);
         }
     });
 });

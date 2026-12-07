@@ -49,6 +49,19 @@ function runs(count, marker) {
     return list.join(',');
 }
 
+// The runs `runs` builds are `a0`, `a1`, ... so their code-point widths vary with the index. Every selection offset
+// below is derived from that generator rather than assumed, which is what keeps a measurement row from silently
+// addressing the wrong run.
+function startOffsetOf(count, runIndex) {
+    let offset = 0;
+
+    for (let index = 0; index < runIndex; index += 1) {
+        offset += 1 + String(index).length;
+    }
+
+    return offset;
+}
+
 const SHAPES = [
     {
         name: 'small document (one 6-code-point run)',
@@ -89,8 +102,11 @@ const SHAPES = [
         name: 'bounded normalization chain (600 equivalent runs, one marked)',
         container: 'pN',
         source: HEAD + paragraph('pN', '[' + runs(300, 'a') + ',{"type":"text","text":"mk","marks":[{"type":"bold"}]},' + runs(300, 'b') + ']') + ',' + TAIL,
-        set: { first: 600, second: 602, marks: [{ type: 'bold' }] },
-        clear: { first: 600, second: 602, marks: [{ type: 'bold' }] },
+        // The marked run is the 301st, so its offsets come from the widths the `runs` generator actually produces
+        // (`a0` is two code points, `a100` is four). WE-M1.4.4 priced this row at 600..602, which lands on an unmarked
+        // run and measures a no-change instead of a merge; the offsets are derived here so that cannot recur.
+        set: { first: startOffsetOf(300, 300), second: startOffsetOf(300, 300) + 2, marks: [{ type: 'bold' }] },
+        clear: { first: startOffsetOf(300, 300), second: startOffsetOf(300, 300) + 2, marks: [{ type: 'bold' }] },
     },
 ];
 
@@ -287,3 +303,145 @@ for (const shape of CHARGES) {
     console.log('result-node requirement: ' + resultNodes + ' | one below: ' + outcomeOf(nodeRefusal));
     console.log('  reason: ' + reasonOf(nodeRefusal));
 }
+
+// ---------------------------------------------------------------------------
+// M06: bounded planning work (WE-M1.4.4-R1 F02)
+//
+// A timing row cannot show that planning is bounded, because a quick pass over an oversized window is still an
+// oversized pass. The refusal therefore reports the work the planner actually did: origin occurrences inspected,
+// replacement-plan entries created, runs planned for reconstruction, temporary mark collections materialized and
+// normalization candidates charged. Reading those figures back through the public allowance is what separates
+// "the walk stopped at the allowance" from "the walk happened to be quick".
+// ---------------------------------------------------------------------------
+
+const PLANNING = [
+    { name: 'two runs at the end of a 600-run container', container: 'pW', count: 600, firstRun: 598, lastRun: 599 },
+    { name: 'twelve interior runs of a 600-run container', container: 'pW', count: 600, firstRun: 100, lastRun: 111 },
+    { name: 'the whole 600-run container', container: 'pW', count: 600, firstRun: 0, lastRun: 599 },
+];
+
+// The runs `runs()` builds are `w0`, `w1`, ... so their code-point widths vary; the selection offsets come from
+// `startOffsetOf` above rather than from a hand-count.
+function canonicalRuns(snapshot, id) {
+    const document = JSON.parse(snapshot.canonicalText().text);
+
+    for (const section of document.sections) {
+        for (const block of section.blocks) {
+            if (block.id === id) {
+                return (block.content === undefined ? [] : block.content).length;
+            }
+        }
+    }
+
+    return -1;
+}
+
+function inlineText(snapshot, id) {
+    const read = snapshot.inlineContentOf(addressOf(snapshot, id));
+    let text = '';
+
+    for (const occurrence of read.occurrences) {
+        text += occurrence.text;
+    }
+
+    return text;
+}
+
+console.log('');
+console.log('M06 bounded planning work (work counters reported inside the refusal)');
+
+for (const shape of PLANNING) {
+    const source = HEAD + paragraph(shape.container, '[' + runs(shape.count, 'w') + ']') + ',' + TAIL;
+    const snapshot = load(source);
+    const command = setMarks(addressOf(snapshot, shape.container), startOffsetOf(shape.count, shape.firstRun), startOffsetOf(shape.count, shape.lastRun + 1), [{ type: 'bold' }]);
+    const charge = smallestAllowance(snapshot, command, 'maxAffectedOccurrences');
+    const refusal = engine.applyTransaction(snapshot, [command], withAllowances({ maxAffectedOccurrences: Math.max(1, charge - 1) }));
+
+    console.log('');
+    console.log('shape: ' + shape.name + ' · ' + canonicalRuns(snapshot, shape.container) + ' origin runs · ' + snapshot.structuralNodeCount() + ' structural nodes');
+    console.log('smallest applying affected-occurrence allowance: ' + charge);
+    console.log('one below: ' + outcomeOf(refusal));
+    console.log('  work: ' + reasonOf(refusal));
+    console.log('published: ' + (refusal.snapshot === null && refusal.mapping === null ? 'nothing' : 'a result'));
+}
+
+// ---------------------------------------------------------------------------
+// M07: normalization materialization (WE-M1.4.4-R1 F05)
+//
+// The merged run is built once from the fragments of its group, so the evidence this section prices is the run
+// count the merge leaves behind and the exact text it preserves, not a timing curve. The equivalent chain shows
+// the merge happening inside the accepted window; the distinct-metadata chain shows it refusing to happen, which
+// is what keeps normalization local rather than global.
+// ---------------------------------------------------------------------------
+
+const NORMALIZATION = [
+    {
+        name: 'equivalent chain (300 runs, one marked, cleared)',
+        container: 'pN',
+        source: HEAD + paragraph('pN', '[' + runs(300, 'a') + ',{"type":"text","text":"mk","marks":[{"type":"bold"}]},' + runs(300, 'b') + ']') + ',' + TAIL,
+        firstRun: 300, runWidth: 2,
+    },
+    {
+        name: 'distinct-metadata chain (200 runs, alternating marks, one cleared)',
+        container: 'pD',
+        source: HEAD + paragraph('pD', '[' + alternating(200) + ']') + ',' + TAIL,
+        firstRun: 100, runWidth: 4,
+    },
+];
+
+// Neighbours whose metadata differs from the cleared run's, so the accepted window opens and then refuses to merge.
+// The cleared run is the even-indexed middle one, so both of its neighbours are odd and carry `italic`.
+function alternating(count) {
+    const list = [];
+    const middle = Math.floor(count / 2);
+
+    for (let index = 0; index < count; index += 1) {
+        const text = 'd' + index;
+
+        if (index === middle) {
+            list.push('{"type":"text","text":"' + text + '","marks":[{"type":"bold"}]}');
+        } else if (index % 2 === 1) {
+            list.push('{"type":"text","text":"' + text + '","marks":[{"type":"italic"}]}');
+        } else {
+            list.push('{"type":"text","text":"' + text + '"}');
+        }
+    }
+
+    return list.join(',');
+}
+
+console.log('');
+console.log('M07 normalization materialization (run counts and exact text, not timing)');
+
+for (const shape of NORMALIZATION) {
+    const snapshot = load(shape.source);
+    const first = startOffsetOf(shape.firstRun, shape.firstRun);
+    const beforeRuns = canonicalRuns(snapshot, shape.container);
+    const beforeText = inlineText(snapshot, shape.container);
+    const applied = engine.applyTransaction(snapshot, [clearMarks(addressOf(snapshot, shape.container), first, first + shape.runWidth, [{ type: 'bold' }])], withAllowances({}));
+    const afterRuns = canonicalRuns(applied.snapshot, shape.container);
+    const afterText = inlineText(applied.snapshot, shape.container);
+
+    console.log('');
+    console.log('shape: ' + shape.name + ' · selection ' + first + '..' + (first + shape.runWidth));
+    console.log('outcome: ' + outcomeOf(applied));
+    console.log('runs: ' + beforeRuns + ' -> ' + afterRuns + ' · text preserved exactly: ' + (beforeText === afterText) + ' · ' + beforeText.length + ' -> ' + afterText.length + ' utf16 units');
+}
+
+console.log('');
+console.log('M07 normalization timing (chain of equivalent runs, cleared)');
+
+const CHAIN_SOURCE = HEAD + paragraph('pN', '[' + runs(300, 'a') + ',{"type":"text","text":"mk","marks":[{"type":"bold"}]},' + runs(300, 'b') + ']') + ',' + TAIL;
+const CHAIN_SNAPSHOT = load(CHAIN_SOURCE);
+const CHAIN_FIRST = startOffsetOf(300, 300);
+const CHAIN_CLEAR = clearMarks(addressOf(CHAIN_SNAPSHOT, 'pN'), CHAIN_FIRST, CHAIN_FIRST + 2, [{ type: 'bold' }]);
+
+report([
+    measure('clearMarks over a 601-run chain (total transaction latency)', 20, () => engine.applyTransaction(CHAIN_SNAPSHOT, [CHAIN_CLEAR], withAllowances({})).commandsApplied),
+    measure('working-copy acquisition alone over the same chain (canonical print + accepted re-read)', 20, () => engine.loadDocument(CHAIN_SNAPSHOT.canonicalText().text, null).nodeCount),
+]);
+
+console.log('');
+console.log('These two rows are not a phase decomposition of one another: the total also covers selection, planning,');
+console.log('node prediction, reconstruction, local normalization, mapping and the final canonical gate, so the');
+console.log('difference between them is that whole set of phases and not a single named one.');
