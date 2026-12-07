@@ -167,16 +167,15 @@ import {
 } from './types';
 import { TransactionLimits } from './limits';
 import {
-    markSetSemanticallySafe,
     normalizeLocalRuns,
     normalizationGroups,
     normalizationWindow,
     plainValueEqual,
-    protectedTextRun,
     runMetadataEqual,
     sliceText,
     sliceTextRun,
 } from './textMutation';
+import { markSetSemanticallySafe, protectedMutationRun } from './protection';
 
 /** The underline styles the pinned draft accepts for an `underline` mark's `style` attribute. */
 const UNDERLINE_STYLES = ['single', 'double', 'dotted', 'dashed', 'wavy', 'thick'];
@@ -190,13 +189,7 @@ const AUTHORIZED_MARK_TYPES = ['bold', 'italic', 'underline', 'strike', 'subscri
 const DEFERRED_MARK_TYPES = ['font', 'fontSize', 'letterSpacing', 'scale', 'position', 'language', 'direction', 'comment', 'insertion', 'deletion', 'formatChange'];
 
 /**
- * The deferred kinds whose meaning is contextual to the text around them. Authoring or removing a mark on such
- * a run, partitioning it, or merging two of them would need semantics the pinned contract does not define, so
- * the run is protected for the mark commands (TD-59). Revision tracking and annotation authoring stay deferred.
- */
-const REVISION_FAMILY_MARK_TYPES = ['comment', 'insertion', 'deletion', 'formatChange'];
-
-/** The shape-gate limits used for prediction: every allowance inherited, the node allowance at its ceiling. */
+The shape-gate limits used for prediction: every allowance inherited, the node allowance at its ceiling. */
 function countingLimitsOf(modelLimits: ModelLimits): ModelLimits {
     return {
         maxBlockDepth: modelLimits.maxBlockDepth,
@@ -256,33 +249,6 @@ function deferredMarkFault(type: string): string {
     }
 
     return 'the mark type ' + type + ' is a known canonical kind whose mutation semantics are deferred (TD-58): the pinned contract recognizes its shape but defines no authoring, removal, partitioning or contextual semantics for it, so a mark command refuses rather than inventing them. A document may still carry it, and an unrelated command preserves its record verbatim.';
-}
-
-/** True when one of a run's marks is a revision-family kind, whose contextual semantics no partition or merge preserves. */
-function carriesRevisionFamilyMark(marks: MarkModel[]): boolean {
-    if (marks === null || marks === undefined) {
-        return false;
-    }
-
-    for (const mark of marks) {
-        if (REVISION_FAMILY_MARK_TYPES.indexOf(mark.type) >= 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/**
- * The mark commands' protection predicate: the accepted CP0 predicates plus the revision-family barrier.
- *
- * The accepted `protectedTextRun` is deliberately not widened - the text and structural commands keep the protection
- * policy they established, and their behaviour over a revision-family run is unchanged (AD-M04). The extra barrier
- * belongs to mark mutation alone, where authoring or removing a mark on such a run is the operation that would
- * need semantics the pinned contract does not define.
- */
-function markCommandProtectedRun(item: InlineItemModel): boolean {
-    return protectedTextRun(item) || carriesRevisionFamilyMark(item.marks);
 }
 
 /**
@@ -902,10 +868,10 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
         // semantics the pinned contract does not define, so the command refuses. A protected run the command
         // provably does not change was already kept verbatim above. The check comes before the resulting-set
         // check so a protected occurrence always refuses under the protected-content policy rather than under
-        // the mark-set policy, whichever of the two conditions made it protected. WE-M1.4.4-R1 (F03, AD-M04):
-        // the mark commands' predicate additionally protects a run carrying a revision-family mark, whose
-        // contextual semantics no partition or merge is proved to preserve.
-        if (markCommandProtectedRun(item)) {
+        // the mark-set policy, whichever of the two conditions made it protected. WE-M1.4.4-R1 (C01, TD-61):
+        // this is the shared `protectedMutationRun` predicate every mutation primitive uses, so a run carrying
+        // a revision-family mark is protected here exactly as it is for a text or structural command.
+        if (protectedMutationRun(item)) {
             return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the selection covers a text run that is protected because it carries opaque, unknown or warning-bearing metadata, or a revision-family mark whose contextual semantics the pinned contract does not define, and the command would change its mark set; the command refuses rather than modifying or reinterpreting content whose semantic preservation cannot be established.');
         }
 
@@ -1087,7 +1053,7 @@ function planMarkMutation(origin: Snapshot, workingModel: DocumentModel, command
         const groups = normalizationGroups(
             region.map((entry) => entry.record.type === 'text' && entry.textLength > 0),
             regionCreated,
-            region.map((entry) => markCommandProtectedRun(entry.record)),
+            region.map((entry) => protectedMutationRun(entry.record)),
             window.start,
             window.end,
             (first, second) => runMetadataEqual(region[first].record, region[second].record));
@@ -1230,7 +1196,7 @@ function executeMarkMutation(workingModel: DocumentModel, origin: Snapshot, plan
     // instead of one intermediate record and one fresh concatenation per step. The mark commands add the F03
     // revision-family barrier, so a run carrying a mark whose contextual semantics the pinned contract does not
     // define is never merged with its neighbour.
-    normalizeLocalRuns(next, created, markCommandProtectedRun);
+    normalizeLocalRuns(next, created, protectedMutationRun);
 
     // WE-M1.4.2-R1 (CP04): warning safety, established from the mutation invariants rather than from a
     // diagnostics count. `validation.textEmpty` is the only canonical warning this mutation can manufacture

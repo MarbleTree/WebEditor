@@ -72,9 +72,10 @@
 //     refused     any occurrence above carrying a carrier bag on itself or inside one of its marks,
 //                 and any occurrence carrying a registry edge (a mark `styleId` or an
 //                 `image.resourceId`) whose source address the move would have to rewrite
-//   A protected text run, as the accepted `protectedTextRun()` predicate defines it, is therefore never
-//   relocated whole: the accepted mark-set predicate is the single authority, so a run whose mark set it
-//   cannot prove safe stays byte-identical in the paragraph that already holds it. Whole-occurrence
+//   A protected text run, as the shared `protectedMutationRun()` predicate defines it (WE-M1.4.4-R1 C01),
+//   is therefore never relocated whole: that predicate is the single authority, so a run whose mark set it
+//   cannot prove safe, or which carries a revision-family mark, stays byte-identical in the paragraph that already
+//   holds it. Whole-occurrence
 //   relocation remains distinct from partitioning, modification, deletion and normalization, which keep
 //   their own refusals. Representations the pinned validator refuses outright (a `lineBreak` with a
 //   malformed `kind` or `clear`, an `opaque` with no `kind`, marks on a non-text occurrence) can never
@@ -181,7 +182,7 @@
 // Merge concatenates the two collections without normalization, so it preserves the count too. The one
 // place a mark set is duplicated is the straddling run of a split, and that run is only partitioned
 // when `markSetSemanticallySafe()` proves the validator raises no warning for its mark set and
-// `protectedTextRun()` proves it carries no carriers; a protected or warning-bearing run is never
+// `protectedMutationRun()` proves it carries no carriers and no revision-family mark; a protected or warning-bearing run is never
 // partitioned or duplicated, so the warning it carries stays exactly once. Every other warning the
 // validator can raise for inline content depends on fields this module never invents. For block-level
 // content, the copied records are the origin's own `format` and `layout` values, and every finding the
@@ -206,7 +207,7 @@ import { countShapeNodes } from '../validation/model-shape';
 import { ModelLimits, MODEL_NODE_CEILING } from '../validation/limits';
 import { COMMAND_KIND, TRANSACTION_CODE, TRANSACTION_STATUS, SplitBlockCommand, MergeBlocksCommand } from './types';
 import { TransactionLimits } from './limits';
-import { markSetSemanticallySafe, protectedTextRun } from './textMutation';
+import { carriesRevisionFamilyMark, markSetSemanticallySafe, protectedMutationRun } from './protection';
 
 /** The outcome of one structural command. Nothing here is published; the caller decides. */
 export interface StructuralMutationOutcome {
@@ -390,9 +391,9 @@ function unsupportedAttachments(block: BlockModel): boolean {
  *                                    address, so an occurrence carrying either would need its edge source
  *                                    rewritten, which no reference rewriting authorizes
  *
- * A protected text run, as `protectedTextRun()` defines it, is therefore never relocated whole: the
- * accepted mark-set predicate is the single authority for mark-set safety and is never restated here, so
- * a run whose mark set that predicate cannot prove safe stays byte-identical in the paragraph that already
+ * A protected text run, as the shared `protectedMutationRun()` predicate defines it, is therefore never relocated whole: that
+ * predicate is the single authority for protection and is never restated here, so
+ * a run whose mark set that predicate cannot prove safe, or which carries a revision-family mark, stays byte-identical in the paragraph that already
  * holds it. Relaxing that is future work, not a rule duplicated in this module.
  */
 function relocationAuthorized(item: InlineItemModel): boolean {
@@ -414,7 +415,10 @@ function relocationAuthorized(item: InlineItemModel): boolean {
         }
     }
 
-    return item.type !== 'text' || markSetSemanticallySafe(item.marks);
+    // WE-M1.4.4-R1 (C01): the shared protection predicate governs relocation too, so a run carrying a
+    // revision-family mark is never re-hosted into another paragraph - that would relocate it into a different
+    // semantic context whose contextual meaning no rule establishes.
+    return item.type !== 'text' || !protectedMutationRun(item);
 }
 
 /** The inline kinds a structural command may re-host whole, restated from the pinned validator vocabulary. */
@@ -818,7 +822,14 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the text run the split boundary falls inside carries a mark set the validator warns about, so partitioning it would duplicate a warning-bearing mark; the split refuses rather than doing that.');
     }
 
-    if (straddle >= 0 && protectedTextRun(content[straddle])) {
+    // WE-M1.4.4-R1 (C01): the split boundary falling inside a revision-family run is refused under the shared
+    // protection policy, stated separately here so the refusal names the contextual semantics at issue rather
+    // than the generic protected-content reason.
+    if (straddle >= 0 && carriesRevisionFamilyMark(content[straddle].marks)) {
+        return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the text run the split boundary falls inside carries a revision-family mark, so partitioning it would divide content whose contextual semantics the pinned contract does not define; the split refuses rather than doing that.');
+    }
+
+    if (straddle >= 0 && protectedMutationRun(content[straddle])) {
         return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the text run the split boundary falls inside is protected, so partitioning it would divide content the engine cannot safely copy; the split refuses rather than doing that.');
     }
 
@@ -829,6 +840,12 @@ function applySplit(workingModel: DocumentModel, origin: Snapshot, command: Spli
     const firstMoved = straddle >= 0 ? straddle + 1 : splitIndex;
 
     for (let index = firstMoved; index < content.length; index += 1) {
+        // WE-M1.4.4-R1 (C01): a run carrying a revision-family mark is refused separately so the refusal names
+        // the contextual semantics at issue rather than the occurrence kind, which is an ordinary `text` run.
+        if (carriesRevisionFamilyMark(content[index].marks)) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the tail paragraph would receive a text run carrying a revision-family mark, whose contextual semantics the pinned contract does not define across a paragraph boundary, so the split refuses rather than relocating it into a different semantic context.');
+        }
+
         if (!relocationAuthorized(content[index])) {
             return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the tail paragraph would receive an inline occurrence of kind ' + content[index].type + ' that the whole-occurrence relocation policy does not authorize, so the split refuses rather than re-hosting content whose contextual semantics are not established.');
         }
@@ -1115,6 +1132,12 @@ function applyMerge(workingModel: DocumentModel, origin: Snapshot, command: Merg
     }
 
     for (const moved of secondBlock.content) {
+        // WE-M1.4.4-R1 (C01): the shared protection predicate also bars relocating a revision-family run into
+        // the retained paragraph, where its contextual meaning would change.
+        if (carriesRevisionFamilyMark(moved.marks)) {
+            return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the retired paragraph holds a text run carrying a revision-family mark, whose contextual semantics the pinned contract does not define across a paragraph boundary, so the merge refuses rather than relocating it into a different semantic context.');
+        }
+
         if (!relocationAuthorized(moved)) {
             return refuse(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the retired paragraph holds an inline occurrence of kind ' + moved.type + ' that the whole-occurrence relocation policy does not authorize, so the merge refuses rather than re-hosting content whose contextual semantics are not established.');
         }

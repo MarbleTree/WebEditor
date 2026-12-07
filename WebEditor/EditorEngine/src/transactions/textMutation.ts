@@ -77,6 +77,7 @@
 // copy is allocated, and the selection-enumeration and diagnostic limits keep the accepted ceilings.
 
 import { BlockModel, DocumentModel, InlineItemModel, MarkModel } from '../model/kinds';
+import { protectedMutationRun } from './protection';
 import { Snapshot } from '../snapshot/snapshot';
 import { codePointCount, codePointOffsetToUtf16 } from '../selection/grapheme';
 import { DocumentPosition, SELECTION_CODE, SELECTION_STATUS } from '../selection/types';
@@ -85,7 +86,6 @@ import { getSelectionRange } from '../selection/selection';
 import { resolvePathValue } from '../traversal/address';
 import { SnapshotAddress } from '../traversal/types';
 import { Finding } from '../validation/diagnostics';
-import { KNOWN_MARK_TYPES, isExtensionName } from '../validation/validator';
 import {
     COMMAND_KIND,
     DeleteSelectionCommand,
@@ -420,111 +420,11 @@ export function normalizeLocalRuns(
     return absorbed;
 }
 
-/**
- * True when an inline occurrence carries an extension carrier or an unknown payload bag. A missing
- * key and a null value both mean the same thing to the accepted validator, so neither counts as a
- * carrier here.
- */
-function carriersPresent(item: InlineItemModel): boolean {
-    const x = item.x;
-    const unknown = item.unknown;
-
-    return (x !== null && x !== undefined) || (unknown !== null && unknown !== undefined);
-}
-
-/**
- * WE-M1.4.2-R1 (CP01): true when one of a run's inline marks carries its own extension carrier or
- * unknown payload bag. A mark payload is the same kind of opaque metadata as the run's own carrier
- * bags, and a text command copies marks into the runs it builds - a sliced run shares its marks with
- * every slice, and the accepted snapshot path deep-copies the owned model on publication - so an
- * opaque payload inside a mark would be duplicated across occurrences whose partitioning semantics
- * the pinned contract does not define.
- */
-function markCarriersOpaque(marks: MarkModel[]): boolean {
-    if (marks === null || marks === undefined) {
-        return false;
-    }
-
-    for (const mark of marks) {
-        if (carriersPresentAsRecord(mark)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/** The opaque-payload test above, phrased over an inline occurrence. */
-function markPayloadOpaque(item: InlineItemModel): boolean {
-    return markCarriersOpaque(item.marks);
-}
-
-/** The carrier test above, applied to a mark record rather than an inline occurrence. */
-function carriersPresentAsRecord(record: unknown): boolean {
-    if (record === null || record === undefined || typeof record !== 'object') {
-        return false;
-    }
-
-    const fields = record as Record<string, unknown>;
-
-    return (fields.x !== null && fields.x !== undefined) || (fields.unknown !== null && fields.unknown !== undefined);
-}
-
-/**
- * WE-M1.4.3-CP0 (C02): can this mark set be copied onto another occurrence, or kept on every slice of
- * a partitioned occurrence, without changing what the accepted validator reports for the document?
- * Absence of an opaque payload is not enough, because the pinned validator raises warnings from the
- * mark set itself: an unknown mark type is reported as `validation.markUnknown` for every occurrence
- * that carries it, a malformed extension mark name as `validation.extensionNameInvalid`, and a set
- * holding both `color` and `highlight` as `validation.markConflict`. Copying such a set onto a new run
- * duplicates the warning-bearing condition, so the set is only safe to carry over when every mark type
- * is in the validator's known vocabulary, no mark carries its own payload, and no conflicting pair is
- * present. Extension marks are refused either way: a malformed name is warning-bearing outright, and a
- * well-formed `ext:<vendor>.<name>` has no canonical semantics at all, so nothing proves a copy safe.
- * Conservative refusal is the authorized policy, and the predicate is exported so structural and mark
- * primitives reuse this decision instead of restating it.
- */
-export function markSetSemanticallySafe(marks: MarkModel[]): boolean {
-    if (markCarriersOpaque(marks)) {
-        return false;
-    }
-
-    let hasColor = false;
-    let hasHighlight = false;
-
-    for (const mark of marks) {
-        const type = mark.type;
-
-        if (isExtensionName(type) || KNOWN_MARK_TYPES.indexOf(type) < 0) {
-            return false;
-        }
-
-        if (type === 'color') {
-            hasColor = true;
-        }
-
-        if (type === 'highlight') {
-            hasHighlight = true;
-        }
-    }
-
-    return !hasColor || !hasHighlight;
-}
-
-/**
- * WE-M1.4.2-R1 (CP01) + WE-M1.4.3-CP0 (C02): a text run is protected when it carries opaque or unknown
- * metadata in its own carrier bags or inside one of its marks, or when its mark set cannot be proved
- * safe to copy or partition. Until explicit semantic partitioning rules are authorized for that
- * metadata, a protected run may only be kept whole and untouched: it may not be modified, split,
- * removed, merged with another occurrence, or used as a formatting-inheritance source. Preserving an
- * unknown payload while changing the text it describes does not establish semantic preservation, two
- * equal unknown payloads do not establish merge semantics, and duplicating a warning-bearing mark set
- * would introduce a canonical violation, so the engine refuses rather than inventing a policy
- * (architectural answer 1).
- */
-export function protectedTextRun(item: InlineItemModel): boolean {
-    return carriersPresent(item) || !markSetSemanticallySafe(item.marks);
-}
+// The protected-run policy lives in `protection.ts` (WE-M1.4.4-R1 C01, TD-61) so the text, structural and
+// mark primitives all consume one definition instead of restating it. `protectedMutationRun` is the predicate
+// this module's barriers use: the affected-window partition barrier, the formatting-inheritance source and
+// the local-normalization merge barrier all answer to it, so no protected occurrence - including a run carrying
+// a revision-family mark - can be modified, partitioned, merged or inherited into.
 
 interface TextMutationPlan {
     ok: boolean;
@@ -775,7 +675,12 @@ function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command
         const upstreamIndex = caretIsBoundary ? headCount - 1 : headCount;
         const chosen = inheritAffinity === 'downstream' ? headCount : upstreamIndex;
 
-        if (chosen >= 0 && chosen < total && content[chosen].type === 'text' && markSetSemanticallySafe(content[chosen].marks)) {
+        // WE-M1.4.4-R1 (C01): the inheritance source is proved against the shared protection predicate, so
+        // newly inserted text can never inherit a revision-family mark. A run carrying a `comment`, `insertion`,
+        // `deletion` or `formatChange` mark is a formatting-inheritance source for no primitive, and the inserted
+        // run simply carries no formatting in that case, which is the same answer the contract gives when the
+        // neighbouring side is absent or atomic.
+        if (chosen >= 0 && chosen < total && content[chosen].type === 'text' && !protectedMutationRun(content[chosen])) {
             inheritIndex = chosen;
         }
     }
@@ -817,21 +722,22 @@ function planTextMutation(origin: Snapshot, workingModel: DocumentModel, command
         const beforeLength = Math.min(startOffset, spanEnd) - spanStart;
         const afterLength = spanEnd - Math.max(spanStart, endOffset);
 
-        // M14.2-F01 / WE-M1.4.2-R1 CP01: a run carrying opaque or unknown metadata - in its own carrier
-        // bags or inside one of its marks - may only be kept whole and untouched. Splitting it would
-        // duplicate the payload across two runs, removing it would drop the payload, and modifying it
-        // (deleting a prefix, a suffix, or any interior part of its text) would leave a payload that
-        // still describes text it no longer matches. None of those is a semantic preservation, so the
-        // command refuses rather than the engine inventing a partitioning rule. Insertion at a valid
+        // M14.2-F01 / WE-M1.4.2-R1 CP01, widened by WE-M1.4.4-R1 (C01, TD-61) to the shared protection
+        // predicate: a run carrying opaque or unknown metadata - in its own carrier bags or inside one of its
+        // marks - or a run carrying a revision-family mark may only be kept whole and untouched. Splitting it
+        // would duplicate the payload or divide contextual content across two runs, removing it would drop the
+        // payload, and modifying it (deleting a prefix, a suffix, or any interior part of its text) would leave
+        // metadata that still describes text it no longer matches. None of those is a semantic preservation, so
+        // the command refuses rather than the engine inventing a partitioning rule. Insertion at a valid
         // boundary next to a protected run stays supported, because the protected occurrence itself is
         // then never part of the affected window.
-        if (protectedTextRun(item)) {
+        if (protectedMutationRun(item)) {
             if (beforeLength > 0 && afterLength > 0) {
-                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would split a text run that carries opaque or unknown metadata; that metadata has no defined partitioning semantics, so the command is refused rather than duplicating it across two runs.');
+                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would split a protected text run - one carrying opaque or unknown metadata, or a revision-family mark whose contextual semantics the pinned contract does not define; that content has no defined partitioning semantics, so the command is refused rather than duplicating it across two runs.');
             }
 
             if (beforeLength + afterLength < spanEnd - spanStart) {
-                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would modify, shorten or remove a text run that carries opaque or unknown metadata; keeping the payload while changing the text it describes is not semantic preservation, so the command is refused rather than dropping or re-partitioning it.');
+                return refusePlan(TRANSACTION_STATUS.refused, TRANSACTION_CODE.resultInvalid, 'the edit would modify, shorten or remove a protected text run - one carrying opaque or unknown metadata, or a revision-family mark; keeping that metadata while changing the text it describes is not semantic preservation, so the command is refused rather than dropping or re-partitioning it.');
             }
         }
 
@@ -1011,7 +917,7 @@ function executeTextMutation(workingModel: DocumentModel, origin: Snapshot, plan
     // would silently repair an unrelated tolerated condition; it stays verbatim. WE-M1.4.2-R1 (CP01): so
     // is a protected run. WE-M1.4.4-R1 (F05) routes the merge through the shared routine above, so the
     // text and mark commands normalize through one path and each merged run is materialized once.
-    normalizeLocalRuns(next, created, protectedTextRun);
+    normalizeLocalRuns(next, created, protectedMutationRun);
 
     // WE-M1.4.2-R1 (CP04): warning safety, established from the mutation invariants rather than from a
     // diagnostics count. `validation.textEmpty` is the only canonical warning this mutation can
