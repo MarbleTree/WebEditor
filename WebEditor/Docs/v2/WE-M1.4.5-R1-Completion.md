@@ -314,17 +314,16 @@ No other inherited assertion changed, and no unrelated test was weakened.
 | Canonical byte stability | targeted `fixtures-conformance`, `canonical-envelope`, `canonical-writer`, `selection-canonical-stability` | exit 0, **4 files / 64 tests** |
 | Production build and asset publication | `vite build` + `tools/publish-to-blazor.mjs` | exit 0, `dist/webeditor-engine.esm.js` **388,157 bytes** (gzip 83,832 bytes, **+5,761 / +1.51 %** over the 382,396-byte WE-M1.4.5 bundle), 54 modules |
 | Playwright | `playwright test` | exit 0, **2 passed** (`e2e/engine/module-loading.spec.ts`, `e2e/engine/selection-runtime.spec.ts`) |
-| Live Blazor interoperability | `tools/run-blazor-interop.mjs` | host `dotnet run --profile http` at `http://localhost:5190`, served asset **388,157** characters with SHA-256 `398b032027f2c317e9f4ca7e2750e25cf3c95d90f33fd986f19efc68a79103a6` identical to the bundle built in the same run, **2/2** specs in `e2e/blazor/interop.spec.ts` |
+| Live Blazor interoperability | `tools/run-blazor-interop.mjs` | host `dotnet run --profile http` at `http://localhost:5190`, answering after 20 s (the harness now waits up to five minutes for the host build), served asset **388,157** characters with SHA-256 `398b032027f2c317e9f4ca7e2750e25cf3c95d90f33fd986f19efc68a79103a6` identical to the bundle built in the same run, **2/2** specs in `e2e/blazor/interop.spec.ts` |
 | .NET restore / build | `dotnet restore WebEditor.slnx`, `dotnet build WebEditor.slnx` | exit 0, `Build succeeded. 0 Warning(s) 0 Error(s)` (net10.0) |
 | .NET publish | `dotnet publish WebEditor/WebEditor.csproj -c Release` | exit 0, `bin/Release/net10.0/publish/` with the generated engine asset present |
 | .NET tests | `dotnet test WebEditor.Tests/WebEditor.Tests.csproj` | exit 0, **Total 122 / Passed 122 / Failed 0 / Skipped 0** in 29 s |
 | Asset identity | hash comparison | `dist/webeditor-engine.esm.js` and `WebEditor/wwwroot/js/engine/index.mjs` both **388,157 bytes** with SHA-256 `398b032027f2c317e9f4ca7e2750e25cf3c95d90f33fd986f19efc68a79103a6` |
-| Linux CI | pushed `master` head | see §9.1 |
+| Linux CI | `WE-M1 toolchain verification` on the pushed `master` head | run **`47932365430`** (run number 61) conclusion **success**, both jobs success — see §9.1 |
 
 ### 9.1 Commit and CI evidence
 
-Five commits sit on `master` on top of the WE-M1.4.5 baseline `3ee5ed2adb7ce3050f796c47f03f104c7e288fa8`, all dated
-2026-12-07, pushed together so one CI run verifies all of them:
+Six commits sit on `master` on top of the WE-M1.4.5 baseline `3ee5ed2adb7ce3050f796c47f03f104c7e288fa8`, all dated 2026-12-07, pushed together so one CI run verifies all of them:
 
 | Commit | Content |
 |---|---|
@@ -332,7 +331,17 @@ Five commits sit on `master` on top of the WE-M1.4.5 baseline `3ee5ed2adb7ce3050
 | `d490c6a68bbac8988399fdc52cc913e3a27aff5e` | `workingState.ts`, `markMutation.ts`, `textMutation.ts`, `structuralMutation.ts` — intermediate canonical bounds and cumulative work accounting (F04/F05); 4 files, +132 / −12 |
 | `5fc4668999d4bb79344cc01ad084c9f198e25c14` | `tests/m14-5-r1-{rebound,records,intermediate,accounting}.test.ts` (+1 407 / −11 including the six superseded assertions in `m14-5-atomicity.test.ts` / `m14-5-mapping.test.ts`) |
 | `7d6eff47b38079a2d8dfa335cefb732edfca2947` | `tools/measure-m1-4-5-r1.mjs` (R01–R08, +659) |
-| _(this document)_ | this report, the contracts, registers, API, roadmap and migration log |
+| `93fd102bd61db181884c6f7a6deb2585f76100ee` | this report, the contracts, registers, API, roadmap and migration log (13 files, +763 / −37) |
+| `930b3594c99bbdebd52feb9cfc7e2833ebe7ced8` | `tools/run-blazor-interop.mjs` (+13 / −6) — the live-interop harness wait, no production change |
+
+**Linux CI.** The first run over the pushed documentation head `93fd102bd61db181884c6f7a6deb2585f76100ee` was **`47928522356`** (run number 60), conclusion **failure**. It failed at one step only: `Live Blazor host browser interop test` in the engine job (job `147010289589`), which reported `the Blazor host never answered at http://localhost:5190/engine-interop` after 60 one-second probes while `dotnet run` was still compiling the host (`Building…` appears 20 s into the step and the build had not finished when the wait expired). The type check, build, fixture provenance, 93-file / 2 014-test Vitest run and Playwright steps had all succeeded, so no engine behaviour was implicated; the defect was the harness's fixed 60-second patience against a cold host build on a fresh runner. Commit `930b3594c99bbdebd52feb9cfc7e2833ebe7ced8` widens that wait to five minutes (overridable with `BLAZOR_HOST_WAIT_MS`) and makes the tool report how long the host actually took to answer.
+
+The run over that corrected head is **`47932365430`** (run number 61, `.github/workflows/we-m1-toolchain.yml`, event `push`, `run_attempt` 1), conclusion **success**, `ubuntu-24.04`:
+
+| Job | Steps |
+|---|---|
+| engine `147023866803` | started 22:17:03, completed 22:18:34 — `TypeScript strict type check`, `Editor engine build (publishes the Blazor asset)`, `Verify upstream fixture provenance`, `Vitest unit tests` (22:17:17 → 22:17:50, `Test Files 93 passed (93) / Tests 2014 passed (2014)`), `Install Chromium for Playwright`, `Playwright browser smoke tests` and `Live Blazor host browser interop test` (22:18:04 → 22:18:32, `host is live after 25 s`, served asset 388 157 chars with SHA-256 `398b032027f2c317e9f4ca7e2750e25cf3c95d90f33fd986f19efc68a79103a6` identical to the bundle built in the same run, `2 passed (2.2s)`) all `success`; the conditional `Upload browser failure diagnostics` step `skipped` |
+| host `147024869016` | started 22:18:37, completed 22:20:10 — `Restore .NET dependencies`, `Build .NET host`, `Publish .NET host and verify the generated engine asset is in the publish output` and `.NET tests (xUnit, bUnit, Blazor JS interop)` (22:19:44 → 22:20:07) all `success` |
 
 The carried-forward accepted evidence for the baseline this corrective builds on is Linux CI run **`47862815377`**
 (conclusion **success**, head `a86682543dbe8af5902836609a9a881ad500ac85`), which the architect independently verified,
