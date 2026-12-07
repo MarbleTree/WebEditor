@@ -5,11 +5,13 @@ re-measured for the structural mutation primitives at WE-M1.4.3 (see §15); re-m
 for the WE-M1.4.3-R1 corrective patch (see §16); re-measured with five-figure enumeration work and isolated phase attribution
 for the WE-M1.4.3-R1 architectural closure (see §16.7); measured for the mark mutation primitives at WE-M1.4.4 with exact
 charges and isolated phase attribution (see §17); re-measured with bounded planning-work counters and normalization-materialization
-evidence for the WE-M1.4.4-R1 corrective patch (see §18)
-**Date:** 2026-12-08 (WE-M1.4.4-R1 mark-mutation measurements; WE-M1.4.4 mark-mutation measurements 2026-12-07; WE-M1.4.3-R1
-structural measurements 2026-12-06; §16.7 re-measured at the closure)
-**Engine build:** WE-M1.4.4 mark mutation | published bundle: 364,772 bytes | node 26.14.0 (§16.7, §17) / 24.22.1 (§16) | unicode
-17.0 | Intl.Segmenter: true
+evidence for the WE-M1.4.4-R1 corrective patch (see §18); measured for atomic multi-command execution at WE-M1.4.5 with
+cumulative charges, correction-stage counts and early/late refusal pricing (see §19)
+**Date:** 2026-12-07 (WE-M1.4.5 multi-command measurements; the WE-M1.4.4-R1 mark-mutation rows in §18 were recorded at the
+2026-12-06 WE-M1.4.4-R1 head, WE-M1.4.4 mark-mutation measurements 2026-12-07, WE-M1.4.3-R1 structural measurements 2026-12-06;
+§16.7 re-measured at the closure)
+**Engine build:** WE-M1.4.5 multi-command execution | published bundle: 382,396 bytes | node 26.14.0 (§16.7, §17, §19) / 24.22.1
+(§16) | unicode 17.0 | Intl.Segmenter: true
 
 ```text
 WE-M1.4.1 transaction and mapping baseline
@@ -18,7 +20,8 @@ node v26.14.0 · bundle 301974 bytes
 
 Re-measurement command: `node tools/measure-m1-4-transactions.mjs` from `WebEditor/EditorEngine`, against the
 **published** `dist/webeditor-engine.esm.js` bundle (not the TypeScript sources). The mark-mutation rows in §17 come from
-`node tools/measure-m1-4-4-mark-mutations.mjs`, run the same way against the published bundle.
+`node tools/measure-m1-4-4-mark-mutations.mjs`, run the same way against the published bundle; the multi-command rows in §19
+come from `node tools/measure-m1-4-5-multi-command.mjs`, run the same way against the same published bundle.
 
 ## 1. What is and is not measured here
 
@@ -802,3 +805,121 @@ These two rows are **not a phase decomposition of one another**: the total also 
 reconstruction, local normalization, mapping and the final canonical gate, so the difference between them is that whole set of phases
 and not a single named one. No quadratic or linear string-materialization claim is made from these timings; the materialization
 behaviour is established by the run-count and exact-text rows above.
+
+## 19. WE-M1.4.5 targeted multi-command measurements
+
+```text
+WE-M1.4.5 multi-command measurements
+node v26.14.0 · bundle 382396 bytes
+tool: tools/measure-m1-4-5-multi-command.mjs (Q01-Q08)
+```
+
+The point of this pass is the comparison the single-command sections cannot make: the **same** commands executed as one
+multi-command transaction versus executed as separate single-command transactions. Each shape is measured with default
+allowances first (to show what the published defaults actually permit) and then with widened allowances, so the timing rows
+always describe a transaction that applied.
+
+### 19.1 Shapes measured
+
+| Shape | Source bytes | Structural nodes | Commands | Default allowances | Widened allowances |
+|---|---|---|---|---|---|
+| small mixed transaction (text + mark + text) | 397 | 10 | 3 | applied / 3 applied | applied / 3 applied · steps 3 · corrections 0 |
+| long text container (1,200 code points, two interior edits) | 1,445 | 6 | 3 | applied / 3 applied | applied / 3 applied · steps 3 · corrections 0 |
+| many-run document (600 runs, three disjoint formatting commands) | 18,109 | 605 | 3 | applied / 3 applied | applied / 3 applied · steps 3 · corrections 0 |
+| wide structural document (600 paragraphs, three splits at increasing offsets) | 45,556 | 1,204 | 3 | **refused / 0 applied · `transaction.budgetExceeded`** | applied / 3 applied · steps 3 · corrections 590 |
+| deeply nested parents (12 levels, split then format then split) | 2,129 | 48 | 3 | applied / 3 applied | applied / 3 applied · steps 3 · corrections 2 |
+
+The wide-structural row is the important default-allowance result: the binding allowance there is `maxAddressCorrections`, and it
+is exhausted **cumulatively** rather than per command. The default is 1,024; the first two split correction stages consume 990 of
+it, so the third split is refused with "the split would correct more structural addresses than the 34 the transaction may publish;
+bounded enumeration stopped after visiting 35 ID-bearing occurrences, one past the allowance … materialized 0 correction records".
+Widening that one allowance is enough for the transaction to apply, and it then publishes **590** composed correction records — fewer
+than the ~990 the stages were charged for, because the published list is the composed net effect while the charge counts each stage's
+enumeration work again. The timing rows below for that shape therefore use widened allowances, and the refusal is itself the enforced
+behaviour.
+
+### 19.2 Total transaction latency, multi-command versus the same commands separately (warm, ms per operation)
+
+| Shape | One multi-command transaction | Same commands as separate transactions |
+|---|---|---|
+| small mixed transaction | 0.6769 | 0.9635 |
+| long text container | 0.6426 | 0.9509 |
+| many-run document (600 runs) | 8.5686 | 12.2471 |
+| wide structural document (600 paragraphs, widened) | 24.6168 | 47.1466 |
+| deeply nested parents (12 levels) | 2.0532 | 3.1326 |
+
+Every shape is cheaper as one transaction, and the saving grows with the document: the wide structural shape costs about
+**half** as much composed as split, because the separate route pays for a working copy, a canonical validation and a snapshot
+construction per command instead of once. This is the measurable benefit the milestone exists to deliver.
+
+### 19.3 Observable cost proxies (explicitly not a phase decomposition)
+
+| Shape | Working-copy proxy | Current-state derivation proxy | Final-validation proxy | Snapshot-construction proxy |
+|---|---|---|---|---|
+| small mixed transaction | 0.0679 | 0.0253 | 0.0188 | 0.0611 |
+| long text container | 0.0838 | 0.0138 | 0.0315 | 0.0370 |
+| many-run document | 1.1626 | 0.0337 | 0.3045 | 1.3041 |
+| wide structural document | 4.7307 | 0.0253 | 1.3359 | 5.4646 |
+| deeply nested parents | 0.2476 | 0.1159 | 0.0924 | 0.2722 |
+
+Each proxy is the **nearest observable public operation** for that phase — canonical print plus accepted re-read for working-copy
+acquisition, `findById` + `getSelectionRange` + `resolvePosition` per command for current-state derivation, `validateDocument`
+over the result model for final validation, `createSnapshot` over the result model for snapshot construction. The public surface
+exposes **no per-phase hook**, so these rows are not a decomposition of the totals above and must not be subtracted from them;
+the total additionally covers command normalization, origin validation, mapping composition, publication and the canonical gate
+together. What the proxies do support is the *shape* comparison: current-state derivation stays flat (0.0138–0.1159 ms/op) across
+every shape, while working-copy acquisition and snapshot construction scale with the model (1.1626 / 1.3041 ms/op at 605 nodes,
+4.7307 / 5.4646 ms/op at 1,204 nodes), which is where the single-working-copy design pays its cost.
+
+### 19.4 Repeated mapping over one composed mapping (Q06)
+
+| Consumption | ms/op |
+|---|---|
+| `mapPosition` × 1000 over one composed mapping (3 steps, 1 correction) | 3.4975 |
+| `mapSelection` × 1000 over the same mapping | 9.8773 |
+
+A caller maps many positions against one composed mapping rather than re-running the transaction, so ordered composition is priced
+once and consumed repeatedly.
+
+### 19.5 Correction stages and refusal position (Q04, Q07)
+
+| Case | Outcome |
+|---|---|
+| four commands with three structural stages | applied / 4 applied · steps 4 · address corrections 4 |
+| early refusal (protected target, command 1) | refused / 0 applied · `transaction.resultInvalid` |
+| late refusal (cumulative allowance tripping at command 4) | refused / 0 applied · `transaction.budgetExceeded` |
+
+| Case | ops | ms/op |
+|---|---|---|
+| early refusal, before the working copy exists | 200 | 0.1357 |
+| late refusal, three commands executed then the allowance trips | 200 | 0.4077 |
+| all four commands applied | 200 | 0.4493 |
+
+A refusal that a primitive can predict costs about **a third** of the applied transaction, because it stops before the working
+copy is acquired; a refusal that only the cumulative allowance can detect pays for the commands that ran before it. Both publish
+nothing, which is the atomicity requirement, and the difference is the cost of the work that legitimately happened first.
+
+### 19.6 Cumulative charges (Q08, smallest applying allowance over the whole list)
+
+| Command set | commands | inserted code points | affected occurrences | structural changes | mapping steps | address corrections |
+|---|---|---|---|---|---|---|
+| three text insertions | 3 | 9 | 12 | 3 | 3 | 1 |
+| three formatting commands, one run each | 3 | 1 | 12 | 3 | 3 | 1 |
+| repeated work on one occurrence (set then clear `bold`) | 2 | 1 | 5 | 1 | 1 | 1 |
+| three structural splits | 3 | 1 | 15 | 9 | 3 | 9 |
+
+These are the transaction-wide totals, not per-command maxima: three formatting commands pay **12** affected occurrences because
+each command's own planning work is charged, and set-then-clear on a single occurrence pays **5**, which is the direct evidence that
+repeated work on the same occurrence is charged again. The split row shows the other cumulative effect — three splits publish
+**9** correction records and pay for all of them, so `maxAddressCorrections` is the binding allowance for structural lists.
+`maxInsertedCodePoints` of 1 in the last two rows is the smallest applying value for a list that inserts nothing, not a charge.
+
+### 19.7 What these numbers do and do not support
+
+Supported: one transaction is cheaper than the same commands run separately, and the advantage grows with document size;
+current-state derivation is flat in shape while working-copy and snapshot costs scale with the model; predictable refusals are
+substantially cheaper than applied transactions; the eight allowances are charged cumulatively and the counts above are the exact
+figures the implementation reports. Not supported: any phase decomposition of the totals (no per-phase hook is exported, so §19.3
+rows are proxies only); any claim that the working-copy allowance is a sum of intermediate model sizes (it is a size constraint,
+bounded at every point in the list); any throughput claim for cross-container editing, which stays refused; and any claim that
+removes the TD-64 correction-stage staleness limitation for a split tail path a later command shifts.

@@ -44,6 +44,13 @@ requires positive semantic authorization (`text`, `lineBreak` and `tab` only), s
 becomes remaining-budget-aware and stops one occurrence past the allowance, and affected-occurrence accounting includes
 the created tail paragraph record while result-node growth is predicted before the corresponding result structures are
 allocated. No entry point, signature or result shape changes.
+Revision 1.14 records WE-M1.4.5 atomic multi-command execution on the same surface: `applyTransaction` now executes a
+validated command list of **any length** in supplied order inside one transaction, over a single private canonical working
+copy, publishing at most one committed result snapshot and one composed forward mapping whose address corrections are
+interleaved with the steps they follow. No entry point, signature, result shape, allowance key or diagnostic code changed;
+`transaction.primitiveUnavailable` is retired for command lists (the code remains defined and is no longer produced by this
+path), and every public command coordinate still belongs to the origin snapshot. See §9.1 and §9.6.
+
 Revision 1.13 records the WE-M1.4.4 mark mutation primitives on the same surface: `applyTransaction` now also executes
 `setMarks` and `clearMarks` for a non-collapsed selection inside one supported text-bearing container, `mapPosition` and
 `mapSelection` replay the new `mark` step kind as a coordinate identity, and the only remaining `transaction.primitiveUnavailable`
@@ -417,8 +424,9 @@ the engine's public surface.
 ### 9.1 Command vocabulary
 
 Seven command kinds, each a closed record (`insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`,
-`mergeBlocks`, `setMarks`, `clearMarks`). All seven are now implemented: the only remaining `transaction.primitiveUnavailable`
-refusal is a validated command list holding more than one command (WE-M1.4.5). Unknown kinds, unknown keys inside a command
+`mergeBlocks`, `setMarks`, `clearMarks`). All seven are now implemented, and since WE-M1.4.5 a command list of **any length**
+is executed in supplied order inside one transaction: `transaction.primitiveUnavailable` is no longer produced for a
+multi-command list. Unknown kinds, unknown keys inside a command
 record, malformed addresses,
 positions, selections, mark requests and new identities are refused with a named `transaction.*` or reused engine code
 before any working copy is built. Every public position and selection is expressed in the **origin** snapshot's
@@ -434,7 +442,7 @@ is `Object.prototype`, and the engine reads only the supported fields, each **ex
 An accessor-bearing plain record is accepted as a data record, and a getter, an accessor or a Proxy trap that throws is
 contained: the read is attempted inside a guard and a fault answers the typed refusal for that position
 (`transaction.commandInvalid`, `transaction.addressInvalid`, `validation.settingsInvalid`,
-`transaction.primitiveUnavailable`, …) rather than an exception out of the entry point. The engine never re-reads a
+`transaction.commandKindUnknown`, …) rather than an exception out of the entry point. The engine never re-reads a
 supported field after the proof, so the value that is proved is the value that is copied, and no caller-owned object is
 frozen — caller records stay writable and unmodified, while engine-owned normalized values are immutable.
 
@@ -527,6 +535,16 @@ exceeds the allowance. Measured consequence: a 2,000-paragraph document refuses 
 `maxAffectedOccurrences` of 1,024 and needs widened allowances, which is recorded in
 `milestones/WE-M1.4-Performance-Baseline.md` (§16.7 for the closure re-measurement).
 
+WE-M1.4.5 makes the eight allowances **transaction-wide**: they are charged cumulatively across the whole command list and are
+never reset per command, so a list of *n* commands pays *n* times for the work each command performs. Repeated work on the same
+occurrence is charged again when the transaction performs that work again (formatting one occurrence and then clearing it charges
+the occurrence twice). `maxMappingSteps` counts one step per executed command that actually changes canonical content, and
+`maxAddressCorrections` pays for every correction the bounded enumeration must visit across **all** structural commands in the
+list, which is why two splits publish 2 records but pay for 4. `maxWorkingCopyNodes` and `maxResultNodes` stay **size** constraints
+rather than cumulative sums: the working-copy allowance bounds the intermediate model at every point in the list, so an oversized
+intermediate model refuses even when a later command would shrink it, and the result allowance bounds only the final model. No new
+allowance key was introduced.
+
 ### 9.5 Mapping
 
 A `TransactionMapping` is immutable, module-private in construction, and bound to the exact origin and result snapshots.
@@ -556,7 +574,20 @@ address, so replaying a `mark` step is a **coordinate identity**: the position k
 and caret validity is still recomputed against the result snapshot. The step is recorded so the mapping remains derived from
 what executed rather than from a snapshot comparison, and so a later milestone can compose it with other steps. A changed
 formatting result therefore has an identity-coordinate mapping bound to a distinct owned result snapshot, which is how it is
-distinguished from a no-change transaction that returns the origin snapshot with `commandsApplied: 0`.
+distinguished from a no-change transaction that returns the origin snapshot with `commandsApplied: 0`. That later milestone is
+WE-M1.4.5, which composes the steps.
+
+WE-M1.4.5 composes **all** step kinds and address corrections in execution order (TD-55). A multi-command transaction publishes
+one mapping whose step list holds one entry per command that actually changed canonical content, and whose corrections are held
+as per-command groups that the replay applies immediately after the step they follow — a structural address correction therefore
+takes effect at its own point in the sequence, not as one global phase after every text and mark step. The primitive replay rules
+are unchanged (insert shifts, delete collapses to the interval start, replace applies the accepted atomic mapping, split maps
+offsets into the retained head or created tail by offset and affinity, merge maps the retired paragraph's offsets onto the survivor
+using its pre-merge logical length, mark is a coordinate identity), and no mapping is derived from a before/after text diff or
+inferred from canonical equality. The mapping remains bound to the exact origin snapshot and the exact published result snapshot;
+there is no snapshot rebasing and no intermediate snapshot for a caller to map against. One accepted limitation is recorded as
+TD-64: a split's created-tail path is expressed in the post-step coordinate space, so a later command that shifts that tail can leave
+the recorded tail path stale relative to the final result.
 
 ### 9.6 What WE-M1.4.2 does not do
 
@@ -598,11 +629,13 @@ cross-container mark mutation, multi-command execution,
 history and undo/redo, Developer Playground and production UI integration, and any upstream `DocumentPlatform` or DJSON
 specification change. Structural commands refuse for paragraph metadata they cannot preserve, for inline occurrences whose
 whole-occurrence relocation is not semantically authorized (WE-M1.4.3-R1 F01 authorizes only `text`, `lineBreak` and `tab`;
+this paragraph's single-command scope was later widened by WE-M1.4.5, which composes structural steps and address corrections
+in execution order);
 every other canonically accepted kind, including `image`, `noteRef`, the reserved kinds, `opaque` and `ext:`-prefixed kinds,
 refuses), for protected or warning-bearing content straddling a split boundary, and for a result whose predictable node
 growth exceeds `maxResultNodes`, all with `transaction.resultInvalid` or `transaction.budgetExceeded` and no result or mapping.
-Structural mapping replay is approved for single-command transactions only; ordered composition of structural
-transformations and address corrections remains WE-M1.4.5's work.
+Structural mapping replay was approved for single-command transactions only at that milestone; ordered composition of structural
+transformations and address corrections is delivered by WE-M1.4.5.
 
 WE-M1.4.4 implements the two mark commands on the same entry point: `applyTransaction` executes `setMarks` and `clearMarks`
 for a **non-collapsed** selection inside one supported text-bearing container (`paragraph`, `heading`, `code`). `setMarks`
@@ -627,7 +660,7 @@ mapping carries one `mark` step whose replay is a **coordinate identity** over a
 no canonical effect returns the origin snapshot identity under the accepted no-change contract. Result-node growth, including
 every nested canonical mark-value record such as a `ColorValue`, is predicted through the accepted shape gate before any result
 structure is allocated. Still out of scope: cross-container formatting, pending typing marks, revision tracking or annotation
-authoring, automatic registry creation or modification, multi-command execution, history and undo/redo, and UI integration.
+authoring, automatic registry creation or modification, multi-command execution, history and undo/redo, and UI integration (multi-command execution was delivered by WE-M1.4.5).
 
 WE-M1.4.4-R1 hardens those two commands without changing their public contract. Local partition coordinates are clamped into
 each source run's span, so a selection spanning several runs can never produce a negative or out-of-range slice and the
@@ -638,7 +671,28 @@ an immediate stop, so a refusal under a small allowance inspects only the occurr
 result-node count is measured **after** local normalization, so it is the canonical result-node figure rather than a pre-
 normalization upper bound, and normalization materializes each merged run's text once instead of re-concatenating at every fold
 step. No new command, allowance, code or entry point was added, and no deferred mark kind can be authored or removed through this
-API.
+API. The WE-M1.4.4-R1 entry corrections (C01) also replaced the per-module protection predicates with one shared policy in
+`src/transactions/protection.ts`, so the revision family (`comment`, `insertion`, `deletion`, `formatChange`) is now protected
+against modification, partition, removal, merge, inheritance and relocation by every mutation primitive, not only by the mark
+primitive.
+
+WE-M1.4.5 executes a validated command list of any length as **one** transaction. The commands run in supplied order against
+a single private canonical working copy, and each command's coordinates are resolved from the origin snapshot through the
+actual transformations of the commands before it — an origin address is never reinterpreted as a working-copy address, and a
+command may not name a container this transaction created. Because the origin snapshot's story and selection facilities describe
+the origin, not the mutated working model, the transaction derives a transaction-local **working view** over the private copy
+(`src/transactions/workingState.ts`) that provides current structural address resolution, logical inline offsets, grapheme and
+caret validity, text-container classification, identity and reference safety, and the effective model constraints; it is a derived
+index over the same authoritative model, is never published, and is rebuilt whenever a command changes canonical content. The
+published mapping replays steps and address corrections in execution order, so a correction sits at its own point in the sequence
+rather than in one global phase after all text and mark steps. The eight allowances are **cumulative across the transaction** and
+are not reset per command; repeated work on the same occurrence is charged again, and the working-copy and result allowances remain
+size constraints rather than sums of intermediate model sizes. Any command failure aborts the whole transaction: the working copy
+is discarded, no result snapshot and no usable mapping are published, the origin bytes are untouched and the applicable typed refusal
+is returned. A list that changes nothing returns the origin snapshot identity with an identity mapping; a list whose actual
+transformations restore byte-identical canonical content is treated as **applied** and publishes an owned result snapshot and the
+actual composed mapping. Cross-container deletion, replacement and formatting remain refused, and a mapped selection that becomes
+cross-container refuses `transaction.crossContainerUnsupported`.
 
 ### 9.7 Minimal usage
 

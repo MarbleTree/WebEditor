@@ -2,11 +2,11 @@
 
 **Status:** contract authorized and mapping representation, ownership and identity mapping delivered at WE-M1.4.1;
 step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; **structural replay
-(§6) is implemented at WE-M1.4.3**; **mark replay (§17) is implemented at WE-M1.4.4** as a coordinate identity; ordered
-composition of steps remains WE-M1.4.5
+(§6) is implemented at WE-M1.4.3**; **mark replay (§17) is implemented at WE-M1.4.4** as a coordinate identity; **ordered
+composition of steps (§8) is implemented at WE-M1.4.5 (see §19), which resolves TD-55**
 **Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
 and at WE-M1.4.3-R1 (§16: single-command structural replay scope, atomic-occurrence offset statement)
-**Date:** 2026-12-07 (WE-M1.4.4 mark replay; WE-M1.4.3 structural replay 2026-12-06; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+**Date:** 2026-12-07 (WE-M1.4.5 ordered composition; WE-M1.4.4 mark replay; WE-M1.4.3 structural replay 2026-12-06; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
 §9; the amendments are recorded there too. See `adr/ADR-011-TransactionsAndPositionMapping.md` AD-03/AD-04/AD-05.
@@ -293,3 +293,30 @@ identity claim needed re-proving rather than restating.
 | Selection direction and roles | re-proved over forward and backward selections in `tests/m14-4-r1-partition.test.ts`, together with exact logical-text preservation and the identity-coordinate mapping |
 | Deferred mark kinds | a request naming a deferred known kind refuses in request proof, before any plan, snapshot or mapping exists, so nothing is published and no step is recorded |
 | No-change distinction | unchanged, and re-proved for both commands: origin snapshot identity, `commandsApplied: 0`, no step |
+
+## 19. WE-M1.4.5 implementation status (ordered composition)
+
+§8 is now the implemented behaviour rather than a forward-looking statement. A multi-command transaction publishes one
+`MappingStepRecord` per command that actually changed canonical content, in execution order, and publishes the address-
+correction records for each command as a **stage** attached to that command's position in the sequence. `mapPosition` and
+`mapSelection` replay the whole sequence over the origin position. TD-55 is resolved.
+
+| Item | Implementation |
+|---|---|
+| Replay order | `src/transactions/mapping.ts` keeps `groups: AddressCorrection[][]` parallel to the step list. `replayThrough` applies `groups[i]` immediately after `steps[i]`, so a structural address correction happens at its own point in the sequence and never as one global phase after all text and mark steps |
+| Step kinds | the accepted per-kind rules of §3–§6 and §17 are reused unchanged and now coexist in one sequence: `insert`, `delete`, `replace`, `split`, `merge`, `mark`. No step kind is dropped, reordered or synthesised |
+| Split and merge guards | a `split` step fires only when the mapped position's container path equals the step's own `container.path`; a `merge` step fires only when the mapped path equals the step's retired `targetContainer.path`. A position in an unaffected sibling is therefore untouched by that stage, which is what makes a second structural stage in the same transaction well defined |
+| Rebound | once a split has rebound a position into the created tail, later correction stages for the pre-split address space are skipped for that position, because they no longer describe the container the position lives in |
+| No diff-based mapping | the composed mapping is built from the recorded actual transformations only. It is never derived from a before/after text comparison, and a transformation is never inferred from canonical equality — a transaction whose final bytes equal the origin's still publishes its actual steps and corrections |
+| Ownership | unchanged and re-proved: pre-step paths (a step's `container`, a merge's `targetContainer`, a correction's `origin`) carry the **origin** identity; post-step paths (a split's `targetContainer`, a correction's `result`) carry the **result** identity. Steps embed the transaction's result snapshot identity, so two runs of the same input are compared on a normalised shape (kind, paths, offsets) rather than on raw serialisation |
+| Affinity override | the explicit `affinity` option of `mapPosition` relabels the **mapped** caret's affinity after the replay completes; it does not re-run the replay. In a two-insertion transaction, mapping `offset 2` with `{ affinity: 'upstream' }` therefore yields offset 4 with affinity `upstream` |
+| Caret recomputation | `mapPosition` re-reads the mapped position against the result snapshot. An offset that lands inside a grapheme cluster formed by an earlier command returns `ok` with `caret: false` — it is reported, never snapped. A subsequent **editing** command whose mapped endpoint is not a valid caret refuses instead |
+| Selection roles | a noncollapsed selection maps anchor and focus independently through the same sequence with their roles preserved; a logically collapsed selection maps as one caret under the focus-affinity rule, so endpoint affinities that differ cannot make it noncollapsed |
+| Mapping refusals | a mapped target with no unambiguous destination answers `mappingInvalid`; a merge whose two paragraphs have already been joined by an earlier command answers `selectionInvalid`; a mapped selection that has become cross-container answers `crossContainerUnsupported`; a retired structural target answers `containerUnresolved`. Every refusal publishes no mapping at all |
+| Known limitation | TD-64: a split's `targetContainer` path is expressed in that command's post-step space, and a **later** structural command can re-index that container. The correction stage is correct at its own point in the sequence but is not re-qualified against the final result, so a query landing on that stage can receive the intermediate path. Recorded in `WE-TECHNICAL-DEBT.md` §22 |
+
+Regression evidence: `tests/m14-5-mapping.test.ts` (20 tests) pins origin and result ownership, ordered text and structural
+transformations, multiple address-correction stages, affinity at repeated insertion boundaries, forward and backward
+selections, collapsed selections with differing affinities, cross-container mapped selections, newly formed grapheme
+boundaries, retired targets, fabricated addresses and deterministic mapping; `tests/m14-5-no-change.test.ts` pins that a
+content-restoring transaction keeps its actual mapping. Full report: `WE-M1.4.5-Completion.md`.

@@ -3,9 +3,9 @@
 **Status:** vocabulary authorized at WE-M1.4.1; per-command implementation status recorded per row.
 **The three text commands are implemented at WE-M1.4.2** (§1 rows and §9); **the two structural commands `splitBlock`
 and `mergeBlocks` are implemented at WE-M1.4.3** (§1 rows and §13); **the two mark commands `setMarks` and `clearMarks`
-are implemented at WE-M1.4.4 and hardened at WE-M1.4.4-R1** (§1 rows, §4, §14 and §15); multi-command execution remains
-deferred (WE-M1.4.5).
-**Date:** 2026-12-08
+are implemented at WE-M1.4.4 and hardened at WE-M1.4.4-R1** (§1 rows, §4, §14 and §15); **multi-command execution over an
+ordered command list is implemented at WE-M1.4.5** (§1 rows, §6 and §16).
+**Date:** 2026-12-07
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. No canonical inline, block or mark kind is invented here; the kind tables
 are the pinned ones (`src/validation/validator.ts` `BLOCK_TYPES`, `INLINE_TYPES`, `KNOWN_MARK_TYPES`).
@@ -97,7 +97,7 @@ a command can never author an extension mark, a new style, font or other registr
 | `mergeBlocks` naming the same paragraph twice | `refused` | `selection.selectionInvalid` |
 | `splitBlock` without an explicit non-empty `newId` | `invalid` | `transaction.identityInvalid` |
 | working copy above `maxWorkingCopyNodes` | `refused` | `transaction.workingCopyUnavailable` |
-| validated command list holding more than one command (the WE-M1.4.5 boundary) | `refused` | `transaction.primitiveUnavailable` |
+| command list holding more than one command | executed as one atomic transaction at WE-M1.4.5 (§16); the former `transaction.primitiveUnavailable` refusal is retired, and thirteen assertions that encoded it are individually documented in `WE-M1.4.5-Completion.md` §8 |
 | mark command naming an unsupported, unknown or `ext:` mark kind, a malformed mark value, or a duplicated kind | `invalid` | `transaction.markInvalid` |
 | mark command whose requested change would create a canonical mark conflict or duplicate | `refused` | `transaction.markInvalid` |
 | mark command over a protected or warning-bearing text run | `refused` | `transaction.resultInvalid` |
@@ -318,3 +318,29 @@ individually documented assertion correction in `tests/m14-4-mark-formatting.tes
 asserted that all 19 bare pinned kinds are applied by `setMarks`; that assertion encoded the F03 defect and is now split
 into the authorized half (applied) and the deferred half (refused by both commands). Suite totals: **1,800 TypeScript
 tests across 84 files** and **122 .NET tests**. See `WE-M1.4.4-R1-Completion.md`.
+
+## 16. WE-M1.4.5 — multi-command coverage
+
+The vocabulary of §1, the block-kind reach table of §2, the inline-occurrence reach of §3, the mark vocabulary of §4 and
+every per-command row above §16 are unchanged. WE-M1.4.5 adds **no command kind, no mark kind, no allowance and no public
+entry point**. What it changes is that a validated command list of length greater than one is now executed rather than
+refused, and that §6's coordinate semantics are implemented rather than forward-looking.
+
+| Composition | Coverage |
+|---|---|
+| Text + text | two insertions, two deletions, and an insertion followed by a deletion whose origin range the insertion moved, each mapping through the first command's recorded step |
+| Text + mark | an insertion followed by formatting of an origin range that shifted, and formatting of a range the insertion collapsed |
+| Mark + text | formatting followed by an edit of the same origin range, and formatting followed by an edit whose caret became interior to a grapheme cluster |
+| Mark + mark | `setMarks` then `clearMarks` over one occurrence (repeated work charged twice), and two formatting commands over disjoint runs |
+| Text + split / split + text | an insertion then a split at an origin offset that shifted, and a split then an edit whose origin offset maps into the created tail |
+| Merge + text | a merge then an edit of a position in the retired second paragraph, which maps into the retained paragraph using its pre-merge logical length |
+| Multiple structural operations | split + split, split + merge, and three splits at increasing offsets, each with its own correction stage |
+| Structural shifts then unrelated commands | a split that re-indexes siblings followed by an edit of a sibling addressed by origin path, which still resolves |
+| Mixed families | one list containing text, mark and structural commands, asserting the published step order and the per-stage corrections |
+| Overlapping commands | two insertions at one origin position with upstream affinity, two with downstream affinity, overlapping deletions, replace-then-format, format-then-replace, a range collapsed by an earlier deletion |
+| Invalidated targets | a structural command whose target was retired by an earlier command (`transaction.containerUnresolved`), a mapped selection that becomes cross-container (`transaction.crossContainerUnsupported`), a mapped caret that is no longer valid (`selection.cursorNotCaret`), a fabricated address for a container this transaction created (`transaction.containerUnresolved`) |
+| No reordering, no reinterpretation | every case above executes in supplied order, and no command is converted into another command kind to make it succeed |
+
+Regression coverage: `tests/m14-5-composition.test.ts` (22), `tests/m14-5-mapping.test.ts` (20), `tests/m14-5-atomicity.test.ts`
+(31) and `tests/m14-5-no-change.test.ts` (12) — **85 new tests**. Suite totals: **1,955 TypeScript tests across 89 files**
+and **122 .NET tests**. See `WE-M1.4.5-Completion.md`.

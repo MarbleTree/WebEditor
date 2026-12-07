@@ -3,9 +3,10 @@
 **Status:** accepted foundation (implemented at WE-M1.4.1 and WE-M1.4.1-R1, authorized by WE-M1.4 directive revision 2.0;
 the three text mutation primitives are implemented at WE-M1.4.2 and accepted at the WE-M1.4.2-R1 closure; **the two structural
 mutation primitives are implemented at WE-M1.4.3** and accepted at the WE-M1.4.3-R1 architectural closure with its entry
-correction; **the two mark mutation primitives are implemented at WE-M1.4.4** and submitted for architectural review before
-WE-M1.4.5 begins)
-**Date:** 2026-12-07 (WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+correction; **the two mark mutation primitives are implemented at WE-M1.4.4** and hardened at WE-M1.4.4-R1, which is **finally
+accepted and closed** through its mandatory entry corrections C01 and C02; **atomic multi-command execution is implemented at
+WE-M1.4.5** and submitted for architectural review before WE-M1.4.6 begins)
+**Date:** 2026-12-07 (WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -517,4 +518,37 @@ Verification: four new permanent suites `tests/m14-4-r1-partition.test.ts` (15),
 exit 0, with all 1,713 inherited tests green and **one** inherited assertion updated with recorded justification — the bare-kind
 sweep in `tests/m14-4-mark-formatting.test.ts` asserted that all 19 bare pinned kinds are applied by `setMarks`, which encoded the
 F03 defect, and is now split into the authorized half (applied) and the deferred half (refused by both commands). WE-M1.4.4 and
-WE-M1.4.4-R1 are **not** described as finally accepted, and WE-M1.4.5 remains unauthorized pending that acceptance.
+WE-M1.4.4-R1 were **not** described as finally accepted at that time, and WE-M1.4.5 was then unauthorized pending that acceptance.
+**Superseded by the WE-M1.4.5 entry corrections:** WE-M1.4.4-R1 is now **finally accepted and closed** — the architect accepted
+F01–F05 conditionally and required the mandatory entry corrections C01 (shared revision-family protection, resolving TD-61) and
+C02 (documentation reconciliation), both implemented and verified — which authorized WE-M1.4.5 to proceed. See the WE-M1.4.5
+amendments section below and `WE-M1.4.4-R1-Completion.md` §13.
+
+## WE-M1.4.5 amendments (atomic multi-command execution)
+
+No decision AD-01…AD-12 is reversed or amended. WE-M1.4.5 **realises** the decisions that earlier checkpoints had specified
+but not yet implemented: AD-01's single private canonical working copy is now acquired once for a whole command list rather
+than once per command; AD-02's origin coordinate space is now the operative rule for every command in that list; AD-03's
+transaction-owned mapping now composes; AD-04's transformation semantics now replay in execution order; AD-05's selection
+mapping and caret recomputation are re-evaluated at every command boundary; AD-09's canonical validity and preservation gates
+run once over the final model; AD-10's determinism is asserted over the composed mapping; AD-11's undo/redo boundary is now
+the whole transaction rather than one command; and AD-12's accounting is cumulative across the list. AD-06, AD-07 and AD-08
+are untouched. The milestone adds no public entry point, no command kind, no allowance, no status and no diagnostic code.
+
+| Area | What was implemented |
+|---|---|
+| Working copy (AD-01) | at most one private canonical working copy per transaction, with its transaction-local view rebuilt only when another command remains to execute against it, so the final model is bounded by `maxResultNodes` alone and every intermediate model is bounded by `maxWorkingCopyNodes` |
+| Current-state resolution | `src/transactions/workingState.ts` supplies a narrow transaction-local view over the private model — structural address resolution, logical inline offsets, grapheme and caret validity, current text-container classification, identity and reference safety, effective model constraints — implementing the same six-member surface the primitives already consumed via `src/snapshot/surface.ts`. Derived indexes are permitted; a second authoritative document representation is not, and nothing escapes the public API |
+| Mapping composition (AD-03/AD-04) | TD-55 resolved: `src/transactions/mapping.ts` holds `groups: AddressCorrection[][]` parallel to the step list and `replayThrough` applies each command's correction stage immediately after that command's step. A structural address correction therefore occurs at its own point in the sequence, never as one global phase after all text and mark steps. No mapping is derived from a before/after text diff and no transformation is inferred from canonical equality |
+| Selection mapping (AD-05) | a logically collapsed origin selection maps as one caret under the focus-affinity rule, so differing endpoint affinities cannot make it noncollapsed; a noncollapsed selection maps anchor and focus separately with roles preserved; caret validity is recomputed in the current working state, and a command whose mapped endpoint is no longer a valid caret refuses rather than being snapped |
+| Accounting (AD-12) | the eight allowances are not reset per command. Command count, inserted code points, affected occurrences, structural changes, mapping steps and address corrections accumulate; repeated work on the same occurrence is charged again. `maxWorkingCopyNodes` and `maxResultNodes` stay size constraints rather than cumulative sums, so an oversized intermediate model is refused even when a later command would shrink it |
+| Atomicity (AD-09) | all-or-nothing at every boundary: a failure in the first, a middle or the final command discards the private working state, publishes no snapshot and no usable mapping, and leaves the origin's canonical bytes identical. Final canonical validation stays mandatory, and a later command never silently repairs an intermediate violation an individual primitive was required to refuse |
+| Undo/redo boundary (AD-11) | the transaction, not the command, is the boundary. A transaction that performs actual canonical transformations is treated as applied even when its final canonical bytes equal the origin's, so the composed mapping survives a content-restoring transaction. This is the property a history milestone would rely on, and it is documented rather than consumed here |
+
+Verification: four new permanent suites `tests/m14-5-composition.test.ts` (22), `tests/m14-5-mapping.test.ts` (20),
+`tests/m14-5-atomicity.test.ts` (31) and `tests/m14-5-no-change.test.ts` (12); full suite **89 files / 1,955 tests**, exit 0,
+with all 1,868 inherited tests green and **thirteen** inherited assertions across six files updated with recorded justification
+— each one encoded the retired `transaction.primitiveUnavailable` refusal for a command list longer than one, and each is
+documented individually in `WE-M1.4.5-Completion.md` §8. WE-M1.4.5 is **not** described as finally accepted anywhere in this
+ADR; it is ready for architectural review, and WE-M1.4.6 remains unauthorized pending that review. Full report:
+`WE-M1.4.5-Completion.md`; plan: `WE-M1.4.5-MultiCommandPlan.md`.
