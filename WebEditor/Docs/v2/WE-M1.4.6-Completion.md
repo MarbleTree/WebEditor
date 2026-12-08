@@ -1,13 +1,13 @@
 # WE-M1.4.6 — Integration and Verification: completion report
 
-Revision: 1.2 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
+Revision: 1.3 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
 
 | Field | Value |
 |---|---|
 | Authorized baseline | `855c1ea1650ba5614c60c6332e1b8e09dfc5a460` (the CP0 head) |
 | Pinned upstream | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` |
 | CP0 entry gate | Linux CI run `48102963571` (run 66) on the authorized baseline — conclusion **`success`** |
-| Milestone head at this report | `85cfc9952bb3f901dbbf064a582d8297f8c0f0f2` (the pushed `master` tip; the implementation and WP6 documentation land at `2b336653d018e8cb6db165790d30393ec0432ce6`) |
+| Milestone head | `2b336653d018e8cb6db165790d30393ec0432ce6` — the implementation and WP6 documentation commit. Everything after it on `master` is a documentation-only CI-evidence or wording entry, so no branch-tip SHA is quoted as "current"; the last recorded CI run is 68 on `9cf0b4654f55c2e0485322051f9efe9c63a2594b` |
 | Milestone CI | Linux CI runs `48186839645` (run 67) and `48187861946` (run 68) — both **`success`** |
 | Nature of the milestone | verification and consolidation. No capability was added; one substantive defect was found and fixed (AD-I02) |
 
@@ -197,7 +197,7 @@ with only documentation changed since, on node v26.14.0 and .NET SDK 11.0.100.
 | `343e8d8bf6eaf29bada861f12cc69f52086b6fca` | O03 verification-harness worker cap |
 | `2b336653d018e8cb6db165790d30393ec0432ce6` | WP6 documentation reconciliation and this completion report (`migration-log-v2.md` revision 1.27) |
 | `9cf0b4654f55c2e0485322051f9efe9c63a2594b` | the CI-evidence entry (`migration-log-v2.md` revision 1.28) |
-| `85cfc9952bb3f901dbbf064a582d8297f8c0f0f2` | the readiness-gate mapping (§10.1) — the current `master` tip, documentation only |
+| `85cfc9952bb3f901dbbf064a582d8297f8c0f0f2` | the readiness-gate mapping (§10.1) |
 
 ### 7.3 CI identifiers and conclusions
 
@@ -213,7 +213,8 @@ Run 67 is the milestone's own CI evidence: workflow **WE-M1 toolchain verificati
 workflow id `434924582`), `master` push, attempt 1, created 2026-12-08T23:27:21Z, completed 2026-12-08T23:30:32Z, both jobs
 on `ubuntu-24.04`. Run 68 repeats the same workflow on the documentation-only commit that records run 67, created
 2026-12-08T23:33:43Z and completed 2026-12-08T23:36:42Z; no further CI record is transcribed after it, since each
-CI-evidence entry is itself a documentation-only commit.
+CI-evidence entry is itself a documentation-only commit. For the same reason no branch-tip SHA is quoted anywhere in this
+report as "current" — the act of recording the tip moves it.
 
 | Job | Job id | Conclusion | Steps that ran |
 |---|---|---|---|
