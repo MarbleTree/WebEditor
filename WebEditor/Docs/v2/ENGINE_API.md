@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.15 | Date: 2026-12-07 | Status: current for WE-M1.4.5-R1 (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteText`, `replaceText`, `splitParagraph`, `mergeParagraph`, `setMarks`, `clearMarks`)
+Revision: 1.16 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteText`, `replaceText`, `splitParagraph`, `mergeParagraph`, `setMarks`, `clearMarks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -67,6 +67,17 @@ qualified by the snapshot that actually names it — origin-qualified, result-qu
 paths that ordered replay needs stay inside engine-owned frozen internal records. Mapping replay is also corrected so that
 a structural relocation suppresses only that stage's own correction group, and the intermediate working model is now bounded
 by the complete canonical model-node allowance rather than the narrower structural-walk count. See §9.2 and §9.5.
+
+Revision 1.16 records the **WE-M1.4.5-R1 closure patch**. **No entry point, signature, allowance key, diagnostic code or public
+record shape changes**, and one published list's ordering is reconciled with the already-accepted single-command behaviour:
+the `TransactionResult.addressCorrections` list is published in **origin document order** (see §9.5). Two provenance
+corrections land behind that same shape: a `merge` step's retired paragraph now always carries its origin-qualified
+`targetContainer` when the retired paragraph is a genuine origin occurrence, even when no earlier command moved it, and
+an occurrence the ledger already tracks is marked enumerated when a later command's correction group reaches it. The
+four coordinate spaces a mapping touches are now stated explicitly rather than implied (see §9.5): a public step's
+`startOffset`/`endOffset` are offsets in the **execution stage** the command ran in, and are **not** necessarily valid
+offsets in the snapshot named by that step's `container`. Public step records are never directly replayable snapshot
+positions. History, undo/redo and inverse mapping remain unauthorized.
 
 ---
 
@@ -579,8 +590,25 @@ full-position comparisons (path, offset or affinity) taken after explicit normal
 group, so a later command's address shifts still apply; and each published address is qualified by the snapshot that actually
 names it, decided through the transaction's occurrence ledger, so a stage-relative path is never presented as an origin or
 result address. The published `addressCorrections` list names only occurrences that were enumerated, have a genuine origin
-address and were not retired by this transaction. See
-`milestones/WE-M1.4-PositionMappingContract.md` §2, §6, §7, §10 and §20.
+address and were not retired by this transaction, and it is published in **origin document order** — the ordering the
+accepted single-command behaviour already produced — rather than in the order the ledger first met them.
+
+**The four coordinate spaces, stated explicitly.** A mapping names four different things, and only the first and last are
+public addresses:
+
+| Space | What it is | Who may read it |
+|---|---|---|
+| Occurrence identity | a `SnapshotAddress` qualified by the snapshot that actually names the occurrence — the caller's origin snapshot, or the transaction's result snapshot | callers, through `step.container`, `step.targetContainer` and `AddressCorrection.origin`/`.result` |
+| Execution-stage offsets | the `startOffset`/`endOffset`/`removedLength`/`insertedLength` a command actually used, measured in the state that existed **when that command ran** | callers, as `MappingStepRecord` fields — as a record of what ran, not as coordinates to reuse |
+| Internal stage-relative replay coordinates | the pre- and post-transformation structural paths of one stage, held in the frozen engine-owned `StageReplay` | the engine only; never reachable through the public surface |
+| Fully resolved public mapped positions | the position `mapPosition`/`mapSelection` return after replaying the whole sequence and re-reading the result snapshot | callers, as the mapping result |
+
+A public step's execution-stage offset is **not** necessarily a valid offset in the snapshot identified by that step's
+`container` address: in a multi-command transaction an earlier command can have changed the text those offsets were
+measured against, while `container` names the occurrence in the origin or result snapshot. Public step records must not be
+presented as directly replayable snapshot positions — to obtain a position in a published snapshot, call `mapPosition` or
+`mapSelection`. See
+`milestones/WE-M1.4-PositionMappingContract.md` §2, §6, §7, §10, §20 and §21.
 
 WE-M1.4.3 adds the `split` and `merge` step kinds to the same replay surface. Split at `P` keeps offsets before `P` in the
 original paragraph, moves offsets after `P` to the tail at offset − `P`, keeps `upstream` affinity at the original end and

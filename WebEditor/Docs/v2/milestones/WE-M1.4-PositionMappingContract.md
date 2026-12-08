@@ -333,6 +333,49 @@ content-restoring transaction keeps its actual mapping. Full report: `WE-M1.4.5-
 | Four coordinate spaces | origin-qualified address (caller's snapshot); stage-relative **pre**-transformation path (engine); stage-relative **post**-transformation path (engine); final result-qualified address (published snapshot). No transaction-local working-view token appears in any of them |
 | Public record shape | `MappingStepRecord.container` is `SnapshotAddress | null`; `targetContainer` was already nullable. No other public mapping type, method or allowance changed. Callers reading `step.container.path` must now handle `null`, which is the documented compatibility impact of the amendment |
 | Replay data ownership | the stage records are frozen and engine-owned; `isOwnedMapping` still proves the mapping belongs to the exact origin and result snapshots, and no internal stage record is reachable through the public surface |
-| Correction provenance | the published net `addressCorrections` list is composed through a transaction-local occurrence ledger (`originPath`, `current`, `retired`, `enumerated`), so path-key membership alone never decides provenance: created occurrences are excluded, retired occurrences are excluded, surviving original occurrences keep their origin→result pairing, identity corrections are handled as accepted, and the ordering is deterministic first-encounter order |
+| Correction provenance | the published net `addressCorrections` list is composed through a transaction-local occurrence ledger (`originPath`, `current`, `retired`, `enumerated`), so path-key membership alone never decides provenance: created occurrences are excluded, retired occurrences are excluded, surviving original occurrences keep their origin→result pairing, and identity corrections are handled as accepted. The list's ordering is stated in §21 — see the closure-patch row below; the earlier "deterministic first-encounter order" wording is superseded, not silently changed, by C02 |
 | Replay equivalence | public mapping and subsequent-command resolution call the same `replayThrough`, so both observe the stage-local rebound rule and the same stage-relative correction groups |
 | Regression evidence | `tests/m14-5-r1-rebound.test.ts` (13) and `tests/m14-5-r1-records.test.ts` (17), including the case where an incorrectly mapped paragraph would still have **accepted** the offset, a stage-relative path that names unrelated content in the origin or result, internal mapping immutability, and single-command compatibility. Full report: `WE-M1.4.5-R1-Completion.md` §3–§5 |
+| Closure patch (C01, C02) | a `merge` step's retired paragraph keeps its origin-qualified `targetContainer` even when no earlier command moved it, and the published net list is ordered by origin document path. Both are described in §21 |
+
+---
+
+## 21. WE-M1.4.5-R1 closure patch (provenance and ordering reconciliation)
+
+The closure patch changes no public type, method, allowance key or diagnostic code. It corrects two provenance and
+ordering details behind the already-accepted shapes, and it states the coordinate-space distinction this contract had
+previously only implied.
+
+| Item | Implementation |
+|---|---|
+| Merge-target provenance (C01) | the occurrence ledger is populated **lazily**: an entry exists once a stage's correction group enumerates an occurrence or a command creates it. An original paragraph no earlier command moved is therefore absent from the ledger, and reading that absence as "no target" made the published `merge` step carry a `null` `targetContainer` — omitting a legitimate origin-qualified address for a genuinely retired paragraph, including in an ordinary single-command merge. Retirement now establishes provenance first: an occupant absent from the ledger has never been moved by any stage, so the stage-relative path the stage reports for it **is** its origin path, and a ledger record is synthesized for it. Content created inside the transaction is still recognised as created, and keeps a `null` origin address, so no fabricated origin address is published for it |
+| Net-correction ordering (C02) | the published `addressCorrections` list is ordered by **origin document path** (container name, then child index, prefix before descendant). This is the ordering the accepted single-command behaviour already produced, because one stage enumerates its corrections over the affected siblings in traversal order. Ledger insertion order is first-encounter order, which is deterministic but follows the accident of command sequencing: a transaction that splits a later paragraph before an earlier one would otherwise report the later paragraph first. The internal per-stage `StageReplay` groups are emitted in execution order and are **not** re-sorted, so replay semantics are untouched |
+| Enumeration marking (C02) | when a stage's correction group reaches an occurrence the ledger already tracks, that occurrence is now marked `enumerated`. Its `originPath` and `current` are left as the ledger established them. Today every already-tracked entry is already enumerated, so this is defensive correctness for the invariant the published list relies on: every occurrence it names has genuinely been enumerated by some stage |
+| Cumulative charges (C02) | the per-stage correction charge is paid for the correction records the stage actually produced, independently of how many entries survive into the published net list. Ordering the net list never changes a charge |
+| Created and retired exclusion (C02) | unchanged: a split-created tail has no origin address and is never published as a net origin→result pair; a retired occurrence is excluded, together with descendants retired inside it |
+| Four coordinate spaces (C03B) | see the table below — the distinction is now normative rather than implied |
+
+**The four coordinate spaces.** Only the first and last are public addresses.
+
+| Space | Meaning | Reach |
+|---|---|---|
+| Occurrence identity | a `SnapshotAddress` qualified by the snapshot that actually names the occurrence: the caller's origin snapshot for an occurrence with an origin address, the transaction's result snapshot for content this transaction created that survives into the result, and `null` for a container created and retired inside the transaction | public: `step.container`, `step.targetContainer`, `AddressCorrection.origin`/`.result` |
+| Execution-stage offsets | the `startOffset`, `endOffset`, `removedLength` and `insertedLength` the command actually used, measured against the state that existed **when that command ran** | public as `MappingStepRecord` fields, as a record of what executed |
+| Internal stage-relative replay coordinates | the pre- and post-transformation structural paths of one stage, in the frozen engine-owned `StageReplay` | engine only; not reachable through the public surface |
+| Fully resolved public mapped positions | the position `mapPosition`/`mapSelection` return after replaying the whole sequence and re-reading the result snapshot | public: the mapping result |
+
+**Normative rule.** A public step's execution-stage offset is **not** necessarily a valid offset in the snapshot identified
+by that step's `container` address. In a multi-command transaction an earlier command can change the text a later command's
+offsets were measured against, while `container` names the occurrence in the origin or result snapshot. Public step records
+must therefore never be presented as directly replayable snapshot positions: to obtain a position in a published snapshot,
+call `mapPosition` or `mapSelection`. History, undo/redo and inverse mapping remain unauthorized.
+
+Regression evidence: `tests/m14-5-r1-closure.test.ts` (18 tests) pins single-command merge provenance for two
+never-enumerated original paragraphs, a merge after text-only commands, a merge after an unrelated structural command,
+a previously shifted and enumerated target resolving to the authored occurrence, exclusion of a retired target and of a
+retired paragraph inside a shifted ancestor from the surviving net list, absence of any working-view token, position and
+selection mapping into the surviving paragraph, refusal of a created tail as a merge target, failure atomicity, single-command
+shape compatibility, a later paragraph split before an earlier one, stages encountered in non-document order, nested
+descendant ordering, deterministic net ordering, a later stage reaching an already-tracked occurrence, both sides of a
+published pair naming the same authored occurrence, and a charge paid for work done rather than for the published list's
+length. Full report: `WE-M1.4.5-R1-Completion.md` §14.

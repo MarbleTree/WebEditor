@@ -1,11 +1,15 @@
 # WE-M1.4.5-R1 — Mapping composition and transaction safety hardening: completion report
 
-Revision: 1.0 | Date: 2026-12-07 | Scope: WebEditor v2 engine, `src/transactions`
+Revision: 1.1 | Date: 2026-12-08 | Scope: WebEditor v2 engine, `src/transactions`
 
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
 Repository baseline: `3ee5ed2adb7ce3050f796c47f03f104c7e288fa8` (WE-M1.4.5 documentation and CI evidence).
 Implementation under review: `e729f53a63f18827cbb5b5113734d5d028991cde`.
 Pre-implementation plan: `WE-M1.4.5-R1-MappingPlan.md` (written before the code, as the directive requires).
+
+Closure patch (revision 1.1, §14): baseline `9aef9c4eb0bcd1190b2690beded9afa65b9b096c`, implementation commit
+`01a19469c028a114032b5cf75158c3294439e34d`, same pinned upstream. The closure patch is **C01–C03 only**; it changes
+no architectural decision and adds no command, handle, or public record shape.
 
 This report describes **WE-M1.4.5-R1**, the corrective hardening of the already-approved WE-M1.4.5 architecture. It
 implements findings **F01–F05** and changes no architectural decision: one private canonical working model,
@@ -374,7 +378,9 @@ reported as separate rows and are never presented as transaction totals.
 ## 11. Limitations, debt and what is **not** claimed
 
 **Resolved:** TD-64 (stage-relative records with per-address snapshot ownership) and TD-55 (ordered replay and
-correction composition, re-confirmed against the corrected rebound lifecycle).
+correction composition, re-confirmed against the corrected rebound lifecycle). Both receive **final closure only after**
+the C01–C03 provenance and ordering checks in §14 pass architectural review; the closure patch records **conditional**
+acceptance, not final acceptance.
 
 **Retained unchanged:** TD-42 (the deferred owned-model copy; the working-copy bound is still `origin structural
 node count + 1`, now measured in the canonical model-node domain), TD-52 (compact structural address mapping; extended
@@ -384,7 +390,10 @@ per-transaction work report).
 **New debt (WE-TECHNICAL-DEBT.md §23):** TD-65 — the intermediate shape gate runs when the working view is rebuilt,
 so an oversized intermediate state is materialized once before the refusal rather than being predicted before
 materialization; TD-66 — the stage-relative replay records are retained in full for the mapping's lifetime, so a long
-transaction holds O(commands) internal stage records.
+transaction holds O(commands) internal stage records. **Closure-patch wording correction (§14, C03C):** TD-66's storage
+description covers **both** retained per-command stage step records **and** retained per-stage correction records — the
+mapping retains the ordered `StageReplay` groups *and* the per-stage correction records that feed the net list, so the
+retention is O(commands + correction records), not O(commands) alone.
 
 **Not claimed.** WE-M1.4.5-R1 does not claim architectural acceptance (that review is the next step); it does not
 implement revision tracking, annotation authoring, repair operations, transaction-local target handles, cross-container
@@ -427,3 +436,230 @@ bounds), `WE-TECHNICAL-DEBT.md` (revision 1.21: TD-64 and TD-55 resolved, TD-42/
 TD-65/TD-66), `milestones/WE-M1.4-Performance-Baseline.md` (§20 R1 rows), `ROADMAP.md` (R1 status, WE-M1.4.6
 unauthorized), `migration-log-v2.md` (the `MappingStepRecord.container` contract amendment), and the formal WE-M1.4.4-R1
 closure record.
+
+---
+
+## 14. WE-M1.4.5-R1 closure patch (C01, C02, C03)
+
+### 14.0 Disposition
+
+The architect records **conditional architectural acceptance** of WE-M1.4.5-R1 on 2026-12-08. The core R1 architecture
+is approved, and the following decisions are accepted as written: stage-local structural rebound protection; ordered
+internal `StageReplay` records; separation of stage-relative paths from snapshot-qualified addresses; the transaction-local
+occurrence provenance ledger; nullable `MappingStepRecord.container`; complete intermediate canonical model-node
+accounting; intermediate inherited text-run length enforcement; cumulative no-change planning charges; mapping-step
+preflight before predictable reconstruction; and the existing atomicity and no-change semantics. The configurable
+five-minute Blazor host startup wait is approved. **No standalone WE-M1.4.5-R2 is required.** Linux CI run
+**`47932365430`** (conclusion success, head `930b3594c99bbdebd52feb9cfc7e2833ebe7ced8`) was independently verified by
+the architect.
+
+This section is the authorized work: **the R1 closure patch only**. Final architectural acceptance of WE-M1.4.5-R1 is
+**not** recorded here — it awaits review of C01–C03 — and **WE-M1.4.6 was not begun** and remains unauthorized.
+
+Closure baseline `9aef9c4eb0bcd1190b2690beded9afa65b9b096c`; pinned upstream unchanged
+(`78975aabd08a42ba13f0040e03e40c9b61fbcd0d`). Implementation commit **`01a19469c028a114032b5cf75158c3294439e34d`**
+(`src/transactions/execution.ts`, `tests/m14-5-r1-closure.test.ts`, `tests/m14-5-records.test.ts`; 3 files, +449 / −11).
+A separate documentation commit follows.
+
+### 14.1 C01 — untracked merge-target provenance (Medium)
+
+**The identified failure scenario is confirmed, not disproved.** A temporary probe suite (removed after use) ran a
+single-command `mergeBlocks` over two original paragraphs that no earlier command had shifted or enumerated, and the
+published step reported `merge sections:0/blocks:0>-` — no retired target address at all — even though both paragraphs
+are genuine origin occurrences. `git show 8ad6f46^:WebEditor/EditorEngine/src/transactions/execution.ts` shows the
+pre-R1 code published that merge's retired `targetContainer` as `origin.snapshotAddress(...)`; the ledger-based
+publication path introduced by F03 therefore **regressed** ordinary single-command merge mapping rather than exposing a
+pre-existing gap.
+
+Source-level cause: `preStage` is built only from ledger entries, and the ledger is populated **lazily** — an entry
+exists for an occurrence only once a correction group has enumerated it or a split has created it. The retirement path
+read `targetOccurrence = preStage.get(retiredKey) ?? null`, and publication emits a merge target address only when
+`entry.target` is non-null, so an original paragraph that had never entered the ledger produced no address.
+
+Fix, in the merge retirement block: the target's provenance is established **before** it is retired. When the occupant
+is absent from the ledger, a record is synthesised with `originPath: stageStep.targetContainer` — sound because an
+occupant absent from the ledger has never been moved by any stage of this transaction, so its stage-relative path **is**
+its origin path — and with `originPath: null` when `createdInsideTransaction(preStage, retiredKey)` shows the occupant
+was created inside the transaction. The synthesised record carries `retired: true, enumerated: true` and is pushed to the
+same ledger, so retirement and net-correction exclusion semantics are unchanged.
+
+| Requirement | Evidence |
+|---|---|
+| Preserve the origin-qualified `targetContainer` for a merge-retired original paragraph | synthesised `originPath` = the stage-relative path, which equals the origin path for a never-moved occupant; closure suite asserts the step's `container` is origin-qualified and resolves to the authored occurrence |
+| Do not publish a fabricated origin address for a created occurrence | `createdInsideTransaction` gate; closure suite merges a split-created tail and asserts `container === null` |
+| Preserve the accepted null behaviour for an occurrence with no legitimate published address | the `?? null` read and the non-null publication guard are both retained; only the *legitimate* case gained an address |
+| Preserve retirement and net-correction exclusion semantics | `retired: true` on the synthesised record; the net filter still excludes retired and untracked entries; closure suite asserts the retired target is absent from `addressCorrections` |
+| Preserve internal stage-relative replay | the synthesised record holds a stage-relative `current`; `StageReplay` construction is untouched |
+| Preserve single-command mapping compatibility | the restored address is exactly what the accepted pre-R1 behaviour published; no public shape changed |
+| Do not introduce another authoritative document model | the fix reads the existing ledger and the existing stage step; no new model, index or snapshot |
+
+Regression cases (all in `tests/m14-5-r1-closure.test.ts`): single-command merge of two untracked original paragraphs;
+merge after text-only commands; merge after an unrelated structural command; merge of an original paragraph previously
+shifted and enumerated; the target address resolving to the correct authored occurrence in the origin snapshot; the
+retired target excluded from surviving net corrections; no working-view token leakage; correct public position and
+selection mapping through the step; and failure atomicity (a refused merge publishes nothing and keeps snapshot identity).
+
+### 14.2 C02 — net-correction ordering and enumeration reconciliation (Medium)
+
+**Ordering decision: the accepted public ordering guarantee is preserved, not amended.** The accepted single-command
+behaviour (WE-M1.4.3, TD-52) emits address corrections in **origin document order** — a consequence of the
+`structuralMutation.ts` affected-occurrence traversal (split at 1004–1016, merge at 1223–1235), which walks the model in
+document order. The multi-command net list emitted **first-encounter** order instead, so the two paths disagreed on a
+publicly observable property. The closure patch reconciles them by **sorting the published net list by origin document
+path** (`compareStructuralPaths`, applied to the `surviving` list before publication) rather than by amending the contract
+to first-encounter order. No ordering amendment is proposed for architectural review, and no public ordering semantics
+were silently changed: the change moves the multi-command list **onto** the already-accepted single-command guarantee.
+
+Sorting the net list is safe because replay never reads it — internal replay consumes the frozen per-stage `StageReplay`
+groups, so ordering is presentation-only. The sort is a **total** order: two ledger occurrences can never share an origin
+path, since each origin path names one authored occurrence.
+
+**Enumeration marking:** the correction-to-ledger loop previously did `if (preStage.has(key)) { continue; }`, which
+left an existing entry unmarked when a later correction group reached it. It now does
+`const tracked = preStage.get(key); if (tracked !== undefined) { tracked.enumerated = true; continue; }`. Today no
+observable behaviour changes — only split-created entries carry `enumerated: false`, and those also carry
+`originPath: null`, so the net filter already excluded them — but the invariant the filter relies on is now actually
+maintained rather than incidentally true.
+
+Preserved: simultaneous per-stage correction semantics (the simultaneous remap block is untouched); created/retired
+occurrence exclusion; identity corrections; and cumulative correction charges, which are accumulated as corrections are
+generated and are independent of the final net list (the charge still exceeds the published count).
+
+**Individually justified assertion amendment:** `tests/m14-5-r1-records.test.ts` (the multi-stage net-order case)
+asserted first-encounter order, which is the behaviour the reconciliation corrects. It now asserts origin document
+order, with a comment naming C02. No other inherited assertion changed and no assertion was weakened.
+
+Targeted regressions added: a later paragraph split before an earlier paragraph split; multiple correction stages
+encountered in non-document order; nested descendant corrections (paragraphs inside a list item under a block);
+deterministic net ordering across repeated runs; an existing ledger entry subsequently enumerated; and correct origin/result
+occurrence provenance for every published record.
+
+### 14.3 C03 — resource-bound and public mapping contract reconciliation (Medium)
+
+#### A. Intermediate counting guarantees
+
+The complete intermediate canonical model-node and text-run gates remain approved. **No additional correctness defect
+was found, and no code was changed for C03A.** The reviewed domains and their exact semantics:
+
+| Domain | What is enforced at each working-view rebuild (`workingState.ts` `createWorkingView`) |
+|---|---|
+| Complete model-node counting domain | `walkStructure(model, maxNodes, token)` — a structural walk with cycle detection, bounded by the working-copy allowance |
+| Preserved payload-node counting domain | `countShapeNodes(model, 'Document', countingLimitsOf(modelLimits))`, refused when `tally.modelNodes > maxNodes \|\| tally.payloadNodes > maxNodes` — so **both** model nodes and preserved payload nodes are counted in the canonical domain, not the structural-structure domain |
+| Inherited model constraint | the origin's `maxTextRunCodePoints` scan, with a cheap UTF-16 pre-test before code-point measurement |
+| Content/reference bounds | the origin's content and reference index allowances |
+
+`countingLimitsOf` (`structuralMutation.ts:710-720`) raises the shape gate's `maxNodes` to `MODEL_NODE_CEILING =
+100000000` (`validation/limits.ts:30`), which is what makes the tally a **complete** count rather than an allowance-bounded
+one. `countShapeNodes` **truncates rather than fails** at its ceiling: `runShapeGate` does
+`if (modelNodes >= limits.maxNodes) { limitFault(...); continue; }` (`model-shape.ts:287-290`, payload at `:260-263`,
+`PAYLOAD_DEPTH_BOUND = 256` at `:177`), and `countShapeNodes` discards the fault through a silent sink. So a returned
+tally is **capped at its allowance**, and truncation is recognised as "at least this many", never as an exact count.
+
+The distinction between inherited model constraints and working-copy size allowances is preserved: the inherited
+allowances come from the origin model (`countingLimitsOf`), while `maxWorkingCopyNodes` and `maxResultNodes` are
+transaction allowances **clamped to the origin allowance** (`transactions/limits.ts:126-131`, ceilings at `:153-162`).
+Because a clamped allowance is ≤ `MODEL_NODE_CEILING`, a truncated tally always **exceeds** a below-ceiling allowance, so
+the gate still refuses.
+
+**The one inconclusive corner, reported rather than patched.** If an allowance were exactly `MODEL_NODE_CEILING`, a
+truncated tally would **equal** rather than exceed it and the intermediate gate would accept. Refusal then falls to the
+mandatory final canonical validation (`execution.ts:1172-1183`), which refuses with `transaction.budgetExceeded` and
+publishes nothing under failure atomicity. Refusing at equality would falsely reject a legitimate exactly-ceiling-sized
+model, which the canonical gate permits, so no narrow fix exists; the limitation is detection **latency**, sits inside
+TD-65's deferred pre-materialization prediction scope, and cannot publish an oversized result.
+
+**Not claimed.** A structural walk alone does **not** prove a complete canonical model or payload bound — the
+completeness comes from `countShapeNodes` over the canonical model/payload domains with the ceiling-raised allowance, and
+the walk contributes cycle detection and the cheap pre-bound. Full intermediate canonical validation is **not** claimed
+and is **not** performed: the gate enforces the counting domains and the inherited per-run text-length constraint, and
+does **not** enforce the payload byte allowances (`maxInlineExtensionBytes` 65536, `maxResourceInlineBytes` 51200, enforced
+only in `validation/validator.ts:1207` and `:2185`). Those inherited payload byte allowances are safe at intermediate
+states because supported mutations cannot grow payload bytes: `relocationAuthorized` (`structuralMutation.ts:404-421`)
+refuses any `ext:` or non-authorized inline kind, any item carrying a carrier bag, and any mark carrying a carrier bag
+or a non-empty `styleId`; and `markMutation.ts:1083-1088` states a mark command "creates no payload of its own" and
+charges the payload counter only as a lower bound.
+
+**Source-level evidence that a later command cannot conceal an intermediate violation of the applicable enforced
+constraints:** (1) each primitive prices its growth against the **current** working model *before* materializing —
+`structuralMutation.ts:889` (split), `:1166` (merge), `markMutation.ts:996` (mark); (2) after every applied non-final
+command the working view is **rebuilt over the model that command produced** (`execution.ts:1139-1147`), re-applying all
+four bounds to that intermediate state, so no command's output escapes inspection before the next command reads it;
+(3) the final result is separately bounded by `maxResultNodes` and canonical-validated (`execution.ts:1172-1183`);
+(4) failure atomicity discards the working copy, so an inspected-and-refused intermediate can never be published.
+No intermediate owned snapshots were added.
+
+#### B. Public mapping semantics
+
+The nullable `MappingStepRecord.container` amendment is approved. The four coordinate spaces are now explicit in
+`ENGINE_API.md` §9.5, `WE-M1.4-PositionMappingContract.md` §21 and `adr/ADR-011` :
+
+| Concept | Space |
+|---|---|
+| Occurrence identity | an origin- or result-qualified `SnapshotAddress` (`container`, `addressCorrections[].origin/result`) |
+| Execution-stage offsets | offsets in the state as it stood at that stage of execution, carried on public step records |
+| Internal stage-relative replay coordinates | paths and offsets relative to the stage that produced them, reachable only through the engine-owned frozen `StageReplay` |
+| Fully resolved public mapped positions | the positions `mapPosition` / `mapSelection` return against a named snapshot |
+
+**Normative rule:** a public step's execution-stage offset is **not** necessarily a valid position offset in the snapshot
+identified by that step's `container` address. Public step records must **not** be presented as directly replayable
+snapshot positions; a caller obtains valid positions for a snapshot only by calling `mapPosition` / `mapSelection`. History
+and inverse mapping remain unauthorized and were not added.
+
+#### C. Technical debt wording
+
+TD-42, TD-52, TD-62 and TD-63 are retained. TD-65 is retained with its exact bounded-materialization limitation
+(deferred pre-materialization prediction, conditional on the existing primitive-level allowances continuing to bound
+actual materialization — see §14.3 A). **TD-66's storage description is corrected** to name **both** retained per-command
+stage step records **and** retained per-stage correction records, so the retention is O(commands + correction records).
+TD-55 and TD-64 receive **final closure only after** the remaining provenance and ordering checks pass architectural
+review; they are recorded as *conditionally* closed, not finally closed.
+
+### 14.4 Closure verification
+
+| Stage | Command | Result |
+|---|---|---|
+| Strict TypeScript | `tsc -p tsconfig.json --noEmit` | exit 0, no diagnostics |
+| Full TypeScript regression | `vitest run` | exit 0, **Test Files 94 passed (94) / Tests 2,032 passed (2,032)**, 0 failures (2,014 across 93 files before the patch, +18 closure regressions in one new file) |
+| Closure regressions | `vitest run tests/m14-5-r1-closure.test.ts` | exit 0, **18 passed** (11 C01, 7 C02) |
+| Upstream fixtures | `tools/verify-fixture-provenance.mjs` | exit 0, 54 files recorded/present, **53 fixtures, 19 accept / 34 refuse**, every fixture matching its recorded upstream SHA-256 against `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` |
+| Canonical byte stability | `fixtures-conformance`, `canonical-envelope`, `canonical-writer`, `selection-canonical-stability` | exit 0, **4 files / 64 tests** |
+| Revision-family protection | `m14-4-r1-c01-revision-protection` | exit 0, **68 tests** |
+| Production build | `vite build` | exit 0, `dist/webeditor-engine.esm.js` **388,837 bytes** (gzip 84.68 kB, 54 modules) — **+680 bytes / +0.18 %** over R1's 388,157 |
+| Asset publication | `tools/publish-to-blazor.mjs` | exit 0, `WebEditor/wwwroot/js/engine/index.mjs` **388,837 bytes**, SHA-256 `4907e3737bd03737766599ed3114047633e76f55a0b986a0e730980ed44c384b`, byte-identical to `dist/` |
+| Playwright | `playwright test` | exit 0, **2 passed** |
+| .NET build | `dotnet build WebEditor.slnx` | exit 0, `Build succeeded. 0 Warning(s) 0 Error(s)` (net10.0) |
+| .NET tests | `dotnet test WebEditor.Tests` | exit 0, **122 passed / 0 failed / 0 skipped** |
+| Live Blazor interoperability | `tools/run-blazor-interop.mjs` | exit 0, host live after **2 s** (the approved five-minute wait), served asset **388,837** chars with SHA-256 `4907e3737bd03737766599ed3114047633e76f55a0b986a0e730980ed44c384b` identical to the bundle built in the same run, **2/2** specs |
+| Linux CI | — | **not re-run.** A new run requires a push to GitHub, which was not performed in this environment. The architect's independently verified run **`47932365430`** belongs to the pre-closure head `930b3594c99bbdebd52feb9cfc7e2833ebe7ced8`; the closure head's CI evidence is therefore **outstanding** and is the one exit-gate item not closed locally |
+
+A new comprehensive performance baseline was **not** required: the closure patch adds one ledger synthesis on the merge
+retirement path, one boolean assignment on an already-executed branch, and one sort over an already-enumerated list, all
+O(n log n) in the number of occurrences rather than a new traversal. Targeted measurement confirmed the bundle delta
+(+680 bytes, +0.18 %) and the live-interop asset round-trip; no execution-cost change material enough to re-baseline.
+
+### 14.5 Closure exit gate
+
+| # | Condition | Evidence |
+|---|---|---|
+| 1 | Untracked original merge-target provenance is correct | §14.1 fix; probe before/after (`>-` → `>sections:0/blocks:1`); 11 C01 regressions |
+| 2 | Public mapping ordering is established and documented | origin document order preserved as the accepted guarantee; `compareStructuralPaths` sort; contract §21, `ENGINE_API.md` §9.5, ADR-011 |
+| 3 | Net-correction enumeration and provenance are verified | `tracked.enumerated = true` marking; created/retired exclusion retained; provenance regressions |
+| 4 | Intermediate counting guarantees are accurately established | §14.3 A domains table, ceiling-truncation semantics, "not claimed" statements, evidence chain; ceiling-equality limitation reported |
+| 5 | Public step-address and stage-offset semantics are explicit | four-space table plus the normative non-replayability rule in three documents |
+| 6 | Existing regression guarantees remain intact | 2,032 / 94 files, 122 .NET, 53 fixtures, 64 byte-stability, 68 revision-family, all R1 suites; one assertion amended and justified |
+| 7 | The full verification pipeline passes | §14.4, all local stages exit 0; **Linux CI outstanding** (no push performed) |
+
+### 14.6 Remaining limitations
+
+- **Linux CI evidence for the closure head is outstanding** — it cannot be produced without a push, which was not
+  performed. Every other pipeline stage was executed locally with exit 0.
+- The **ceiling-equality detection-latency corner** in the intermediate gate (§14.3 A) is reported, not fixed; refusal
+  falls to the mandatory final canonical validation, which publishes nothing.
+- TD-42, TD-52, TD-62, TD-63 and TD-65 are retained; TD-66 is retained with its corrected storage description; TD-55
+  and TD-64 are **conditionally** closed pending final review.
+- **Final architectural acceptance of WE-M1.4.5-R1 is not recorded.** The disposition is conditional acceptance; the
+  architect must confirm the document-order ordering decision and the reported ceiling-equality limitation. **WE-M1.4.6
+  remains unauthorized** and was not begun.
+- Unchanged scope exclusions: no new commands, transaction-local handles, cross-container editing, advanced relocation,
+  revision authoring, repair operations, history, undo/redo, inverse mapping, collaboration, compact mapping optimization,
+  incremental index redesign, Developer Playground, production UI integration, or upstream DocumentPlatform/DJSON changes.
