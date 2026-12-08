@@ -1,6 +1,6 @@
 # WE-M1.4.6 CP0 — Completion report
 
-Revision: 1.0 | Date: 2026-12-08 | Status: **CP0-A and CP0-B delivered; submitted for architectural review**
+Revision: 1.1 | Date: 2026-12-08 | Status: **CP0-A and CP0-B architecturally accepted; CI entry gate satisfied; WP1-WP6 authorized and under way**
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; normative
 `Docs/Document_JSON_Specification_v2_r0.4.md`; profile `urn:djson:schema:v2:r0.4:profile:m1-flow`; schemaId
@@ -34,8 +34,11 @@ skipped by design. Run 64 (`47954089909`, head `715c3673801ee1a84ee8ce005c5377cb
 "outcome could not be read" blocker recorded in the closure entry is therefore **closed**, and the superseded run
 `47932365430` (pre-closure head) is no longer the relevant evidence.
 
-**No CI run exists for the CP0 head.** The CP0 commits are not pushed until architectural acceptance, so the toolchain
-workflow has not been triggered on them. The full pipeline was executed locally instead (§5).
+**At the time this revision was first written, no CI run existed for the CP head** — the CP0 commits were unpushed pending
+architectural acceptance, so the toolchain workflow had not been triggered on them and the full pipeline was executed locally
+instead (§5). **That statement is superseded:** the architect accepted CP0, the commits were pushed, and Linux CI run `48102963571`
+(run 66) on the CP0 head `855c1ea1650ba5614c60c6332e1b8e09dfc5a460` has since concluded **success**. The run and job identifiers and
+the step-level conclusions are recorded in **§9** below, which is also the mandatory entry gate for the WE-M1.4.6 implementation.
 
 ---
 
@@ -242,6 +245,62 @@ required because the ambiguous configuration is legal and reachable (§2 items 2
 
 ## 8. Architectural checkpoint
 
-CP0-A and CP0-B are complete and submitted for architectural review. WE-M1.4.5-R1 final acceptance is recorded as
-conditional only on CP0-A, which is delivered. After CP0 acceptance the architect will formally close WE-M1.4.5-R1 and
-authorize the WE-M1.4.6 integration implementation (WP1-WP6). **WE-M1.5 and WE-M1.6 remain unauthorized.**
+CP0-A and CP0-B are complete and were submitted for architectural review. WE-M1.4.5-R1 final acceptance was recorded as
+conditional only on CP0-A, which is delivered. **The architect has since accepted CP0** (see §9): CP0-A's counting-distinguishability
+architecture is accepted, CP0-B revision 1.0 is approved subject to the O01-O04 and AD-I01-AD-I04 amendments, WE-M1.4.5-R1 receives
+architectural acceptance, and the WE-M1.4.6 integration implementation (WP1-WP6) is authorized on a successful CI conclusion for
+the CP0 head. **WE-M1.5 and WE-M1.6 remain unauthorized.**
+
+---
+
+## 9. CP0 acceptance and the CI entry gate (revision 1.1)
+
+### 9.1 Governance — three distinct states
+
+Per observation O04, the three states are recorded separately and are not conflated anywhere in repository documentation:
+
+| State | WE-M1.4.5-R1 | WE-M1.4.6 CP0 | WE-M1.4.6 |
+|---|---|---|---|
+| **Implementation complete** | complete at the closure head `4c7de7b0…` | complete at `5013ea58…` (implementation), `5cf86973…` (documentation), `855c1ea1…` (migration log) | in progress — WP1 committed, WP2 committed, WP3-WP6 outstanding |
+| **Architecturally accepted** | **accepted 2026-12-08** (conditional acceptance recorded earlier; unconditional acceptance recorded at CP0 acceptance) | **accepted 2026-12-08** — CP0-A accepted, CP0-B revision 1.0 approved with amendments | **not accepted** — awaiting the WE-M1.4.6 architectural review |
+| **Verification closed** | **closed 2026-12-08** by the successful conclusion of CI run `48102963571` on the CP0 head | closed — the local pipeline (§5) plus run 66 | not closed |
+
+The architect's disposition: CP0-A's explicit `modelCountIncomplete` / `payloadCountIncomplete` signals, the raised internal
+counting boundary and the intermediate refusal mechanism satisfy the required counting-distinguishability architecture; **TD-55
+and TD-64 are formally resolved**; no additional standalone CP0 correction and no WE-M1.4.5-R2 milestone is required.
+
+### 9.2 The mandatory CI entry gate
+
+The architect retrieved Linux CI run `48102963571` while its status was still `in_progress`. The gate required confirming a
+**successful** conclusion before WP1-WP6 began. It was re-read from this environment through the GitHub Actions API (run record
+plus per-job step status):
+
+| Field | Value |
+|---|---|
+| Run id | `48102963571` |
+| Run number | **66** |
+| Workflow | **WE-M1 toolchain verification** (`.github/workflows/we-m1-toolchain.yml`, workflow id `434924582`) |
+| Head | `855c1ea1650ba5614c60c6332e1b8e09dfc5a460` (the authorized WE-M1.4.6 baseline) |
+| Attempt event | `master` branch push, run attempt 1, actor `MarbleTree`, title "WE-M1.4.6 CP0: migration log entry and commit identifiers" |
+| Created / completed | 2026-12-08T16:12:10Z → 2026-12-08T16:14:54Z |
+| Status | `completed` |
+| **Conclusion** | **`success`** |
+
+| Job | Job id | Conclusion | Steps that ran |
+|---|---|---|---|
+| `engine` | `147606935070` | **success** | toolchain pin and version record; `npm ci`; **TypeScript strict type check**; **Editor engine build** (which publishes the Blazor asset); **upstream fixture provenance verification**; **Vitest unit tests**; Chromium install for Playwright; **Playwright browser smoke tests**; **live Blazor host browser interop test** |
+| `host` | `147607819172` | **success** | checkout and toolchain pin; `npm ci`; **publish the engine bundle into the Blazor asset root**; .NET toolchain version; **restore .NET dependencies**; **build .NET host**; **publish .NET host and verify the generated engine asset is in the publish output**; **.NET tests** (xUnit, bUnit, Blazor JS interop) |
+
+The only non-executed step in either job is `Upload browser failure diagnostics`, which is skipped by design when no browser
+failure artifact exists. **No substantive step failed, so no substantive implementation defect was exposed at the gate** and the
+directive's fallback path ("report and resolve before proceeding") does not apply.
+
+### 9.3 Consequences recorded
+
+1. **WE-M1.4.5-R1 verification closure is recorded** — the milestone's implementation, architectural acceptance and verification
+closure are all now satisfied, and no WE-M1.4.5-R2 exists.
+2. **CP0 acceptance is recorded** — no further CP0 architectural review is required.
+3. **WP1-WP6 proceed directly** on the authorized baseline `855c1ea1650ba5614c60c6332e1b8e09dfc5a460`, in the planned order,
+   under the amendments O01-O04 and AD-I01-AD-I04.
+4. **WE-M1.4.6 itself is not described as accepted anywhere** — its own architectural review is still outstanding, and the
+   WE-M1.4 final acceptance remains subject to that review.
