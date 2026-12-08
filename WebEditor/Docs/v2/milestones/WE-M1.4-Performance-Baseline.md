@@ -1079,3 +1079,174 @@ figures the implementation reports. Not supported: any phase decomposition of th
 rows are proxies only); any claim that the working-copy allowance is a sum of intermediate model sizes (it is a size constraint,
 bounded at every point in the list); any throughput claim for cross-container editing, which stays refused; and any claim that
 removes the TD-64 correction-stage staleness limitation for a split tail path a later command shifts.
+
+## 21. WE-M1.4.6 consolidated baseline (WP5)
+
+This section consolidates the WE-M1.4.6 measurement pass into one place, so the complete transaction engine has a single
+baseline rather than six milestone-scoped ones. It adds no new capability and no optimization: every row below is a measurement
+of the code the milestone shipped.
+
+### 21.1 Provenance and method
+
+| Input | Value |
+|---|---|
+| Measured bundle | `dist/webeditor-engine.esm.js`, 389 556 bytes, sha256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` |
+| Published Blazor asset | `WebEditor/wwwroot/js/engine/index.mjs`, byte-identical to the bundle |
+| Runtime | node v26.14.0, Windows, Unicode 17.0, `Intl.Segmenter` available |
+| Tool | `EditorEngine/tools/measure-m1-4-6-consolidated.mjs`, run against the built bundle (not the TypeScript sources) |
+| Warmup | 20 iterations discarded for the 200- and 100-iteration rows, 10 for the 50-iteration rows, 5 for the 25-iteration rows |
+| Iterations | 2 000 / 1 000 for repeated mapping, 200 for single commands and refusals, 100 for the container and run rows, 50 for mixed transactions, 25 for the wide-document rows |
+
+Two runs of this tool on the same bundle differed by a factor of about 3.5 on the wide-document rows (62.83 ms/op while other
+work was running against 17.88 ms/op on an unloaded machine). The figures below are the unloaded run, and they are single-run
+figures: they support order-of-magnitude and scaling statements, not statistical claims.
+
+### 21.2 Shape inventory
+
+| Shape | Source bytes | Canonical bytes | Structural nodes |
+|---|---|---|---|
+| Small ordinary (3 paragraphs, one marked) | 368 | 368 | 9 |
+| Long text container (one 20 000-unit run) | 20 191 | 20 191 | 4 |
+| Many inline runs (600 runs in one paragraph) | 18 055 | 18 055 | 603 |
+| Wide document (600 sibling paragraphs) | 45 499 | 45 499 | 1 202 |
+| Deeply nested parents (12 levels) | 2 129 | 2 129 | 48 |
+
+The long-container shape has four structural nodes and a 20 000-unit run, and the deep shape has 48 structural nodes with a
+30-step leaf address, so structural node count is not a proxy for either text volume or address depth.
+
+### 21.3 One applied command per shape (elapsed)
+
+| Shape | Command | Outcome | ms/op | Published net corrections |
+|---|---|---|---|---|
+| Small ordinary | `insertText` | applied / 1 applied | 0.3373 | 0 |
+| Long text container | `insertText` | applied / 1 applied | 2.1932 | 0 |
+| Many inline runs | `setMarks` | applied / 1 applied | 4.694 | 0 |
+| Wide document | `splitBlock` at the first sibling | applied / 1 applied | 17.8823 | 599 |
+| Deeply nested | `splitBlock` at the leaf | applied / 1 applied | 1.3 | 2 |
+
+The wide-document row is the expensive one at 17.88 ms/op for a single command, and it is the only row above that publishes
+corrections for every sibling after the split point. The deep row costs less than a tenth of that despite a 30-step address,
+because it publishes corrections for two structures rather than 599.
+
+### 21.4 Long containers, run-heavy documents and correction publication
+
+| Row | Outcome | ms/op | Charge read back |
+|---|---|---|---|
+| `insertText` at the midpoint of a 20 000-unit run | applied / 1 applied | 2.3993 | affected occurrences 4 |
+| `deleteSelection` over 200 units of that run | applied / 1 applied | 2.0534 | affected occurrences 4 |
+| `replaceSelection` over 200 units of that run | applied / 1 applied | 2.7346 | affected occurrences 4 |
+| `setMarks` over a three-run window (600-run document) | applied / 1 applied | 5.5425 | affected occurrences 17 for the three-command list below |
+| `clearMarks` over the same window | no-change / 0 applied | 3.0977 | — |
+| Three `setMarks` commands, disjoint windows | applied / 3 applied | 8.5069 | affected occurrences 17 |
+| `splitBlock` at the first sibling (600 siblings) | applied / 1 applied | 17.7496 | address corrections 599 |
+| Three `splitBlock` commands plus a `setMarks` | applied / 4 applied | 37.6461 | structural 10, corrections 1 794, working-copy nodes 1 209 |
+
+A 20 000-unit container costs about 2.4 ms/op to edit because the allowance that binds is the touched-occurrence count (4), not
+the container length. The three-splits-plus-format row pays 1 794 address corrections cumulatively while publishing only 599
+net records, which is the direct evidence for TD-52: the charge is the per-stage enumeration, and the published mapping is the
+net of it.
+
+### 21.5 Mixed multi-command transactions, with phase proxies
+
+| Transaction | Outcome | ms/op | Charges read back |
+|---|---|---|---|
+| Small mixed (split, then text insert, then mark) | applied / 3 applied | 0.3606 | affected 12, structural 5, steps 3, corrections 1, working-copy nodes 12 |
+| Nested mixed (split inside a nested parent, then text, then mark) | applied / 3 applied | 3.0651 | affected 13, structural 5, steps 3, corrections 2, working-copy nodes 61 |
+
+Phase proxies for the same two transactions, measured as the nearest observable public operation. These are explicitly **not**
+a decomposition of the totals above — no per-phase hook is exported, and the proxies do not sum to the totals:
+
+| Proxy | Small ms/op | Nested ms/op |
+|---|---|---|
+| Working-copy construction (canonical print + accepted re-read) | 0.0415 | 0.3072 |
+| Current-state derivation (`findById` + `getSelectionRange` + `resolvePosition` per command) | 0.0153 | 0.171 |
+| Final canonical validation (`validateDocument` over the result model) | 0.0142 | 0.0837 |
+| Result snapshot construction (`createSnapshot` over the result model) | 0.042 | 0.366 |
+
+### 21.6 Repeated public position and selection mapping over one composed mapping
+
+| Shape | `mapPosition` ms/op (2 000 ops) | `mapSelection` ms/op (1 000 ops) |
+|---|---|---|
+| Small ordinary | 0.0054 | 0.0183 |
+| Long text container | 0.0053 | 0.0154 |
+| Many inline runs | 0.0048 | 0.0164 |
+| Wide document (299 corrections published) | 0.0038 | 0.0302 |
+| Deeply nested (30-step address) | 0.1112 | 0.2599 |
+
+Repeated mapping stays flat against document width — the wide row is the cheapest of all — and scales with address depth, which
+is why the deep row is roughly twenty times the wide row. This is the cost a caller pays per caret move, so it is the row that
+matters most for interactive use.
+
+### 21.7 Refusals and no-change planning (applied versus refused, distinguished)
+
+| Row | Outcome | ms/op |
+|---|---|---|
+| Early refusal, command 1 invalid | invalid / 0 applied · `selection.offsetInvalid` | 0.0079 |
+| Late refusal, three commands, cumulative allowance trips | refused / 0 applied · `transaction.budgetExceeded` | 0.0079 |
+| The same three commands applied | applied / 3 applied | 0.4256 |
+| Three no-change mark commands | no-change / 0 applied | 0.1341 |
+| Three applied mark commands | applied / 2 applied | 0.303 |
+
+Both refusals publish nothing and cost about 2 % of the applied transaction, so an early or late refusal is genuinely cheap.
+The no-change list is charged (affected occurrences 3) and costs under half the applied list, which is the planning work the
+milestone accepts.
+
+### 21.8 CP0-A counting boundaries (public allowance probing only)
+
+The public bundle exports neither `countShapeNodes`, `MODEL_NODE_CEILING` nor `createWorkingView`, so these rows are taken by
+bisecting the public `maxWorkingCopyNodes` allowance — the smallest allowance at which the whole command list applies is the
+charge the implementation paid.
+
+| Domain | Fixture | Charge read back | Exactly at the allowance | One node below |
+|---|---|---|---|---|
+| Canonical model nodes (two colour-marked paragraphs, 13 model nodes, 10 structures) | origin state | 13 | applied / 1 applied | refused · `validation.limit-exceeded`, copy-gate wording, publishes nothing, origin kept |
+| Preserved payload nodes (8-item payload array, 7 model nodes, 10 payload nodes) | origin state | 10 | applied / 2 applied | refused · `validation.limit-exceeded`, payload-specific wording naming the payload path |
+| Intermediate peak (plain paragraphs, 7 model nodes, peak 11, structural walk sees 9) | grow then shrink | 11 | applied / 2 applied | refused · working-view wording |
+
+The intermediate rows are the CP0-A evidence. At an allowance of 10 the refusal names the peak exactly — "11 canonical model
+nodes and 0 preserved payload nodes against an allowance of 10, where the structural walk alone visited only 9 structures" —
+which is the distinguishing clause that separates an exact count at the allowance from a count that ran past it. The same
+refusal is produced at an allowance of 9, above the 9-structure walk, so the gate does not depend on the structural walk
+having already tripped. A shrinking second command cannot conceal the peak: the transaction refuses before executing it,
+publishes nothing, and leaves the origin intact. The final-result allowance is independent — with the working copy left
+generous, a result allowance of 12 refuses and 13 applies.
+
+The capped-count sentence ("the figure above is a lower bound and the model is larger still") does **not** appear in any row
+above, and that is expected: it requires the count to stop at its own internal boundary, which the public bundle fixes at
+`MODEL_NODE_CEILING`. That path is exercised by the 24 CP0-A unit tests, which lower the internal boundary directly rather
+than allocating a 100-million-node document.
+
+| Gate row | Outcome | ms/op |
+|---|---|---|
+| Working-copy gate at the charge | applied / 1 applied | 0.2114 |
+| Working-copy gate one node below the charge | refused / 0 applied | 0.0483 |
+| Capped-count refusal before the next command (allowance 9) | refused / 0 applied | 0.1361 |
+| Intermediate peak refusal with a shrinking second command | refused / 0 applied | 0.1108 |
+
+### 21.9 Bundle growth
+
+| Milestone | Published bundle |
+|---|---|
+| WE-M1.4.5-R1 | 388 157 bytes |
+| WE-M1.4.6 | **389 556 bytes** (sha256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`) |
+
+The delta is **+1 399 bytes (+0.36 %)**, which is the document-ordering correction to `compareStructuralPaths` and the
+counting-boundary signals CP0-A added. The published Blazor asset is byte-identical to the built bundle.
+
+### 21.10 What these rows do and do not support
+
+Supported: the wide-document correction path dominates single-command cost and scales with the number of structures after the
+edit point; repeated public mapping is flat in width and scales with address depth; refusals are far cheaper than applied
+transactions; no-change planning is charged but cheaper than the applied equivalent; the CP0-A gate distinguishes an exact
+count at the allowance from a count past it, charges an intermediate peak a later command would shrink away, and keeps the
+final-result allowance independent. Not supported: any phase decomposition of the totals (the §21.5 rows are proxies only);
+any statistical claim (single runs, machine variance of about 3.5× under contention); any throughput claim for cross-container
+editing, which stays refused; and any statement that the counting boundary is a wider resource allowance — the public model
+allowance is unchanged.
+
+Retained and not optimized in this milestone: TD-42 (the private working copy is still acquired by print and re-read, and its
+allowance is still the conservative origin-node allowance plus one), TD-52 (compact structural address mapping is still not
+implemented, which is why 1 794 charged corrections publish as 599 net records), TD-62 (the mark result-node prediction still
+prices nodes rather than run length), TD-63 (planning work is still reported only in refusal prose, not through a public
+measurement surface), TD-65 (a bounded temporary materialization still happens before refusal), and TD-66 (the stage replay
+records a published mapping retains still grow with the number of commands rather than staying constant).
