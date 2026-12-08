@@ -134,6 +134,25 @@ async function main() {
             console.warn(`[blazor-interop] non-blocking: served asset at /${assetPath} (${asset.body.length} chars, sha256 ${servedDigest}) is not the bundle built this run (sha256 ${builtDigest})`);
         }
 
+        // WE-M1.4.6 (WP4, AD-I03): the transaction cases run against the published verification harness, which
+        // is a host asset in its own right. A missing or stale copy would verify something other than what this
+        // run shipped, so this check is blocking.
+        const harnessPath = 'js/engine-interop/verification.mjs';
+        const harness = await get(`${HOST_URL}/${harnessPath}`);
+        if (harness.status !== 200) {
+            console.error(`[blazor-interop] the host did not serve /${harnessPath} (HTTP ${harness.status}); the compiled app was built without the verification harness`);
+            return 1;
+        }
+
+        const harnessOnDisk = await readFile(join(repoRoot, 'WebEditor', 'wwwroot', 'js', 'engine-interop', 'verification.mjs'), 'utf8');
+        const harnessServedDigest = createHash('sha256').update(harness.body).digest('hex');
+        const harnessDiskDigest = createHash('sha256').update(harnessOnDisk).digest('hex');
+        if (harnessServedDigest !== harnessDiskDigest) {
+            console.error(`[blazor-interop] the served harness at /${harnessPath} (sha256 ${harnessServedDigest}) is not the harness on disk (sha256 ${harnessDiskDigest})`);
+            return 1;
+        }
+        console.log(`[blazor-interop] verification harness served at /${harnessPath} (${harness.body.length} chars), sha256 ${harnessDiskDigest} — identical to the asset on disk`);
+
         const code = await spawnAndWait(
             process.execPath,
             [PLAYWRIGHT_CLI, 'test', '--config', CONFIG],

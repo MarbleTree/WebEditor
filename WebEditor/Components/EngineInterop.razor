@@ -1,4 +1,5 @@
 @using Microsoft.JSInterop
+@using System.Text.Json
 @rendermode InteractiveServer
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
@@ -7,15 +8,33 @@
     <button type="button" data-role="engine-load" disabled="@(_module is null)" @onclick="PingEngineAsync">Ping engine module</button>
     <p data-role="engine-ping">@(_pingText)</p>
     <span data-role="engine-ping-count">@(_pingCount)</span>
+    <span data-role="engine-root-count">@(_rootCount)</span>
+    @foreach (var verificationCase in VerificationCases)
+    {
+        <button type="button" data-role="engine-verify" data-case="@verificationCase" disabled="@(_harness is null)" @onclick="() => VerifyEngineAsync(verificationCase)">Run @verificationCase</button>
+        <pre data-role="engine-verify-report" data-case="@verificationCase">@GetReport(verificationCase)</pre>
+    }
 </div>
 
 @code {
     // Published by EditorEngine (`npm run build`) into wwwroot/js/engine/index.mjs.
     private const string EngineModulePath = "js/engine/index.mjs";
 
+    // WE-M1.4.6 (WP4, AD-I03): the host-side verification harness. It is a verification asset, not an
+    // editor API: it drives the published engine module and returns only JSON-safe report fields, so no
+    // engine-owned object (snapshot, mapping) is ever round-tripped through the interop boundary as data.
+    private const string VerificationHarnessPath = "js/engine-interop/verification.mjs";
+
+    private static readonly string[] VerificationCases =
+        ["load", "text", "mark", "structural", "mixed", "refusal", "ownership"];
+
     private IJSObjectReference? _module;
+    private IJSObjectReference? _harness;
+    private string? _engineModuleUrl;
     private string? _pingText;
     private int _pingCount;
+    private int _rootCount;
+    private readonly Dictionary<string, string> _reports = new();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -25,8 +44,13 @@
         }
 
         // Assets[...] resolves to the fingerprinted URL; dynamic import() needs an absolute one.
-        var moduleUrl = Navigation.ToAbsoluteUri(Assets[EngineModulePath]).ToString();
-        _module = await JS.InvokeAsync<IJSObjectReference>("import", moduleUrl);
+        _engineModuleUrl = Navigation.ToAbsoluteUri(Assets[EngineModulePath]).ToString();
+        _module = await JS.InvokeAsync<IJSObjectReference>("import", _engineModuleUrl);
+
+        // The harness imports the same fingerprinted URL, so it receives the module instance the page already
+        // holds rather than a second copy of the engine.
+        var harnessUrl = Navigation.ToAbsoluteUri(Assets[VerificationHarnessPath]).ToString();
+        _harness = await JS.InvokeAsync<IJSObjectReference>("import", harnessUrl);
 
         await PingEngineAsync();
         // OnAfterRenderAsync completion does not schedule another render.
@@ -42,5 +66,27 @@
 
         _pingText = await _module.InvokeAsync<string>("ping");
         _pingCount++;
+    }
+
+    private async Task VerifyEngineAsync(string verificationCase)
+    {
+        if (_harness is null || _module is null || _engineModuleUrl is null)
+        {
+            return;
+        }
+
+        var report = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weEditorReport", _engineModuleUrl, verificationCase);
+        // The browser spec parses this JSON and asserts individual fields, so the key order is not part of the contract.
+        _reports[verificationCase] = JsonSerializer.Serialize(report ?? new Dictionary<string, JsonElement>());
+
+        // Read back through the page's own module reference: a root the harness registered is visible here only
+        // when both sides hold the same engine module instance.
+        _rootCount = await _module.InvokeAsync<int>("registeredRootCount");
+        StateHasChanged();
+    }
+
+    private string GetReport(string verificationCase)
+    {
+        return _reports.TryGetValue(verificationCase, out var report) ? report : string.Empty;
     }
 }
