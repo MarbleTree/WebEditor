@@ -630,7 +630,7 @@ review; they are recorded as *conditionally* closed, not finally closed.
 | .NET build | `dotnet build WebEditor.slnx` | exit 0, `Build succeeded. 0 Warning(s) 0 Error(s)` (net10.0) |
 | .NET tests | `dotnet test WebEditor.Tests` | exit 0, **122 passed / 0 failed / 0 skipped** |
 | Live Blazor interoperability | `tools/run-blazor-interop.mjs` | exit 0, host live after **2 s** (the approved five-minute wait), served asset **388,837** chars with SHA-256 `4907e3737bd03737766599ed3114047633e76f55a0b986a0e730980ed44c384b` identical to the bundle built in the same run, **2/2** specs |
-| Linux CI | — | **not re-run.** A new run requires a push to GitHub, which was not performed in this environment. The architect's independently verified run **`47932365430`** belongs to the pre-closure head `930b3594c99bbdebd52feb9cfc7e2833ebe7ced8`; the closure head's CI evidence is therefore **outstanding** and is the one exit-gate item not closed locally |
+| Linux CI | `git push origin master` → `WE-M1 toolchain verification` on the pushed head | the closure head **was pushed** (`9aef9c4..da6988e  master -> master`), which triggers the `WE-M1 toolchain verification` workflow on `da6988ea6cb805593ee86717b1f0b7640a3eb065`. The run's **outcome could not be read from this environment**: the GitHub API surface was unavailable (every `owner`/`repo` request failed with a server-side header error, and the repository's Actions pages are not publicly fetchable), so no run identifier for the closure head is recorded here. The architect's independently verified run **`47932365430`** belongs to the pre-closure head `930b3594c99bbdebd52feb9cfc7e2833ebe7ced8` |
 
 A new comprehensive performance baseline was **not** required: the closure patch adds one ledger synthesis on the merge
 retirement path, one boolean assignment on an already-executed branch, and one sort over an already-enumerated list, all
@@ -647,12 +647,14 @@ O(n log n) in the number of occurrences rather than a new traversal. Targeted me
 | 4 | Intermediate counting guarantees are accurately established | §14.3 A domains table, ceiling-truncation semantics, "not claimed" statements, evidence chain; ceiling-equality limitation reported |
 | 5 | Public step-address and stage-offset semantics are explicit | four-space table plus the normative non-replayability rule in three documents |
 | 6 | Existing regression guarantees remain intact | 2,032 / 94 files, 122 .NET, 53 fixtures, 64 byte-stability, 68 revision-family, all R1 suites; one assertion amended and justified |
-| 7 | The full verification pipeline passes | §14.4, all local stages exit 0; **Linux CI outstanding** (no push performed) |
+| 7 | The full verification pipeline passes | §14.4, every local stage exit 0; the closure head is **pushed** so CI is triggered, and its outcome is the one item to be read back from GitHub by the architect |
 
 ### 14.6 Remaining limitations
 
-- **Linux CI evidence for the closure head is outstanding** — it cannot be produced without a push, which was not
-  performed. Every other pipeline stage was executed locally with exit 0.
+- **Linux CI for the closure head is triggered but its outcome is not recorded here.** The closure commits were pushed to `master` (`9aef9c4..da6988e`), which starts `WE-M1 toolchain verification` on head
+  `da6988ea6cb805593ee86717b1f0b7640a3eb065`; this environment could not read the run back (the GitHub API surface rejected every
+  `owner`/`repo` request, and the Actions pages are not publicly fetchable), so the run identifier and conclusion must be
+  confirmed on GitHub. Every other pipeline stage was executed locally against the pushed head with exit 0.
 - The **ceiling-equality detection-latency corner** in the intermediate gate (§14.3 A) is reported, not fixed; refusal
   falls to the mandatory final canonical validation, which publishes nothing.
 - TD-42, TD-52, TD-62, TD-63 and TD-65 are retained; TD-66 is retained with its corrected storage description; TD-55
