@@ -161,6 +161,12 @@ Every stage executed on the CP0 head. All exit 0.
 | Live Blazor interop | `node tools/run-blazor-interop.mjs` | **2 passed**, host live after 9 s, served asset 389,527 chars with the same SHA-256 as the bundle built in the same run |
 | Host | `dotnet test WebEditor.slnx` (SDK 11.0.100, net10.0) | **122 passed**, 0 failed, 0 skipped, 29 s |
 
+The unit suite was run four times during CP0. Three runs reported 95 files / 2,056 tests with 0 failures; one run reported
+a single failure in `tests/m13-r1-selection-budgets.test.ts` after 5.4 s for that file. That file passes in isolation on
+five consecutive runs and passes in every other full run, and it exercises the M1.3-R1 enumeration allowances rather than
+the counting mechanism changed here. It is recorded as a pre-existing timing sensitivity under a 95-worker concurrent run,
+not as a CP0 regression; no CP0 change touches it.
+
 ### Bundle identity
 
 | Artifact | Bytes | SHA-256 |
@@ -176,9 +182,9 @@ identity is reported here rather than committed.
 
 | Commit | Content |
 |---|---|
-| `5013ea58ee8e75cea4d5240c1569aaa3e67bc70b` | **implementation** — the three production files plus `tests/m14-6-cp0a-counting-boundary.test.ts` (4 files, 531 insertions, 30 deletions) |
-| documentation commit | the amended `WE-M1.4.5-R1-Completion.md`, `WE-TECHNICAL-DEBT.md`, `WE-SECURITY-REGISTER.md`, `ENGINE_API.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`, `ROADMAP.md`, plus this report and `WE-M1.4.6-IntegrationPlan.md` |
-| migration-log commit | the appended `migration-log-v2.md` entry (revision 1.25) |
+| `5013ea58ee8e75cea4d5240c1569aaa3e67bc70b` | **implementation** — the three production files plus `tests/m14-6-cp0a-counting-boundary.test.ts` (4 files, 531 insertions, 30 deletions; production files alone: 86 insertions, 30 deletions) |
+| `5cf869734af5f0a0e0fab16b3fef801787f16aed` | **documentation** — the amended `WE-M1.4.5-R1-Completion.md`, `WE-TECHNICAL-DEBT.md`, `WE-SECURITY-REGISTER.md`, `ENGINE_API.md`, `adr/ADR-011-TransactionsAndPositionMapping.md` and `ROADMAP.md`, plus this report and `WE-M1.4.6-IntegrationPlan.md` (8 files, 771 insertions, 47 deletions) |
+| the following commit | the appended `migration-log-v2.md` entry (revision 1.25) and the commit-SHA table in this report |
 
 Git reported CRLF→LF normalization warnings on the edited sources; `.gitattributes` pins `text eol=lf` for these paths, so
 the committed blobs are LF and the diff is the intended surgical change (verified with `git show --stat`).
