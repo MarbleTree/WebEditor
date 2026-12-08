@@ -1,6 +1,6 @@
 # WE-M1.4.6 — Integration and Verification: completion report
 
-Revision: 1.3 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
+Revision: 1.4 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
 
 | Field | Value |
 |---|---|
@@ -319,6 +319,6 @@ Per O04, the three states are recorded separately:
 |---|---|---|---|
 | Implementation complete | complete at `4c7de7b0…` | complete at `5013ea58…` / `5cf86973…` / `855c1ea1…` | **complete** — WP1-WP6 delivered, all six work packages and all eight amendments reconciled |
 | Architecturally accepted | accepted 2026-12-08 | accepted 2026-12-08 | **not accepted** — awaiting the WE-M1.4.6 architectural review |
-| Verification closed | closed 2026-12-08 by CI run 66 | closed | **not closed** — the local pipeline and CI run 67 are green at the head; closure itself is recorded at the WE-M1.4.6 architectural review |
+| Verification closed | closed 2026-12-08 by CI run 66 | closed | **not closed** — the local pipeline and CI runs 67 and 68 are green at the recorded heads; closure itself is recorded at the WE-M1.4.6 architectural review |
 
 WE-M1.4 final acceptance remains subject to that review. WE-M1.5, WE-M1.6 and the Developer Playground remain unauthorized.

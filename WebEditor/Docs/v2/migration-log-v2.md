@@ -1,6 +1,6 @@
 # WebEditor v2 migration log
 
-Revision: 1.29 | Date: 2026-12-08 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively)
+Revision: 1.30 | Date: 2026-12-08 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively)
 
 ## Initial planning entry
 Architecture package prepared; no implementation or repository verification performed in this entry. WE-M0 awaits owner authorization. Approved contract revision and baseline commit: pending discovery (resolved by the WE-M0 entry below: no approved revision exists; baseline commit `499488f9de65c04aba8a9bebae4e6628741199f9`).
@@ -429,3 +429,16 @@ Architecture package prepared; no implementation or repository verification perf
 - Deviations, blockers and deferred items: none. WE-M1.4.6 remains implementation-complete only; WE-M1.5 and WE-M1.6 remain unauthorized.
 - Architecture review recommendation: none new. The completed head is ready for review against the 11-item gate in the authorization §17 with the four confirmation points already listed.
 - Owner acceptance and date: **no acceptance recorded.** CI runs `48186839645` (67) and `48187861946` (68) are recorded 2026-12-08 as the WE-M1.4.6 head's verification evidence; architectural acceptance and verification closure remain subject to review, per observation O04.
+
+## WE-M1.4.6 completion-report refinements (appended)
+
+- Date / milestone / submilestone / agent: 2026-12-08 / WE-M1 / WE-M1.4.6 documentation accuracy / Copilot agent (Visual Studio).
+- Approved directive and contract revision: **WE-M1.4.6 — Integration and Verification** §15 ("create `WE-M1.4.6-Completion.md` … reconcile all applicable documents"). Contract authority unchanged: DocumentPlatform `main` commit `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`, profile `urn:djson:schema:v2:r0.4:profile:m1-flow`.
+- Baseline and resulting commit: built on `9cf0b4654f55c2e0485322051f9efe9c63a2594b`; three documentation-only commits followed and were pushed to `master` — `85cfc9952bb3f901dbbf064a582d8297f8c0f0f2`, `171cfc64e92a59757a10108f242f15dc432c6563` and **`70a4569a0b8b79e76371e059d3ee66900257737c`**.
+- Changes and affected paths: **documentation only** — `WE-M1.4.6-Completion.md` (revision **1.1 → 1.4**): a new **§10.1** mapping the authorization's 11-item readiness gate (§17) item by item to the section that evidences it; the head field, commit table and CI prose rewritten so that **no branch-tip SHA is quoted as "current"** — the milestone head is `2b336653d018e8cb6db165790d30393ec0432ce6`, the last recorded CI head is `9cf0b4654f55c2e0485322051f9efe9c63a2594b`, and the report states that recording the tip would itself move it; the checkpoint table's verification-closed cell corrected from "CI run 67" to "CI runs 67 and 68". This log and `WE-M1.4.6-IntegrationPlan.md`'s CI row are the only other files touched. No production source, contract, fixture, test, tool or project file changed.
+- Build/test commands, exit codes, counts: none required — no executable file changed. The figures the report carries were measured in the WE-M1.4.6 pipeline run recorded in the earlier entry (**2,181** TypeScript tests across **99** files, **123** .NET tests, **53** fixtures, **64** byte-stability, **68** revision-family protection, **77** R1/closure, **149** WE-M1.4.6, published asset **389,556 bytes** SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, **4** Playwright, **9** live-host), and CI runs 67 and 68 re-ran the same pipeline on `ubuntu-24.04` with conclusion `success`.
+- Fixtures and manual evidence: unchanged — the 53 pinned upstream fixtures and their `PROVENANCE.json` hashes.
+- Compatibility/security findings: none — nothing a consumer can observe changed; the edits remove a self-referential claim that would otherwise have gone stale on the next commit.
+- Deviations, blockers and deferred items: none. The three documentation commits are not individually re-recorded against CI for the reason stated in the preceding entry (each record is itself a documentation commit, so the chain would not terminate).
+- Architecture review recommendation: none new — the four confirmation points in the WE-M1.4.6 entry remain the review agenda.
+- Owner acceptance and date: **no acceptance recorded.** WE-M1.4.6 remains implementation-complete only; architectural acceptance and verification closure remain subject to the architect's review of the pushed head, per observation O04.
