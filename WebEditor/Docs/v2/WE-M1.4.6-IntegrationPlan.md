@@ -312,7 +312,7 @@ verifies the artifact the baseline measures; and documentation closes last so it
 | Browser | `playwright test` | **4 tests across 3 specs** (`module-loading`, `selection-runtime`, `transaction-runtime`) |
 | Live Blazor interop | `node tools/run-blazor-interop.mjs` | **9 tests across 2 specs**, served engine asset and served verification harness both identical to the files built on disk in the same run |
 | Host | `dotnet build WebEditor.slnx`, `dotnet publish WebEditor/WebEditor.csproj -c Release`, `dotnet test WebEditor.slnx` | **123 tests**, 0 failed, 0 skipped (122 at the CP0 head plus the WP4 interop test) |
-| CI | `.github/workflows/we-m1-toolchain.yml` (engine job + host job) | runs 63 (`47953152922`), 65 (`47954286394`) and 66 (`48102963571`) all **success**; the run for the pushed WE-M1.4.6 head is recorded in `WE-M1.4.6-Completion.md` |
+| CI | `.github/workflows/we-m1-toolchain.yml` (engine job + host job) | runs 63 (`47953152922`), 65 (`47954286394`), 66 (`48102963571`) and 67 (`48186839645`, the pushed WE-M1.4.6 head `2b336653d018e8cb6db165790d30393ec0432ce6`) all **success** |
 
 Bundle outputs are gitignored (`.gitignore:371` for `WebEditor/EditorEngine/dist/`, `:377` for `WebEditor/wwwroot/js/engine/`),
 so bundle identity is **reported** in documentation, never committed.

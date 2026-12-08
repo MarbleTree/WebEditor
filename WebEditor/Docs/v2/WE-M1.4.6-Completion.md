@@ -194,7 +194,7 @@ with only documentation changed since, on node v26.14.0 and .NET SDK 11.0.100.
 | `45e319085b15966e16e17b66900bf5259a927634` | WP4 browser and Blazor interoperability |
 | `fcbeafaec9390498a786bf1507aa37b78265409c` | WP5 consolidated performance baseline |
 | `343e8d8bf6eaf29bada861f12cc69f52086b6fca` | O03 verification-harness worker cap |
-| documentation commit (WP6) | `migration-log-v2.md` revision 1.27 and every document §2 of the plan names |
+| `2b336653d018e8cb6db165790d30393ec0432ce6` | WP6 documentation reconciliation and this completion report (`migration-log-v2.md` revision 1.27) — the pushed WE-M1.4.6 head |
 
 ### 7.3 CI identifiers and conclusions
 
@@ -203,9 +203,19 @@ with only documentation changed since, on node v26.14.0 and .NET SDK 11.0.100.
 | `47953152922` | 63 | `da6988ea6cb805593ee86717b1f0b7640a3eb065` | `success` |
 | `47954286394` | 65 | `4c7de7b0164c3e29fd8354861a94c6bc1eaeb8be` | `success` |
 | `48102963571` | 66 | `855c1ea1650ba5614c60c6332e1b8e09dfc5a460` | `success` — jobs `engine` `147606935070` and `host` `147607819172`, every substantive step success |
+| `48186839645` | 67 | `2b336653d018e8cb6db165790d30393ec0432ce6` (the pushed WE-M1.4.6 head) | `success` — jobs `engine` `147904013620` and `host` `147905088605`, every substantive step success |
 
-The WE-M1.4.6 head's own Linux CI run is recorded in a later revision of this report, once the head has been pushed; the
-workflow is **WE-M1 toolchain verification** (`.github/workflows/we-m1-toolchain.yml`, workflow id `434924582`).
+Run 67 is the milestone's own CI evidence: workflow **WE-M1 toolchain verification** (`.github/workflows/we-m1-toolchain.yml`,
+workflow id `434924582`), `master` push, attempt 1, created 2026-12-08T23:27:21Z, completed 2026-12-08T23:30:32Z, both jobs
+on `ubuntu-24.04`.
+
+| Job | Job id | Conclusion | Steps that ran |
+|---|---|---|---|
+| `engine` | `147904013620` | **success** | toolchain pin and version record; `npm ci`; **TypeScript strict type check**; **Editor engine build** (publishes the Blazor asset); **upstream fixture provenance verification**; **Vitest unit tests**; Chromium install; **Playwright browser smoke tests**; **live Blazor host browser interop test** |
+| `host` | `147905088605` | **success** | checkout and toolchain pin; `npm ci`; **publish the engine bundle into the Blazor asset root**; .NET toolchain version; **restore**; **build .NET host**; **publish .NET host and verify the generated engine asset is in the publish output**; **.NET tests** (xUnit, bUnit, Blazor JS interop) |
+
+The only non-executed step in either job is `Upload browser failure diagnostics`, skipped by design when no browser failure
+artifact exists. No substantive step failed, so exit-gate row 8 is closed by CI as well as by the local pipeline.
 
 ---
 
@@ -284,6 +294,6 @@ Per O04, the three states are recorded separately:
 |---|---|---|---|
 | Implementation complete | complete at `4c7de7b0…` | complete at `5013ea58…` / `5cf86973…` / `855c1ea1…` | **complete** — WP1-WP6 delivered, all six work packages and all eight amendments reconciled |
 | Architecturally accepted | accepted 2026-12-08 | accepted 2026-12-08 | **not accepted** — awaiting the WE-M1.4.6 architectural review |
-| Verification closed | closed 2026-12-08 by CI run 66 | closed | **not closed** — the local pipeline is green at the head; the head's own Linux CI run is recorded below once pushed |
+| Verification closed | closed 2026-12-08 by CI run 66 | closed | **not closed** — the local pipeline and CI run 67 are green at the head; closure itself is recorded at the WE-M1.4.6 architectural review |
 
 WE-M1.4 final acceptance remains subject to that review. WE-M1.5, WE-M1.6 and the Developer Playground remain unauthorized.
