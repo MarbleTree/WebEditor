@@ -1,6 +1,6 @@
 # WE-M1.4.6 — Integration and Verification: completion report
 
-Revision: 1.4 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
+Revision: 1.5 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
 
 | Field | Value |
 |---|---|
@@ -198,6 +198,7 @@ with only documentation changed since, on node v26.14.0 and .NET SDK 11.0.100.
 | `2b336653d018e8cb6db165790d30393ec0432ce6` | WP6 documentation reconciliation and this completion report (`migration-log-v2.md` revision 1.27) |
 | `9cf0b4654f55c2e0485322051f9efe9c63a2594b` | the CI-evidence entry (`migration-log-v2.md` revision 1.28) |
 | `85cfc9952bb3f901dbbf064a582d8297f8c0f0f2` | the readiness-gate mapping (§10.1) |
+| *(the entries that follow)* | documentation-only accuracy corrections to this report and the migration log — head references, the checkpoint table and this log's own entry. No production file is touched, and the tail is not enumerated by SHA for the reason given in §7.3 |
 
 ### 7.3 CI identifiers and conclusions
 
