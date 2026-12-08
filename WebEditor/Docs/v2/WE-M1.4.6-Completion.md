@@ -265,6 +265,24 @@ artifact exists. No substantive step failed, so exit-gate row 8 is closed by CI 
 | 13 | The compiled module is verified through the real browser and Blazor boundary, with asset identity proven | WP4 — 4 + 9 browser tests, served sizes and SHA-256 hashes recorded |
 | 14 | Every intermediate working state is bounded, and the bound is distinguishable at its own boundary | CP0-A plus the WP5 gate rows and the O02 consumer audit |
 
+### 10.1 The authorization's 11-item readiness gate
+
+The WE-M1.4.6 authorization (§17) lists eleven conditions for readiness. Each is mapped to the evidence in this report:
+
+| # | Readiness condition | Where this report evidences it |
+|---|---|---|
+| 1 | CP0 CI passes and WE-M1.4.5-R1 verification closure is recorded | §1 and §7.3 — run `48102963571` (66) conclusion `success`, closure recorded in `WE-M1.4.6-CP0-Completion.md` §9 and `migration-log-v2.md` |
+| 2 | All six work packages complete | §2-§6 and the delivery table in `WE-M1.4.6-IntegrationPlan.md` revision 1.2 |
+| 3 | O01-O04 reconciled | §8 |
+| 4 | AD-I01-AD-I04 satisfied | §9 |
+| 5 | The complete public transaction API audited | §2 — 57 audit tests, exported surface pinned literally |
+| 6 | Integrated command and mapping correctness independently verified | §3 and §4 — 21 + 32 tests with authored expectations, per AD-I01 |
+| 7 | Actual compiled-module and live Blazor transaction verification passes | §5 — 4 Playwright + 9 live-host tests, both served assets hash-verified |
+| 8 | The consolidated performance baseline is complete | §6 — §21 of the performance baseline with `elapsed`/`proxy` labelling |
+| 9 | All required regression and CI verification passes | §7 (local pipeline, exit codes and counts) and §7.3 (CI runs 67 and 68, both `success`) |
+| 10 | The 14-item WE-M1.4 exit gate supported by actual evidence | §10 above |
+| 11 | Remaining limitations accurately documented | §11 |
+
 ---
 
 ## 11. Remaining limitations
