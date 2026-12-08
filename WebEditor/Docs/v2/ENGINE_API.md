@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.16 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteText`, `replaceText`, `splitParagraph`, `mergeParagraph`, `setMarks`, `clearMarks`)
+Revision: 1.17 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch and the WE-M1.4.6 CP0 counting correction (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -78,6 +78,14 @@ four coordinate spaces a mapping touches are now stated explicitly rather than i
 `startOffset`/`endOffset` are offsets in the **execution stage** the command ran in, and are **not** necessarily valid
 offsets in the snapshot named by that step's `container`. Public step records are never directly replayable snapshot
 positions. History, undo/redo and inverse mapping remain unauthorized.
+
+Revision 1.17 records the **WE-M1.4.6 CP0** counting correction. **No entry point, signature, allowance key, diagnostic code
+or public record shape changes**, and no public surface is added. What changes is what an intermediate refusal can be trusted to
+say: the working-copy bound now distinguishes a model that measures **exactly** at the allowance from one whose count **stopped
+early** at its own boundary, so an oversized intermediate model is refused at the point the over-run occurs even when the
+allowance sits exactly at the internal counting ceiling, and a refusal whose count stopped early states that its reported figure
+is a lower bound. Consequence for callers: none beyond the wording of one refusal message — the status, code and published shape
+are unchanged, and a model exactly at the allowance is still accepted. See §9.4.
 
 ---
 
@@ -571,7 +579,11 @@ rather than cumulative sums: the working-copy allowance bounds the intermediate 
 intermediate model refuses even when a later command would shrink it, and the result allowance bounds only the final model. From
 WE-M1.4.5-R1 the intermediate bound is measured in the **complete canonical model-node domain** through the accepted shape gate
 (the structural walk remains only the cheap first bound, and it counts strictly fewer things), and the inherited per-run text-length
-rule is enforced on every intermediate state as well. No new allowance key was introduced.
+rule is enforced on every intermediate state as well. No new allowance key was introduced. From WE-M1.4.6 CP0 the count is also
+**self-describing**: it reports whether either counter stopped early at its own boundary, and that boundary is kept one node above
+the allowance the figure is compared with, so "exactly at the allowance" and "at least this large, count truncated" cannot be
+confused at any allowance — including one sitting exactly at the internal counting ceiling — and a legitimate exactly-at-allowance
+model is still accepted while an oversized one refuses before the next command can run against it.
 
 ### 9.5 Mapping
 

@@ -5,9 +5,10 @@ the three text mutation primitives are implemented at WE-M1.4.2 and accepted at 
 mutation primitives are implemented at WE-M1.4.3** and accepted at the WE-M1.4.3-R1 architectural closure with its entry
 correction; **the two mark mutation primitives are implemented at WE-M1.4.4** and hardened at WE-M1.4.4-R1, which is **finally
 accepted and closed** through its mandatory entry corrections C01 and C02; **atomic multi-command execution is implemented at
-WE-M1.4.5** and hardened at **WE-M1.4.5-R1** (mapping composition and transaction safety hardening), both submitted for
-architectural review before WE-M1.4.6 begins)
-**Date:** 2026-12-07 (WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+WE-M1.4.5** and hardened at **WE-M1.4.5-R1** (mapping composition and transaction safety hardening), which is **finally
+accepted and closed** at the **WE-M1.4.6 CP0** checkpoint; CP0 additionally corrects the intermediate counting ceiling so an
+oversized intermediate model can no longer be mistaken for a model measuring exactly at the allowance)
+**Date:** 2026-12-08 (WE-M1.4.6 CP0 counting correction; WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -591,10 +592,47 @@ had previously only implied.
 | Net-correction ordering (AD-03, C02) | the published `addressCorrections` list is ordered by **origin document path**. This is the ordering the accepted single-command behaviour already produced, because one stage enumerates its corrections over the affected siblings in traversal order; ledger insertion order is first-encounter order, which is deterministic but follows the accident of command sequencing. The internal per-stage `StageReplay` groups stay in execution order and are never re-sorted, so replay semantics and the cumulative correction charges are untouched |
 | Enumeration marking (C02) | a correction group reaching an occurrence the ledger already tracks marks it `enumerated`, leaving its `originPath` and `current` as the ledger established them. Today every already-tracked entry is already enumerated, so this is defensive correctness for the invariant the published list relies on |
 | Coordinate spaces (AD-02, C03B) | the four spaces are now normative: **occurrence identity** (a `SnapshotAddress` qualified by the snapshot that actually names the occurrence — origin or result, or `null`); **execution-stage offsets** (the `startOffset`/`endOffset`/`removedLength`/`insertedLength` a command used against the state that existed when it ran); **internal stage-relative replay coordinates** (engine-owned frozen `StageReplay` paths, unreachable publicly); and **fully resolved public mapped positions** (what `mapPosition`/`mapSelection` return after replay and re-read). A public step's execution-stage offset is **not** necessarily a valid offset in the snapshot identified by that step's `container` address, and public step records are never directly replayable snapshot positions |
-| Intermediate counting guarantees (AD-01/AD-09, C03A) | the intermediate gate charges **two** counters against the working-copy allowance — the complete canonical model-node counter and the preserved payload-node counter — and separately enforces the inherited per-run text-length rule. The counting allowance is raised to `MODEL_NODE_CEILING` so a tripped gate reports its true size; the one inconclusive corner (an allowance exactly at that ceiling, where a truncated tally equals rather than exceeds it) is resolved by the mandatory final canonical validation, which still refuses and publishes nothing. This is recorded as a detection-latency limitation inside TD-65's scope, not corrected, because refusing at equality would falsely reject a legitimate exactly-ceiling-sized model |
+| Intermediate counting guarantees (AD-01/AD-09, C03A) | the intermediate gate charges **two** counters against the working-copy allowance — the complete canonical model-node counter and the preserved payload-node counter — and separately enforces the inherited per-run text-length rule. The counting allowance is raised to `MODEL_NODE_CEILING` so a tripped gate reports its true size. The one inconclusive corner (an allowance exactly at that ceiling, where a truncated tally equals rather than exceeds it) was reported here as resolved by the mandatory final canonical validation and left uncorrected, on the reasoning that refusing at equality would falsely reject a legitimate exactly-ceiling-sized model. **That reasoning did not hold — deferring detection is not sufficient, because a later command can shrink an oversized intermediate model back inside the allowance before publication — and the WE-M1.4.6 CP0 checkpoint corrects it** (see the section below) without refusing at equality |
 | Consequence for callers | a `merge` step's retired paragraph now names an origin address whenever it is a genuine origin occurrence; the published net list is in document order; and a step's offsets must not be reused as coordinates in the snapshot its `container` names — call `mapPosition` or `mapSelection` instead. History, undo/redo and inverse mapping remain unauthorized |
 
 Verification for the closure patch: `tests/m14-5-r1-closure.test.ts` (18 tests — 11 merge-target provenance and 7 net-ordering
 and enumeration cases), full suite **94 files / 2,032 tests** exit 0, `tsc --noEmit` exit 0, 53 pinned upstream fixtures at
 19 accept / 34 refuse, 64 canonical byte-stability tests, 68 revision-family protection tests, 122 .NET tests, Playwright 2/2
 and live Blazor interop 2/2 against the published bundle. Full report: `WE-M1.4.5-R1-Completion.md` §14.
+
+## WE-M1.4.6 CP0 amendments (intermediate counting ceiling)
+
+CP0-A is the mandatory entry condition for WE-M1.4.6. It changes no decision AD-01…AD-12, no public entry point, no command
+kind, no status, no diagnostic code, no allowance key and no public record shape. It closes the one corner the closure patch
+above reported rather than corrected.
+
+**The ambiguity, restated.** `countShapeNodes` truncates by refusing to descend once a counter reaches its allowance, so a
+returned tally is capped at that allowance. The gate compares the tally with the working-copy allowance using a greater-than
+test. When the two allowances are equal — which is what `workingCopyModelLimitsOf` (`execution.ts:321-331`) produces, since it
+narrows the counting allowance to `min(inherited, maxWorkingCopyNodes)` — a capped tally and an exact tally are the same number.
+That configuration is **legal**, not hypothetical: `rejectInvalidModelSettings` validates `maxNodes` inclusively against
+`MODEL_NODE_CEILING` (`validation/limits.ts:169`), and the inheritance chain preserves an allowance already at the ceiling
+(`transactions/limits.ts:83`, `:126-131`). Deferring the case to final canonical validation does not close it, because the working
+view is rebuilt after every changing command (`execution.ts:1140`) and a shrinking command can bring an oversized intermediate
+model back inside the allowance before publication.
+
+**The correction, as an AD-01/AD-09 consequence.** Two mechanisms, both internal:
+
+| Mechanism | Where |
+|---|---|
+| A bounded count states whether it stopped early | `src/validation/model-shape.ts` — `ShapeTally.modelCountIncomplete` and `.payloadCountIncomplete`, set at every truncation site before the limit-report latch, surfaced by `runShapeGate` and `countShapeNodes` |
+| The counting allowance is kept strictly above the comparison allowance | `src/transactions/structuralMutation.ts` `countingLimitsOf(modelLimits, countingCeiling)` — **raise-only**, so no caller can lower a real allowance through it; `src/transactions/workingState.ts` counts under `max(modelLimits.maxNodes, modelLimits.maxNodes + 1)` and refuses when the tally exceeds the allowance **or** stopped early |
+
+A refusal whose count stopped early appends a sentence naming its figure as a lower bound, so the diagnostic is truthful about
+what it measured. Legitimate exactly-at-allowance models are still accepted, no allowance is widened, and the two structural
+growth predictions (`structuralMutation.ts:888-890`, `:1165-1170`) are left unchanged because each adds only nodes the walk already
+charged, so their tallies provably cannot reach the boundary.
+
+**What CP0 does not claim.** TD-65 stays open: the gate still runs at view rebuild, so an oversized intermediate model is still
+materialized once before it is refused. CP0 makes the *count* trustworthy, not the materialization point earlier.
+
+Verification for CP0: `tests/m14-6-cp0a-counting-boundary.test.ts` (24 tests), full suite **95 files / 2,056 tests** exit 0,
+`tsc --noEmit` exit 0, 53 pinned upstream fixtures at 19 accept / 34 refuse, 64 canonical byte-stability tests, 68 revision-family
+protection tests, 122 .NET tests, Playwright 2/2 and live Blazor interop 2/2 against the published bundle
+(389,527 bytes, SHA-256 `cdc23689d08e8ff11d867043f7b23f497a9491097cfba456407a38c6cbbd13fb`). Full report:
+`WE-M1.4.6-CP0-Completion.md`.
