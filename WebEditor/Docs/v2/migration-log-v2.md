@@ -1,6 +1,6 @@
 # WebEditor v2 migration log
 
-Revision: 1.28 | Date: 2026-12-08 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively)
+Revision: 1.29 | Date: 2026-12-08 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively)
 
 ## Initial planning entry
 Architecture package prepared; no implementation or repository verification performed in this entry. WE-M0 awaits owner authorization. Approved contract revision and baseline commit: pending discovery (resolved by the WE-M0 entry below: no approved revision exists; baseline commit `499488f9de65c04aba8a9bebae4e6628741199f9`).
@@ -416,3 +416,16 @@ Architecture package prepared; no implementation or repository verification perf
 - Deviations, blockers and deferred items: none. Exit-gate row 8 ("all inherited and new verification suites pass") is now closed by CI on the pushed head as well as by the local pipeline. WE-M1.4.6 remains implementation-complete only; WE-M1.5 and WE-M1.6 remain unauthorized.
 - Architecture review recommendation: the pushed head is ready for review against the 11-item gate in the authorization §17, with the four confirmation points listed in the preceding entry (the AD-I02 ordering rule, TD-67's served harness, the O03 harness adjustment, and the 122 → 123 .NET reconciliation).
 - Owner acceptance and date: **no acceptance is recorded in this entry.** The successful conclusion of CI run `48186839645` is recorded 2026-12-08 as verification evidence for the WE-M1.4.6 head; WE-M1.4.6 architectural acceptance and verification closure remain subject to the architect's review, per observation O04.
+
+## WE-M1.4.6 CI on the current master tip (appended)
+
+- Date / milestone / submilestone / agent: 2026-12-08 / WE-M1 / WE-M1.4.6 verification evidence / Copilot agent (Visual Studio).
+- Approved directive and contract revision: **WE-M1.4.6 — Integration and Verification** §14 ("Linux CI on the completed WE-M1.4.6 head … report … CI identifiers and conclusions"). Contract authority unchanged.
+- Baseline and resulting commit: head `9cf0b4654f55c2e0485322051f9efe9c63a2594b`, the documentation-only commit that appended the preceding CI entry, pushed onto `master` (`2b33665..9cf0b46`).
+- Changes and affected paths: **documentation only** — this log and `WE-M1.4.6-Completion.md` (revision **1.0 → 1.1**: header status and head/CI fields, run 68 added to §7.3, the CI-evidence commit named by SHA). No production source, contract, fixture, test, tool or project file changed.
+- Build/test commands, exit codes, counts: no build or test was run for this entry. **CI, read from this environment through the GitHub Actions API:** run **`48187861946`**, **run number 68**, workflow **WE-M1 toolchain verification** (`.github/workflows/we-m1-toolchain.yml`, workflow id `434924582`), head `9cf0b4654f55c2e0485322051f9efe9c63a2594b`, `master` push, run attempt 1, created 2026-12-08T23:33:43Z, completed 2026-12-08T23:36:42Z, status `completed`, **conclusion `success`**. Job **`engine` id `147907572221` — success**: toolchain pin and version record, `npm ci`, TypeScript strict type check, Editor engine build (publishing the Blazor asset), upstream fixture provenance verification, Vitest unit tests, Chromium install for Playwright, Playwright browser smoke tests, live Blazor host browser interop test. Job **`host` id `147908506121` — success**: checkout and toolchain pin, `npm ci`, publish the engine bundle into the Blazor asset root, .NET toolchain version, restore .NET dependencies, build .NET host, publish .NET host and verify the generated engine asset is in the publish output, .NET tests (xUnit, bUnit, Blazor JS interop). Both jobs ran on `ubuntu-24.04`; the only non-executed step is `Upload browser failure diagnostics`, skipped by design. **No substantive step failed.** No further CI record is transcribed after this entry: each CI-evidence entry is itself a documentation-only commit, so the chain would otherwise not terminate.
+- Fixtures and manual evidence: unchanged — the 53 pinned upstream fixtures and their `PROVENANCE.json` hashes, re-verified locally at the head and again by the CI provenance step on `ubuntu-24.04`.
+- Compatibility/security findings: none — the entry records evidence and changes nothing observable by a consumer.
+- Deviations, blockers and deferred items: none. WE-M1.4.6 remains implementation-complete only; WE-M1.5 and WE-M1.6 remain unauthorized.
+- Architecture review recommendation: none new. The completed head is ready for review against the 11-item gate in the authorization §17 with the four confirmation points already listed.
+- Owner acceptance and date: **no acceptance recorded.** CI runs `48186839645` (67) and `48187861946` (68) are recorded 2026-12-08 as the WE-M1.4.6 head's verification evidence; architectural acceptance and verification closure remain subject to review, per observation O04.
