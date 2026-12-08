@@ -188,6 +188,14 @@ const PAYLOAD_DEPTH_BOUND = 256;
 export interface ShapeTally {
     modelNodes: number;
     payloadNodes: number;
+    /**
+     * WE-M1.4.6 (CP0-A): true when the model-node traversal stopped before it had visited the whole model, so
+     * `modelNodes` is a lower bound rather than the model's count. A counter that stops at its own allowance cannot
+     * tell "exactly at the allowance" from "over the allowance"; this flag is what keeps those two apart.
+     */
+    modelCountIncomplete: boolean;
+    /** WE-M1.4.6 (CP0-A): the same signal for the preserved payload counter. */
+    payloadCountIncomplete: boolean;
 }
 
 /** The tally a gate run produced, alongside whether the model was accepted. */
@@ -205,6 +213,8 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
     let modelNodes = 0;
     let payloadNodes = 0;
     let limitReported = false;
+    let modelCountIncomplete = false;
+    let payloadCountIncomplete = false;
     const depthBound = (limits.maxBlockDepth + limits.maxListDepth + limits.maxTableDepth) * MODEL_DEPTH_FACTOR + 16;
 
     const fault = (path: string, expected: string): void => {
@@ -217,7 +227,16 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
         );
     };
 
-    const limitFault = (path: string, why: string): void => {
+    const limitFault = (path: string, why: string, side: 'model' | 'payload'): void => {
+        // WE-M1.4.6 (CP0-A): every limit fault is a truncation, so the counter on the faulting side stopped early
+        // and its tally is only a lower bound. The flag is set before the report latch, because a truncation on the
+        // other side still has to be visible even when its finding was the one already reported.
+        if (side === 'model') {
+            modelCountIncomplete = true;
+        } else {
+            payloadCountIncomplete = true;
+        }
+
         if (limitReported) {
             return;
         }
@@ -258,7 +277,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
 
         if (item.kind === 'Dom') {
             if (payloadNodes >= limits.maxNodes || item.depth > PAYLOAD_DEPTH_BOUND) {
-                limitFault(path, 'a preserved payload is larger or deeper than the configured allowance permits; the shape gate stopped at ' + path + '.');
+                limitFault(path, 'a preserved payload is larger or deeper than the configured allowance permits; the shape gate stopped at ' + path + '.', 'payload');
                 continue;
             }
 
@@ -285,14 +304,14 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
         }
 
         if (modelNodes >= limits.maxNodes) {
-            limitFault(path, 'the model exceeds the configured node budget; the shape gate stopped at ' + path + '.');
+            limitFault(path, 'the model exceeds the configured node budget; the shape gate stopped at ' + path + '.', 'model');
             continue;
         }
 
         modelNodes += 1;
 
         if (item.depth > depthBound) {
-            limitFault(path, 'the model nests deeper than the configured depth budgets allow; the shape gate stopped at ' + path + '.');
+            limitFault(path, 'the model nests deeper than the configured depth budgets allow; the shape gate stopped at ' + path + '.', 'model');
             continue;
         }
 
@@ -415,7 +434,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
                 const count = value.length <= allowance ? value.length : allowance;
 
                 if (value.length > allowance) {
-                    limitFault(at, 'an array is longer than the remaining node budget; the shape gate stopped at ' + at + '.');
+                    limitFault(at, 'an array is longer than the remaining node budget; the shape gate stopped at ' + at + '.', 'model');
                 }
 
                 for (let element = 0; element < count; element += 1) {
@@ -468,7 +487,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
                 const count = value.length <= allowance ? value.length : allowance;
 
                 if (value.length > allowance) {
-                    limitFault(at, 'an array is longer than the remaining node budget; the shape gate stopped at ' + at + '.');
+                    limitFault(at, 'an array is longer than the remaining node budget; the shape gate stopped at ' + at + '.', 'model');
                 }
 
                 for (let element = 0; element < count; element += 1) {
@@ -493,7 +512,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
                 }
 
                 if (value.size > allowance) {
-                    limitFault(at, 'a registry holds more entries than the remaining node budget; the shape gate stopped at ' + at + '.');
+                    limitFault(at, 'a registry holds more entries than the remaining node budget; the shape gate stopped at ' + at + '.', 'model');
                 }
 
                 let taken = 0;
@@ -546,7 +565,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
                 }
 
                 if (value.size > allowance) {
-                    limitFault(at, 'a preserved bag holds more entries than the remaining node budget; the shape gate stopped at ' + at + '.');
+                    limitFault(at, 'a preserved bag holds more entries than the remaining node budget; the shape gate stopped at ' + at + '.', 'payload');
                 }
 
                 let taken = 0;
@@ -580,7 +599,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
                 }
 
                 if (value.size > allowance) {
-                    limitFault(at, 'more extension carriers are held than the remaining node budget; the shape gate stopped at ' + at + '.');
+                    limitFault(at, 'more extension carriers are held than the remaining node budget; the shape gate stopped at ' + at + '.', 'model');
                 }
 
                 let taken = 0;
@@ -665,7 +684,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
 
             for (const entry of members.value.entries()) {
                 if (taken >= limits.maxNodes) {
-                    limitFault(path + '.members', 'a preserved object holds more members than the allowance permits; the shape gate stopped at ' + path + '.');
+                    limitFault(path + '.members', 'a preserved object holds more members than the allowance permits; the shape gate stopped at ' + path + '.', 'payload');
                     break;
                 }
 
@@ -693,7 +712,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
             const count = items.value.length <= limits.maxNodes ? items.value.length : limits.maxNodes;
 
             if (items.value.length > limits.maxNodes) {
-                limitFault(path + '.items', 'a preserved array holds more items than the allowance permits; the shape gate stopped at ' + path + '.');
+                limitFault(path + '.items', 'a preserved array holds more items than the allowance permits; the shape gate stopped at ' + path + '.', 'payload');
             }
 
             for (let element = 0; element < count; element += 1) {
@@ -722,7 +741,7 @@ function runShapeGate(model: unknown, rootKind: string, sink: ShapeFaultSink, li
         }
     }
 
-    return { accepted: faults === 0, modelNodes, payloadNodes };
+    return { accepted: faults === 0, modelNodes, payloadNodes, modelCountIncomplete, payloadCountIncomplete };
 }
 
 export function checkModelShape(model: unknown, sink: ShapeFaultSink, limits: ModelLimits): boolean {
@@ -744,9 +763,19 @@ const SILENT_SHAPE_SINK: ShapeFaultSink = {
  * depth bound and the payload counter are the gate's own. `kind` names the gate-table entry the root is read
  * as, which lets a caller count a `ParagraphFormat` or `BlockLayout` subtree the same way the whole-document
  * walk counts it.
+ *
+ * WE-M1.4.6 (CP0-A): the count is bounded, and a bounded count is reported rather than hidden. When a counter
+ * stops early the matching `modelCountIncomplete` / `payloadCountIncomplete` flag is set, so a caller can tell a
+ * figure that stopped at the counting allowance from the figure the model actually has. A caller that only compares
+ * the figure against its own allowance cannot make that distinction, and must not.
  */
 export function countShapeNodes(value: unknown, kind: string, limits: ModelLimits): ShapeTally {
     const tally = runShapeGate(value, kind, SILENT_SHAPE_SINK, limits);
 
-    return { modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes };
+    return {
+        modelNodes: tally.modelNodes,
+        payloadNodes: tally.payloadNodes,
+        modelCountIncomplete: tally.modelCountIncomplete,
+        payloadCountIncomplete: tally.payloadCountIncomplete,
+    };
 }

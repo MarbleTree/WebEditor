@@ -20,7 +20,7 @@
 // O(k x document) for resolution. That cost is documented and measured, not hidden.
 import { DocumentModel } from '../model/kinds';
 import { Finding, DiagnosticSink, SEVERITY_ERROR } from '../validation/diagnostics';
-import { ModelLimits, rejectInvalidWalkOptions } from '../validation/limits';
+import { ModelLimits, rejectInvalidWalkOptions, MODEL_NODE_CEILING } from '../validation/limits';
 import { walkStructure } from '../traversal/walker';
 import { resolveAddress } from '../traversal/address';
 import { SHAPE_LIMIT_CODE, SHAPE_CYCLE_CODE, countShapeNodes } from '../validation/model-shape';
@@ -59,6 +59,12 @@ export interface WorkingViewOutcome {
     modelNodes: number;
     /** WE-M1.4.5-R1 (F04): the preserved payload nodes the shape gate charged for this state. */
     payloadNodes: number;
+    /**
+     * WE-M1.4.6 (CP0-A): true when either counter stopped before the model was fully counted, so the two figures
+     * above are lower bounds. A refusal whose count is incomplete is a refusal of a model at least that large, not
+     * of one that merely equals it.
+     */
+    countIncomplete: boolean;
     diagnostics: Finding[];
 }
 
@@ -214,8 +220,12 @@ class WorkingViewImpl {
  * stays a mandatory backstop for the published result; this pass is a preflight on states a later command must
  * resolve against, so it runs the gate's counting traversal through a silent sink and performs no semantic checks,
  * because the mutation primitives already enforce semantic safety at each mutation.
+ *
+ * WE-M1.4.6 (CP0-A): `countingCeiling` is the boundary the tally is taken under. It defaults to the contract's
+ * node ceiling and is always lifted one node past `maxNodes`, so the comparison below can never be made at the
+ * boundary a capped count produces. A caller can lower it only for measurement; it cannot raise the allowance.
  */
-export function createWorkingView(model: DocumentModel, maxNodes: number, modelLimits: ModelLimits, maxDiagnostics: number): WorkingViewOutcome {
+export function createWorkingView(model: DocumentModel, maxNodes: number, modelLimits: ModelLimits, maxDiagnostics: number, countingCeiling: number = MODEL_NODE_CEILING): WorkingViewOutcome {
     const token = nextWorkingToken();
     const diagnostics: Finding[] = [];
     let truncated = false;
@@ -236,25 +246,36 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
     if (walked.overBudget) {
         sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds more structures than the working-copy allowance permits, so the transaction refuses before executing another command against it.', null);
 
-        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, modelNodes: 0, payloadNodes: 0, diagnostics };
+        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, modelNodes: 0, payloadNodes: 0, countIncomplete: false, diagnostics };
     }
 
     if (walked.cycles > 0) {
         sink.add(SHAPE_CYCLE_CODE, SEVERITY_ERROR, 'the working document contains itself, so the transaction refuses rather than resolve coordinates against a cyclic object graph.', null);
 
-        return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, modelNodes: 0, payloadNodes: 0, diagnostics };
+        return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, modelNodes: 0, payloadNodes: 0, countIncomplete: false, diagnostics };
     }
 
     // WE-M1.4.5-R1 (F04): the complete canonical count of the intermediate state, charged against the working-copy
-    // allowance before any index is built. The node allowance is raised to the contract's ceiling for the count itself
-    // (the accepted prediction pattern) so an over-run reports its true size instead of a capped figure; the walk above
-    // already proved the model is small enough to count.
-    const tally = countShapeNodes(model, 'Document', countingLimitsOf(modelLimits));
+    // allowance before any index is built. The node allowance is raised for the count itself (the accepted prediction
+    // pattern) so an over-run reports its true size instead of a capped figure; the walk above already proved the
+    // model is small enough to count.
+    //
+    // WE-M1.4.6 (CP0-A): raising the count to the contract's ceiling is not enough on its own. The working-copy
+    // allowance inherits the origin snapshot's node allowance, and the approved range for that allowance reaches
+    // MODEL_NODE_CEILING, so an allowance can equal the boundary the tally is taken under. A counter that stops at
+    // its allowance reports the same figure for a model that exactly fits it and for one that overflows it, and a
+    // greater-than comparison against that allowance then accepts an oversized intermediate state a later command
+    // could shrink away. So the boundary is lifted one node past the allowance as well, which makes the comparison
+    // exact, and the gate's own truncation flags are checked as well, so a count that stopped early is refused even
+    // by a caller that pins the boundary at the allowance.
+    const countingBoundary = countingCeiling > maxNodes ? countingCeiling : maxNodes + 1;
+    const tally = countShapeNodes(model, 'Document', countingLimitsOf(modelLimits, countingBoundary));
+    const countIncomplete = tally.modelCountIncomplete || tally.payloadCountIncomplete;
 
-    if (tally.modelNodes > maxNodes || tally.payloadNodes > maxNodes) {
-        sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds more canonical model nodes than the working-copy allowance permits, so the transaction refuses before executing another command against an oversized intermediate state: ' + tally.modelNodes + ' canonical model nodes and ' + tally.payloadNodes + ' preserved payload nodes against an allowance of ' + maxNodes + ', where the structural walk alone visited only ' + walked.nodes.length + ' structures.', null);
+    if (countIncomplete || tally.modelNodes > maxNodes || tally.payloadNodes > maxNodes) {
+        sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds more canonical model nodes than the working-copy allowance permits, so the transaction refuses before executing another command against an oversized intermediate state: ' + tally.modelNodes + ' canonical model nodes and ' + tally.payloadNodes + ' preserved payload nodes against an allowance of ' + maxNodes + ', where the structural walk alone visited only ' + walked.nodes.length + ' structures.' + (countIncomplete ? ' The count stopped at its own boundary, so the figure above is a lower bound and the model is larger still.' : ''), null);
 
-        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, diagnostics };
+        return { ok: false, view: null, overBudget: true, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, countIncomplete, diagnostics };
     }
 
     // WE-M1.4.5-R1 (F04): an intermediate text run longer than the inherited run allowance is a semantic violation
@@ -294,7 +315,7 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
         if (codePoints > runAllowance) {
             sink.add(SHAPE_LIMIT_CODE, SEVERITY_ERROR, 'the working document holds a text run longer than the inherited run allowance permits, so the transaction refuses rather than let a later command conceal an intermediate semantic violation: ' + codePoints + ' code points against an allowance of ' + runAllowance + '.', null);
 
-            return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, diagnostics };
+            return { ok: false, view: null, overBudget: false, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, countIncomplete, diagnostics };
         }
     }
 
@@ -302,7 +323,7 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
     const references = collectReferenceEdges(walked.nodes, walked.values, model, token, maxNodes, sink);
 
     if (content.overBudget || content.duplicates > 0 || references.overBudget) {
-        return { ok: false, view: null, overBudget: content.overBudget || references.overBudget, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, diagnostics };
+        return { ok: false, view: null, overBudget: content.overBudget || references.overBudget, nodes: walked.nodes.length, modelNodes: tally.modelNodes, payloadNodes: tally.payloadNodes, countIncomplete, diagnostics };
     }
 
     const depthBound = (modelLimits.maxBlockDepth + modelLimits.maxListDepth + modelLimits.maxTableDepth) * 4 + 16;
@@ -314,6 +335,7 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
         nodes: walked.nodes.length,
         modelNodes: tally.modelNodes,
         payloadNodes: tally.payloadNodes,
+        countIncomplete: false,
         diagnostics: [],
     };
 }

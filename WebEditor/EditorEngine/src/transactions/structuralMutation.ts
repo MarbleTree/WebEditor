@@ -706,13 +706,18 @@ function correctionRefusal(label: string, allowance: number, preflight: Correcti
  * to the contract's ceiling while every other allowance stays the resolved record's. The traversal therefore visits
  * exactly the nodes the final gate would visit, and the private working copy is already bounded by the working-copy
  * allowance, so counting cannot be asked to walk an unbounded document.
+ *
+ * WE-M1.4.6 (CP0-A): the ceiling is a parameter rather than a constant, because a counting boundary equal to the
+ * allowance a caller compares the tally against is exactly the point where "counted up to the allowance" and
+ * "counted past the allowance" produce the same figure. A caller whose allowance can itself reach the contract's
+ * ceiling has to count one node past it. The default stays the ceiling, so the prediction sites are unchanged.
  */
-export function countingLimitsOf(modelLimits: ModelLimits): ModelLimits {
+export function countingLimitsOf(modelLimits: ModelLimits, countingCeiling: number = MODEL_NODE_CEILING): ModelLimits {
     return {
         maxBlockDepth: modelLimits.maxBlockDepth,
         maxListDepth: modelLimits.maxListDepth,
         maxTableDepth: modelLimits.maxTableDepth,
-        maxNodes: MODEL_NODE_CEILING,
+        maxNodes: modelLimits.maxNodes > countingCeiling ? modelLimits.maxNodes : countingCeiling,
         maxTextRunCodePoints: modelLimits.maxTextRunCodePoints,
         maxInlineExtensionBytes: modelLimits.maxInlineExtensionBytes,
         maxResourceInlineBytes: modelLimits.maxResourceInlineBytes,
