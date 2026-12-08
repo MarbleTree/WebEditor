@@ -222,8 +222,11 @@ class WorkingViewImpl {
  * because the mutation primitives already enforce semantic safety at each mutation.
  *
  * WE-M1.4.6 (CP0-A): `countingCeiling` is the boundary the tally is taken under. It defaults to the contract's
- * node ceiling and is always lifted one node past `maxNodes`, so the comparison below can never be made at the
- * boundary a capped count produces. A caller can lower it only for measurement; it cannot raise the allowance.
+ * node ceiling and is raised to at least one node past `maxNodes`, so the comparison below can never be made at
+ * the boundary a capped count produces. With the default ceiling the internal counting boundary can therefore reach
+ * MODEL_NODE_CEILING + 1; that is the counting domain's overflow probe, not a wider resource allowance. The public
+ * model allowance stays `maxNodes`, which is what the refusal below is charged against, and a caller can lower the
+ * boundary only for measurement - it cannot raise the allowance.
  */
 export function createWorkingView(model: DocumentModel, maxNodes: number, modelLimits: ModelLimits, maxDiagnostics: number, countingCeiling: number = MODEL_NODE_CEILING): WorkingViewOutcome {
     const token = nextWorkingToken();
@@ -257,8 +260,10 @@ export function createWorkingView(model: DocumentModel, maxNodes: number, modelL
 
     // WE-M1.4.5-R1 (F04): the complete canonical count of the intermediate state, charged against the working-copy
     // allowance before any index is built. The node allowance is raised for the count itself (the accepted prediction
-    // pattern) so an over-run reports its true size instead of a capped figure; the walk above already proved the
-    // model is small enough to count.
+    // pattern) so an over-run reports its true size instead of a capped figure. The structural walk above bounds only
+    // the structural occurrences it visited: canonical model nodes and preserved payload nodes are separate counting
+    // domains, so nothing the walk proved makes the complete model small enough to count, and the count needs its own
+    // boundary.
     //
     // WE-M1.4.6 (CP0-A): raising the count to the contract's ceiling is not enough on its own. The working-copy
     // allowance inherits the origin snapshot's node allowance, and the approved range for that allowance reaches

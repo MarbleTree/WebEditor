@@ -181,6 +181,12 @@ describe('the fragment allowance still bounds fragments', () => {
 describe('defaults, ceilings and malformed allowances', () => {
     const wide = own(document(manyParagraphs('p', 400)));
     const whole = selectionBetween(wide, 'p0', 0, 'p399', 2);
+    // The ceiling fixture is built at collection scope like every other fixture in this file. Its 65,537
+    // inline runs are required by the assertion below (the refusal must name that exact span count), so
+    // the fixture cannot be shrunk; keeping it out of the test body keeps the per-test timeout budget
+    // reserved for the enumeration the test actually verifies.
+    const dense = own(document(manyRunParagraph('p1', 65537)));
+    const denseWhole = selectionBetween(dense, 'p1', 0, 'p1', 131074);
 
     test('omitted allowances answer in full up to the ceiling', () => {
         const content = selectRange(wide, whole, null);
@@ -200,9 +206,7 @@ describe('defaults, ceilings and malformed allowances', () => {
     });
 
     test('an enumeration that names no allowance stops at the ceiling', () => {
-        const dense = own(document(manyRunParagraph('p1', 65537)));
-        const full = selectionBetween(dense, 'p1', 0, 'p1', 131074);
-        const content = selectRange(dense, full, null);
+        const content = selectRange(dense, denseWhole, null);
         expect(content.status).toBe(SELECTION_STATUS.refused);
         expect(content.truncated).toBe(true);
         expect(content.fragments.length).toBe(0);
