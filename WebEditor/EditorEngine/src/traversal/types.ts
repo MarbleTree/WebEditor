@@ -193,6 +193,79 @@ export function structuralPathsEqual(first: StructuralPath, second: StructuralPa
     return true;
 }
 
+const UNDOCUMENTED_CONTAINER_RANK = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Where a container sits among the children its parent kind documents, or a rank past every documented
+ * container when the parent kind does not document it at all. The own-property test is the same closed-vocabulary
+ * rule `structuralPathKey` applies, so an inherited prototype property name never ranks as a container.
+ */
+function containerRank(parentKind: string, container: string): number {
+    if (!Object.hasOwn(CHILD_CONTAINERS, parentKind)) {
+        return UNDOCUMENTED_CONTAINER_RANK;
+    }
+
+    const siblings = CHILD_CONTAINERS[parentKind];
+
+    for (let position = 0; position < siblings.length; position += 1) {
+        if (siblings[position] === container) {
+            return position;
+        }
+    }
+
+    return UNDOCUMENTED_CONTAINER_RANK;
+}
+
+/**
+ * WE-M1.4.6 (AD-I02): the total order the documented traversal produces - an occurrence before anything below
+ * it, and an occurrence's children visited container by container in `CHILD_CONTAINERS` order, each container in
+ * its authored order. The parent kind is carried down the path as it descends, which is what makes the container
+ * rank meaningful: the same container name can sit at a different position under a different kind.
+ *
+ * Comparing the container NAME instead ranks a block's containers alphabetically. That agrees with the traversal
+ * for every standard block type, because the only standard block that nests two containers is a table, whose
+ * `columns` come before its `rows` in both orders. It does not agree for an `ext:` extension block, which the
+ * accepted validator permits to carry `blocks` alongside `items` or `rows`: there, a name comparison publishes
+ * the `blocks` corrections before the corrections for containers the traversal visits first. Ranking through the
+ * same table the walker uses keeps one ordering definition for every consumer that needs document order rather
+ * than leaving each consumer to invent its own. A container the parent kind does not document ranks after the
+ * documented ones, and two undocumented containers fall back to name comparison so the order stays total.
+ */
+export function compareDocumentOrder(first: StructuralPath, second: StructuralPath): number {
+    const shared = first.length < second.length ? first.length : second.length;
+    let parentKind = 'document';
+
+    for (let index = 0; index < shared; index += 1) {
+        const firstStep = first[index];
+        const secondStep = second[index];
+
+        if (firstStep.container !== secondStep.container) {
+            const firstRank = containerRank(parentKind, firstStep.container);
+            const secondRank = containerRank(parentKind, secondStep.container);
+
+            if (firstRank !== secondRank) {
+                return firstRank < secondRank ? -1 : 1;
+            }
+
+            return firstStep.container < secondStep.container ? -1 : 1;
+        }
+
+        if (firstStep.index !== secondStep.index) {
+            return firstStep.index < secondStep.index ? -1 : 1;
+        }
+
+        if (Object.hasOwn(CONTAINER_CHILD, firstStep.container)) {
+            parentKind = CONTAINER_CHILD[firstStep.container];
+        }
+    }
+
+    if (first.length !== second.length) {
+        return first.length < second.length ? -1 : 1;
+    }
+
+    return 0;
+}
+
 /**
  * The collision-free internal key of a structural path, or null when the path is not a well-formed
  * structural path. A container must be one of the containers the traversal can name and an index

@@ -117,7 +117,7 @@ import { loadDocument, LoadOptions, LoadResult } from '../api';
 import { ModelLimits, ModelLimitOverrides, WireLimits, WireLimitOverrides, MAX_DIAGNOSTICS_CEILING } from '../validation/limits';
 import { Finding } from '../validation/diagnostics';
 import { LOOKUP_STATUS } from '../identity/types';
-import { SnapshotAddress, structuralPathsEqual, StructuralPath } from '../traversal/types';
+import { SnapshotAddress, structuralPathsEqual, compareDocumentOrder, StructuralPath } from '../traversal/types';
 import { DocumentPosition, DocumentSelection, SELECTION_STATUS } from '../selection/types';
 import { frozenPosition, resolvePosition } from '../selection/position';
 import { createSelection, getSelectionRange } from '../selection/selection';
@@ -472,30 +472,6 @@ function pathKey(path: StructuralPath): string {
     }
 
     return key;
-}
-
-/**
- * Document order over two structural paths: step by step by container name then child index, with a prefix ordering
- * before anything below it. Two occurrences never share an origin path, so this is a total order.
- */
-function compareStructuralPaths(first: StructuralPath, second: StructuralPath): number {
-    const shared = first.length < second.length ? first.length : second.length;
-
-    for (let index = 0; index < shared; index += 1) {
-        if (first[index].container !== second[index].container) {
-            return first[index].container < second[index].container ? -1 : 1;
-        }
-
-        if (first[index].index !== second[index].index) {
-            return first[index].index < second[index].index ? -1 : 1;
-        }
-    }
-
-    if (first.length !== second.length) {
-        return first.length < second.length ? -1 : 1;
-    }
-
-    return 0;
 }
 
 /** The outcome of carrying one command's origin coordinates into the current working state. */
@@ -1251,6 +1227,14 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
     // the accident of command sequencing: a transaction that splits a later paragraph before an earlier one would
     // otherwise report the later paragraph first. Ordering the published list by origin path keeps the accepted
     // guarantee for every transaction, and the per-stage groups the replay uses are unaffected.
+    //
+    // WE-M1.4.6 (AD-I02): "origin document order" is the order the documented traversal produces, so the ordering
+    // function ranks a container by its position in its parent kind's `CHILD_CONTAINERS` list rather than by its
+    // name. The two orders coincide for every standard block type - a table's `columns` and `rows` are alphabetical
+    // in traversal order - but not for an `ext:` extension block carrying `blocks` alongside `items` or `rows`, where
+    // a name comparison would publish the `blocks` corrections first even though the traversal reaches the other
+    // container first. The shared comparator is used, so this list and the selection story's reading order cannot
+    // drift apart.
     const surviving: { originPath: StructuralPath; current: StructuralPath }[] = [];
 
     for (const occurrence of occurrences) {
@@ -1263,7 +1247,7 @@ export function applyTransaction(snapshot: unknown, commands: unknown, options: 
         surviving.push({ originPath, current: occurrence.current });
     }
 
-    surviving.sort((first, second) => compareStructuralPaths(first.originPath, second.originPath));
+    surviving.sort((first, second) => compareDocumentOrder(first.originPath, second.originPath));
 
     const corrections: AddressCorrection[] = [];
 

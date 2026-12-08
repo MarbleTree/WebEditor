@@ -7,7 +7,7 @@
 // one logical position at offset zero, and empty sections create no synthetic paragraph.
 import { SnapshotSurface } from '../snapshot/surface';
 import { TraversalNode } from '../traversal/types';
-import { SnapshotAddress, structuralPathKey, structuralPathsEqual } from '../traversal/types';
+import { SnapshotAddress, structuralPathKey, structuralPathsEqual, compareDocumentOrder } from '../traversal/types';
 import { InlineContentOutcome, InlineOccurrenceRecord } from '../snapshot/types';
 import { codePointCount, graphemeBoundaryOffsets } from './grapheme';
 
@@ -62,27 +62,15 @@ export function inlineLogicalLength(occurrence: InlineOccurrenceRecord): number 
     return occurrence.type === 'text' ? codePointCount(occurrence.text) : 1;
 }
 
-/** Reading order of two block occurrences: authored order at every level, parents before children. */
+/**
+ * Reading order of two block occurrences: authored order at every level, parents before children. WE-M1.4.6
+ * (AD-I02) routes this through the shared traversal-order comparator: comparing the container NAME also claims to
+ * be reading order, and is identical for every standard block type, but it puts a block's `blocks` container before
+ * the `items` or `rows` containers an `ext:` extension block may also carry, which is not the order the traversal
+ * visits them. One ordering definition keeps this index and the published mapping corrections in the same order.
+ */
 function compareBlockPaths(first: SnapshotAddress, second: SnapshotAddress): number {
-    const a = first.path;
-    const b = second.path;
-    const shared = a.length < b.length ? a.length : b.length;
-
-    for (let step = 0; step < shared; step += 1) {
-        if (a[step].container !== b[step].container) {
-            return a[step].container < b[step].container ? -1 : 1;
-        }
-
-        if (a[step].index !== b[step].index) {
-            return a[step].index < b[step].index ? -1 : 1;
-        }
-    }
-
-    if (a.length !== b.length) {
-        return a.length < b.length ? -1 : 1;
-    }
-
-    return 0;
+    return compareDocumentOrder(first.path, second.path);
 }
 
 /** A maximal run of consecutive text occurrences: the only place a cluster may span. */
