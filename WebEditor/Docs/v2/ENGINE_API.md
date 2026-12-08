@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.17 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch and the WE-M1.4.6 CP0 counting correction (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`)
+Revision: 1.18 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction and the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`)
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -86,6 +86,20 @@ early** at its own boundary, so an oversized intermediate model is refused at th
 allowance sits exactly at the internal counting ceiling, and a refusal whose count stopped early states that its reported figure
 is a lower bound. Consequence for callers: none beyond the wording of one refusal message — the status, code and published shape
 are unchanged, and a model exactly at the allowance is still accepted. See §9.4.
+
+Revision 1.18 records the **WE-M1.4.6 integration and verification implementation (WP1–WP6)**. **No entry point, signature,
+allowance key, diagnostic code or public record shape changes**, and no public surface is added: WP1 audits the exported
+transaction and mapping surface against this document and ADR-011 and proves by test that the seven command kinds, the
+option-normalization keys, the result statuses and the record fields are exactly what is documented here, with nothing
+unnecessary exported. One published ordering is corrected narrowly (AD-I02): **origin document order** in §9.5 is now defined
+as the **canonical traversal order of §4** — an occurrence precedes its own descendants, and a node's children are visited container
+by container in the fixed order of the §4 table (`block`: `content`, `items`, `columns`, `rows`, nested `blocks`) — rather than the
+container-**name** ordering the internal comparator previously applied. That ordering put a block's nested `blocks` container ahead of
+the same block's `content`, `items`, `columns` and `rows` containers, so a correction to a block nested inside an extension block
+published before a correction to that block's own inline content, list items or table rows. Consequence for callers: the
+`addressCorrections` list can arrive in a different sequence than before when one transaction corrects occurrences in more than one
+container of the same block; the set of records, their contents and their snapshot qualification are unchanged, and no correction
+becomes published or withheld. See §9.5.
 
 ---
 
@@ -603,7 +617,10 @@ group, so a later command's address shifts still apply; and each published addre
 names it, decided through the transaction's occurrence ledger, so a stage-relative path is never presented as an origin or
 result address. The published `addressCorrections` list names only occurrences that were enumerated, have a genuine origin
 address and were not retired by this transaction, and it is published in **origin document order** — the ordering the
-accepted single-command behaviour already produced — rather than in the order the ledger first met them.
+accepted single-command behaviour already produced — rather than in the order the ledger first met them. That order is the
+canonical traversal order of §4: an occurrence is visited before its own descendants, and a node's children are visited container
+by container in the fixed order of the §4 table, each container in its authored order. Structural addresses are document paths;
+registry, metadata and preserved payload paths are not structural addresses and are never published in this list.
 
 **The four coordinate spaces, stated explicitly.** A mapping names four different things, and only the first and last are
 public addresses:

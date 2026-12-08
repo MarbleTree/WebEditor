@@ -1,6 +1,6 @@
 # WE-M1.4.6 — Integration and Verification plan
 
-Revision: 1.0 | Date: 2026-12-08 | Status: **prepared at WE-M1.4.6 CP0; implementation not yet authorized**
+Revision: 1.2 | Date: 2026-12-08 | Status: **delivered — WP1–WP6 complete at the WE-M1.4.6 head; architectural acceptance and verification closure pending review**
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; normative
 `Docs/Document_JSON_Specification_v2_r0.4.md`; profile `urn:djson:schema:v2:r0.4:profile:m1-flow`. The pinned upstream
@@ -34,6 +34,34 @@ Three things follow from that framing and are repeated in every work package bel
 No new mutation commands. No cross-container editing expansion. No new document semantics. No revision authoring. No
 history or undo/redo. No inverse mapping. No collaboration. No incremental index redesign. No compact mapping optimization.
 No Developer Playground. No production UI integration. No `DocumentPlatform` or DJSON specification changes.
+
+### Architectural amendments carried by the authorization (revision 1.1)
+
+The architect approved revision 1.0 and attached the observations and expectations below. Each one is a binding instruction
+on the implementation, not a restatement of what was already planned:
+
+| Amendment | What it changes in this plan |
+|---|---|
+| O01 counting documentation | WP6 must separate the public model allowance ceiling from the internal counting boundary, which may reach `MODEL_NODE_CEILING + 1` in order to distinguish overflow. Widening the boundary is not widening the allowance. The stale source comment claiming that structural traversal alone proves the whole model is countable is removed; structural occurrences, canonical model nodes and preserved payload nodes stay distinct counting domains. TD-65 keeps its exact bounded-materialization limitation. |
+| O02 existing counting consumers | WP1 and WP2 audit every `countShapeNodes` consumer — intermediate working-state construction, structural split prediction, structural merge prediction, mark mutation prediction, and nested formatting and mark-value counting — and establish for each whether an incomplete count can reach it and whether its existing bounds make that case unreachable. Where it can reach, an incomplete count must never be read as a complete count in a resource-safety decision. Correct prediction mechanisms are not redesigned for uniformity. |
+| O03 intermittent regression failure | The reported intermittent failure in `tests/m13-r1-selection-budgets.test.ts` is investigated to the actual failed assertion or timeout and the execution conditions around it. Isolated reruns passing is not evidence of a pre-existing timing issue. Resource and correctness assertions are preserved; any harness adjustment is justified and documented. |
+| O04 governance | Implementation completion, architectural acceptance and verification closure stay distinct records. WE-M1.4.6 is not recorded as accepted before its own architectural review. |
+| AD-I01 independent expectations | WP2 and WP3 add permanent integration cases with explicitly authored expected canonical content, logical text, formatting, authored occurrence identities, structural addresses, position and selection mappings, refusal codes and origin preservation. Comparing multi-command execution against the engine's own single-command resolution is retained but is never the sole oracle. |
+| AD-I02 structural ordering | WP3 compares `compareStructuralPaths` with the actual canonical structural traversal order over the real supported child-container and ID-bearing occurrence vocabulary, distinguishing structural addresses from registry, metadata and preserved payload paths. A discrepancy is resolved narrowly against the accepted ordering, never by redefining document order. |
+| AD-I03 real interoperability | WP4 exercises the compiled production module through the existing browser and live Blazor interoperability harness with independently specified expectations, and proves published and served asset identity. JSON-deserialized records are never treated as owned engine objects. |
+| AD-I04 history architecture | The WE-M1.5 limitations below are stated as an open architectural question rather than a prescribed design. |
+
+### Delivery status (revision 1.2)
+
+| Package | Delivered at | Evidence |
+|---|---|---|
+| WP1 public API consolidation | `19b8ef7fd6660602230ca2fd970920bd68818530` | `tests/m14-6-public-api-audit.test.ts` (57 tests). **No production change** — the exported surface already matched `ENGINE_API.md` and ADR-011, so the audit is pinned as a test rather than landed as a diff |
+| WP2 integrated command verification | `abfd62614dbd2d77071beb8a096b339816d4c03f` | `tests/m14-6-integrated-commands.test.ts` (21 tests) with independently authored expectations, per AD-I01 |
+| WP3 mapping integration | `d90e7f6a656516246f89d24da69f3c15f420b164` | `tests/m14-6-mapping-integration.test.ts` (32 tests) and the AD-I02 ordering correction in `src/traversal/types.ts`, `src/transactions/execution.ts` and `src/selection/story.ts` — the only substantive defect this milestone found |
+| WP4 browser and Blazor interoperability | `45e319085b15966e16e17b66900bf5259a927634` | `e2e/blazor/transaction-verification.spec.ts` (7 tests), `e2e/engine/transaction-runtime.spec.ts` (2 tests), `wwwroot/js/engine-interop/verification.mjs`, `Components/EngineInterop.razor`, `WebEditor.Tests/EngineInteropTests.cs`; the served harness is recorded as TD-67 |
+| WP5 resource and performance baseline | `fcbeafaec9390498a786bf1507aa37b78265409c` | `WE-M1.4-Performance-Baseline.md` §21, produced by `tools/measure-m1-4-6-consolidated.mjs` against the built bundle |
+| WP6 documentation and milestone completion | the documentation commit recorded in `migration-log-v2.md` revision 1.27 | `WE-M1.4.6-Completion.md` plus every document §2 of this plan names |
+| O01–O04 | `1af4cbf59cc3298dc686b210ca75907fa24cc65a` (O01 comment, O02 audit, O03 fixture hoist) and `343e8d8bf6eaf29bada861f12cc69f52086b6fca` (O03 harness cap) | `tests/m14-6-o02-counting-consumers.test.ts` (15 tests), `WE-TECHNICAL-DEBT.md` §25 and §26, `vitest.config.ts` |
 
 ---
 
@@ -238,12 +266,19 @@ rows marked "partial by design" or "not exercised". The complete gate closes the
 | 13 | **New at WE-M1.4.6:** the compiled module is verified through the real browser and Blazor boundary, with asset identity proven | WP4 |
 | 14 | **New at WE-M1.4.6:** every intermediate working state is bounded, and the bound is distinguishable at its own boundary | CP0-A plus WP5 row 11 |
 
-**Remaining limitations relevant to WE-M1.5** (identified, not implemented): history and undo/redo require either retained
-per-command origin snapshots or an inverse of each actual transformation — neither exists, and WP3 deliberately maps forward
-only; the stage records retained for a published mapping's lifetime (TD-66) are the closest existing structure to a history
-record and must not be repurposed without an architectural decision; `mapPosition`/`mapSelection` cannot answer "where did
-this come from", which WE-M1.5 will need; and the occurrence ledger is transaction-local and discarded at publication, so it
-cannot serve as a cross-transaction provenance record.
+**Remaining limitations relevant to WE-M1.5** (identified, not implemented — and the architecture to address them stays
+undecided): the engine maps forward only. A published mapping answers "where did this origin coordinate land?" and there is
+no history, no undo/redo, no inverse transformation and no retained command log, so `mapPosition`/`mapSelection` cannot answer
+"where did this come from?". The occurrence ledger is transaction-local and discarded at publication, so it cannot serve as
+a cross-transaction provenance record, and the stage records retained for a published mapping's lifetime (TD-66) are scoped
+to that lifetime and are not a history store.
+
+What WE-M1.5 should do about that is **an open architectural question**. Per-command retained origin snapshots and per-command
+inverse transformations are only two candidate designs among several — transaction-level snapshot history, a persistent
+structural log, or a redesign of what a published transaction retains are all live options — and this plan deliberately
+does not designate any of them as the required architecture, does not pre-allocate structures for them, and does not treat
+the existing forward-only mapping as a partial implementation of one. Any of those designs would be decided in WE-M1.5's own
+architectural review.
 
 ---
 
@@ -253,7 +288,7 @@ cannot serve as a cross-transaction provenance record.
 |---|---|---|
 | CP0-A counting investigation and correction | **Yes — delivered** at commit `5013ea58ee8e75cea4d5240c1569aaa3e67bc70b` | see `WE-M1.4.6-CP0-Completion.md` |
 | CP0-B this plan | **Yes — delivered** | plan only |
-| WP1–WP6 implementation | **No** | begins only after the architect reviews the submitted CP0 and this plan and formally closes WE-M1.4.5-R1 |
+| WP1–WP6 implementation | **Yes — delivered** | authorized on the CP0 CI entry gate: Linux CI run `48102963571` (run 66, head `855c1ea1650ba5614c60c6332e1b8e09dfc5a460`) concluding `success`, confirmed before WP1 began, with WE-M1.4.5-R1 verification closure recorded at the same time. All six packages are complete; the completion report is `WE-M1.4.6-Completion.md` |
 | WE-M1.5, WE-M1.6 | **No** | unauthorized |
 
 Within WP1–WP6, the recommended order is WP1 → WP2 → WP3 → WP4 → WP5 → WP6: the API audit fixes the vocabulary the later
@@ -267,17 +302,17 @@ verifies the artifact the baseline measures; and documentation closes last so it
 | Stage | Command | Current baseline |
 |---|---|---|
 | Typecheck | `tsc -p tsconfig.json --noEmit` | clean |
-| Unit suite | `vitest run` | **2,056 tests across 95 files** (2,032 / 94 at the closure head, plus 24 CP0-A regressions) |
-| Fixture provenance | `node tools/verify-fixture-provenance.mjs` | **53 fixtures**, 19 accept / 34 refuse |
-| Canonical byte stability | the four suites named in WP1 item 8 | **64 tests** |
+| Unit suite | `vitest run` | **2,181 tests across 99 files**, 0 failures (2,056 / 95 at the CP0 head, plus 125 tests in four new WE-M1.4.6 files) |
+| Fixture provenance | `node tools/verify-fixture-provenance.mjs` | **53 fixtures**, 19 accept / 34 refuse, every `PROVENANCE.json` hash verified |
+| Canonical byte stability | the four suites named in WP1 item 8 | **4 files / 64 tests** |
 | Revision-family protection | `tests/m14-4-r1-c01-revision-protection.test.ts` | **68 tests** |
-| R1 and closure regression suites | `m14-5-r1-intermediate` (12), `m14-5-r1-closure` (18), `m14-5-r1-rebound` (13), `m14-5-r1-records` (17), `m14-5-r1-accounting` (17) | **77 tests** |
-| CP0-A counting boundary | `tests/m14-6-cp0a-counting-boundary.test.ts` | **24 tests** |
-| Build and publish | `vite build` then `node tools/publish-to-blazor.mjs` | **389,527 bytes**, SHA-256 `cdc23689d08e8ff11d867043f7b23f497a9491097cfba456407a38c6cbbd13fb` at the CP0 head |
-| Browser | `playwright test` | **2 specs** |
-| Live Blazor interop | `node tools/run-blazor-interop.mjs` | **2 specs**, served asset identical to the built bundle |
-| Host | `dotnet build WebEditor.slnx`, `dotnet publish WebEditor/WebEditor.csproj -o dist-verification`, `dotnet test WebEditor.slnx` | **122 tests**, 0 failed, 0 skipped |
-| CI | `.github/workflows/we-m1-toolchain.yml` (engine job + host job) | runs 63 (`47953152922`) and 65 (`47954286394`) both **success**; a new run is expected for the WE-M1.4.6 head once it is pushed |
+| R1 and closure regression suites | `m14-5-r1-intermediate` (12), `m14-5-r1-closure` (18), `m14-5-r1-rebound` (13), `m14-5-r1-records` (17), `m14-5-r1-accounting` (17) | **5 files / 77 tests** |
+| WE-M1.4.6 integration suites | `vitest run m14-6` | **5 files / 149 tests** — CP0-A 24, O02 consumers 15, WP2 commands 21, WP1 API audit 57, WP3 mapping 32 |
+| Build and publish | `vite build` then `node tools/publish-to-blazor.mjs` | **389,556 bytes**, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, byte-identical to `dist/` (389,527 at the CP0 head) |
+| Browser | `playwright test` | **4 tests across 3 specs** (`module-loading`, `selection-runtime`, `transaction-runtime`) |
+| Live Blazor interop | `node tools/run-blazor-interop.mjs` | **9 tests across 2 specs**, served engine asset and served verification harness both identical to the files built on disk in the same run |
+| Host | `dotnet build WebEditor.slnx`, `dotnet publish WebEditor/WebEditor.csproj -c Release`, `dotnet test WebEditor.slnx` | **123 tests**, 0 failed, 0 skipped (122 at the CP0 head plus the WP4 interop test) |
+| CI | `.github/workflows/we-m1-toolchain.yml` (engine job + host job) | runs 63 (`47953152922`), 65 (`47954286394`) and 66 (`48102963571`) all **success**; the run for the pushed WE-M1.4.6 head is recorded in `WE-M1.4.6-Completion.md` |
 
 Bundle outputs are gitignored (`.gitignore:371` for `WebEditor/EditorEngine/dist/`, `:377` for `WebEditor/wwwroot/js/engine/`),
 so bundle identity is **reported** in documentation, never committed.

@@ -4,8 +4,9 @@
 **The three text commands are implemented at WE-M1.4.2** (§1 rows and §9); **the two structural commands `splitBlock`
 and `mergeBlocks` are implemented at WE-M1.4.3** (§1 rows and §13); **the two mark commands `setMarks` and `clearMarks`
 are implemented at WE-M1.4.4 and hardened at WE-M1.4.4-R1** (§1 rows, §4, §14 and §15); **multi-command execution over an
-ordered command list is implemented at WE-M1.4.5** (§1 rows, §6 and §16).
-**Date:** 2026-12-07
+ordered command list is implemented at WE-M1.4.5** (§1 rows, §6 and §16); **WE-M1.4.6 integrates and verifies the seven
+commands individually and in supported mixed transactions against independently specified expectations (§18)**.
+**Date:** 2026-12-08 (WE-M1.4.6 integration coverage record; WE-M1.4.5-R1 closure 2026-12-07)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. No canonical inline, block or mark kind is invented here; the kind tables
 are the pinned ones (`src/validation/validator.ts` `BLOCK_TYPES`, `INLINE_TYPES`, `KNOWN_MARK_TYPES`).
@@ -363,3 +364,39 @@ Regression coverage: `tests/m14-5-r1-rebound.test.ts` (13), `tests/m14-5-r1-reco
 `tests/m14-5-r1-intermediate.test.ts` (12) and `tests/m14-5-r1-accounting.test.ts` (17) — **59 new tests**.
 Suite totals: **2,014 TypeScript tests across 93 files** and **122 .NET tests**. Six inherited assertions are
 individually documented in `WE-M1.4.5-R1-Completion.md` §5. See `WE-M1.4.5-R1-Completion.md`.
+
+## 18. WE-M1.4.6 — integrated command coverage
+
+The authorized vocabulary is unchanged for the last time in this milestone: **no command kind, no mark kind, no block
+kind, no allowance key and no public entry point is added**. WE-M1.4.6 does not implement anything new here; it exercises
+the seven commands **singly and in supported mixed transactions against expectations written out independently of the
+engine** (authorization AD-I01), so a cell of this matrix is no longer traceable only to a suite that compares one engine
+path with another.
+
+| Command | Independently specified integration case | `tests/m14-6-integrated-commands.test.ts` |
+|---|---|---|
+| `insertText` | a grapheme cluster inserted with every other container byte-identical; a multi-code-point flag counted as two grapheme clusters; an insertion into a list item's paragraph, a blockquote's paragraph and a table cell's paragraph | 3 cases |
+| `deleteSelection` | a deletion that removes across a formatting boundary, leaving the surviving run's formatting intact | 1 case |
+| `replaceSelection` | a substitution that replaces the selected text and keeps the untouched run's formatting verbatim | 1 case |
+| `splitBlock` | a split that authors the tail identity at the offset the caller supplied and keeps the marked run inside the tail | 1 case |
+| `mergeBlocks` | a merge that retains the first paragraph's identity, retires the second and keeps both runs; and a merge executing on adjacent compatible paragraphs | 2 cases |
+| `setMarks` | a request that replaces one mark kind while every other mark is preserved verbatim, including its nested payload | 1 case |
+| `clearMarks` | a removal of the named kind after which local normalization joins the runs | 1 case |
+| Protection (all commands) | a run carrying a revision-family mark refused for a mark change, and the same protected run refused for a text edit | 2 cases |
+| Mixed families | several structural transformations followed by a text mutation and a mark mutation in one transaction; a mark family and a text family composing on one container | 2 cases |
+| No-change | an empty insertion answering `noChange` with the origin snapshot's own identity and an empty mapping | 1 case |
+| Atomicity | a command addressed at a container an earlier command retired refusing the whole transaction; a malformed command refusing without executing a prefix; a refusal after an applied prefix publishing nothing | 3 cases |
+| Unsupported scope | a mapped selection an earlier split pushed across a container boundary refusing; each supported kind executing rather than reporting an unavailable primitive; an unauthorized command kind refusing the whole list | 3 cases |
+
+**Refusal matrix unchanged.** No refusal code was added, removed or re-pointed. The refusals this milestone exercises use
+the codes §5 and the per-command sections already established — `transaction.containerUnresolved` for a container an earlier
+command retired, `transaction.crossContainerUnsupported` for a selection a split pushed across a container boundary,
+`transaction.commandKindUnknown` for an unauthorized kind, `transaction.offsetInvalid` and `transaction.resultInvalid` for
+coordinates and results the accepted matrix already refuses. Cross-container editing, revision authoring, pending typing marks
+and every other unsupported scope stay refused exactly as before.
+
+**Evidence.** `tests/m14-6-integrated-commands.test.ts` — **21 tests**, every expectation authored from the document the
+directive describes: canonical content of each affected container, logical text, formatting, authored occurrence identities,
+structural addresses, mapping steps and net corrections, refusal codes, and the content that must not have changed. The
+engine's own single-command resolution is not used as an oracle in this file. Suite totals at the WE-M1.4.6 head: **2,181
+TypeScript tests across 99 files** and **123 .NET tests**. See `WE-M1.4.6-Completion.md`.

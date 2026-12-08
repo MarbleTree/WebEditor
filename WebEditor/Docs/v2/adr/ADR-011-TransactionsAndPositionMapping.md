@@ -7,8 +7,10 @@ correction; **the two mark mutation primitives are implemented at WE-M1.4.4** an
 accepted and closed** through its mandatory entry corrections C01 and C02; **atomic multi-command execution is implemented at
 WE-M1.4.5** and hardened at **WE-M1.4.5-R1** (mapping composition and transaction safety hardening), which is **finally
 accepted and closed** at the **WE-M1.4.6 CP0** checkpoint; CP0 additionally corrects the intermediate counting ceiling so an
-oversized intermediate model can no longer be mistaken for a model measuring exactly at the allowance)
-**Date:** 2026-12-08 (WE-M1.4.6 CP0 counting correction; WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+oversized intermediate model can no longer be mistaken for a model measuring exactly at the allowance; and the **WE-M1.4.6 integration
+and verification implementation (WP1–WP6) is implemented and verified** against this ADR, which it does not change except for
+the one ordering clarification recorded in its amendments section below)
+**Date:** 2026-12-08 (WE-M1.4.6 integration amendments WP1–WP6; WE-M1.4.6 CP0 counting correction; WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
 this ADR adds the mapping requirements that build on it.
@@ -621,7 +623,7 @@ model back inside the allowance before publication.
 | Mechanism | Where |
 |---|---|
 | A bounded count states whether it stopped early | `src/validation/model-shape.ts` — `ShapeTally.modelCountIncomplete` and `.payloadCountIncomplete`, set at every truncation site before the limit-report latch, surfaced by `runShapeGate` and `countShapeNodes` |
-| The counting allowance is kept strictly above the comparison allowance | `src/transactions/structuralMutation.ts` `countingLimitsOf(modelLimits, countingCeiling)` — **raise-only**, so no caller can lower a real allowance through it; `src/transactions/workingState.ts` counts under `max(modelLimits.maxNodes, modelLimits.maxNodes + 1)` and refuses when the tally exceeds the allowance **or** stopped early |
+| The counting allowance is kept strictly above the comparison allowance | `src/transactions/structuralMutation.ts` `countingLimitsOf(modelLimits, countingCeiling)` — **raise-only**, so no caller can lower a real allowance through it; `src/transactions/workingState.ts` counts under `countingCeiling > maxNodes ? countingCeiling : maxNodes + 1` (`:276`, default ceiling `MODEL_NODE_CEILING`, so the boundary can reach `MODEL_NODE_CEILING + 1` when the allowance already sits at that ceiling) and refuses when the tally exceeds the allowance **or** stopped early (`:280`). The boundary belongs to the counting domain; the public model allowance stays `maxNodes` |
 
 A refusal whose count stopped early appends a sentence naming its figure as a lower bound, so the diagnostic is truthful about
 what it measured. Legitimate exactly-at-allowance models are still accepted, no allowance is widened, and the two structural
@@ -636,3 +638,24 @@ Verification for CP0: `tests/m14-6-cp0a-counting-boundary.test.ts` (24 tests), f
 protection tests, 122 .NET tests, Playwright 2/2 and live Blazor interop 2/2 against the published bundle
 (389,527 bytes, SHA-256 `cdc23689d08e8ff11d867043f7b23f497a9491097cfba456407a38c6cbbd13fb`). Full report:
 `WE-M1.4.6-CP0-Completion.md`.
+
+## WE-M1.4.6 integration amendments (WP1–WP6)
+
+The integration milestone changes no decision AD-01…AD-12 and adds no public entry point, command kind, status, diagnostic code,
+allowance key or record shape. It verifies this ADR against the implementation, and it settles one ordering question that CP0
+had left imprecise.
+
+| Amendment | What is now normative |
+|---|---|
+| **Document order is canonical traversal order (AD-I02)** | The published net `addressCorrections` list is ordered by the **canonical traversal order** the engine itself walks (`ENGINE_API.md` §4): an occurrence precedes its own descendants, and a node's children are visited container by container in the fixed order of that table, each container in authored order. The internal comparator previously ranked sibling containers by container **name**, so a block's nested `blocks` container sorted ahead of that same block's `content`, `items`, `columns` and `rows` containers — the opposite of the documented order — and a correction to a block nested inside an extension block published before a correction to that block's own inline content, list items or table rows. The comparator now ranks sibling containers by the documented container order for the parent kind (`src/traversal/types.ts` `compareDocumentOrder`, falling back to name comparison for containers outside that vocabulary), keeps a prefix before its descendants, and is shared with the block reading-order index in `src/selection/story.ts` so the two orderings cannot drift. The set of published records, their contents and their snapshot qualification are unchanged. Structural addresses are document paths — registry, metadata and preserved payload paths are not structural addresses and never enter this list |
+| **Forward-only mapping; history architecture undecided (AD-I04)** | This ADR specifies forward mapping from origin coordinates to result coordinates and nothing else. It does **not** require per-command retained snapshots, per-command inverse transformations, or any other history design. Whether WE-M1.5 keeps transaction-level snapshots, a persistent structural log, or another representation is an open architectural question to be decided in WE-M1.5's own review, and nothing in this ADR should be read as pre-committing it |
+| **Public surface is exactly this ADR's surface (WP1)** | The exported transaction and mapping API is audited by a permanent suite (`tests/m14-6-public-api-audit.test.ts`, 57 tests): seven command kinds, the documented option keys and defaults, the four result statuses, the record fields and their nullability, and the absence of internal working-view, stage-relative or occurrence-ledger representations from the public exports. No unnecessary public expansion is permitted, and none was found |
+
+Verification for the integration milestone: `tests/m14-6-public-api-audit.test.ts` (57), `tests/m14-6-integrated-commands.test.ts`
+(21), `tests/m14-6-mapping-integration.test.ts` (32) and `tests/m14-6-o02-counting-consumers.test.ts` (15), `e2e/blazor/transaction-verification.spec.ts`
+(7 live-host specs) and `e2e/blazor/interop.spec.ts` (2), and the three compiled-module browser specs `e2e/engine/module-loading.spec.ts`,
+`e2e/engine/selection-runtime.spec.ts` and `e2e/engine/transaction-runtime.spec.ts` (4 tests), full suite **99 files / 2,181 tests** exit 0, `tsc --noEmit` exit 0, 53 pinned upstream
+fixtures at 19 accept / 34 refuse, 64 canonical byte-stability tests, 68 revision-family protection tests, 77 R1 regression tests,
+24 CP0-A counting-boundary tests, 123 .NET tests, Playwright 4/4 and live Blazor interop 9/9 against the published bundle
+(389,556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, served byte-identical through the
+Blazor host). Full report: `WE-M1.4.6-Completion.md`.

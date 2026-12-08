@@ -8,12 +8,15 @@ charges and isolated phase attribution (see §17); re-measured with bounded plan
 evidence for the WE-M1.4.4-R1 corrective patch (see §18); measured for atomic multi-command execution at WE-M1.4.5 with
 cumulative charges, correction-stage counts and early/late refusal pricing (see §19); re-measured for the WE-M1.4.5-R1
 corrective hardening with stage-replay charges, occurrence-provenance audits, intermediate shape boundaries and no-change
-planning charges (see §20)
-**Date:** 2026-12-07 (WE-M1.4.5-R1 measurements; the WE-M1.4.5 multi-command rows in §19 were recorded at the 2026-12-07
-WE-M1.4.5 head, the WE-M1.4.4-R1 mark-mutation rows in §18 at the 2026-12-06 WE-M1.4.4-R1 head, WE-M1.4.4 mark-mutation
-measurements 2026-12-07, WE-M1.4.3-R1 structural measurements 2026-12-06; §16.7 re-measured at the closure)
-**Engine build:** WE-M1.4.5-R1 mapping and safety hardening | published bundle: 388,157 bytes (WE-M1.4.5 was 382,396) | node 26.14.0
-(§16.7, §17, §19, §20) / 24.22.1 (§16) | unicode 17.0 | Intl.Segmenter: true
+planning charges (see §20); **consolidated for the complete WE-M1.4 transaction engine at WE-M1.4.6 in one measured pass over
+the shipped production bundle, with applied and refused transactions distinguished, elapsed rows separated from phase proxies
+and the CP0-A counting boundaries taken through public allowances only (see §21)**
+**Date:** 2026-12-08 (WE-M1.4.6 consolidated measurements; WE-M1.4.5-R1 measurements 2026-12-07; the WE-M1.4.5 multi-command
+rows in §19 were recorded at the 2026-12-07 WE-M1.4.5 head, the WE-M1.4.4-R1 mark-mutation rows in §18 at the 2026-12-06
+WE-M1.4.4-R1 head, WE-M1.4.4 mark-mutation measurements 2026-12-07, WE-M1.4.3-R1 structural measurements 2026-12-06; §16.7
+re-measured at the closure)
+**Engine build:** WE-M1.4.6 integration and verification | published bundle: 389,556 bytes (WE-M1.4.5-R1 was 388,157, WE-M1.4.5
+382,396) | node 26.14.0 (§16.7, §17, §19, §20, §21) / 24.22.1 (§16) | unicode 17.0 | Intl.Segmenter: true
 
 ```text
 WE-M1.4.1 transaction and mapping baseline
@@ -1230,8 +1233,10 @@ than allocating a 100-million-node document.
 | WE-M1.4.5-R1 | 388 157 bytes |
 | WE-M1.4.6 | **389 556 bytes** (sha256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`) |
 
-The delta is **+1 399 bytes (+0.36 %)**, which is the document-ordering correction to `compareStructuralPaths` and the
-counting-boundary signals CP0-A added. The published Blazor asset is byte-identical to the built bundle.
+The delta is **+1 399 bytes (+0.36 %)**, and it decomposes exactly: the WE-M1.4.5-R1 closure patch contributed +680 (388 157 →
+388 837), CP0-A's counting-distinguishability signals contributed +690 (388 837 → 389 527), and this milestone's document-ordering
+correction to the published correction sort contributed the remaining **+29 bytes** (389 527 → 389 556). No new capability,
+command kind or public record shape is included in that growth. The published Blazor asset is byte-identical to the built bundle.
 
 ### 21.10 What these rows do and do not support
 

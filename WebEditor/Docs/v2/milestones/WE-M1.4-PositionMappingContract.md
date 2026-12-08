@@ -4,11 +4,15 @@
 step replay for the insertion, deletion and replacement rules (§3–§5) is implemented at WE-M1.4.2; **structural replay
 (§6) is implemented at WE-M1.4.3**; **mark replay (§17) is implemented at WE-M1.4.4** as a coordinate identity; **ordered
 composition of steps (§8) is implemented at WE-M1.4.5 (see §19), which resolves TD-55, and hardened at WE-M1.4.5-R1
-(see §20: stage-local rebound, stage-relative internal replay records, occurrence-provenance corrections)**
+(see §20: stage-local rebound, stage-relative internal replay records, occurrence-provenance corrections); **WE-M1.4.6
+verifies the whole origin-to-result lifecycle end to end and fixes the published correction ordering to the canonical
+traversal order this contract defines (see §22)**
 **Corrective amendments:** applied at WE-M1.4.1-R1 (§2 deep ownership, §7 collapsed normalization, §10 change metadata)
 and at WE-M1.4.3-R1 (§16: single-command structural replay scope, atomic-occurrence offset statement), and at
 WE-M1.4.5-R1 (§19 rebound and ownership rows corrected, §20 added)
-**Date:** 2026-12-07 (WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 ordered composition; WE-M1.4.4 mark replay; WE-M1.4.3 structural replay 2026-12-06; WE-M1.4.2 step replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
+**Date:** 2026-12-08 (WE-M1.4.6 mapping integration and ordering reconciliation; WE-M1.4.5-R1 mapping hardening and the
+WE-M1.4.5 ordered composition it delivered; WE-M1.4.4 mark replay; WE-M1.4.3 structural replay 2026-12-06; WE-M1.4.2 step
+replay 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document amends `milestones/WE-M1.3-PositionAndSelectionContract.md`
 §9; the amendments are recorded there too. See `adr/ADR-011-TransactionsAndPositionMapping.md` AD-03/AD-04/AD-05.
@@ -379,3 +383,42 @@ shape compatibility, a later paragraph split before an earlier one, stages encou
 descendant ordering, deterministic net ordering, a later stage reaching an already-tracked occurrence, both sides of a
 published pair naming the same authored occurrence, and a charge paid for work done rather than for the published list's
 length. Full report: `WE-M1.4.5-R1-Completion.md` §14.
+
+## 22. WE-M1.4.6 — mapping lifecycle integration and the ordering correction
+
+No public type, method, allowance key, coordinate space or diagnostic code changed. What WE-M1.4.6 adds is permanent
+end-to-end evidence for §2, §6, §7, §8 and §21, and one narrow correction to the ordering §21 C02 established.
+
+**Lifecycle evidence (WP3).** `tests/m14-6-mapping-integration.test.ts` (32 tests) walks the complete lifecycle — origin
+coordinates → ordered actual transformations → final result — with the expected canonical content, authored occurrence
+identities, structural addresses, mapped carets and refusal codes written out independently of the engine (AD-I01). It covers
+steps published in execution order over one mapping; a four-stage transaction in which each structural command shifts what a
+later command addresses, including a caret inside an occurrence two earlier commands moved and a later command naming a
+displaced origin address; created content never published as a net correction; retired content never published as a surviving
+correction while still mapping into the surviving occurrence; both sides of a published pair naming the same authored
+occurrence; forward, backward and logically collapsed selections with their anchor/focus roles preserved and each endpoint
+mapped separately; insertion-boundary affinity and its explicit override, with an unsupported override refusing rather than
+being ignored; deep immutability of the published records; and refusal of a fabricated record, a JSON-revived record, a
+position belonging to another snapshot and a position taken from the result side. The origin snapshot is proved unchanged
+throughout.
+
+**The ordering rule, stated normatively.** The published `addressCorrections` list is ordered by **document order** — the
+order §4's canonical traversal produces: parent occurrence, then its child containers in the order the pinned schema lists
+them for that parent kind, then child index, with an ancestor before every descendant. Registry paths, metadata paths and
+preserved payload paths are not structural addresses and never appear in the list.
+
+**The correction (AD-I02).** The publication sort compared container **names**, which agrees with document order for every
+standard block kind — the only standard block with more than one child container is a table, whose `columns` and `rows` are
+already alphabetical in traversal order — but reverses for an `ext:` block, which the accepted validator permits to carry
+`blocks` alongside `items` or `rows`: name order puts the nested `blocks` container first, traversal order puts it last. The
+ordering function was aligned to the documented order rather than the documented order being redefined. `compareDocumentOrder`
+(`src/traversal/types.ts`) ranks each container by its position in the parent kind's `CHILD_CONTAINERS` entry — the same closed
+vocabulary the walker and the ID-bearing subtree scan already use — falls back to name comparison only for containers outside
+that vocabulary so the order stays total, then compares child index, then prefix before descendant. `src/transactions/execution.ts`
+sorts the published list with it, and `src/selection/story.ts`'s block reading-order comparator now delegates to the same
+rule, so reading order and publication order cannot drift apart. The two pinned cases are an extension block carrying
+`items` and `blocks`, and one carrying `rows` and `blocks`: in both, the corrections for the block's own content publish
+before the corrections for its nested blocks.
+
+History, undo/redo and inverse mapping remain unauthorized, and per AD-I04 the architecture that would provide them stays
+an open WE-M1.5 question rather than a prescribed design. Full report: `WE-M1.4.6-Completion.md`.
