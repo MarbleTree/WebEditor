@@ -1,6 +1,6 @@
 # WE-M1.4.6 CP0 — Completion report
 
-Revision: 1.1 | Date: 2026-12-08 | Status: **CP0-A and CP0-B architecturally accepted; CI entry gate satisfied; WP1-WP6 authorized and under way**
+Revision: 1.2 | Date: 2026-12-08 | Status: **CP0-A and CP0-B architecturally accepted; CI entry gate satisfied; WP1-WP6 authorized and under way at this checkpoint** — WE-M1.4.6 itself was later **architecturally accepted and verification closed 2026-12-08**, completing WE-M1.4 (see `WE-M1.4.6-Completion.md` §13)
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; normative
 `Docs/Document_JSON_Specification_v2_r0.4.md`; profile `urn:djson:schema:v2:r0.4:profile:m1-flow`; schemaId
@@ -304,5 +304,6 @@ closure are all now satisfied, and no WE-M1.4.5-R2 exists.
 2. **CP0 acceptance is recorded** — no further CP0 architectural review is required.
 3. **WP1-WP6 proceed directly** on the authorized baseline `855c1ea1650ba5614c60c6332e1b8e09dfc5a460`, in the planned order,
    under the amendments O01-O04 and AD-I01-AD-I04.
-4. **WE-M1.4.6 itself is not described as accepted anywhere** — its own architectural review is still outstanding, and the
-   WE-M1.4 final acceptance remains subject to that review.
+4. **WE-M1.4.6 itself is not described as accepted anywhere** — at this checkpoint its own architectural review was still outstanding,
+   and the WE-M1.4 final acceptance was subject to that review. *(Recorded as of CP0; superseded 2026-12-08, when WE-M1.4.6 was
+   architecturally accepted and verification closed and WE-M1.4 was declared formally complete — see `WE-M1.4.6-Completion.md` §13.)*
