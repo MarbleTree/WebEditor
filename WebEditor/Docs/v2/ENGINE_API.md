@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.18 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction and the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`)
+Revision: 1.19 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction, the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`), and the **WE-M1.4 final architectural acceptance** — the surface documented here is the accepted, frozen WE-M1.4 public API
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -100,6 +100,18 @@ published before a correction to that block's own inline content, list items or 
 `addressCorrections` list can arrive in a different sequence than before when one transaction corrects occurrences in more than one
 container of the same block; the set of records, their contents and their snapshot qualification are unchanged, and no correction
 becomes published or withheld. See §9.5.
+
+Revision 1.19 records the **WE-M1.4 final architectural acceptance** (2026-12-08). The architect accepted the WE-M1.4.6 integration
+and verification milestone and declared **WE-M1.4 complete within its authorized scope**, so the surface described throughout this
+document is now the **accepted public API of the completed WE-M1.4 transaction engine** rather than a surface still under review:
+the seven authorized mutation commands, `applyTransaction` over an ordered command list, `mapPosition` and `mapSelection`, the
+owned snapshot and mapping records, the transaction option-normalization keys, the applied / no-change / refusal result contracts,
+the inherited allowance model and the diagnostic codes. **No entry point, signature, allowance key, diagnostic code or public record
+shape changes in this closure, and no public surface is added or removed** — the acceptance is a governance record, and the engine
+bundle is byte-identical to the one WP1 audited and WP4 exercised in the browser (389 556 bytes, SHA-256
+`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`). Forward compatibility note for later milestones: history,
+undo/redo and inverse mapping are **not** part of this surface and their architecture is still an open WE-M1.5 decision, so callers
+must not infer a reverse mapping from the published forward mapping. See `WE-M1.4.6-Completion.md` §13 and ADR-011.
 
 ---
 

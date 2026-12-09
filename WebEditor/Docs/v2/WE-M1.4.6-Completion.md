@@ -1,14 +1,15 @@
 # WE-M1.4.6 — Integration and Verification: completion report
 
-Revision: 1.5 | Date: 2026-12-08 | Status: **implementation complete, verified locally and on Linux CI; architectural acceptance and verification closure outstanding**
+Revision: 1.6 | Date: 2026-12-08 | Status: **architecturally accepted and verification closed; WE-M1.4 formally complete within its authorized scope**
 
 | Field | Value |
 |---|---|
 | Authorized baseline | `855c1ea1650ba5614c60c6332e1b8e09dfc5a460` (the CP0 head) |
 | Pinned upstream | `78975aabd08a42ba13f0040e03e40c9b61fbcd0d` |
 | CP0 entry gate | Linux CI run `48102963571` (run 66) on the authorized baseline — conclusion **`success`** |
-| Milestone head | `2b336653d018e8cb6db165790d30393ec0432ce6` — the implementation and WP6 documentation commit. Everything after it on `master` is a documentation-only CI-evidence or wording entry, so no branch-tip SHA is quoted as "current"; the last recorded CI run is 68 on `9cf0b4654f55c2e0485322051f9efe9c63a2594b` |
-| Milestone CI | Linux CI runs `48186839645` (run 67) and `48187861946` (run 68) — both **`success`** |
+| Milestone head | `2b336653d018e8cb6db165790d30393ec0432ce6` — the implementation and WP6 documentation commit. Everything after it on `master` is a documentation-only CI-evidence or wording entry, so no branch-tip SHA is quoted as "current"; the last recorded CI run is 74 on `19d57748427097e38201e904cc9bc881f655cb3f` |
+| Milestone CI | Linux CI runs `48186839645` (run 67, the principal implementation evidence), `48187861946` (run 68) and `48190781706` (run 74, the reviewed documentation head) — all **`success`** |
+| Architectural acceptance | **accepted 2026-12-08** — reviewed head `19d57748427097e38201e904cc9bc881f655cb3f`, implementation head `2b336653d018e8cb6db165790d30393ec0432ce6`. WE-M1.4.6 architectural acceptance **and** verification closure are granted, and **WE-M1.4 is formally complete within its authorized scope**. No WE-M1.4.6-R1 or further corrective checkpoint is required (§13) |
 | Nature of the milestone | verification and consolidation. No capability was added; one substantive defect was found and fixed (AD-I02) |
 
 ---
@@ -209,13 +210,20 @@ with only documentation changed since, on node v26.14.0 and .NET SDK 11.0.100.
 | `48102963571` | 66 | `855c1ea1650ba5614c60c6332e1b8e09dfc5a460` | `success` — jobs `engine` `147606935070` and `host` `147607819172`, every substantive step success |
 | `48186839645` | 67 | `2b336653d018e8cb6db165790d30393ec0432ce6` (implementation plus WP6 documentation) | `success` — jobs `engine` `147904013620` and `host` `147905088605`, every substantive step success |
 | `48187861946` | 68 | `9cf0b4654f55c2e0485322051f9efe9c63a2594b` (the CI-evidence documentation entry) | `success` — jobs `engine` `147907572221` and `host` `147908506121`, every substantive step success |
+| `48190781706` | 74 | `19d57748427097e38201e904cc9bc881f655cb3f` (the reviewed documentation head at acceptance) | `success` — the architect's own independent read; the run re-executes the same pipeline over unchanged engine code |
 
 Run 67 is the milestone's own CI evidence: workflow **WE-M1 toolchain verification** (`.github/workflows/we-m1-toolchain.yml`,
 workflow id `434924582`), `master` push, attempt 1, created 2026-12-08T23:27:21Z, completed 2026-12-08T23:30:32Z, both jobs
 on `ubuntu-24.04`. Run 68 repeats the same workflow on the documentation-only commit that records run 67, created
-2026-12-08T23:33:43Z and completed 2026-12-08T23:36:42Z; no further CI record is transcribed after it, since each
-CI-evidence entry is itself a documentation-only commit. For the same reason no branch-tip SHA is quoted anywhere in this
+2026-12-08T23:33:43Z and completed 2026-12-08T23:36:42Z; no further CI record was transcribed at the time of that entry, since
+each CI-evidence entry is itself a documentation-only commit. For the same reason no branch-tip SHA is quoted anywhere in this
 report as "current" — the act of recording the tip moves it.
+
+Run 74 is the architect's own independent verification of the reviewed documentation head `19d5774…`, conclusion `success`. The
+architect's acceptance directive states the rule that settles the recursion: **an endless sequence of documentation commits
+recording CI results for previous documentation-only commits is not to be created.** The recorded set is therefore runs 66
+(the CP0 entry gate), 67 (the principal implementation evidence), 68 and 74 (documentation heads), and the closure documentation
+this section now sits in is deliberately not given its own CI row.
 
 | Job | Job id | Conclusion | Steps that ran |
 |---|---|---|---|
@@ -234,7 +242,7 @@ artifact exists. No substantive step failed, so exit-gate row 8 is closed by CI 
 | **O01 counting documentation** | `WE-TECHNICAL-DEBT.md` §25 now states the real boundary expression, `countingCeiling > maxNodes ? countingCeiling : maxNodes + 1`, and says explicitly that the boundary is an internal counting limit and **not** an allowance. The stale comment claiming that structural traversal alone proves the whole model is small enough to count is removed from `workingState.ts`. Structural occurrences, canonical model nodes and preserved payload nodes are named as three distinct counting domains. The completion report's illustrative formula is reconciled with the implementation. TD-65 keeps its exact bounded-materialization limitation |
 | **O02 existing counting consumers** | every `countShapeNodes` consumer is audited in §25: the working-view gate (the only site that reads the incompleteness flags), the structural split prediction (`structuralMutation.ts:893-895`), the structural merge prediction (`:1170-1174`), the mark mutation prediction (`markMutation.ts:995-996`) and the nested formatting and mark-value counting. The two reasons an incomplete count cannot reach a resource-safety decision at the prediction sites are recorded (the site count is taken immediately after the working-view gate; the tally allowance is at least `MODEL_NODE_CEILING` while the comparison allowance is clamped to at most it), and 15 regressions in `m14-6-o02-counting-consumers.test.ts` pin the behaviour. No correct prediction mechanism was redesigned |
 | **O03 intermittent regression failure** | settled to a mechanism, not a rerun: vitest 5.1.2 with `isolate: true` spawns one fork per test file (99 at this head), heavy forks peak above the 384 MB container limit, and under pressure a fork dies with exit code 134 — which surfaces as one failed file with **no assertion failure**, varying only by scheduling. The fix is `test.maxWorkers: 8` in `vitest.config.ts` (a documented harness adjustment; `poolOptions.forks.maxForks` is rejected by the installed schema with TS2769), plus hoisting the 65,537-run selection-ceiling fixture to describe scope so it is built once. Every resource and correctness assertion is preserved. Four consecutive full-suite runs passed after the change; the historical exit-134 instance is inferred from the reproducible mechanism, and that inference is stated rather than presented as a captured log |
-| **O04 governance** | implementation completion, architectural acceptance and verification closure are kept distinct throughout; §11 records WE-M1.4.6 as implementation-complete only |
+| **O04 governance** | implementation completion, architectural acceptance and verification closure are kept distinct throughout. The report was written while WE-M1.4.6 was implementation-complete only; §13 now records the architect's acceptance and verification closure as separate later events, and §12 shows the three states side by side |
 
 ---
 
@@ -250,6 +258,9 @@ artifact exists. No substantive step failed, so exit-gate row 8 is closed by CI 
 ---
 
 ## 10. WE-M1.4 exit gate — complete, with actual evidence
+
+All fourteen rows are closed below, and the architect's WE-M1.4.6 acceptance confirms the gate as a whole: **WE-M1.4 is formally
+complete within its authorized scope**.
 
 | # | Gate | Closed by | Evidence in this milestone |
 |---|---|---|---|
@@ -282,9 +293,15 @@ The WE-M1.4.6 authorization (§17) lists eleven conditions for readiness. Each i
 | 6 | Integrated command and mapping correctness independently verified | §3 and §4 — 21 + 32 tests with authored expectations, per AD-I01 |
 | 7 | Actual compiled-module and live Blazor transaction verification passes | §5 — 4 Playwright + 9 live-host tests, both served assets hash-verified |
 | 8 | The consolidated performance baseline is complete | §6 — §21 of the performance baseline with `elapsed`/`proxy` labelling |
-| 9 | All required regression and CI verification passes | §7 (local pipeline, exit codes and counts) and §7.3 (CI runs 67 and 68, both `success`) |
+| 9 | All required regression and CI verification passes | §7 (local pipeline, exit codes and counts) and §7.3 (CI runs 67, 68 and 74, all `success`) |
 | 10 | The 14-item WE-M1.4 exit gate supported by actual evidence | §10 above |
 | 11 | Remaining limitations accurately documented | §11 |
+
+The architect reviewed this head against that gate and accepted it, so all eleven conditions are closed rather than merely
+evidenced: CP0 CI passed and WE-M1.4.5-R1 verification closure was recorded (run 66), all six work packages are complete,
+O01-O04 are reconciled, AD-I01-AD-I04 are satisfied, the public API is audited, integrated command and mapping correctness is
+independently verified, the compiled-module and live Blazor verification passes, the consolidated performance baseline is complete,
+all regression and CI verification passes, the 14-item exit gate is supported, and the limitations are accurate.
 
 ---
 
@@ -294,8 +311,20 @@ The WE-M1.4.6 authorization (§17) lists eleven conditions for readiness. Each i
 for extension blocks — is fixed and pinned by regressions.
 
 **Deferred optimization (retained, with evidence):** TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66, each carrying its §21
-figures in `WE-TECHNICAL-DEBT.md` §26. TD-67 (the verification harness served from the production asset root) is new, 🟡
-LOW, and is a packaging observation rather than an engine defect.
+figures in `WE-TECHNICAL-DEBT.md` §26. The architect retains all six and authorizes **no performance optimization at this time**.
+TD-55, TD-61 and TD-64 are resolved.
+
+**Deployment-readiness requirement (accepted, tracked as TD-67).** TD-67 — the live interoperability verification harness served
+from the host's production asset root — is accepted as **temporary development-infrastructure packaging debt**, not an engine
+defect. It carries a forward obligation that is not engine work and was not performed here: **before production deployment, the
+verification page and its associated assets must be excluded from the published output or appropriately restricted.** That requirement
+is tracked in `WE-TECHNICAL-DEBT.md` §26 as a deployment-readiness item for a later checkpoint authorized to separate verification
+assets from published host output.
+
+**Accepted dependency to revisit.** The architect records a condition on the O02 counting-consumer safety proof: it holds because
+each prediction site counts a **validated private working state** immediately after that state has passed the working-view gate.
+If a future architecture ever lets a consumer count a state that has not passed that gate, the proof no longer applies and must be
+re-established rather than assumed. `tests/m14-6-o02-counting-consumers.test.ts` (15 tests) pins the current guarantee.
 
 **Measurement limitations:** the §21 rows are single unloaded runs on one machine; contention moves them by 2.4-3.5×, so
 they support order-of-magnitude conclusions only, and the charge figures are proxies rather than latencies.
@@ -319,7 +348,42 @@ Per O04, the three states are recorded separately:
 | State | WE-M1.4.5-R1 | WE-M1.4.6 CP0 | WE-M1.4.6 |
 |---|---|---|---|
 | Implementation complete | complete at `4c7de7b0…` | complete at `5013ea58…` / `5cf86973…` / `855c1ea1…` | **complete** — WP1-WP6 delivered, all six work packages and all eight amendments reconciled |
-| Architecturally accepted | accepted 2026-12-08 | accepted 2026-12-08 | **not accepted** — awaiting the WE-M1.4.6 architectural review |
-| Verification closed | closed 2026-12-08 by CI run 66 | closed | **not closed** — the local pipeline and CI runs 67 and 68 are green at the recorded heads; closure itself is recorded at the WE-M1.4.6 architectural review |
+| Architecturally accepted | accepted 2026-12-08 | accepted 2026-12-08 | **accepted 2026-12-08** at reviewed head `19d5774…`, implementation head `2b33665…` |
+| Verification closed | closed 2026-12-08 by CI run 66 | closed | **closed 2026-12-08** — CI runs 67 (implementation) and 74 (reviewed documentation head) both `success`, alongside the local pipeline |
 
-WE-M1.4 final acceptance remains subject to that review. WE-M1.5, WE-M1.6 and the Developer Playground remain unauthorized.
+**WE-M1.4 is formally complete within its authorized scope.** The complete transaction engine — the seven authorized commands,
+two-level resource bounding with distinguishable counting, atomic multi-command execution, forward position and selection mapping
+with ordered net corrections, and the compiled-module and Blazor interoperability boundary — is accepted. WE-M1.4 final acceptance
+is no longer subject to review; **WE-M1.4.6-R1 and any further corrective checkpoint are not required.**
+
+---
+
+## 13. Architectural acceptance record
+
+**Date:** 2026-12-08 | **Disposition:** accepted | **Reviewed repository head:** `19d57748427097e38201e904cc9bc881f655cb3f` |
+**Implementation head:** `2b336653d018e8cb6db165790d30393ec0432ce6` | **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
+
+The architect formally accepts WE-M1.4.6 WP1-WP6, the O01-O04 reconciliation, the AD-I01-AD-I04 implementation, the shared
+canonical document-order comparator, the actual compiled-module and live Blazor transaction verification, the consolidated resource
+and performance baseline, and the complete WE-M1.4 transaction engine. **WE-M1.4.6 architectural acceptance and verification closure
+are granted in the same review**, and WE-M1.4 is formally complete within its authorized scope.
+
+| Accepted decision | Consequence |
+|---|---|
+| The shared canonical document-order comparator (`compareDocumentOrder` with `CHILD_CONTAINERS`) | Approved as **the** shared ordering definition for structural correction publication and selection-story ordering. Any future ordering must go through it rather than beside it |
+| The WP2-before-WP1 sequencing deviation | Accepted. The plan's order is a review order, not a dependency order |
+| The Vitest worker limit (`test.maxWorkers: 8`) and the fixture-construction hoist | Accepted as a verification-harness adjustment. **All underlying resource and correctness assertions remain preserved**, and the four new WE-M1.4.6 suites and the amended `m13-r1-selection-budgets` file are the evidence |
+| The historical intermittent-failure attribution | Remains an **inference** supported by the reproduced worker-memory-pressure mechanism, not a captured log. It is recorded as such in §8 and in `WE-TECHNICAL-DEBT.md` |
+| The counting-consumer safety proof | Accepted, with the condition recorded in §11: it depends on validated private working states and must be revisited if future architecture bypasses that guarantee |
+| History architecture | **Still undecided.** Forward-only mapping is the accepted current fact; no history design is pre-committed (AD-I04) |
+| Technical debt | TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 retained; TD-55, TD-61 and TD-64 resolved; TD-67 accepted as temporary development-infrastructure packaging debt with the §11 deployment-readiness requirement. **No performance optimization is authorized at this time** |
+| CI evidence | Runs 66, 67, 68 and 74 are the accepted set. **No endless sequence of documentation commits recording CI results for previous documentation-only commits is to be created** |
+
+**Authorized work for this closure was documentation only:** this report, `ROADMAP.md`, the migration-log acceptance entry, and the
+applicable ADR-011, `ENGINE_API.md` and technical-debt status records. **Engine behaviour was not modified and the production bundle
+was not regenerated for documentation closure** — the published asset remains 389,556 bytes at SHA-256
+`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, identical to the artifact every measurement and browser test in
+this report used. No further architectural review is required for these documentation-only updates.
+
+**Next milestone.** Awaiting the product owner's and architect's next directive. **WE-M1.4-P Developer Playground remains proposed;
+WE-M1.5 History and Undo/Redo and WE-M1.6 Rendering and Editing Integration remain unauthorized.** None of them was begun.

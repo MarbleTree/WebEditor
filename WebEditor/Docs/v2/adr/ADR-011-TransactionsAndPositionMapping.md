@@ -8,8 +8,9 @@ accepted and closed** through its mandatory entry corrections C01 and C02; **ato
 WE-M1.4.5** and hardened at **WE-M1.4.5-R1** (mapping composition and transaction safety hardening), which is **finally
 accepted and closed** at the **WE-M1.4.6 CP0** checkpoint; CP0 additionally corrects the intermediate counting ceiling so an
 oversized intermediate model can no longer be mistaken for a model measuring exactly at the allowance; and the **WE-M1.4.6 integration
-and verification implementation (WP1–WP6) is implemented and verified** against this ADR, which it does not change except for
-the one ordering clarification recorded in its amendments section below)
+and verification implementation (WP1–WP6) is implemented, verified, architecturally accepted and verification closed**, which makes
+this ADR **accepted and closed** and **WE-M1.4 complete within its authorized scope**. WP1–WP6 changed no decision in this ADR except
+for the one ordering clarification recorded in its amendments section below)
 **Date:** 2026-12-08 (WE-M1.4.6 integration amendments WP1–WP6; WE-M1.4.6 CP0 counting correction; WE-M1.4.5-R1 mapping hardening; WE-M1.4.5 multi-command amendments; WE-M1.4.4 mark mutation amendments; WE-M1.4.3 structural amendments 2026-12-06; WE-M1.4.2 implementation status 2026-12-05; WE-M1.4.1-R1 amendments 2026-12-04)
 **Supersedes:** nothing. `adr/ADR-003-TransactionEngine.md` is the older v1-vs-v2 transaction decision and is
 referenced, not replaced. `adr/ADR-010-LogicalPositionsAndSelections.md` remains the position and selection contract;
@@ -659,3 +660,12 @@ fixtures at 19 accept / 34 refuse, 64 canonical byte-stability tests, 68 revisio
 24 CP0-A counting-boundary tests, 123 .NET tests, Playwright 4/4 and live Blazor interop 9/9 against the published bundle
 (389,556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, served byte-identical through the
 Blazor host). Full report: `WE-M1.4.6-Completion.md`.
+
+**Acceptance.** The architect accepted WE-M1.4.6 and closed WE-M1.4 on **2026-12-08** (reviewed head `19d57748427097e38201e904cc9bc881f655cb3f`,
+implementation head `2b336653d018e8cb6db165790d30393ec0432ce6`, verified by Linux CI runs `48186839645` and `48190781706`, both `success`).
+The amendments above are therefore **accepted normative behaviour**, and the shared canonical document-order comparator is approved as
+the single ordering definition for both structural correction publication and selection reading order. Two conditions travel with the
+acceptance: the counting-consumer safety argument in `WE-TECHNICAL-DEBT.md` §25 holds only while every prediction site counts a
+**validated private working state**, and must be re-established if a future architecture bypasses that gate; and the history architecture
+remains **undecided**, so nothing here pre-commits WE-M1.5 to per-command snapshots or inverse transformations. No further change to
+this ADR is authorized by the WE-M1.4 closure, which is documentation-only.

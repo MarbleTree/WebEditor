@@ -1,6 +1,6 @@
 # WE-M1.4.6 — Integration and Verification plan
 
-Revision: 1.2 | Date: 2026-12-08 | Status: **delivered — WP1–WP6 complete at the WE-M1.4.6 head; architectural acceptance and verification closure pending review**
+Revision: 1.3 | Date: 2026-12-08 | Status: **delivered and accepted — WP1–WP6 complete at the WE-M1.4.6 head, architecturally accepted and verification closed 2026-12-08, completing WE-M1.4 within its authorized scope**
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; normative
 `Docs/Document_JSON_Specification_v2_r0.4.md`; profile `urn:djson:schema:v2:r0.4:profile:m1-flow`. The pinned upstream
