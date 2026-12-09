@@ -1,10 +1,10 @@
 # WE-M1.4-P.1 — Playground Foundation: completion report
 
-**Revision:** 1.0 | **Date:** 2026-12-08 | **Status:** **P.1 implementation complete and verified locally; submitted for
-architectural review.** Implementation completion, architectural acceptance and verification closure remain distinct: the
-Playground foundation now exists and passes the full inherited and new verification set on this machine, but no P.1
-architectural acceptance has been recorded yet, and CI has not been observed on the pushed commit. **WE-M1.4-P.2 through
-WE-M1.4-P.4 remain proposed and not authorized**; WE-M1.5 and WE-M1.6 remain unauthorized.
+**Revision:** 1.1 | **Date:** 2026-12-09 | **Status:** **P.1 implementation complete and verified locally and on Linux CI;
+submitted for architectural review.** Implementation completion, architectural acceptance and verification closure remain
+distinct: the Playground foundation now exists and passes the full inherited and new verification set on this machine and
+on `ubuntu-24.04` (§12), but no P.1 architectural acceptance has been recorded yet. **WE-M1.4-P.2 through WE-M1.4-P.4
+remain proposed and not authorized**; WE-M1.5 and WE-M1.6 remain unauthorized.
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`.
@@ -168,7 +168,7 @@ mechanical form of "do not bundle a second engine instance".
 | L-05 | `dotnet test WebEditor.slnx` without `-p:WebEditorDevTooling=true` fails with a deliberate MSBuild error. This is intended isolation ergonomics, but it is a new command-shape requirement for contributors and for any editor test adapter. |
 | L-06 | The Playground artifact bundles the browser layer (D-P01-02). If P.2 promotes the browser layer to a shared runtime artifact, the duplication must be resolved then; it is not resolved now. |
 | L-07 | No performance measurement exists. The verification plan's seven-stage interaction-processing protocol is specified but unexecuted, because there is no interaction. |
-| L-08 | **The Playground browser suite's CI evidence is one commit later than the rest.** | Run 78 verified the P.1 head before `npm run test:playground` was wired into the host job; the run that verifies the head containing it is transcribed in §12 once observed. The suite was developed and observed only on Windows, so its Linux behaviour is established by CI rather than by local runs. |
+| L-08 | **The Playground browser suite was developed and observed on Windows first.** | It is now a CI step (`npm run test:playground` in the host job, with its own Chromium install) and run 79 reports **22 passed** on `ubuntu-24.04` in 26.3 s, so its Linux behaviour is established rather than assumed. |
 | L-09 | The `beforeinput` matrix in the interaction contract remains a point-in-time enumeration (P.0 limitation L-06 stands unchanged). |
 
 ## 10. Exit gate — assessed against the directive's §9
@@ -185,8 +185,8 @@ mechanical form of "do not bundle a second engine instance".
 | 8 | Presentation resource allowances enforced | **met** — oversize import, oversize projection (21,000 paragraphs, inside the engine's 1,000,000-node allowance) and inspector overflow all refused in a real browser |
 | 9 | Session replacement and disposal verified | **met** — replacement, projection-generation invalidation, idempotent disposal, and a post-detach status strip |
 | 10 | All inherited and new verification passes | **met locally** — 2,258 / 103, 129 .NET, 4 + 9 + 22 Playwright |
-| 11 | Linux CI passes | **met** — run 78 (`48370042998`) concluded `success` on `ubuntu-24.04` for head `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` (§12); the follow-up head that adds the Playground CI step is verified by the next run, transcribed there once observed |
-| 12 | Completion report and implementation committed and pushed | **met** — `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` and the CI follow-up commit are both on `origin/master` |
+| 11 | Linux CI passes | **met** — run 78 (`48370042998`) and run 79 (`48374807096`) both concluded `success` on `ubuntu-24.04`, the latter also running the 22 Playground browser tests (§12) |
+| 12 | Completion report and implementation committed and pushed | **met** — `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` and the CI follow-up commit `b0b33c8f9dbbcc57150dd762c1b5940f51344071` are both on `origin/master`; this revision's transcription commit is documentation-only |
 
 ## 11. TD-67 evidence
 
@@ -204,10 +204,26 @@ TD-67 is **not declared resolved**. Resolution requires architectural review of 
 | Run | Head | Conclusion |
 |---|---|---|
 | 78 (`48370042998`) | `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` | `success` — `engine` job: strict type check, engine build, fixture provenance, Vitest unit tests, Playwright smoke tests, live Blazor host interop; `host` job: engine publish, Playground publish, host build with the development tooling, host publish with the engine asset present, .NET tests, default-production isolation |
+| 79 (`48374807096`) | `b0b33c8f9dbbcc57150dd762c1b5940f51344071` | `success` — the same steps plus, in the `host` job, "Install Chromium for Playwright" and "Playground browser integration tests" |
 
 Run 78 is the exit-gate item 11 evidence for the P.1 implementation head. It did **not** include the Playground browser
-suite, which was wired into the host job afterwards; the run that verifies the head containing that step is transcribed
-here once observed.
+suite, which was wired into the host job afterwards. Run 79 verifies the head that contains that step, and its job log
+is the Playground suite's own CI evidence (verbatim, with the SHA-256 values elided):
+
+```
+[playground] /js/browser/index.mjs served (25558 chars), sha256 3da5b226… — identical to the artifact on disk
+[playground] /js/playground/index.mjs served (38475 chars), sha256 c742c09f… — identical to the artifact on disk
+Running 22 tests using 1 worker
+  22 passed (26.3s)
+```
+
+The same run's isolation step reports `ok` for every exclusion — `/playground`, `/engine-interop`, the browser artifact,
+the Playground artifact and the verification harness are neither published nor served, while the engine asset is published
+unchanged at 389,556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. So the 22 Playground
+browser tests and the production-isolation contract are both established on `ubuntu-24.04`, not only on Windows.
+
+The commit that adds this transcription is documentation-only and, by the convention recorded in the migration log, does
+not transcribe its own CI run.
 
 ## 13. Architectural checkpoint
 
