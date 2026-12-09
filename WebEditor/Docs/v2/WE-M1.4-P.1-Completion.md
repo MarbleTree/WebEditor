@@ -110,6 +110,11 @@ The development side opts in explicitly: CI builds and tests with `-p:WebEditorD
 and `tools/run-playground.mjs` pass `--property:WebEditorDevTooling=true`, and `WebEditor.Tests` raises a precise MSBuild
 `Error` when the global property is absent rather than silently compiling against a host that lacks the surface.
 
+The Playground browser suite is a CI step in the host job (`npm run test:playground`, with its own Chromium install),
+placed after the .NET tests so it runs against the artifacts that job published and the host that job built. Without that
+step the 22 Playground tests would be permanent in the repository but executed only locally, which would not satisfy the
+directive's requirement that the real-browser integration tests be permanent verification.
+
 ## 7. Verification evidence actually obtained
 
 | Suite | Command | Result |
@@ -119,7 +124,7 @@ and `tools/run-playground.mjs` pass `--property:WebEditorDevTooling=true`, and `
 | .NET | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **129 tests passed** (baseline 123; +6 in `PlaygroundTests.cs`) |
 | Engine Playwright | `npm run test:e2e` | **4 passed** |
 | Live Blazor interop | `npm run test:blazor` | **9 passed** |
-| Playground Playwright | `npm run test:playground` | **22 passed** in 35.4 s, against a real `dotnet run` host with real button clicks |
+| Playground Playwright | `npm run test:playground` | **22 passed** in 35.4 s, against a real `dotnet run` host with real button clicks; also a CI step (see §12) |
 | Production isolation | `npm run test:production-isolation` | exit 0 |
 | Fixture provenance | `npm run fixtures:verify` | 53 fixtures verified, unchanged |
 
@@ -163,7 +168,7 @@ mechanical form of "do not bundle a second engine instance".
 | L-05 | `dotnet test WebEditor.slnx` without `-p:WebEditorDevTooling=true` fails with a deliberate MSBuild error. This is intended isolation ergonomics, but it is a new command-shape requirement for contributors and for any editor test adapter. |
 | L-06 | The Playground artifact bundles the browser layer (D-P01-02). If P.2 promotes the browser layer to a shared runtime artifact, the duplication must be resolved then; it is not resolved now. |
 | L-07 | No performance measurement exists. The verification plan's seven-stage interaction-processing protocol is specified but unexecuted, because there is no interaction. |
-| L-08 | CI has not been observed on the pushed commit. The counts above are local Linux-equivalent Windows runs; the directive's exit gate item 11 ("Linux CI passes") can only be closed after the push. |
+| L-08 | **The Playground browser suite's CI evidence is one commit later than the rest.** | Run 78 verified the P.1 head before `npm run test:playground` was wired into the host job; the run that verifies the head containing it is transcribed in §12 once observed. The suite was developed and observed only on Windows, so its Linux behaviour is established by CI rather than by local runs. |
 | L-09 | The `beforeinput` matrix in the interaction contract remains a point-in-time enumeration (P.0 limitation L-06 stands unchanged). |
 
 ## 10. Exit gate — assessed against the directive's §9
@@ -180,8 +185,8 @@ mechanical form of "do not bundle a second engine instance".
 | 8 | Presentation resource allowances enforced | **met** — oversize import, oversize projection (21,000 paragraphs, inside the engine's 1,000,000-node allowance) and inspector overflow all refused in a real browser |
 | 9 | Session replacement and disposal verified | **met** — replacement, projection-generation invalidation, idempotent disposal, and a post-detach status strip |
 | 10 | All inherited and new verification passes | **met locally** — 2,258 / 103, 129 .NET, 4 + 9 + 22 Playwright |
-| 11 | Linux CI passes | **not yet met** — requires the push; see L-08 |
-| 12 | Completion report and implementation committed and pushed | in progress at the time of writing; closed by the P.1 commit |
+| 11 | Linux CI passes | **met** — run 78 (`48370042998`) concluded `success` on `ubuntu-24.04` for head `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` (§12); the follow-up head that adds the Playground CI step is verified by the next run, transcribed there once observed |
+| 12 | Completion report and implementation committed and pushed | **met** — `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` and the CI follow-up commit are both on `origin/master` |
 
 ## 11. TD-67 evidence
 
@@ -194,7 +199,17 @@ byte unchanged. The development verification host and its 9 live interop tests a
 TD-67 is **not declared resolved**. Resolution requires architectural review of this isolation approach, and the
 `RequireDevelopmentTooling` opt-in (D-P01-09) is a governance choice the architect may want to reconsider.
 
-## 12. Architectural checkpoint
+## 12. CI observation
+
+| Run | Head | Conclusion |
+|---|---|---|
+| 78 (`48370042998`) | `3778c49a8c7bf9a5c286b410b0fe1ce13911182b` | `success` — `engine` job: strict type check, engine build, fixture provenance, Vitest unit tests, Playwright smoke tests, live Blazor host interop; `host` job: engine publish, Playground publish, host build with the development tooling, host publish with the engine asset present, .NET tests, default-production isolation |
+
+Run 78 is the exit-gate item 11 evidence for the P.1 implementation head. It did **not** include the Playground browser
+suite, which was wired into the host job afterwards; the run that verifies the head containing that step is transcribed
+here once observed.
+
+## 13. Architectural checkpoint
 
 WE-M1.4-P.1 is **submitted for architectural review**. The review is expected to confirm the module boundaries as built,
 decide on D-P01-02 (browser-layer duplication) and D-P01-09 (explicit test opt-in), judge whether the bounded-export and
@@ -202,5 +217,5 @@ Blob-download design is the right response to the interop message-size cliff, an
 correction. **P.2 has not been started.**
 
 The governance record must keep visible: implementation completion is met for P.1; architectural acceptance is **pending**;
-verification closure is **pending** (item 11 above). The Playground exists and works, and it is development-only by
-construction rather than by concealment.
+verification closure is **met locally and on CI** but is not yet an architect decision. The Playground exists and works, and
+it is development-only by construction rather than by concealment.

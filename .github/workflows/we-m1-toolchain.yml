@@ -3,6 +3,9 @@ name: WE-M1 toolchain verification
 # WebEditor v2, milestones WE-M1.0 and WE-M1.1. Verifies both toolchains on Linux.
 # The engine job also runs the live Blazor browser interop test (npm run test:blazor), which starts
 # the real Blazor host and drives the engine through JS interop in a browser (finding M10-F06).
+# WE-M1.4-P.1: the host job also runs the Playground browser integration suite (npm run test:playground),
+# which starts the same kind of development host and drives the Playground page through real clicks, DOM
+# selection and downloads. It needs the host built with WebEditorDevTooling=true, which this job already builds.
 # The .NET job depends on the engine job only as an ordering signal: each job runs
 # in its own container with its own checkout, so the gitignored bundle produced by
 # the engine job is NOT visible to the .NET job. The .NET interop tests request
@@ -135,6 +138,18 @@ jobs:
 
       - name: .NET tests (xUnit, bUnit, Blazor JS interop)
         run: dotnet test WebEditor.slnx -p:WebEditorDevTooling=true
+
+      - name: Install Chromium for Playwright
+        working-directory: WebEditor/EditorEngine
+        run: npm exec playwright install chromium
+
+      - name: Playground browser integration tests
+        # WE-M1.4-P.1 (WP5): the real-browser Playground suite (e2e/playground) drives the live development host
+        # through actual button clicks, DOM selection and Blob downloads. run-playground.mjs builds and starts the
+        # host with the development tooling enabled, blocks until the served browser and Playground artifacts match
+        # the ones this job published, and stops the host afterwards.
+        working-directory: WebEditor/EditorEngine
+        run: npm run test:playground
 
       - name: Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)
         # Publishes with WebEditorDevTooling left at its default and asserts that the Playground route, the browser
