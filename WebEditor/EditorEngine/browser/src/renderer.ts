@@ -1,4 +1,4 @@
-// WE-M1.4-P.1 (WP3): the limited flow renderer.
+// WE-M1.4-P.1-R1 (F02, F03): the limited flow renderer and its projection accounting.
 //
 // The renderer reads a published snapshot through the public query surface only - `walk` for structure and
 // `inlineContentOf` for a block's own inline content - and projects it into freshly created DOM. It never writes
@@ -8,6 +8,24 @@
 // Two generations are tracked separately, as amendment F05 requires. The snapshot generation belongs to the session;
 // the projection generation belongs to this renderer and advances on every rebuild, so a DOM handle taken from a
 // rebuild of the *same* snapshot is still recognised as stale rather than silently reused.
+//
+// R1 F02 changes how the projection is sized. P.1 walked the snapshot with `maxNodes: null`, which materializes every
+// structural occurrence the canonical layer will publish before the presentation allowance is consulted, and then
+// counted elements only - never the text nodes, placeholder labels or table auxiliary elements the renderer also
+// creates. The renderer now:
+//   - applies the structural bound to the traversal itself, through `Snapshot.walk({ maxNodes })`, which is the
+//     accepted public bounded traversal surface and clamps a supplied budget down to the snapshot's own allowance;
+//   - charges a node budget before each allocation rather than after it, so an inline projection cannot be built
+//     in full and only then refused;
+//   - counts every node it generates by category, and keeps structural occurrences, generated DOM nodes, projected
+//     authored text and derived index entries as four separate domains;
+//   - verifies its own ledger against the tree it actually built, so an unaccounted node is a refusal rather than an
+//     unmeasured projection.
+//
+// The build is also a candidate (R1 F03): the active projection - root, identity, handle index and generation - is
+// replaced only when a build completes. A presentation refusal therefore leaves the page, the projected root and
+// every handle the caller holds exactly as they were, and there is no rollback path because nothing is adopted
+// speculatively.
 
 import type { Snapshot } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress, TraversalNode } from '../../src/traversal/types';
@@ -23,7 +41,7 @@ import {
     isExtensionName,
 } from './coverage';
 import { classifyHref, applyInertLinkAffordance } from './uriPolicy';
-import { PresentationAllowances, allowancesOf } from './limits';
+import { PresentationAllowances, allowancesOf, capText } from './limits';
 import { PlaygroundCode } from './codes';
 
 // The collision-free key of a structural path. The public engine entry point does not publish the engine's own
@@ -53,26 +71,118 @@ export interface RenderFault {
     detail: string;
 }
 
-/** The outcome of one projection build. */
+/**
+ * The closed set of node categories R1 F02 accounts for.
+ *
+ * `caret-affordance` is part of the inventory because an empty paragraph is a supported caret target and a later
+ * milestone may present one; P.1 generates none, and the category is reported at zero so a reader can tell "measured
+ * and absent" from "never measured".
+ */
+export const NODE_LEDGER_CATEGORIES = [
+    'structural-element',
+    'placeholder-element',
+    'placeholder-label',
+    'table-auxiliary',
+    'inline-wrapper',
+    'inline-text',
+    'caret-affordance',
+] as const;
+
+const ELEMENT_CATEGORIES: readonly string[] = [
+    'structural-element',
+    'placeholder-element',
+    'table-auxiliary',
+    'inline-wrapper',
+    'caret-affordance',
+];
+
+const TEXT_CATEGORIES: readonly string[] = [
+    'placeholder-label',
+    'inline-text',
+];
+
+/** The outcome of one projection build. R1 F02 separates the four accounting domains. */
 export interface RenderOutcome {
     ok: boolean;
     /** The projected root, or null when the build was refused. */
     root: HTMLElement | null;
-    /** The projection generation this outcome belongs to. */
+    /** The projection generation this outcome belongs to. Unchanged by a refusal (R1 F03). */
     projectionId: number;
-    /** Canonical structural occurrences the walk reported. */
+    /** Canonical structural occurrences the bounded traversal reported, including marks and inline occurrences. */
     nodes: number;
-    /** DOM elements this projection created. */
+    /** Every node this projection created, of every category. */
+    domNodes: number;
+    /** Elements among those nodes. */
     elements: number;
-    /** Code units of authored text carried into the projection. */
+    /** Text nodes among those nodes. */
+    textNodes: number;
+    /** Code units of authored text carried into the projection. Renderer-owned labels are not authored text. */
     textUnits: number;
+    /** Derived index entries the projection published for structural and inline addresses. */
+    indexEntries: number;
     /** Unsupported or opaque content replaced by a renderer-owned placeholder. */
     placeholders: number;
     /** Read-only structural projections (blockquote, group, list, table). */
     readOnly: number;
     /** Inert link affordances applied to projected runs. */
     linkAffordances: number;
+    /** R1 F02: per-category node accounting, with every category present even at zero. */
+    nodeLedger: { category: string; count: number }[];
     faults: RenderFault[];
+}
+
+/**
+ * The node budget for one build (R1 F02).
+ *
+ * `fits` is a check and charges nothing; `chargeOrFail` is the reservation an allocation site makes before it creates
+ * the node. Because the two are separate, a projection can be refused for a whole block before any of that block's
+ * DOM exists, which is the property the directive asks for.
+ */
+class ProjectionBudget {
+    private readonly counts = new Map<string, number>();
+
+    used = 0;
+    elements = 0;
+    textNodes = 0;
+
+    constructor(private readonly allowance: number) {
+        for (const category of NODE_LEDGER_CATEGORIES) {
+            this.counts.set(category, 0);
+        }
+    }
+
+    /** True when `count` more nodes still fit. Charges nothing. */
+    fits(count: number): boolean {
+        return count >= 0 && this.used + count <= this.allowance;
+    }
+
+    /** Reserve `count` nodes before the caller allocates them. */
+    chargeOrFail(count: number, category: string): boolean {
+        if (!this.fits(count)) {
+            return false;
+        }
+        this.used += count;
+        this.counts.set(category, (this.counts.get(category) ?? 0) + count);
+        if (ELEMENT_CATEGORIES.indexOf(category) >= 0) {
+            this.elements += count;
+        } else if (TEXT_CATEGORIES.indexOf(category) >= 0) {
+            this.textNodes += count;
+        }
+        return true;
+    }
+
+    /** The remaining allowance, for a refusal message that says how close the build got. */
+    remaining(): number {
+        return this.allowance - this.used;
+    }
+
+    ledger(): { category: string; count: number }[] {
+        const listed: { category: string; count: number }[] = [];
+        for (const category of NODE_LEDGER_CATEGORIES) {
+            listed.push({ category, count: this.counts.get(category) ?? 0 });
+        }
+        return listed;
+    }
 }
 
 /**
@@ -119,19 +229,35 @@ export const STYLESHEET_MARKER = 'data-we-renderer';
 
 export class FlowRenderer {
     private readonly allowances: PresentationAllowances;
+    private readonly allowanceFaults: string[];
 
+    // The active projection. Replaced only by a completed build (R1 F03).
     private root: HTMLElement | null = null;
     private generation = 0;
     private identity: string | null = null;
-    /** The elements this projection created, keyed by the structural path of the occurrence they project. */
     private handles = new Map<string, HTMLElement>();
+    private active: RenderOutcome | null = null;
+    /** The most recent build attempt, successful or refused, so the host can report why nothing changed. */
     private last: RenderOutcome | null = null;
-    private readonly allowanceFaults: string[];
+
+    // The build in progress. Never published unless it completes.
+    private budget: ProjectionBudget;
+    private candidateHandles: Map<string, HTMLElement> | null = null;
+    private candidateRoot: HTMLElement | null = null;
+    private indexEntries = 0;
 
     constructor(allowances?: Partial<PresentationAllowances> | null) {
+        // `allowancesOf` is idempotent over an already-resolved record, so a session may hand it its own effective
+        // record and the renderer enforces exactly the same gates, ceilings and defaults.
         const merged = allowancesOf(allowances ?? null);
         this.allowances = merged.allowances;
         this.allowanceFaults = merged.faults;
+        this.budget = new ProjectionBudget(this.allowances.maxProjectedNodes);
+    }
+
+    /** R1 F01: the effective allowances this renderer enforces, as a frozen record. */
+    allowancesEnforced(): PresentationAllowances {
+        return this.allowances;
     }
 
     /**
@@ -139,7 +265,8 @@ export class FlowRenderer {
      *
      * The previous projection is discarded rather than patched: amendment F05 requires that a rebuild invalidate old
      * DOM handles even when the snapshot did not change, and rebuilding from the snapshot is the only way to guarantee
-     * that. Nothing is attached to the caller's document until the whole build has passed its gates.
+     * that. Nothing is attached to the caller's document until the whole build has passed its gates, and the active
+     * projection is replaced only at the end of a build that completed (R1 F03).
      */
     render(snapshot: Snapshot): RenderOutcome {
         const faults: RenderFault[] = [];
@@ -148,79 +275,60 @@ export class FlowRenderer {
             // rather than being silently replaced by the default.
             faults.push({ code: 'oversizeProjection', detail: this.allowanceFaults[index] });
         }
-        this.detach();
 
-        // The walk is the read that sizes the work, so it is charged before any element is created. `maxNodes: null`
-        // asks for the snapshot's own canonical allowance; a truncated walk means the canonical document is larger than
-        // the engine will publish, and the presentation layer refuses rather than projecting a partial document.
-        const walked = snapshot.walk({ maxNodes: null });
-        if (!walked.ok || walked.truncated) {
+        const allowance = this.allowances.maxProjectedNodes;
+        this.budget = new ProjectionBudget(allowance);
+        this.candidateHandles = new Map<string, HTMLElement>();
+        this.candidateRoot = null;
+        this.indexEntries = 0;
+
+        // R1 F02: the structural bound is applied to the traversal rather than to a fully materialized walk. The
+        // snapshot publishes its own node count as a scalar, so an over-bound document costs a comparison instead of
+        // a walk; the bounded walk then proves that count against the traversal the projection is built from.
+        const structural = snapshot.structuralNodeCount();
+        if (structural > allowance) {
+            faults.push({
+                code: 'oversizeProjection',
+                detail: structural + ' structural occurrences exceed the projection allowance of ' + allowance,
+            });
+            return this.refused(faults, structural, 0, 0, 0, 0);
+        }
+
+        // `Snapshot.walk` clamps a supplied budget down to the snapshot's own allowance and never up, so a budget of
+        // allowance + 1 is the boundary probe: a document that fits is walked whole, and one that does not stops
+        // inside the traversal instead of after it.
+        const probe = allowance + 1 < snapshot.limits.maxNodes ? allowance + 1 : snapshot.limits.maxNodes;
+        const walked = snapshot.walk({ maxNodes: probe });
+        if (!walked.ok) {
             faults.push({
                 code: 'oversizeProjection',
                 detail: walked.truncated
                     ? 'the snapshot reports more structural occurrences than its own allowance publishes'
-                    : 'the structural walk refused: ' + walked.diagnostics.map((finding) => finding.code + ': ' + finding.message).join('; '),
+                    : 'the structural walk refused: ' + walked.diagnostics
+                        .map((finding) => finding.code + ': ' + finding.message).join('; '),
             });
-            return this.refused(faults, walked.nodes.length, 0, 0, 0, 0, 0);
+            return this.refused(faults, walked.nodes.length, 0, 0, 0, 0);
         }
-
-        if (walked.nodes.length > this.allowances.maxProjectedNodes) {
+        // `truncated` is the traversal's own signal that its diagnostic window was cut. A partial traversal is never
+        // presented as a complete document, whatever else the result claims.
+        if (walked.truncated) {
             faults.push({
                 code: 'oversizeProjection',
-                detail: walked.nodes.length + ' structural occurrences exceed the projection allowance of '
-                    + this.allowances.maxProjectedNodes,
+                detail: 'the structural walk returned a truncated result; a partial document is never presented as complete',
             });
-            return this.refused(faults, walked.nodes.length, 0, 0, 0, 0, 0);
+            return this.refused(faults, walked.nodes.length, 0, 0, 0, 0);
+        }
+        if (walked.nodes.length > allowance) {
+            faults.push({
+                code: 'oversizeProjection',
+                detail: walked.nodes.length + ' structural occurrences exceed the projection allowance of ' + allowance,
+            });
+            return this.refused(faults, walked.nodes.length, 0, 0, 0, 0);
         }
 
-        // Pass one: read every block's inline content and charge the text allowance before building anything. Each
-        // block is therefore read from the snapshot exactly once.
-        const outcomes = new Map<string, InlineContentOutcome>();
-        const blockKeys: string[] = [];
         let textUnits = 0;
-        let overText = false;
-
-        for (let index = 0; index < walked.nodes.length; index += 1) {
-            const node = walked.nodes[index];
-            if (node.kind !== 'block') {
-                continue;
-            }
-            const key = pathKeyOf(node.address.path);
-            if (key === null) {
-                continue;
-            }
-            const outcome = snapshot.inlineContentOf(node.address);
-            outcomes.set(key, outcome);
-            blockKeys.push(key);
-
-            for (let at = 0; at < outcome.occurrences.length; at += 1) {
-                textUnits += outcome.occurrences[at].text.length;
-                if (textUnits > this.allowances.maxProjectedTextCodeUnits) {
-                    overText = true;
-                    break;
-                }
-            }
-            if (overText) {
-                break;
-            }
-        }
-
-        if (overText) {
-            faults.push({
-                code: 'oversizeProjection',
-                detail: 'authored text exceeds the projection allowance of ' + this.allowances.maxProjectedTextCodeUnits + ' code units',
-            });
-            return this.refused(faults, walked.nodes.length, 0, textUnits, 0, 0, 0);
-        }
-
-        // Pass two: build.
-        this.generation += 1;
-        this.identity = snapshot.identity;
-
-        let elements = 0;
         let placeholders = 0;
         let readOnly = 0;
-        let linkAffordances = 0;
         let aborted = false;
 
         // The ancestor chain of the occurrence being projected. A table is the only occurrence whose children go
@@ -258,20 +366,68 @@ export class FlowRenderer {
                 }
             }
 
-            const element = this.createStructuralElement(node, outcomes);
-            if (element === null) {
-                // A kind the coverage tables do not describe. Refuse rather than invent a projection for it.
-                faults.push({ code: 'oversizeProjection', detail: 'unprojectable structural kind: ' + node.kind });
+            // A block's own inline content is read once, at the block. The occurrences it returns are charged - as
+            // nodes and as authored text - before any of that block's DOM exists, so an inline projection that
+            // cannot fit is refused rather than built and then counted.
+            //
+            // R1 F02 limitation, reported rather than worked around: `Snapshot.inlineContentOf` is the accepted public
+            // query for a block's inline content, and it accepts no bound narrower than the whole block - its only
+            // resource limit is the canonical model limit already enforced at publication. The presentation budget
+            // therefore applies to the read's *result*, not to its cost, and the block is charged before allocation.
+            // A narrower bound would need a new engine API, which this milestone does not authorize.
+            let inline: InlineContentOutcome | null = null;
+            let projected: InlineOccurrenceRecord[] | null = null;
+            if (node.kind === 'block') {
+                inline = snapshot.inlineContentOf(node.address);
+                projected = this.projectedInlineOf(inline);
+                if (projected !== null) {
+                    let blockNodes = 0;
+                    let blockUnits = 0;
+                    for (let at = 0; at < projected.length; at += 1) {
+                        blockNodes += this.inlineNodeCost(projected[at]);
+                        blockUnits += projected[at].text.length;
+                    }
+                    if (textUnits + blockUnits > this.allowances.maxProjectedTextCodeUnits) {
+                        faults.push({
+                            code: 'oversizeProjection',
+                            detail: 'authored text exceeds the projection allowance of '
+                                + this.allowances.maxProjectedTextCodeUnits + ' code units',
+                        });
+                        aborted = true;
+                        break;
+                    }
+                    if (!this.budget.fits(blockNodes)) {
+                        faults.push({
+                            code: 'oversizeProjection',
+                            detail: 'a block inline projection of ' + blockNodes + ' nodes does not fit the remaining '
+                                + 'projection allowance of ' + this.budget.remaining(),
+                        });
+                        aborted = true;
+                        break;
+                    }
+                    textUnits += blockUnits;
+                }
+            }
+
+            // A placeholder block projects an element plus its label text node; any other structural occurrence
+            // projects one element. This is a prediction only - `createStructuralElement` and the builders beneath it
+            // make the actual reservation through `tag` and `textNode`, so the ledger can never double-count a node
+            // the DOM does not contain.
+            const label = this.placeholderLabelOf(node, inline);
+            const elementNodes = label === null ? 1 : 2;
+            if (!this.budget.fits(elementNodes)) {
+                faults.push({
+                    code: 'oversizeProjection',
+                    detail: 'projection exceeded the node allowance of ' + allowance + ' before allocating a ' + node.kind,
+                });
                 aborted = true;
                 break;
             }
 
-            elements += 1;
-            if (elements > this.allowances.maxProjectedNodes) {
-                faults.push({
-                    code: 'oversizeProjection',
-                    detail: 'projection exceeded the element allowance of ' + this.allowances.maxProjectedNodes,
-                });
+            const element = this.createStructuralElement(node, inline, label);
+            if (element === null) {
+                // A kind the coverage tables do not describe. Refuse rather than invent a projection for it.
+                faults.push({ code: 'oversizeProjection', detail: 'unprojectable structural kind: ' + node.kind });
                 aborted = true;
                 break;
             }
@@ -286,71 +442,103 @@ export class FlowRenderer {
                 break;
             }
 
-            this.handles.set(pathKeyOf(node.address.path) ?? '', element);
+            this.claimHandle(pathKeyOf(node.address.path), element);
 
-            if (element.classList.contains('we-placeholder')) {
+            if (label !== null) {
                 placeholders += 1;
             }
             if (element.classList.contains('we-readonly')) {
                 readOnly += 1;
             }
 
-            if (node.kind === 'block') {
-                const outcome = outcomes.get(pathKeyOf(node.address.path) ?? '');
-                const filled = outcome === undefined ? null : outcome;
-                if (filled !== null) {
-                    const created = this.fillInlineContent(element, filled);
-                    elements += created;
-                    if (elements > this.allowances.maxProjectedNodes) {
-                        faults.push({
-                            code: 'oversizeProjection',
-                            detail: 'projection exceeded the element allowance of ' + this.allowances.maxProjectedNodes,
-                        });
-                        aborted = true;
-                        break;
-                    }
+            if (projected !== null) {
+                const created = this.fillInlineContent(element, projected);
+                if (created !== projected.length) {
+                    faults.push({
+                        code: 'oversizeProjection',
+                        detail: 'projection exceeded the node allowance of ' + allowance + ' inside a block projection',
+                    });
+                    aborted = true;
+                    break;
                 }
             }
 
             const entry: Slot = { depth: node.depth, element, columnSlot: null, rowSlot: null };
             if (element.classList.contains('we-table')) {
+                // The column and row groups are renderer-generated presentation nodes a structural count would never
+                // predict, which is why they carry their own ledger category.
+                if (!this.budget.chargeOrFail(2, 'table-auxiliary')) {
+                    faults.push({
+                        code: 'oversizeProjection',
+                        detail: 'projection exceeded the node allowance of ' + allowance + ' at a table row and column group',
+                    });
+                    aborted = true;
+                    break;
+                }
                 const colgroup = document.createElement('colgroup');
                 const tbody = document.createElement('tbody');
                 colgroup.setAttribute('data-we-role', 'column-group');
                 tbody.setAttribute('data-we-role', 'row-group');
                 element.appendChild(colgroup);
                 element.appendChild(tbody);
-                elements += 2;
                 entry.columnSlot = colgroup;
                 entry.rowSlot = tbody;
             }
             stack.push(entry);
 
             if (node.depth === 0) {
-                this.root = element;
+                this.candidateRoot = element;
             }
         }
 
         if (aborted) {
-            this.detach();
-            return this.refused(faults, walked.nodes.length, elements, textUnits, placeholders, readOnly, linkAffordances);
+            return this.refused(faults, walked.nodes.length, textUnits, placeholders, readOnly, 0);
         }
 
-        linkAffordances = this.countLinkAffordances();
+        if (this.candidateRoot === null) {
+            faults.push({ code: 'oversizeProjection', detail: 'the traversal produced no root projection' });
+            return this.refused(faults, walked.nodes.length, textUnits, placeholders, readOnly, 0);
+        }
+
+        const linkAffordances = this.countLinkAffordances(this.candidateRoot);
+
+        // R1 F02: the ledger is checked against the tree that was actually built. A node the renderer created without
+        // charging it would otherwise be an unmeasured projection, so a mismatch is a refusal rather than a report.
+        const built = this.countNodes(this.candidateRoot);
+        if (built !== this.budget.used) {
+            faults.push({
+                code: 'oversizeProjection',
+                detail: 'projection accounting mismatch: ' + built + ' nodes built against ' + this.budget.used + ' accounted',
+            });
+            return this.refused(faults, walked.nodes.length, textUnits, placeholders, readOnly, linkAffordances);
+        }
+
+        // Commit. This is the only place the active projection changes: the candidate root, its identity and its
+        // handle index are adopted together, and the projection generation advances.
+        this.releasePreviousRoot();
+        this.root = this.candidateRoot;
+        this.identity = snapshot.identity;
+        this.handles = this.candidateHandles;
+        this.generation += 1;
 
         const outcome: RenderOutcome = {
             ok: true,
             root: this.root,
             projectionId: this.generation,
             nodes: walked.nodes.length,
-            elements,
+            domNodes: this.budget.used,
+            elements: this.budget.elements,
+            textNodes: this.budget.textNodes,
             textUnits,
+            indexEntries: this.indexEntries,
             placeholders,
             readOnly,
             linkAffordances,
+            nodeLedger: this.budget.ledger(),
             faults,
         };
         this.last = outcome;
+        this.active = outcome;
         return outcome;
     }
 
@@ -391,126 +579,185 @@ export class FlowRenderer {
         return this.last;
     }
 
+    /**
+     * R1 F03: the outcome of the projection that is actually in force.
+     *
+     * Distinct from `lastOutcome()` because the most recent attempt may have been refused: the counts the host shows
+     * and the root it can re-attach belong to the projection on the page, not to the attempt that failed.
+     */
+    activeOutcome(): RenderOutcome | null {
+        return this.active;
+    }
+
     /** Detach the projection and release every DOM handle it held. */
     dispose(): void {
         this.detach();
         this.last = null;
+        this.active = null;
     }
 
     private detach(): void {
-        if (this.root !== null) {
-            const parent = this.root.parentNode;
-            if (parent !== null) {
-                parent.removeChild(this.root);
-            }
-        }
+        this.releasePreviousRoot();
         this.root = null;
         this.identity = null;
-        this.handles.clear();
+        this.handles = new Map<string, HTMLElement>();
+        this.active = null;
     }
 
-    private refused(faults: RenderFault[], nodes: number, elements: number, textUnits: number,
-        placeholders: number, readOnly: number, linkAffordances: number): RenderOutcome {
-        this.detach();
+    /** Take the active root off the page, if something else put it there. */
+    private releasePreviousRoot(): void {
+        if (this.root === null) {
+            return;
+        }
+        const parent = this.root.parentNode;
+        if (parent !== null) {
+            parent.removeChild(this.root);
+        }
+    }
+
+    /**
+     * Report a refused build without touching the active projection (R1 F03).
+     *
+     * The counts describe the attempt, so a developer can see how far the build got, and `projectionId` is the
+     * generation still in force rather than a generation that never happened.
+     */
+    private refused(faults: RenderFault[], nodes: number, textUnits: number, placeholders: number,
+        readOnly: number, linkAffordances: number): RenderOutcome {
         const outcome: RenderOutcome = {
             ok: false,
             root: null,
             projectionId: this.generation,
             nodes,
-            elements,
+            domNodes: this.budget.used,
+            elements: this.budget.elements,
+            textNodes: this.budget.textNodes,
             textUnits,
+            indexEntries: this.indexEntries,
             placeholders,
             readOnly,
             linkAffordances,
+            nodeLedger: this.budget.ledger(),
             faults,
         };
-        // A refusal is still the most recent build, so the host can report why nothing is on the page.
+        // A refusal is still the most recent build, so the host can report why nothing changed.
         this.last = outcome;
         return outcome;
     }
 
-    private createStructuralElement(node: TraversalNode, outcomes: Map<string, InlineContentOutcome>): HTMLElement | null {
+    /** Record one derived index entry for a projected node. */
+    private claimHandle(key: string | null, element: HTMLElement): void {
+        if (key === null || this.candidateHandles === null) {
+            return;
+        }
+        this.candidateHandles.set(key, element);
+        this.indexEntries += 1;
+    }
+
+    private createStructuralElement(node: TraversalNode, inline: InlineContentOutcome | null,
+        label: string | null): HTMLElement | null {
         switch (node.kind) {
             case 'document':
-                return this.tag('div', 'we-flow', 'flow');
+                return this.tag('div', 'we-flow', 'flow', 'structural-element');
             case 'section':
-                return this.tag('div', 'we-section', 'section', node.contentId);
+                return this.tag('div', 'we-section', 'section', 'structural-element', node.contentId);
             case 'block':
-                return this.blockElement(node, outcomes);
+                return this.blockElement(node, inline, label);
             case 'list-item':
-                return this.tag('li', 'we-list-item', 'list-item', node.contentId);
+                return this.tag('li', 'we-list-item', 'list-item', 'structural-element', node.contentId);
             case 'table-row':
-                return this.tag('tr', 'we-table-row', 'table-row', node.contentId);
+                return this.tag('tr', 'we-table-row', 'table-row', 'structural-element', node.contentId);
             case 'table-column':
-                return this.tag('col', 'we-table-column', 'table-column');
+                return this.tag('col', 'we-table-column', 'table-column', 'structural-element');
             case 'table-cell':
-                return this.tag('td', 'we-table-cell', 'table-cell', node.contentId);
+                return this.tag('td', 'we-table-cell', 'table-cell', 'structural-element', node.contentId);
             default:
                 return null;
         }
     }
 
-    private blockElement(node: TraversalNode, outcomes: Map<string, InlineContentOutcome>): HTMLElement {
-        const key = pathKeyOf(node.address.path);
-        const outcome = key === null ? undefined : outcomes.get(key);
-        const blockType = outcome === undefined ? '' : outcome.blockType;
-
+    /**
+     * The renderer-owned placeholder label for a block, or null when the kind projects a real element.
+     *
+     * This is the single definition of "this block is a placeholder": the budget charge and the element builder both
+     * read it, so the accounting cannot disagree with the DOM about which blocks carry a label text node.
+     */
+    private placeholderLabelOf(node: TraversalNode, inline: InlineContentOutcome | null): string | null {
+        if (node.kind !== 'block') {
+            return null;
+        }
+        const blockType = inline === null ? '' : inline.blockType;
         const coverage = Object.prototype.hasOwnProperty.call(BLOCK_COVERAGE, blockType)
             ? BLOCK_COVERAGE[blockType]
             : null;
-
-        // An `ext:` block, an unknown block name and a block the coverage tables do not describe all project the
-        // same way: a placeholder. Rendering support is never inferred from a name (RenderingCoverage §5). A
-        // placeholder is block-level because an extension block may legitimately nest blocks, and those children
-        // still have to be projected somewhere.
         if (coverage === null) {
-            return this.placeholder(node.contentId, isExtensionName(blockType) ? '[extension]' : '[unsupported]');
+            return isExtensionName(blockType) ? '[extension]' : '[unsupported]';
         }
-
         if (coverage.render === BLOCK_RENDER.placeholder) {
-            return this.placeholder(node.contentId, '[' + blockType + ']');
+            return '[' + blockType + ']';
+        }
+        return null;
+    }
+
+    private blockElement(node: TraversalNode, inline: InlineContentOutcome | null, label: string | null): HTMLElement | null {
+        if (label !== null) {
+            // An `ext:` block, an unknown block name and a block the coverage tables do not describe all project the
+            // same way: a placeholder. Rendering support is never inferred from a name (RenderingCoverage §5). A
+            // placeholder is block-level because an extension block may legitimately nest blocks, and those children
+            // still have to be projected somewhere.
+            return this.placeholder(node.contentId, label);
         }
 
-        const readOnly = coverage.render === BLOCK_RENDER.readOnly;
-        let element: HTMLElement;
+        const blockType = inline === null ? '' : inline.blockType;
+        const coverage = Object.prototype.hasOwnProperty.call(BLOCK_COVERAGE, blockType)
+            ? BLOCK_COVERAGE[blockType]
+            : null;
+        const readOnly = coverage !== null && coverage.render === BLOCK_RENDER.readOnly;
+        let element: HTMLElement | null;
 
         switch (blockType) {
             case 'paragraph':
-                element = this.tag('p', 'we-paragraph', 'block', node.contentId);
+                element = this.tag('p', 'we-paragraph', 'block', 'structural-element', node.contentId);
                 break;
             case 'heading':
                 // The heading level is not published through the read surface, so no level is invented: the
                 // projection is a styled block, and the limitation is recorded rather than papered over.
-                element = this.tag('div', 'we-heading', 'block', node.contentId);
+                element = this.tag('div', 'we-heading', 'block', 'structural-element', node.contentId);
                 break;
             case 'code':
-                element = this.tag('pre', 'we-code', 'block', node.contentId);
+                element = this.tag('pre', 'we-code', 'block', 'structural-element', node.contentId);
                 break;
             case 'blockquote':
-                element = this.tag('blockquote', 'we-blockquote', 'block', node.contentId);
+                element = this.tag('blockquote', 'we-blockquote', 'block', 'structural-element', node.contentId);
                 break;
             case 'group':
-                element = this.tag('div', 'we-group', 'block', node.contentId);
+                element = this.tag('div', 'we-group', 'block', 'structural-element', node.contentId);
                 break;
             case 'list':
                 // Ordered and unordered lists are not distinguishable through the read surface either.
-                element = this.tag('ul', 'we-list', 'block', node.contentId);
+                element = this.tag('ul', 'we-list', 'block', 'structural-element', node.contentId);
                 break;
             case 'table':
-                element = this.tag('table', 'we-table', 'block', node.contentId);
+                element = this.tag('table', 'we-table', 'block', 'structural-element', node.contentId);
                 break;
             default:
-                element = this.tag('div', 'we-block', 'block', node.contentId);
+                element = this.tag('div', 'we-block', 'block', 'structural-element', node.contentId);
                 break;
         }
 
+        if (element === null) {
+            return null;
+        }
         if (readOnly) {
             element.classList.add('we-readonly');
         }
         return element;
     }
 
-    private tag(tag: string, className: string, role: string, contentId?: string): HTMLElement {
+    /** Create one element, charging the budget first so no allocation happens outside the ledger. */
+    private tag(tag: string, className: string, role: string, category: string, contentId?: string): HTMLElement | null {
+        if (!this.budget.chargeOrFail(1, category)) {
+            return null;
+        }
         const element = document.createElement(tag);
         element.className = className;
         element.setAttribute('data-we-role', role);
@@ -522,47 +769,95 @@ export class FlowRenderer {
         return element;
     }
 
-    private placeholder(contentId: string, label: string): HTMLElement {
-        const element = this.tag('div', 'we-placeholder', 'placeholder', contentId);
+    /** Create one text node, charging the budget first. */
+    private textNode(text: string, category: string): Text | null {
+        if (!this.budget.chargeOrFail(1, category)) {
+            return null;
+        }
+        return document.createTextNode(text);
+    }
+
+    private placeholder(contentId: string, label: string): HTMLElement | null {
+        const element = this.tag('div', 'we-placeholder', 'placeholder', 'placeholder-element', contentId);
+        if (element === null) {
+            return null;
+        }
         // The label is renderer-owned and drawn from a closed vocabulary, so authored content cannot reach the page
         // through it. Its length is bounded by the label allowance (allowance F07.4).
-        const text = label.length > this.allowances.maxLabelChars
-            ? label.substring(0, this.allowances.maxLabelChars)
-            : label;
-        element.appendChild(document.createTextNode(text));
+        const capped = capText(label, this.allowances.maxLabelChars).text;
+        const text = this.textNode(capped, 'placeholder-label');
+        if (text === null) {
+            return null;
+        }
+        element.appendChild(text);
         return element;
     }
 
     /**
-     * Project a flow block's own inline occurrences into its element.
+     * The occurrences of a block that are projected as flow text, or null when they are not.
      *
-     * Read-only and placeholder blocks carry no projected inline content of their own, so this returns zero for
-     * them rather than presenting their content as editable text.
+     * Read-only and placeholder blocks carry no projected inline content of their own. This is the single gate the
+     * cost model, the text charge and the builder all share, so a block cannot be charged for text it will not show.
      */
-    private fillInlineContent(element: HTMLElement, outcome: InlineContentOutcome): number {
+    private projectedInlineOf(outcome: InlineContentOutcome): InlineOccurrenceRecord[] | null {
         const blockType = outcome.blockType;
         const coverage = Object.prototype.hasOwnProperty.call(BLOCK_COVERAGE, blockType)
             ? BLOCK_COVERAGE[blockType]
             : null;
         if (coverage === null || coverage.render !== BLOCK_RENDER.flow) {
-            return 0;
+            return null;
         }
+        return outcome.occurrences;
+    }
 
+    /**
+     * The nodes one inline occurrence will generate, exactly as `inlineElement` generates them.
+     *
+     * A wrapper plus its text node for a run or a tab, a bare `br` for a line break, a placeholder element plus its
+     * label otherwise. The equality between this prediction and the actual DOM is proved by the accounting check at
+     * the end of every build, so the two definitions cannot drift apart silently.
+     */
+    private inlineNodeCost(occurrence: InlineOccurrenceRecord): number {
+        const coverage = Object.prototype.hasOwnProperty.call(INLINE_COVERAGE, occurrence.type)
+            ? INLINE_COVERAGE[occurrence.type]
+            : null;
+        if (coverage === null) {
+            return 2;
+        }
+        switch (coverage.render) {
+            case 'text':
+                return 2;
+            case 'break':
+                return 1;
+            case 'tab':
+                return 2;
+            default:
+                return 2;
+        }
+    }
+
+    /**
+     * Project a flow block's own inline occurrences into its element.
+     *
+     * Returns the number of occurrences projected. A short count means the node allowance ran out mid-block, which
+     * the caller treats as a refusal; the candidate is discarded, so no partial block is ever presented.
+     */
+    private fillInlineContent(element: HTMLElement, occurrences: InlineOccurrenceRecord[]): number {
         let created = 0;
-        for (let index = 0; index < outcome.occurrences.length; index += 1) {
-            const occurrence = outcome.occurrences[index];
+        for (let index = 0; index < occurrences.length; index += 1) {
+            const occurrence = occurrences[index];
             const child = this.inlineElement(occurrence);
-            element.appendChild(child);
-            const key = pathKeyOf(occurrence.address.path);
-            if (key !== null) {
-                this.handles.set(key, child);
+            if (child === null) {
+                return created;
             }
+            element.appendChild(child);
+            this.claimHandle(pathKeyOf(occurrence.address.path), child);
             created += 1;
         }
         return created;
     }
 
-    private inlineElement(occurrence: InlineOccurrenceRecord): HTMLElement {
+    private inlineElement(occurrence: InlineOccurrenceRecord): HTMLElement | null {
         const coverage = Object.prototype.hasOwnProperty.call(INLINE_COVERAGE, occurrence.type)
             ? INLINE_COVERAGE[occurrence.type]
             : null;
@@ -573,20 +868,34 @@ export class FlowRenderer {
 
         switch (coverage.render) {
             case 'text': {
-                const element = this.tag('span', 'we-run', 'run');
-                element.appendChild(document.createTextNode(occurrence.text));
+                const element = this.tag('span', 'we-run', 'run', 'inline-wrapper');
+                if (element === null) {
+                    return null;
+                }
+                const text = this.textNode(occurrence.text, 'inline-text');
+                if (text === null) {
+                    return null;
+                }
+                element.appendChild(text);
                 this.applyMarks(element, occurrence.marks);
                 return element;
             }
             case 'break':
-                return this.tag('br', 'we-break', 'break');
+                return this.tag('br', 'we-break', 'break', 'inline-wrapper');
             case 'tab': {
                 // A presentation-only label. The canonical tab inline is not replaced by a literal tab character
                 // (amendment F04.7), and the label is not canonical content (amendment F06.4).
-                const element = this.tag('span', 'we-tab', 'tab');
+                const element = this.tag('span', 'we-tab', 'tab', 'inline-wrapper');
+                if (element === null) {
+                    return null;
+                }
                 element.setAttribute('aria-hidden', 'true');
                 // A renderer-owned glyph, not a literal tab character and not canonical content.
-                element.appendChild(document.createTextNode('\u2192'));
+                const glyph = this.textNode('\u2192', 'inline-text');
+                if (glyph === null) {
+                    return null;
+                }
+                element.appendChild(glyph);
                 return element;
             }
             default:
@@ -691,10 +1000,24 @@ export class FlowRenderer {
         }
     }
 
-    private countLinkAffordances(): number {
-        if (this.root === null) {
-            return 0;
+    private countLinkAffordances(root: HTMLElement): number {
+        return root.querySelectorAll('[data-we-link]').length;
+    }
+
+    /**
+     * Count the nodes of the tree that was actually built, bounded by the allowance plus one.
+     *
+     * Used only to prove the ledger. The bound means a runaway tree costs one extra visit rather than an unbounded
+     * walk, and a mismatch is reported as a refusal.
+     */
+    private countNodes(node: Node): number {
+        let count = 1;
+        for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+            count += this.countNodes(child);
+            if (count > this.allowances.maxProjectedNodes + 1) {
+                return count;
+            }
         }
-        return this.root.querySelectorAll('[data-we-link]').length;
+        return count;
     }
 }

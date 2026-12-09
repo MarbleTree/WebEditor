@@ -8,6 +8,17 @@
 // P.1 is read-only by decision: there is no mutation dispatch here, no DOM selection integration and no fabricated
 // initial caret. The session deliberately has no method that could change a document, which is what makes the read-only
 // posture a structural fact rather than a UI convention.
+//
+// R1 F03 changes how a replacement is adopted. P.1 installed the candidate snapshot, projected it, and rolled the
+// adoption back by re-projecting the previous snapshot when the projection was refused - which moved the projection
+// generation and replaced every DOM handle the caller held, for an open that was rejected. The session now prepares
+// first: the candidate snapshot is projected, and only a completed projection is committed together with the snapshot.
+// A refusal leaves the snapshot, both generations, the projected root and every handle exactly as they were, and
+// publishes a bounded refusal diagnostic and nothing else.
+//
+// R1 F01 also fixes what the session owns: allowances are resolved once into a frozen effective record, and that same
+// record - not a caller-supplied copy of it - is handed to the renderer and the diagnostic collector, so the three
+// layers enforce identical gates and no caller can widen one through a reference it still holds.
 
 import type { Snapshot, SnapshotResult } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress } from '../../src/traversal/types';
@@ -15,10 +26,25 @@ import type { Finding } from '../../src/validation/diagnostics';
 import type { RenderOutcome, RenderFault } from './renderer';
 
 import { FlowRenderer } from './renderer';
-import { DiagnosticsCollector } from './diagnostics';
-import { PresentationAllowances, allowancesOf, utf8Length } from './limits';
+import { DiagnosticSummary, DiagnosticsCollector } from './diagnostics';
+import { PresentationAllowances, allowancesOf, capText, utf8Length } from './limits';
 import { PlaygroundCode, codeText } from './codes';
 import { EngineModule, isEngineModule } from './engine';
+
+/**
+ * An engine finding bounded for display (R1 F06).
+ *
+ * The shape belongs to the browser layer rather than the engine because the truncation indicators are this layer's
+ * concern: the engine reports what it found, and the Playground reports how much of it it was allowed to show.
+ */
+export interface BoundedFinding {
+    code: string;
+    severity: string;
+    message: string;
+    messageTruncated: boolean;
+    path: string | null;
+    pathTruncated: boolean;
+}
 
 /** What one open attempt did. Every field is a scalar or an engine finding, so the outcome can be displayed safely. */
 export interface OpenOutcome {
@@ -28,7 +54,7 @@ export interface OpenOutcome {
     /** A Playground-layer code when this layer refused, otherwise null. */
     code: PlaygroundCode | null;
     /** The engine's own findings, bounded for display. Never used to decide anything. */
-    findings: Finding[];
+    findings: BoundedFinding[];
     /** The snapshot generation now in force. Unchanged when the open was refused. */
     snapshotGeneration: number;
     /** The projection generation now in force. Unchanged when the open was refused. */
@@ -171,38 +197,32 @@ export class EditorSession {
             };
         }
 
-        // Adoption. The renderer is told about the new snapshot by a fresh projection, which advances the projection
-        // generation as well: a projection rebuild invalidates old DOM handles even when the snapshot did not change
-        // (amendment F05). The prior state is captured first, because a presentation refusal has to be atomic too
-        // (allowance F07): refusing to display a document must not leave the session holding it while the page shows
-        // nothing.
-        const previousSnapshot = this.snapshot;
-        const previousGeneration = this.snapshotGeneration;
-
-        this.snapshot = created.snapshot;
-        this.snapshotGeneration += 1;
-
+        // R1 F03: prepare, then commit. The candidate snapshot is projected *before* anything about the session changes,
+        // so a presentation refusal cannot adopt a document it has decided not to show, and it cannot disturb the
+        // projection that is already in force. There is no rollback path because nothing is adopted speculatively.
         const render = this.renderer.render(created.snapshot);
         if (!render.ok) {
-            // Roll the adoption back and re-project the document the session was already showing. The re-projection
-            // is a fresh projection, so its handles are new and its generation moves, which is exactly what amendment
-            // F05 requires of a rebuild.
-            this.snapshot = previousSnapshot;
-            this.snapshotGeneration = previousGeneration;
-            const restored = previousSnapshot === null ? null : this.renderer.render(previousSnapshot);
+            // Nothing moved: the owned snapshot, its generation, the projection generation, the projected root and
+            // every DOM handle the caller holds are exactly as they were. Only a bounded refusal diagnostic is
+            // published, and the candidate snapshot is left for the caller to release.
             this.diagnostics.record('open', render.faults[0].code, render.faults[0].detail,
-                previousGeneration, this.renderer.projectionId());
+                this.snapshotGeneration, this.renderer.projectionId());
             return {
                 ok: false,
                 classification: 'playground',
                 code: render.faults[0].code,
                 findings: [],
-                snapshotGeneration: previousGeneration,
+                snapshotGeneration: this.snapshotGeneration,
                 projectionGeneration: this.renderer.projectionId(),
                 nodeCount: loaded.nodeCount,
-                render: restored,
+                render: null,
             };
         }
+
+        // Commit. The validated candidate snapshot and its completed projection are adopted together, in one step, so
+        // there is no interval in which the session holds a document the page is not showing.
+        this.snapshot = created.snapshot;
+        this.snapshotGeneration += 1;
 
         this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
             this.snapshotGeneration, render.projectionId);
@@ -253,7 +273,7 @@ export class EditorSession {
      * sequence the accepted engine would publish for the state it holds - which is what makes an import/export
      * round trip a byte-stability test rather than a formatting comparison.
      */
-    exportCanonical(): { ok: boolean; text: string; findings: Finding[]; truncated: boolean } {
+    exportCanonical(): { ok: boolean; text: string; findings: BoundedFinding[]; truncated: boolean } {
         if (this.disposed || this.snapshot === null) {
             return { ok: false, text: '', findings: [], truncated: false };
         }
@@ -272,15 +292,22 @@ export class EditorSession {
         return this.renderer.elementOf(address);
     }
 
-    /** The projected root, or null when nothing is projected. */
+    /**
+     * The projected root, or null when nothing is projected.
+     *
+     * R1 F03: this is the projection in force, not the most recent attempt. A refused replacement leaves the root
+     * the page is already showing available, rather than reporting nothing.
+     */
     projectedRoot(): HTMLElement | null {
-        const outcome = this.renderer.lastOutcome();
+        const outcome = this.renderer.activeOutcome();
         return outcome === null || !outcome.ok ? null : outcome.root;
     }
 
     /** The scalar state of the session. Nothing here retains a snapshot, a mapping or a DOM node. */
     summary(): SessionSummary {
-        const outcome = this.renderer.lastOutcome();
+        // R1 F03: the counts describe the projection actually in force, so a refused replacement reports the document
+        // still being shown rather than the attempt that was rejected.
+        const outcome = this.renderer.activeOutcome();
         const projected = outcome !== null && outcome.ok;
 
         return {
@@ -302,6 +329,16 @@ export class EditorSession {
     /** The bounded diagnostic summary. */
     diagnosticsSummary() {
         return this.diagnostics.summary();
+    }
+
+    /**
+     * R1 F06: the diagnostic window as it may be handed across the interop boundary.
+     *
+     * The per-record payload cap bounds one record; this bounds the whole response. The number of records removed is
+     * reported rather than left implicit, so a developer can tell a trimmed tail from the complete retained set.
+     */
+    diagnosticsPublished(): DiagnosticSummary {
+        return this.diagnostics.publish();
     }
 
     /**
@@ -336,15 +373,27 @@ export class EditorSession {
         };
     }
 
-    /** Bound engine findings for display, without using them to decide anything (allowances F07.6/F07.7). */
-    private bound(findings: Finding[]): Finding[] {
-        const kept: Finding[] = [];
+    /**
+     * Bound engine findings for display, without using them to decide anything (allowances F07.6/F07.7, R1 F06).
+     *
+     * R1 bounds every variable-length field, including the finding's path: a long canonical path is unbounded text
+     * from the document's point of view, and a host that escapes quotes expands it again on the wire. Each cut is
+     * reported by its own indicator rather than being silently applied.
+     */
+    private bound(findings: Finding[]): BoundedFinding[] {
+        const kept: BoundedFinding[] = [];
         for (let index = 0; index < findings.length && index < this.allowances.maxDiagnosticRecords; index += 1) {
             const finding = findings[index];
-            const message = finding.message.length > this.allowances.maxDiagnosticPayloadChars
-                ? finding.message.substring(0, this.allowances.maxDiagnosticPayloadChars)
-                : finding.message;
-            kept.push({ code: finding.code, severity: finding.severity, message, path: finding.path });
+            const message = capText(finding.message, this.allowances.maxDiagnosticPayloadChars);
+            const path = capText(finding.path ?? '', this.allowances.maxDiagnosticPayloadChars);
+            kept.push({
+                code: finding.code,
+                severity: finding.severity,
+                message: message.text,
+                messageTruncated: message.truncated,
+                path: path.text === '' ? null : path.text,
+                pathTruncated: path.truncated,
+            });
         }
         return kept;
     }

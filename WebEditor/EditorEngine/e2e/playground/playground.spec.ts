@@ -580,3 +580,361 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
     });
 });
+
+// ---------------------------------------------------------------------------
+// WE-M1.4-P.1-R1 (F04, F05, F06): the browser's own file chooser, the host lifecycle, and the aggregate
+// response budget on a live page.
+//
+// F04 is driven through the native control: Playwright hands the page a File the same way the OS picker does, so
+// File.size is real, the change event is real, and no file contents travel through C# in either direction.
+//
+// F05 is driven through the published entry's own attach contract, because a Blazor page only ever attaches one
+// container with one engine URL: reattaching elsewhere is the only way to see whether the host it replaces was
+// actually released rather than merely dropped.
+// ---------------------------------------------------------------------------
+
+const FILE_INPUT = '#we-playground-file';
+
+/** Hand the page's file chooser a file, which is what fires the change event the browser layer listens for. */
+async function chooseFile(
+    page: import('@playwright/test').Page,
+    name: string,
+    buffer: Buffer,
+): Promise<void> {
+    await page.locator(FILE_INPUT).setInputFiles([{ name, mimeType: 'application/json', buffer }]);
+}
+
+/** A document whose findings list is long enough that the per-record payload cap has to do real work. */
+function manyBadBlocks(count: number): string {
+    const blocks: string[] = [];
+    for (let index = 0; index < count; index += 1) {
+        blocks.push('{"id":"b' + index + '","type":"unknown' + index + '","content":[]}');
+    }
+    return '{"schema":"djson","version":2,"minor":0,"layoutMode":"flow","features":["styles","sections"],'
+        + '"sections":[{"id":"s1","blocks":[' + blocks.join(',') + ']}]}';
+}
+
+test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
+    // Each test gets a fresh page, so a replaced host cannot leak into the next case.
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+    });
+
+    test('the page offers a native file chooser beside the paste control (R1 F04)', async ({ page }) => {
+        await expect(page.locator(FILE_INPUT)).toHaveCount(1);
+        await expect(page.locator(FILE_INPUT)).toHaveAttribute('type', 'file');
+        await expect(page.locator(FILE_INPUT)).toHaveAttribute('data-role', 'playground-file');
+        await expect(page.locator('[data-role="playground-command"][data-command="openFile"]')).toHaveCount(1);
+        // The existing textarea import and sample controls are preserved, not replaced.
+        await expect(page.locator('#we-playground-open')).toHaveCount(1);
+        await expect(page.locator('[data-role="playground-command"][data-command="openSupplied"]')).toHaveCount(1);
+        await expect(page.locator('[data-role="playground-command"][data-command="sample"]')).not.toHaveCount(0);
+    });
+
+    test('a selected file opens through the canonical boundary (R1 F04)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        const canonical = await downloadedText(page);
+        const before = await status(page);
+
+        await chooseFile(page, 'local-copy.djson', Buffer.from(canonical, 'utf8'));
+        const result = await clickCommand(page, 'openFile');
+        expect(result.kind).toBe('outcome');
+        const outcome = result.outcome as Record<string, unknown>;
+        expect(outcome.ok).toBe(true);
+        expect(outcome.detail).toBe('opened the selected file');
+        expect(outcome.code).toBeNull();
+
+        const after = await status(page);
+        expect(after.hasDocument).toBe('true');
+        expect(Number(after.snapshotGeneration)).toBe(Number(before.snapshotGeneration) + 1);
+        expect(after.snapshotIdentity).not.toBe(before.snapshotIdentity);
+        // The document now in force is the file the browser handed over, byte for byte.
+        expect(await downloadedText(page)).toBe(canonical);
+        // And what crossed into C# was scalars plus a bounded findings list, never the document.
+        expect(Number(outcome.responseBytes)).toBeLessThanOrEqual(64 * 1024);
+    });
+
+    test('an invalid file is refused and the document in force is unchanged (R1 F04)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        const before = await status(page);
+        const canonical = await downloadedText(page);
+
+        await chooseFile(page, 'broken.djson', Buffer.from('not json at all', 'utf8'));
+        const result = await clickCommand(page, 'openFile');
+        const outcome = result.outcome as Record<string, unknown>;
+        expect(outcome.ok).toBe(false);
+        expect(outcome.code).toBe('playground.documentRefused');
+        expect(outcome.classification).not.toBe('accepted');
+
+        const after = await status(page);
+        expect(after.snapshotIdentity).toBe(before.snapshotIdentity);
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
+        expect(after.hasDocument).toBe('true');
+        // A refused open paints nothing: the projection the developer was looking at is still the one on the page.
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+        expect(await downloadedText(page)).toBe(canonical);
+    });
+
+    test('an oversized file is refused on its size before its contents are read (R1 F04)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        const before = await status(page);
+
+        // The import allowance is 2 MiB. This file is larger, so the size check must refuse it without a decode,
+        // which is why the report quotes both numbers rather than a parse error.
+        const huge = Buffer.from('x'.repeat(2 * 1024 * 1024 + 4096), 'utf8');
+        await page.locator(FILE_INPUT).setInputFiles([{ name: 'huge.djson', mimeType: 'application/json', buffer: huge }]);
+
+        const result = await clickCommand(page, 'openFile');
+        const outcome = result.outcome as Record<string, unknown>;
+        expect(outcome.ok).toBe(false);
+        expect(outcome.code).toBe('playground.oversizeImport');
+        expect(String(outcome.detail)).toContain('the file was not read');
+        expect(String(outcome.detail)).toContain('import allowance of 2097152');
+
+        const after = await status(page);
+        expect(after.snapshotIdentity).toBe(before.snapshotIdentity);
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+    });
+
+    test('a canceled selection leaves the current document open (R1 F04)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        const before = await status(page);
+
+        await chooseFile(page, 'chosen.djson', Buffer.from('{}', 'utf8'));
+        // The developer cancels the picker: the browser clears the control, which the host reads as "nothing selected".
+        await page.locator(FILE_INPUT).setInputFiles([]);
+
+        const result = await clickCommand(page, 'openFile');
+        const outcome = result.outcome as Record<string, unknown>;
+        expect(outcome.ok).toBe(false);
+        expect(outcome.code).toBe('playground.documentRefused');
+        expect(String(outcome.detail)).toContain('no file is selected');
+
+        const after = await status(page);
+        expect(after.snapshotIdentity).toBe(before.snapshotIdentity);
+        expect(after.hasDocument).toBe('true');
+    });
+
+    test('navigating away and back leaves one host, one root and one projection (R1 F05)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+
+        await page.goto(new URL('/', page.url()).href);
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+
+        // The returned page is a fresh document: nothing the previous Playground held survives into it, and the new
+        // page attaches exactly one host to its own stage.
+        expect(await page.locator('[data-role="playground-stage"]').count()).toBe(1);
+        expect((await stageCounts(page)).elements).toBe(1);
+
+        const result = await clickCommand(page, 'sample', 'flow-basic');
+        expect((result.outcome as Record<string, unknown>).ok).toBe(true);
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+        expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+    });
+
+    test('reattaching to another container and another engine URL releases the host it replaces (R1 F05)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        const engineUrl = await page.evaluate(() =>
+            document.querySelector('[data-role="playground-root"]')?.getAttribute('data-engine-module-url') ?? '');
+        expect(engineUrl).toMatch(/\/js\/engine\/index\.[a-z0-9]+\.mjs$/);
+
+        // The engine is also served at its plain path, which the server resolves to the same fingerprinted file, so
+        // that URL alone is not a second module. A query string is: the browser keys its module map on the full URL,
+        // which is what makes "the old host released its root" observable rather than inferred.
+        const otherEngineUrl = new URL('/js/engine/index.mjs?probe=1', page.url()).href;
+        expect(otherEngineUrl).not.toBe(engineUrl);
+
+        // The page imported the fingerprinted Playground URL; importing that same URL again returns the module object
+        // the page already holds, which is the only way to drive the module-level attach contract.
+        const playgroundUrl = await page.evaluate(() => {
+            const entries = performance.getEntriesByType('resource').map((entry) => entry.name);
+            const matches = entries.filter((url) => /\/js\/playground\/index[^/]*\.mjs$/.test(url));
+            return matches.length > 0 ? matches[matches.length - 1] : '';
+        });
+        expect(playgroundUrl).not.toBe('');
+
+        const probe = await page.evaluate(async (urls: { playground: string; pageEngine: string; otherEngine: string }) => {
+            const playground = await import(urls.playground);
+            const pageEngine = await import(urls.pageEngine);
+            const otherEngine = await import(urls.otherEngine);
+            const before = { pageEngine: pageEngine.registeredRootCount(), otherEngine: otherEngine.registeredRootCount() };
+
+            const other = document.createElement('div');
+            other.id = 'we-playground-alt-stage';
+            other.setAttribute('data-role', 'playground-stage');
+            document.body.appendChild(other);
+
+            const reattached = await playground.wePlaygroundAttach(urls.otherEngine, 'we-playground-alt-stage');
+            // A freshly attached host projects nothing until it is given a document, so the new stage is opened once
+            // before its children are counted. What is being proved is that the projection belongs to the new host's
+            // stage and that the stage the replaced host owned was emptied.
+            const openedNow = await playground.wePlaygroundCommand(urls.otherEngine, 'new', null);
+            const replaced = {
+                attachedNow: reattached.attachedNow,
+                openedOk: (openedNow as { outcome?: { ok?: boolean } }).outcome?.ok === true,
+                pageEngine: pageEngine.registeredRootCount(),
+                otherEngine: otherEngine.registeredRootCount(),
+                oldStageChildren: document.querySelector('#we-playground-stage')?.children.length ?? -1,
+                newStageChildren: other.children.length,
+            };
+
+            // Put the page back the way it was, so its own controls keep working afterwards.
+            const restored = await playground.wePlaygroundAttach(urls.pageEngine, 'we-playground-stage');
+            other.remove();
+            return {
+                before,
+                replaced,
+                restoredAttachedNow: restored.attachedNow,
+                restoredPageEngine: pageEngine.registeredRootCount(),
+                restoredOtherEngine: otherEngine.registeredRootCount(),
+            };
+        }, { playground: playgroundUrl, pageEngine: engineUrl, otherEngine: otherEngineUrl });
+
+        expect(probe.before).toEqual({ pageEngine: 1, otherEngine: 0 });
+        // The replaced host is disposed rather than dropped: its root is gone from the engine it was built on and its
+        // projection is off the page, while the new host has claimed one root in the engine it was just handed and
+        // projects into the container it was given.
+        expect(probe.replaced.attachedNow).toBe(true);
+        expect(probe.replaced.openedOk).toBe(true);
+        expect(probe.replaced.pageEngine).toBe(0);
+        expect(probe.replaced.otherEngine).toBe(1);
+        expect(probe.replaced.oldStageChildren).toBe(0);
+        expect(probe.replaced.newStageChildren).toBeGreaterThan(0);
+        expect(probe.restoredAttachedNow).toBe(true);
+        expect(probe.restoredPageEngine).toBe(1);
+        expect(probe.restoredOtherEngine).toBe(0);
+
+        // The page recovered: its own controls drive the host now attached to its own stage. A different sample is
+        // used so the report is observably new - the restored host starts at generation 1, which would otherwise
+        // reproduce the report this test opened with byte for byte.
+        await clickCommand(page, 'sample', 'flow-structure');
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+        expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+    });
+
+    test('a detached Playground revokes the export URL it offered (R1 F05)', async ({ page }) => {
+        await clickCommand(page, 'sample', 'flow-basic');
+        const exported = await clickCommand(page, 'export');
+        const url = String(exported.downloadUrl);
+        expect(url).toMatch(/^blob:/);
+        expect(await page.evaluate((target: string) => fetch(target).then((response) => response.ok), url)).toBe(true);
+
+        await clickCommand(page, 'detach');
+        expect(await page.evaluate((target: string) =>
+            fetch(target).then(() => 'readable').catch(() => 'revoked'), url)).toBe('revoked');
+    });
+
+    test('the diagnostic window fills to its record allowance with every field capped (R1 F06)', async ({ page }) => {
+        // Enough refusals to pass the record allowance (200), each one carrying a findings list long enough that the
+        // per-record payload cap has to do real work. This is the case the aggregate budget must survive without the
+        // page losing its connection: many records, each individually capped.
+        test.setTimeout(240_000);
+
+        const records = async () => Number((await status(page)).diagnosticRecords);
+        const before = await records();
+        const badDocument = manyBadBlocks(300);
+        const attempts = 200 - before + 8;
+
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+            await supplyDocument(page, badDocument);
+            await page.locator(OPEN_COMMAND).first().click();
+        }
+        // One refusal of a different kind at the end, so the window's tail can be identified rather than assumed.
+        await supplyDocument(page, 'not json at all final');
+        await page.locator(OPEN_COMMAND).first().click();
+        // The store stops at the allowance rather than growing with the session.
+        await expect.poll(records, { timeout: 60_000 }).toBe(200);
+
+        const listed = await clickCommand(page, 'diagnostics');
+        expect(listed.kind).toBe('diagnostics');
+        const published = (listed.diagnostics ?? []) as Record<string, unknown>[];
+        expect(Number(listed.diagnosticsTotal)).toBe(before + attempts + 1);
+        expect(Number(listed.diagnosticsDropped)).toBe(before + attempts + 1 - 200);
+        // The record allowance keeps a window of 200, and the response budget keeps that window inside one message:
+        // the published tail is shorter than the window, and the difference is reported rather than hidden.
+        expect(Number(listed.diagnosticsRetained)).toBeLessThan(200);
+        expect(Number(listed.diagnosticsRetained)).toBeGreaterThan(0);
+        expect(Number(listed.diagnosticsOmitted)).toBe(200 - Number(listed.diagnosticsRetained));
+        expect(Number(listed.diagnosticsRetained) + Number(listed.diagnosticsOmitted))
+            .toBe(Number(listed.diagnosticsTotal) - Number(listed.diagnosticsDropped));
+        expect(published.length).toBe(Number(listed.diagnosticsRetained));
+        // The budget was used, not abandoned: the response is inside it but close enough to it that the cap is doing
+        // real work rather than dropping records early for some other reason.
+        expect(Number(listed.diagnosticsBytes)).toBeLessThanOrEqual(64 * 1024);
+        expect(Number(listed.diagnosticsBytes)).toBeGreaterThan(32 * 1024);
+        // No single record may be unbounded text: the 300-block findings list is capped inside its record, which is
+        // why the longest published detail sits at the payload allowance rather than below it.
+        const details = published.map((record) => String(record.detail));
+        const longest = Math.max(...details.map((detail) => detail.length));
+        expect(longest).toBeLessThanOrEqual(512);
+        expect(longest).toBeGreaterThan(400);
+        // The tail the developer sees is the most recent activity, kept in chronological order.
+        expect(details[details.length - 1]).toContain('classification syntax:');
+
+        expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+    });
+
+    test('an inspector view is bounded in serialized bytes, not only characters (R1 F06)', async ({ page }) => {
+        // The character allowance is the right bound for what a developer reads and the wrong one for what the transport
+        // carries: the interop encoder turns every non-ASCII code unit into a six-byte escape. This document sits inside
+        // every character allowance - it is fully displayable - while its view is several times the byte budget, which
+        // is the shape of message that disconnects the page's WebSocket.
+        test.setTimeout(180_000);
+
+        const paragraph = '中'.repeat(3_000);
+        const blocks = Array.from({ length: 10 }, (unused, index) =>
+            '{"id":"p' + index + '","type":"paragraph","content":[{"text":"' + paragraph + '"}]}').join(',');
+        const heavy = '{"schema":"djson","version":2,"minor":0,"layoutMode":"flow","features":["styles","sections"],'
+            + '"sections":[{"id":"s1","blocks":[' + blocks + ']}]}';
+
+        await supplyDocument(page, heavy);
+        const opened = (await clickCommand(page, 'openSupplied')).outcome as Record<string, unknown>;
+        expect(opened.ok).toBe(true);
+
+        const inspected = await clickCommand(page, 'inspect');
+        expect(inspected.kind).toBe('inspect');
+        const view = inspected.inspect as Record<string, unknown>;
+        expect(view.ok).toBe(true);
+        // The view the page receives is inside the aggregate budget even though the document is inside every character
+        // allowance, and the characters the budget left out are counted rather than silently dropped.
+        expect(Number(view.responseBytes)).toBeLessThanOrEqual(64 * 1024);
+        expect(Number(view.charsOmitted)).toBeGreaterThan(0);
+        expect(view.truncated).toBe(true);
+        expect(Number(view.shownChars)).toBe(String(view.text).length);
+        expect(Number(view.totalChars)).toBeGreaterThan(Number(view.shownChars));
+        // The reported size is an upper bound on the record as published, counters included.
+        expect(JSON.stringify(view).length).toBeLessThanOrEqual(Number(view.responseBytes));
+
+        // The canonical document is untouched by the response bound: what was refused is a message, not the text. The
+        // download stays whole, which is why the export never offers a truncated file.
+        const exported = await clickCommand(page, 'export');
+        expect(exported.kind).toBe('export');
+        expect(Number(exported.chars)).toBeGreaterThan(30_000);
+        expect(exported.ok).toBe(true);
+        expect(await downloadText(page, exported)).toHaveLength(Number(exported.chars));
+        expect(Number(exported.responseBytes)).toBeLessThanOrEqual(64 * 1024);
+
+        // The diagnostic window keeps its own invariants under the same budget: the counters add up over the records the
+        // record allowance still holds, the published array is exactly what the byte budget retained, and the whole
+        // response is inside the budget.
+        const listed = await clickCommand(page, 'diagnostics');
+        expect(listed.kind).toBe('diagnostics');
+        const published = (listed.diagnostics ?? []) as Record<string, unknown>[];
+        expect(Number(listed.diagnosticsBytes)).toBeLessThanOrEqual(64 * 1024);
+        expect(Number(listed.diagnosticsRetained) + Number(listed.diagnosticsOmitted))
+            .toBe(Number(listed.diagnosticsTotal) - Number(listed.diagnosticsDropped));
+        expect(published.length).toBe(Number(listed.diagnosticsRetained));
+
+        // Still responsive: the WebSocket survived a response that was deliberately capped rather than allowed to grow.
+        expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+        const after = await clickCommand(page, 'sample', 'flow-basic');
+        expect((after.outcome as Record<string, unknown>).ok).toBe(true);
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+    });
+});

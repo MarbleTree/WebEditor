@@ -1,0 +1,238 @@
+// WE-M1.4-P.1-R1 (F01, F06.1): ownership and ceilings of the presentation allowances, and the measurement of
+// an interop response.
+//
+// F01 asks for four things, and each is asserted here rather than assumed: the reviewed defaults cannot be edited
+// in place; every effective record is owned and frozen; a caller override may narrow a gate but cannot widen one
+// past an approved ceiling; and the record the session resolves is the record every layer enforces.
+//
+// F06.1 asks that a response budget be measured against the serialized encoding rather than a character count,
+// which is what `serializedBytes` and `capText` provide.
+
+// @vitest-environment jsdom
+import { describe, test, expect } from 'vitest';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot } from '../../src/index';
+import { EditorSession, EngineModule } from '../src/index';
+import { FlowRenderer } from '../src/renderer';
+import { DiagnosticsCollector } from '../src/diagnostics';
+import {
+    DEFAULT_ALLOWANCES,
+    PRESENTATION_ALLOWANCE_KEYS,
+    PRESENTATION_CEILINGS,
+    allowancesOf,
+    utf8Length,
+    serializedBytes,
+    capText,
+} from '../src/limits';
+
+const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot };
+
+const ALL_KEYS = [
+    'maxImportBytes',
+    'maxProjectedNodes',
+    'maxProjectedTextCodeUnits',
+    'maxLabelChars',
+    'maxInspectorChars',
+    'maxDiagnosticRecords',
+    'maxDiagnosticPayloadChars',
+    'maxInteropResponseBytes',
+];
+
+describe('allowance record ownership (R1 F01)', () => {
+    test('the reviewed defaults are frozen and complete', () => {
+        expect(Object.isFrozen(DEFAULT_ALLOWANCES)).toBe(true);
+        expect(Object.keys(DEFAULT_ALLOWANCES).sort()).toEqual([...ALL_KEYS].sort());
+        expect(PRESENTATION_ALLOWANCE_KEYS).toEqual(ALL_KEYS);
+        expect(Object.isFrozen(PRESENTATION_ALLOWANCE_KEYS)).toBe(true);
+    });
+
+    test('writing through the defaults record faults instead of editing policy', () => {
+        const before = DEFAULT_ALLOWANCES.maxImportBytes;
+        // The module is strict-mode code, so an assignment to a frozen record is a fault, not a silent no-op.
+        expect(() => {
+            (DEFAULT_ALLOWANCES as unknown as Record<string, number>).maxImportBytes = before + 1;
+        }).toThrow(TypeError);
+        expect(DEFAULT_ALLOWANCES.maxImportBytes).toBe(before);
+
+        expect(() => {
+            delete (DEFAULT_ALLOWANCES as unknown as Record<string, number>).maxImportBytes;
+        }).toThrow(TypeError);
+        expect(DEFAULT_ALLOWANCES.maxImportBytes).toBe(before);
+    });
+
+    test('the ceilings are frozen and never below the defaults', () => {
+        expect(Object.isFrozen(PRESENTATION_CEILINGS)).toBe(true);
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            expect(PRESENTATION_CEILINGS[key]).toBeGreaterThanOrEqual(DEFAULT_ALLOWANCES[key]);
+        }
+    });
+
+    test('a resolved record is a fresh frozen object owned by the caller', () => {
+        const first = allowancesOf(null);
+        const second = allowancesOf(null);
+        expect(first.allowances).not.toBe(DEFAULT_ALLOWANCES);
+        expect(first.allowances).not.toBe(second.allowances);
+        expect(Object.isFrozen(first.allowances)).toBe(true);
+        expect(first.faults).toEqual([]);
+        expect(first.allowances).toEqual(DEFAULT_ALLOWANCES);
+
+        expect(() => {
+            (first.allowances as unknown as Record<string, number>).maxProjectedNodes = 1;
+        }).toThrow(TypeError);
+        expect(first.allowances.maxProjectedNodes).toBe(DEFAULT_ALLOWANCES.maxProjectedNodes);
+    });
+
+    test('mutating the caller override after resolution cannot change the effective record', () => {
+        const override: Partial<Record<keyof typeof DEFAULT_ALLOWANCES, number>> = { maxProjectedNodes: 40 };
+        const resolved = allowancesOf(override);
+        expect(resolved.allowances.maxProjectedNodes).toBe(40);
+
+        // The caller keeps its own object and edits it; the effective record was copied at resolution.
+        override.maxProjectedNodes = 999_999;
+        (override as Record<string, number>).maxImportBytes = 123_456_789;
+        expect(resolved.allowances.maxProjectedNodes).toBe(40);
+        expect(resolved.allowances.maxImportBytes).toBe(DEFAULT_ALLOWANCES.maxImportBytes);
+        expect(Object.isFrozen(resolved.allowances)).toBe(true);
+    });
+
+    test('resolution is idempotent, which is how one record is shared by every layer', () => {
+        const narrowed = allowancesOf({ maxProjectedNodes: 12, maxDiagnosticRecords: 3 });
+        expect(narrowed.faults).toEqual([]);
+        const reResolved = allowancesOf(narrowed.allowances);
+        expect(reResolved.faults).toEqual([]);
+        expect(reResolved.allowances).toEqual(narrowed.allowances);
+        // A record this layer resolved is returned as-is, so the session, renderer and collector hold one object.
+        expect(reResolved.allowances).toBe(narrowed.allowances);
+    });
+});
+
+describe('allowance ceilings and fault behaviour (R1 F01)', () => {
+    test('an override may narrow any gate', () => {
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            const resolved = allowancesOf({ [key]: 1 } as Record<string, number>);
+            expect(resolved.faults).toEqual([]);
+            expect(resolved.allowances[key]).toBe(1);
+        }
+    });
+
+    test('a value exactly at the approved ceiling is accepted', () => {
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            const resolved = allowancesOf({ [key]: PRESENTATION_CEILINGS[key] } as Record<string, number>);
+            expect(resolved.faults).toEqual([]);
+            expect(resolved.allowances[key]).toBe(PRESENTATION_CEILINGS[key]);
+        }
+    });
+
+    test('a value one past the ceiling faults and is clamped, never widened', () => {
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            const resolved = allowancesOf({ [key]: PRESENTATION_CEILINGS[key] + 1 } as Record<string, number>);
+            expect(resolved.faults.length).toBe(1);
+            expect(resolved.faults[0]).toContain('may not exceed the approved presentation ceiling');
+            expect(resolved.allowances[key]).toBe(PRESENTATION_CEILINGS[key]);
+        }
+    });
+
+    test('the existing configuration fault behaviour for invalid values is preserved', () => {
+        const invalid: unknown[] = [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '20', null, undefined];
+        for (const value of invalid) {
+            const resolved = allowancesOf({ maxProjectedNodes: value } as Record<string, unknown>);
+            expect(resolved.faults.length).toBe(1);
+            expect(resolved.faults[0]).toContain('must be a positive safe integer');
+            expect(resolved.allowances.maxProjectedNodes).toBe(DEFAULT_ALLOWANCES.maxProjectedNodes);
+        }
+    });
+
+    test('an unrecognised allowance name is reported rather than ignored', () => {
+        const resolved = allowancesOf({ maxProjectedNodez: 10 } as Record<string, number>);
+        expect(resolved.faults.length).toBe(1);
+        expect(resolved.faults[0]).toContain('unrecognised presentation allowance');
+    });
+
+    test('faults accumulate so a host sees every misconfiguration at once', () => {
+        const resolved = allowancesOf({
+            maxProjectedNodes: 0,
+            maxLabelChars: PRESENTATION_CEILINGS.maxLabelChars + 1,
+            nonsense: 5,
+        } as Record<string, number>);
+        expect(resolved.faults.length).toBe(3);
+    });
+
+    test('the effective allowances are consistent across the session, renderer and collector', () => {
+        const session = new EditorSession(ENGINE, { maxProjectedNodes: 64, maxDiagnosticRecords: 4 });
+        const enforced = session.presentationAllowances();
+        expect(Object.isFrozen(enforced)).toBe(true);
+        expect(enforced.maxProjectedNodes).toBe(64);
+        expect(enforced.maxDiagnosticRecords).toBe(4);
+        expect(enforced.maxImportBytes).toBe(DEFAULT_ALLOWANCES.maxImportBytes);
+
+        // The renderer and the collector are constructed from this same record, so re-resolving it is a no-op and
+        // the three layers cannot drift apart.
+        const reResolved = allowancesOf(enforced);
+        expect(reResolved.faults).toEqual([]);
+        expect(reResolved.allowances).toEqual(enforced);
+
+        const renderer = new FlowRenderer(enforced);
+        const collector = new DiagnosticsCollector(enforced);
+        expect(renderer.allowancesEnforced()).toBe(enforced);
+        expect(collector.allowancesEnforced()).toBe(enforced);
+        expect(renderer.allowancesEnforced()).toBe(collector.allowancesEnforced());
+    });
+});
+
+describe('interop response measurement (R1 F06.1)', () => {
+    test('a plain string costs its JSON encoding, not its character count', () => {
+        expect(serializedBytes('')).toBe(2);
+        expect(serializedBytes('abc')).toBe(5);
+        expect(utf8Length('abc')).toBe(3);
+    });
+
+    test('worst-case escaping costs far more than the authored characters', () => {
+        // The host's encoder renders a markup or non-ASCII character as a six-byte escape, so a payload made of them
+        // is the worst case the budget has to survive. The measure must not report it as its character count.
+        const markup = '<'.repeat(100);
+        const measured = serializedBytes(markup);
+        expect(measured).toBe(602);
+        expect(measured).toBeGreaterThan(utf8Length(markup));
+
+        for (const character of ['<', '>', '&', "'", 'é', '\u0001']) {
+            expect(serializedBytes(character)).toBe(8);
+        }
+        // A quote keeps its two-byte JSON escape rather than gaining a six-byte one.
+        expect(serializedBytes('"')).toBe(4);
+        expect(serializedBytes('\\')).toBe(4);
+        // The five control characters with a short form cost two bytes each.
+        for (const character of ['\b', '\t', '\n', '\f', '\r']) {
+            expect(serializedBytes(character)).toBe(4);
+        }
+    });
+
+    test('non-ASCII text is measured in bytes, not characters', () => {
+        expect(serializedBytes('é')).toBe(8);
+        expect(serializedBytes('𝑥')).toBe(14);
+        expect(utf8Length('é')).toBe(2);
+    });
+
+    test('a structured response is measured as a whole, not field by field', () => {
+        const record = { code: 'playground.documentRefused', message: 'a'.repeat(200), path: 'sections/0/blocks/1' };
+        const aggregate = serializedBytes([record, record, record]);
+        const individual = serializedBytes(record);
+        expect(aggregate).toBeGreaterThan(individual * 3 - 10);
+        expect(aggregate).toBeLessThan(individual * 3 + 10);
+    });
+
+    test('capText reports the cut rather than hiding it', () => {
+        expect(capText('abcdef', 10)).toEqual({ text: 'abcdef', truncated: false });
+        expect(capText('abcdef', 3)).toEqual({ text: 'abc', truncated: true });
+        expect(capText('abcdef', 0)).toEqual({ text: '', truncated: true });
+        expect(capText('abcdef', -1)).toEqual({ text: '', truncated: true });
+        expect(capText('abcdef', Number.NaN)).toEqual({ text: '', truncated: true });
+    });
+
+    test('capText never splits a surrogate pair', () => {
+        const pair = 'ab𝑥cd';
+        const capped = capText(pair, 3);
+        expect(capped.truncated).toBe(true);
+        // The high surrogate would have been the third unit, so the cut falls back to two.
+        expect(capped.text).toBe('ab');
+        expect(capped.text.length).toBe(2);
+    });
+});

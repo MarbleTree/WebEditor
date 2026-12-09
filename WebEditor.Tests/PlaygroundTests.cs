@@ -12,6 +12,11 @@ namespace WebEditor.Tests;
 /// development tooling is compiled in, the Playground route answers with the panel's DOM contract, the panel holds its
 /// own reference to the published engine module rather than receiving one through the Playground module, and the
 /// environment gate stops the panel offering controls even when it has been compiled into a non-development host.
+///
+/// R1 adds two more host-side halves. F04: the page publishes a native file chooser and names it, so the browser
+/// layer - never C# - is the thing that reads the file. F05: the panel is disposable, so the component's own
+/// teardown is part of the contract rather than something the browser happens to clean up.
+///
 /// The interactive behaviour behind these assertions is covered by the real-browser suite
 /// (e2e/playground/playground.spec.ts); nothing here drives a browser.
 public class PlaygroundTests
@@ -21,8 +26,9 @@ public class PlaygroundTests
 
     // The commands the panel offers before the Playground module has answered anything. The sample buttons are
     // additional: they are generated from the sample list the module reports, so a first render has none of them.
+    // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding.
     private static readonly string[] FixedCommandNames =
-        ["new", "openSupplied", "refresh", "export", "inspect", "diagnostics", "detach"];
+        ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "diagnostics", "detach"];
 
     [Fact]
     public async Task Browser_layer_is_served_from_the_Blazor_static_asset_root()
@@ -74,6 +80,9 @@ public class PlaygroundTests
         Assert.Contains("data-role=\"playground-root\"", html);
         Assert.Contains("id=\"we-playground-stage\"", html);
         Assert.Contains("data-role=\"playground-open\"", html);
+        // R1 F04: the file chooser is the browser's own control, published by the page and named by the page.
+        Assert.Contains("id=\"we-playground-file\"", html);
+        Assert.Contains("data-role=\"playground-file\"", html);
         Assert.Contains("data-role=\"playground-report\"", html);
         Assert.Contains("data-role=\"playground-status\"", html);
         Assert.Contains("data-role=\"playground-engine-root-count\"", html);
@@ -122,6 +131,10 @@ public class PlaygroundTests
             "The panel supplies the single container the Playground may project into.");
         Assert.True(rendered.Find("textarea[id='we-playground-open'][data-role='playground-open']") is not null,
             "The supplied-document control is a page element the browser layer reads directly, with no server bind.");
+        // R1 F04: a native file chooser, not a textarea and not an upload control. The page names it; the browser
+        // layer binds its change event and reads File.size before reading the file, so no file contents cross here.
+        Assert.True(rendered.Find("input[id='we-playground-file'][type='file'][data-role='playground-file']") is not null,
+            "The page offers a browser-owned file chooser whose contents never travel through C#.");
         Assert.True(rendered.Find("pre[data-role='playground-report']") is not null,
             "The panel renders the browser layer's report verbatim.");
         Assert.True(rendered.Find("span[data-role='playground-engine-root-count']") is not null,
@@ -133,6 +146,30 @@ public class PlaygroundTests
                 $"The panel exposes a control for the {command} command.");
         }
         Assert.Empty(rendered.FindAll("button[data-role='playground-command'][data-command='sample']"));
+    }
+
+    [Fact]
+    public async Task Playground_panel_releases_the_browser_layer_when_the_component_is_disposed()
+    {
+        using var context = NewContext(environmentName: "Development");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var rendered = context.Render<Components.PlaygroundPanel>();
+
+        // R1 F05: the page owns what it imported, so the component declares its own teardown. Navigation away and
+        // return must not leave an obsolete host attached to a stage that is no longer in the page.
+        Assert.IsAssignableFrom<IAsyncDisposable>(rendered.Instance);
+        await rendered.Instance.DisposeAsync();
+
+        // The detach request is best-effort only - during navigation away the circuit is routinely already
+        // disconnected, and disposal must not depend on it. The browser-side lifecycle guard covers that case, so
+        // what this assertion pins down is that the panel asks at all rather than leaving the host alive silently.
+        Assert.Contains(context.JSInterop.Invocations, invocation =>
+            invocation.Identifier == "wePlaygroundCommand" && Equals(invocation.Arguments[1], "detach"));
+
+        // Disposal releases this component's handles on the published modules; a later page imports its own. The
+        // import count stays at two because disposal must not re-import anything on the way out.
+        context.JSInterop.VerifyInvoke("import", calledTimes: 2);
     }
 
     [Fact]

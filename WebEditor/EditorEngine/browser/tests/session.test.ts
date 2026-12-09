@@ -152,9 +152,14 @@ describe('refused imports preserve the current session', () => {
         expect(after.snapshotIdentity).toBe(identityBefore);
         expect(after.snapshotGeneration).toBe(1);
         expect(after.hasDocument).toBe(true);
-        // The restored projection is a fresh one, so its generation moved while the snapshot's did not (F05).
-        expect(after.projectionGeneration).toBeGreaterThan(before.projectionGeneration);
+        // R1 F03 changes this inherited assertion. P.1 adopted the candidate, rolled back by re-projecting the
+        // previous snapshot, and so advanced the projection generation for an open that was rejected. R1 prepares
+        // before committing: a refusal never touches the projection, so the generation the caller holds handles for
+        // stays current and must not move.
+        expect(after.projectionGeneration).toBe(before.projectionGeneration);
         expect(after.projectedElements ?? 0).toBeGreaterThan(0);
+        // The projection in force is the very same root object, not a rebuilt one.
+        expect(s.projectedRoot()).toBe(before.render!.root);
     });
 
     test('refuses a non-document string without replacing the session', () => {
@@ -389,5 +394,155 @@ describe('the renderer structural key matches the engine\'s own', () => {
         const path = [{ container: 'paragraphs', index: 0 }];
         expect(pathKeyOf(path)).toBe(null);
         expect(structuralPathKey(path)).toBe(null);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// WE-M1.4-P.1-R1 (F03): atomic document replacement.
+//
+// P.1 adopted the candidate snapshot, projected it, and rolled a rejected replacement back by re-projecting the
+// previous snapshot. That left the caller holding handles from a projection generation that had already been
+// superseded by an operation which did nothing. R1 prepares the candidate and commits only a completed projection,
+// so a refusal is not an event the caller can observe anywhere except in a bounded refusal diagnostic.
+// ---------------------------------------------------------------------------
+
+const BLOCK0 = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }];
+
+describe('atomic document replacement (R1 F03)', () => {
+    test('a canonical refusal leaves both generations, the root and every handle untouched', () => {
+        const s = session();
+        s.initialize();
+        const first = s.open(VALID_TWO_PARAGRAPHS);
+        expect(first.ok).toBe(true);
+        document.body.appendChild(first.render!.root as HTMLElement);
+
+        const identity = s.summary().snapshotIdentity!;
+        const address = { snapshotId: identity, path: BLOCK0 };
+        const handle = s.elementOf(address);
+        expect(handle).not.toBe(null);
+        const before = s.summary();
+
+        const refused = s.open(INVALID_DOCUMENT);
+        expect(refused.ok).toBe(false);
+
+        const after = s.summary();
+        expect(after.snapshotIdentity).toBe(before.snapshotIdentity);
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
+        expect(after.projectionGeneration).toBe(before.projectionGeneration);
+        expect(after.projectedElements).toBe(before.projectedElements);
+        // The root object and the caller's DOM handle are the same objects as before the attempt.
+        expect(s.projectedRoot()).toBe(first.render!.root);
+        expect(s.elementOf(address)).toBe(handle);
+        document.body.removeChild(first.render!.root as HTMLElement);
+    });
+
+    test('a presentation refusal releases its candidate projection rather than publishing it', () => {
+        const s = session({ maxProjectedNodes: 3 });
+        s.initialize();
+        const first = s.open(VALID_EMPTY);
+        expect(first.ok).toBe(true);
+        document.body.appendChild(first.render!.root as HTMLElement);
+        const flowsBefore = document.querySelectorAll('.we-flow').length;
+        const before = s.summary();
+
+        const refused = s.open(VALID_TWO_PARAGRAPHS);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('oversizeProjection');
+        expect(refused.classification).toBe('playground');
+
+        // The candidate was built detached and discarded; nothing of it reaches the page.
+        expect(document.querySelectorAll('.we-flow').length).toBe(flowsBefore);
+        expect(s.summary()).toEqual(before);
+        document.body.removeChild(first.render!.root as HTMLElement);
+    });
+
+    test('a first-open presentation refusal leaves the session with no document and no projection', () => {
+        const s = session({ maxProjectedNodes: 1 });
+        s.initialize();
+
+        const refused = s.open(VALID_TWO_PARAGRAPHS);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('oversizeProjection');
+
+        const summary = s.summary();
+        expect(summary.hasDocument).toBe(false);
+        expect(summary.snapshotIdentity).toBe(null);
+        expect(summary.snapshotGeneration).toBe(0);
+        expect(summary.projectionGeneration).toBe(0);
+        expect(s.projectedRoot()).toBe(null);
+    });
+
+    test('a successful replacement adopts the snapshot and the projection together', () => {
+        const s = session();
+        s.initialize();
+        const first = s.open(VALID_EMPTY);
+        document.body.appendChild(first.render!.root as HTMLElement);
+        const firstIdentity = s.summary().snapshotIdentity!;
+        expect(s.elementOf({ snapshotId: firstIdentity, path: BLOCK0 })).not.toBe(null);
+
+        const second = s.open(VALID_TWO_PARAGRAPHS);
+        expect(second.ok).toBe(true);
+        expect(second.render).not.toBe(null);
+        expect(second.render!.ok).toBe(true);
+
+        const summary = s.summary();
+        expect(summary.snapshotIdentity).not.toBe(firstIdentity);
+        expect(summary.snapshotGeneration).toBe(2);
+        expect(summary.projectionGeneration).toBe(2);
+        // Commit is joint: the root in force is the root the successful open reported.
+        expect(s.projectedRoot()).toBe(second.render!.root);
+        // The superseded root is off the page, and its handle is no longer answered for.
+        expect((first.render!.root as HTMLElement).isConnected).toBe(false);
+        expect(s.elementOf({ snapshotId: firstIdentity, path: BLOCK0 })).toBe(null);
+    });
+
+    test('an explicit refresh of the same snapshot advances the projection and invalidates old handles', () => {
+        const s = session();
+        s.initialize();
+        const first = s.open(VALID_TWO_PARAGRAPHS);
+        document.body.appendChild(first.render!.root as HTMLElement);
+        const identity = s.summary().snapshotIdentity!;
+        const address = { snapshotId: identity, path: BLOCK0 };
+        const old = s.elementOf(address);
+        expect(old).not.toBe(null);
+        const before = s.summary();
+
+        const refreshed = s.render();
+        expect(refreshed).not.toBe(null);
+        expect(refreshed!.ok).toBe(true);
+        expect(refreshed!.projectionId).toBe(before.projectionGeneration + 1);
+        document.body.appendChild(refreshed!.root as HTMLElement);
+
+        const after = s.summary();
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
+        expect(after.snapshotIdentity).toBe(identity);
+        expect(after.projectionGeneration).toBe(before.projectionGeneration + 1);
+
+        const current = s.elementOf(address);
+        expect(current).not.toBe(null);
+        expect(current).not.toBe(old);
+        // The renderer took the superseded root off the page as part of the commit.
+        expect(old!.isConnected).toBe(false);
+        expect(s.projectedRoot()).toBe(refreshed!.root);
+        document.body.removeChild(refreshed!.root as HTMLElement);
+    });
+
+    test('a refusal publishes one bounded diagnostic and no other state change', () => {
+        const s = session({ maxProjectedNodes: 3 });
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const before = s.diagnosticsSummary();
+        const beforeSummary = s.summary();
+
+        const refused = s.open(VALID_TWO_PARAGRAPHS);
+        expect(refused.ok).toBe(false);
+
+        const after = s.diagnosticsSummary();
+        expect(after.total).toBe(before.total + 1);
+        const records = after.records;
+        const last = records[records.length - 1];
+        expect(last.code).toBe('oversizeProjection');
+        expect(last.detail.length).toBeLessThanOrEqual(s.presentationAllowances().maxDiagnosticPayloadChars);
+        expect(s.summary()).toEqual(beforeSummary);
     });
 });

@@ -8,7 +8,7 @@
 
 import { describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot } from '../../src/index';
-import { FlowRenderer, RENDERER_STYLESHEET } from '../src/renderer';
+import { FlowRenderer, RENDERER_STYLESHEET, NODE_LEDGER_CATEGORIES, RenderOutcome } from '../src/renderer';
 
 function snapshotOf(documentText: object) {
     const loaded = loadDocument(JSON.stringify(documentText), null);
@@ -421,6 +421,262 @@ describe('FlowRenderer projection shape', () => {
         });
         expect(cellParagraph).not.toBe(null);
         expect((cellParagraph as HTMLElement).textContent).toBe('Cell');
+        renderer.dispose();
+    });
+});
+
+// ---------------------------------------------------------------------------
+// WE-M1.4-P.1-R1 (F02): bounded projection accounting.
+//
+// P.1 counted the structural occurrences of a fully materialized walk and called that the presentation bound. R1
+// separates the four accounting domains the directive names - structural occurrence count, generated DOM node count,
+// projected text units and derived index entries - and requires that every node the renderer creates belongs to a
+// named ledger category, that the allowance is reserved before the allocation rather than after it, and that no
+// unbounded intermediate collection exists merely to measure a bound.
+// ---------------------------------------------------------------------------
+
+function domNodeCount(node: Node): number {
+    let count = 1;
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+        count += domNodeCount(child);
+    }
+    return count;
+}
+
+function ledgerTotal(outcome: RenderOutcome): number {
+    let total = 0;
+    for (const entry of outcome.nodeLedger) {
+        total += entry.count;
+    }
+    return total;
+}
+
+function ledgerOf(outcome: RenderOutcome, category: string): number {
+    for (const entry of outcome.nodeLedger) {
+        if (entry.category === category) {
+            return entry.count;
+        }
+    }
+    return -1;
+}
+
+function renderWith(documentText: object, maxProjectedNodes: number) {
+    const made = snapshotOf(documentText);
+    const renderer = new FlowRenderer({ maxProjectedNodes });
+    const outcome = renderer.render(made.snapshot);
+    return { made, renderer, outcome };
+}
+
+// The smallest node allowance a fixture projects under. The structural bound and the ledger bound both have to hold,
+// so the exact boundary is the larger of the two - and one unit below it must be refused.
+function projectionBoundary(documentText: object): number {
+    const made = snapshotOf(documentText);
+    const renderer = new FlowRenderer();
+    const outcome = renderer.render(made.snapshot);
+    if (!outcome.ok) {
+        throw new Error('fixture must project at the default allowance: '
+            + outcome.faults.map((f) => f.code + ' ' + f.detail).join('; '));
+    }
+    renderer.dispose();
+    return Math.max(outcome.nodes, outcome.domNodes);
+}
+
+// A block whose inline content is far larger than its structure, so the inline projection is the binding gate.
+const INLINE_HEAVY = flowDocument([
+    {
+        id: 'big',
+        type: 'paragraph',
+        content: Array.from({ length: 10 }, (_, index) => ({ text: 'run ' + index + ' ' })),
+    },
+]);
+
+describe('FlowRenderer bounded projection accounting (R1 F02)', () => {
+    test('the ledger accounts for every node the projection built', () => {
+        for (const fixture of [FLOW, STRUCTURE, UNSUPPORTED, HOSTILE, INLINE_HEAVY]) {
+            const made = snapshotOf(fixture);
+            const renderer = new FlowRenderer();
+            const outcome = renderer.render(made.snapshot);
+            expect(outcome.ok).toBe(true);
+            // The self-verifying ledger is not the only proof: the tree that was actually built is counted here too.
+            expect(outcome.domNodes).toBe(domNodeCount(outcome.root as Node));
+            expect(ledgerTotal(outcome)).toBe(outcome.domNodes);
+            expect(outcome.elements + outcome.textNodes).toBe(outcome.domNodes);
+            expect(outcome.domNodes).toBeGreaterThanOrEqual(outcome.elements);
+            renderer.dispose();
+        }
+    });
+
+    test('every ledger category is published, including the ones at zero', () => {
+        const made = snapshotOf(FLOW);
+        const renderer = new FlowRenderer();
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.nodeLedger.map((entry) => entry.category)).toEqual([...NODE_LEDGER_CATEGORIES]);
+        expect(ledgerOf(outcome, 'caret-affordance')).toBe(0);
+        expect(ledgerOf(outcome, 'inline-wrapper')).toBeGreaterThan(0);
+        expect(ledgerOf(outcome, 'inline-text')).toBeGreaterThan(0);
+        expect(ledgerOf(outcome, 'structural-element')).toBeGreaterThan(0);
+        renderer.dispose();
+    });
+
+    test('the generated DOM node count differs from the structural occurrence count', () => {
+        // A placeholder is one structural occurrence that projects an element plus a label text node, and a table
+        // projects two auxiliary group elements no structural count predicts. The two domains are therefore not
+        // interchangeable, which is the confusion F02 exists to remove.
+        const made = snapshotOf(UNSUPPORTED);
+        const renderer = new FlowRenderer();
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(true);
+        expect(outcome.nodes).toBe(made.snapshot.structuralNodeCount());
+        expect(outcome.domNodes).toBeGreaterThan(outcome.nodes);
+        expect(ledgerOf(outcome, 'placeholder-element')).toBe(4);
+        expect(ledgerOf(outcome, 'placeholder-label')).toBe(4);
+        expect(outcome.textNodes).toBe(4);
+        // A placeholder label is renderer-owned presentation, never authored text.
+        expect(outcome.textUnits).toBe(0);
+        renderer.dispose();
+    });
+
+    test('table auxiliary elements are accounted in their own category', () => {
+        const made = snapshotOf(STRUCTURE);
+        const renderer = new FlowRenderer();
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(true);
+        expect(ledgerOf(outcome, 'table-auxiliary')).toBe(2);
+
+        document.body.appendChild(outcome.root as HTMLElement);
+        const table = renderer.elementOf(blockAddress(made.identity, 2)) as HTMLElement;
+        expect(table).not.toBe(null);
+        const roles = Array.from(table.children).map((child) => child.tagName);
+        expect(roles).toEqual(['COLGROUP', 'TBODY']);
+        document.body.removeChild(outcome.root as HTMLElement);
+        renderer.dispose();
+    });
+
+    test('the derived index is a separate domain from the node ledger', () => {
+        const made = snapshotOf(STRUCTURE);
+        const renderer = new FlowRenderer();
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(true);
+        // The index carries an entry for a projected inline run as well as for a structural occurrence, so it is
+        // neither the node count nor the traversal count.
+        expect(outcome.indexEntries).not.toBe(outcome.domNodes);
+        expect(outcome.indexEntries).toBeGreaterThan(0);
+
+        document.body.appendChild(outcome.root as HTMLElement);
+        const cell = made.snapshot.inlineContentOf({
+            snapshotId: made.identity,
+            path: [
+                ...SECTION0,
+                { container: 'blocks', index: 2 },
+                { container: 'rows', index: 0 },
+                { container: 'cells', index: 0 },
+                { container: 'blocks', index: 0 },
+            ],
+        });
+        expect(cell.status).toBe('found');
+        const runAddress = cell.occurrences[0].address;
+        const run = renderer.elementOf({ snapshotId: made.identity, path: runAddress.path }) as HTMLElement;
+        expect(run).not.toBe(null);
+        expect(run.tagName).toBe('SPAN');
+        expect(run.textContent).toBe('Cell');
+        document.body.removeChild(outcome.root as HTMLElement);
+        renderer.dispose();
+    });
+
+    test('the index holds an entry only for something the projection created', () => {
+        // The traversal reports marks as occurrences, but a mark is styling on the run that carries it: no element is
+        // created for it, so no handle exists for it either. This is what keeps the index a derived domain rather than
+        // a copy of the traversal.
+        const made = snapshotOf(FLOW);
+        const renderer = new FlowRenderer();
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(true);
+
+        const walked = made.snapshot.walk({ maxNodes: null });
+        const marks = walked.nodes.filter((node) => node.kind === 'mark');
+        const inlines = walked.nodes.filter((node) => node.kind === 'inline');
+        expect(marks.length).toBeGreaterThan(0);
+        expect(inlines.length).toBeGreaterThan(0);
+        expect(outcome.nodes).toBe(walked.nodes.length);
+
+        document.body.appendChild(outcome.root as HTMLElement);
+        expect(renderer.elementOf({ snapshotId: made.identity, path: marks[0].address.path })).toBe(null);
+        expect(renderer.elementOf({ snapshotId: made.identity, path: inlines[0].address.path })).not.toBe(null);
+        document.body.removeChild(outcome.root as HTMLElement);
+        renderer.dispose();
+    });
+
+    test('the exact node boundary projects and one more than it refuses, for each projection shape', () => {
+        for (const fixture of [FLOW, STRUCTURE, UNSUPPORTED, HOSTILE, INLINE_HEAVY]) {
+            const boundary = projectionBoundary(fixture);
+
+            const at = renderWith(fixture, boundary);
+            expect(at.outcome.ok).toBe(true);
+            expect(at.outcome.domNodes).toBe(domNodeCount(at.outcome.root as Node));
+            at.renderer.dispose();
+
+            const past = renderWith(fixture, boundary - 1);
+            expect(past.outcome.ok).toBe(false);
+            expect(past.outcome.faults.map((f) => f.code)).toContain('oversizeProjection');
+            expect(past.outcome.root).toBe(null);
+            expect(past.renderer.projectedIdentity()).toBe(null);
+            past.renderer.dispose();
+        }
+    });
+
+    test('an inline projection that cannot fit is refused before that block has any DOM', () => {
+        // The structural bound is satisfied; only the block's inline projection is too large. The whole block is
+        // charged before its element is created, so the refusal costs no allocation at all.
+        const made = snapshotOf(INLINE_HEAVY);
+        const structural = made.snapshot.structuralNodeCount();
+        const renderer = new FlowRenderer({ maxProjectedNodes: structural });
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(false);
+        expect(outcome.faults.some((f) => f.detail.includes('does not fit the remaining'))).toBe(true);
+        expect(outcome.root).toBe(null);
+        renderer.dispose();
+    });
+
+    test('the structural bound is applied to the traversal rather than to a materialized walk', () => {
+        const flowsBefore = document.querySelectorAll('.we-flow').length;
+        const made = snapshotOf(FLOW);
+        const renderer = new FlowRenderer({ maxProjectedNodes: 1 });
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(false);
+        // The snapshot's own published count is the gate, so an over-bound document costs a comparison and no DOM.
+        expect(outcome.faults[0].detail).toContain('structural occurrences exceed the projection allowance of 1');
+        expect(outcome.nodes).toBe(made.snapshot.structuralNodeCount());
+        expect(document.querySelectorAll('.we-flow').length).toBe(flowsBefore);
+        renderer.dispose();
+    });
+
+    test('a refusal leaves the projection already built exactly as it was', () => {
+        const small = projectionBoundary(UNSUPPORTED);
+        const large = projectionBoundary(STRUCTURE);
+        expect(large).toBeGreaterThan(small);
+
+        const first = snapshotOf(UNSUPPORTED);
+        const renderer = new FlowRenderer({ maxProjectedNodes: small });
+        const built = renderer.render(first.snapshot);
+        expect(built.ok).toBe(true);
+        document.body.appendChild(built.root as HTMLElement);
+        const address = blockAddress(first.identity, 0);
+        const handle = renderer.elementOf(address);
+        expect(handle).not.toBe(null);
+        expect(renderer.projectionId()).toBe(1);
+
+        const refused = renderer.render(snapshotOf(STRUCTURE).snapshot);
+        expect(refused.ok).toBe(false);
+        expect(refused.root).toBe(null);
+        expect(renderer.projectionId()).toBe(1);
+        expect(renderer.projectedIdentity()).toBe(first.identity);
+        expect(renderer.activeOutcome()).toBe(built);
+        expect(renderer.lastOutcome()).toBe(refused);
+        // The caller's DOM handle is still the element the projection created for that address.
+        expect(renderer.elementOf(address)).toBe(handle);
+        expect((handle as HTMLElement).isConnected).toBe(true);
+
+        document.body.removeChild(built.root as HTMLElement);
         renderer.dispose();
     });
 });

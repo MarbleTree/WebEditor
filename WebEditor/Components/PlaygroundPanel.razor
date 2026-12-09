@@ -1,6 +1,7 @@
 @using Microsoft.JSInterop
 @using System.Text.Json
 @using Microsoft.Extensions.Hosting
+@implements IAsyncDisposable
 @rendermode InteractiveServer
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
@@ -40,6 +41,11 @@
             <button type="button" data-role="playground-command" data-command="openSupplied"
                     disabled="@(_playground is null)" @onclick="OpenAsync">Open supplied document</button>
 
+            @* R1 F04: the file chooser is the browser's own. This control only asks the browser layer to open the file
+               the chooser currently holds, so no file contents and no document ever travel through C#. *@
+            <button type="button" data-role="playground-command" data-command="openFile"
+                    disabled="@(_playground is null)" @onclick="OpenFileAsync">Open selected file</button>
+
             @foreach (var sampleName in _sampleNames)
             {
                 <button type="button" data-role="playground-command" data-command="sample" data-argument="@sampleName"
@@ -63,6 +69,11 @@
            round trip in front of every paste, and the value the developer sees is already the value that opens. *@
         <textarea id="we-playground-open" class="we-playground-open" data-role="playground-open"
                   rows="6" spellcheck="false"></textarea>
+
+        @* R1 F04: a native file chooser. The browser layer binds its change event and reads File.size before reading
+           the file, so an oversized document costs a stat rather than a decode. *@
+        <label class="we-playground-file-label" for="@FileInputId">Canonical DJSON file to open</label>
+        <input type="file" id="@FileInputId" class="we-playground-file" data-role="playground-file" />
 
         <pre class="we-playground-report" data-role="playground-report">@(_report)</pre>
 
@@ -95,6 +106,9 @@
     // The one element the Playground may write into. Naming it, rather than passing an element handle, keeps DOM
     // ownership with the page.
     private const string ContainerId = "we-playground-stage";
+
+    // R1 F04: the file chooser this page offers, named here and handed to the browser layer so the id has one owner.
+    private const string FileInputId = "we-playground-file";
 
     private static readonly string[] StatusFields =
     [
@@ -146,6 +160,9 @@
         _playground = await JS.InvokeAsync<IJSObjectReference>("import", playgroundModuleUrl);
 
         await AttachAsync();
+        // R1 F04: the browser layer owns the file chooser's change event, so the page only tells it which element to
+        // bind. Binding is what makes the selected file visible to the open-file control.
+        await BindFileAsync();
         // OnAfterRenderAsync completion does not schedule another render.
         StateHasChanged();
     }
@@ -161,6 +178,18 @@
             "wePlaygroundAttach", _engineModuleUrl, ContainerId);
         _report = JsonSerializer.Serialize(attached ?? new Dictionary<string, JsonElement>());
         await RefreshStatusAsync();
+    }
+
+    private async Task BindFileAsync()
+    {
+        if (_playground is null || _engineModuleUrl is null)
+        {
+            return;
+        }
+
+        var bound = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+            "wePlaygroundCommand", _engineModuleUrl, "bindFile", FileInputId);
+        _report = JsonSerializer.Serialize(bound ?? new Dictionary<string, JsonElement>());
     }
 
     private async Task RunAsync(string command, string? argument)
@@ -179,6 +208,7 @@
 
     private async Task NewAsync() => await RunAsync("new", null);
     private async Task OpenAsync() => await RunAsync("openSupplied", null);
+    private async Task OpenFileAsync() => await RunAsync("openFile", null);
     private async Task SampleAsync(string sampleName) => await RunAsync("sample", sampleName);
     private async Task RefreshCommandAsync() => await RunAsync("refresh", null);
     private async Task InspectAsync() => await RunAsync("inspect", null);
@@ -292,5 +322,55 @@
             return value.ValueKind == JsonValueKind.True ? "true" : "false";
         }
         return value.ToString();
+    }
+
+    // R1 F05: the page releases what it imported.
+    //
+    // Two things have to go: the browser layer's host, and the two module references this component imported. The
+    // detach request is best-effort only - during navigation away the circuit is routinely already disconnected, and
+    // disposal must not depend on it. The browser layer has its own guard for that case (playground/src/index.ts
+    // watches for the stage element being taken out of the page and releases the host itself), so the host cannot
+    // outlive the component either way. Disposing the module references releases this component's handles on the
+    // published modules; a later page imports its own.
+    public async ValueTask DisposeAsync()
+    {
+        if (_playground is not null)
+        {
+            if (_engineModuleUrl is not null)
+            {
+                try
+                {
+                    await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+                        "wePlaygroundCommand", _engineModuleUrl, "detach", string.Empty);
+                }
+                catch
+                {
+                    // Expected when the circuit is gone; the browser-side guard covers that case.
+                }
+            }
+
+            try
+            {
+                await _playground.DisposeAsync();
+            }
+            catch
+            {
+                // Same reason: a released handle is not worth failing teardown over.
+            }
+            _playground = null;
+        }
+
+        if (_engine is not null)
+        {
+            try
+            {
+                await _engine.DisposeAsync();
+            }
+            catch
+            {
+                // Same reason: a released handle is not worth failing teardown over.
+            }
+            _engine = null;
+        }
     }
 }

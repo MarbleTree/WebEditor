@@ -11,14 +11,28 @@
 //
 // The layer is development-only (Q-P09). The page that loads it is excluded from a default production publication
 // (WP1), and this entry refuses to run when it is loaded without a container the page provided.
+//
+// R1 (F05) adds the other half of that promise: replacing this module's host disposes the host it replaces, and an
+// attach whose engine import was still in flight when the page moved on cannot bring an obsolete host back. R1 (F04)
+// adds the browser-local file controls, which stay browser-local in this module too - the page only ever names the
+// control. R1 (F06) puts the aggregate response budget on the diagnostic envelope as well as on the records inside it.
 
 import { EngineModule, isEngineModule, utf8Length } from '../../browser/src/index';
-import { PlaygroundHost, HostOutcome, HostSummary } from './host';
+import { PlaygroundHost, HostOutcome, HostSummary, fitFindingsList, fitTextResponse } from './host';
 import { PlaygroundCode, codeText } from '../../browser/src/codes';
 
-/** The one host the page drives. A page has one Playground, so a second attach reuses rather than replaces it. */
+/** The one host the page drives. A page has one Playground, so a second attach of the same page reuses it. */
 let host: PlaygroundHost | null = null;
 let hostEngineUrl: string | null = null;
+/** Which container the current host was attached to, so a reattachment elsewhere is recognised as a replacement. */
+let hostContainerId: string | null = null;
+/**
+ * R1 F05: the attach counter.
+ *
+ * Importing the engine module is the only await in an attach, and it is the window in which the page can dispose its
+ * component, navigate away or start a newer attach. A call whose number has moved on must not publish a host.
+ */
+let attachSequence = 0;
 /**
  * The state a detached Playground last reported.
  *
@@ -28,11 +42,59 @@ let hostEngineUrl: string | null = null;
 let detachedSummary: HostSummary | null = null;
 /** The object URL holding the current export, revoked as soon as a newer export replaces it. */
 let downloadUrl: string | null = null;
+/**
+ * R1 F05: the browser-side half of the disposal contract.
+ *
+ * The page also disposes what it imported, but a Blazor server-mode circuit is often already disconnected by the time
+ * a component is torn down, so the browser layer cannot depend on that call arriving. This observer is the mechanism
+ * that does not: the moment the page takes the stage element away, the host it was attached to is released. One observer
+ * per attached host, disconnected when that host is released, so nothing outlives the Playground it belongs to.
+ */
+let lifecycleObserver: MutationObserver | null = null;
 
 /** The name the browser gives a downloaded export. */
 const DOWNLOAD_NAME = 'document.djson';
 /** How much of the canonical text the report may show. The downloaded file is never cut. */
 const EXPORT_PREVIEW_CHARS = 512;
+
+/**
+ * Release the current host without being asked to (R1 F05).
+ *
+ * Used when the page removes the stage the host was attached to. The host's own detach releases its projection DOM,
+ * its session and snapshot, its engine root and its file listener; this adds the module-level pieces - the object URL
+ * and the observer - and leaves the entry in the same "detached" state an explicit detach command produces.
+ */
+function releaseHost(): void {
+    if (host === null) {
+        return;
+    }
+    host.detach();
+    detachedSummary = host.summary();
+    revokeDownload();
+    host = null;
+    hostEngineUrl = null;
+    hostContainerId = null;
+    disconnectLifecycleGuard();
+}
+
+function disconnectLifecycleGuard(): void {
+    if (lifecycleObserver !== null) {
+        lifecycleObserver.disconnect();
+        lifecycleObserver = null;
+    }
+}
+
+/** Watch for the page taking the stage away, which is what component disposal and navigation look like in the DOM. */
+function installLifecycleGuard(container: HTMLElement): void {
+    disconnectLifecycleGuard();
+    lifecycleObserver = new MutationObserver(() => {
+        if (host === null || container.isConnected) {
+            return;
+        }
+        releaseHost();
+    });
+    lifecycleObserver.observe(document.documentElement, { childList: true, subtree: true });
+}
 
 async function engineAt(engineModuleUrl: string): Promise<EngineModule> {
     const loaded = await import(engineModuleUrl);
@@ -61,17 +123,37 @@ export async function wePlaygroundAttach(
         };
     }
 
+    const attempt = attachSequence + 1;
+    attachSequence = attempt;
+
     const engine = await engineAt(engineModuleUrl);
 
-    if (host !== null && hostEngineUrl === engineModuleUrl) {
+    // R1 F05: the page moved on while the module import was in flight. Nothing is created, disposed or published.
+    if (attempt !== attachSequence) {
+        return {
+            ...(host === null ? emptySummary() : host.summary()),
+            attachedNow: false,
+            error: 'a newer attach superseded this one',
+        };
+    }
+
+    if (host !== null && hostEngineUrl === engineModuleUrl && hostContainerId === containerId) {
         return { ...host.summary(), attachedNow: false, error: null };
+    }
+
+    // R1 F05: a replaced host is disposed rather than dropped. Otherwise its snapshot, its projection DOM, its engine
+    // root and its file listener would stay alive behind a module reference nobody can reach.
+    if (host !== null) {
+        host.detach();
     }
 
     revokeDownload();
     host = new PlaygroundHost(engine);
     hostEngineUrl = engineModuleUrl;
+    hostContainerId = containerId;
     detachedSummary = null;
     const attached = host.attach(container);
+    installLifecycleGuard(container);
     return { ...host.summary(), attachedNow: attached, error: null };
 }
 
@@ -88,10 +170,10 @@ export async function wePlaygroundCommand(
 ): Promise<
     | { kind: 'outcome'; outcome: HostOutcome }
     | { kind: 'summary'; summary: HostSummary }
-    | { kind: 'export'; ok: boolean; bytes: number; chars: number; preview: string; previewChars: number; previewTruncated: boolean; name: string; downloadUrl: string | null; findings: string[] }
+    | { kind: 'export'; ok: boolean; bytes: number; chars: number; preview: string; previewChars: number; previewTruncated: boolean; name: string; downloadUrl: string | null; findings: string[]; findingsOmitted: number; responseBytes: number }
     | { kind: 'inspect'; inspect: InspectorOutcomeShape }
     | { kind: 'samples'; samples: { name: string; description: string }[] }
-    | { kind: 'diagnostics'; diagnostics: DiagnosticShape[] }
+    | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
     | { kind: 'refusal'; code: string; detail: string }
 > {
     if (host === null || hostEngineUrl !== engineModuleUrl) {
@@ -123,8 +205,9 @@ export async function wePlaygroundCommand(
         case 'export': {
             const exported = host.exportText();
             const url = offerDownload(exported.text);
-            return {
-                kind: 'export',
+            // R1 F06: the canonical text leaves as an object URL and is never cut. What is bounded is the response
+            // beside it - the preview and the findings - which is the part that crosses into C#.
+            const envelope = {
                 ok: exported.ok,
                 bytes: utf8Length(exported.text),
                 chars: exported.text.length,
@@ -134,26 +217,58 @@ export async function wePlaygroundCommand(
                 name: DOWNLOAD_NAME,
                 downloadUrl: url,
                 findings: exported.findings,
+                findingsOmitted: 0,
+                responseBytes: 0,
             };
+            fitFindingsList(envelope, host.responseBudget());
+            return { kind: 'export', ...envelope };
         }
         case 'inspect': {
             const inspected = host.inspect();
-            return {
-                kind: 'inspect',
-                inspect: {
-                    ok: inspected.ok,
-                    text: inspected.text,
-                    totalChars: inspected.totalChars,
-                    shownChars: inspected.shownChars,
-                    truncated: inspected.truncated,
-                    code: inspected.code === null ? null : codeText(inspected.code),
-                },
+            const envelope = {
+                ok: inspected.ok,
+                text: inspected.text,
+                totalChars: inspected.totalChars,
+                shownChars: inspected.shownChars,
+                truncated: inspected.truncated,
+                code: inspected.code === null ? null : codeText(inspected.code),
+                responseBytes: 0,
+                charsOmitted: 0,
             };
+            // R1 F06: the inspector allowance is a character bound; this is the byte bound on the same view, because
+            // the interop encoder expands markup and non-ASCII text. The counters it updates only ever shrink the
+            // record (shownChars gets no larger, truncated only ever goes false to true), so the measured size stays
+            // an upper bound on what is published.
+            fitTextResponse(envelope, host.responseBudget());
+            envelope.shownChars = envelope.text.length;
+            if (envelope.charsOmitted > 0) {
+                envelope.truncated = true;
+            }
+            return { kind: 'inspect', inspect: envelope };
         }
         case 'samples':
             return { kind: 'samples', samples: host.samples() };
-        case 'diagnostics':
-            return { kind: 'diagnostics', diagnostics: host.diagnostics() };
+        case 'bindFile':
+            // R1 F04: the page names its file control; the selection itself never leaves the browser.
+            if (argument === null) {
+                return { kind: 'refusal', code: codeText('notAttached'), detail: 'bindFile needs a file control id' };
+            }
+            return { kind: 'outcome', outcome: host.bindFileInput(argument) };
+        case 'openFile':
+            return { kind: 'outcome', outcome: await host.openFile() };
+        case 'diagnostics': {
+            // R1 F06: the records stay an array for the page, and the scalars beside them say what the budget left out.
+            const report = host.diagnosticsReport();
+            return {
+                kind: 'diagnostics',
+                diagnostics: host.diagnostics(),
+                diagnosticsTotal: report.total,
+                diagnosticsRetained: report.retained,
+                diagnosticsDropped: report.dropped,
+                diagnosticsOmitted: report.omitted,
+                diagnosticsBytes: report.serializedBytes,
+            };
+        }
         case 'summary':
             return { kind: 'summary', summary: host.summary() };
         case 'detach': {
@@ -161,8 +276,10 @@ export async function wePlaygroundCommand(
             const summary = host.summary();
             if (detached) {
                 revokeDownload();
+                disconnectLifecycleGuard();
                 host = null;
                 hostEngineUrl = null;
+                hostContainerId = null;
                 detachedSummary = summary;
             }
             return { kind: 'summary', summary };
@@ -234,6 +351,10 @@ interface InspectorOutcomeShape {
     shownChars: number;
     truncated: boolean;
     code: string | null;
+    /** R1 F06: characters the aggregate byte budget left out of the view. */
+    charsOmitted: number;
+    /** R1 F06: serialized size of this response as published. */
+    responseBytes: number;
 }
 
 interface DiagnosticShape {
