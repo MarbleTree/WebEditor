@@ -1,0 +1,262 @@
+# WE-M1.4-P — Verification plan
+
+**Status:** proposed at WE-M1.4-P.0 (2026-12-08) and **submitted for architectural review**. No test described here exists
+yet; the plan is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 will be required to produce. **Only P.0 is authorized.**
+**Date:** 2026-12-08
+**Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
+`urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
+verification record.
+
+## 1. Baseline preservation
+
+The accepted baseline must remain exactly as recorded. Nothing in WE-M1.4-P may change it; new tests are additive and are
+reported as new counts.
+
+| Measure | Accepted value | Preservation check |
+|---|---|---|
+| TypeScript tests | 2,181 across 99 files | vitest summary; file count asserted in the playground job |
+| .NET tests | 123 | `dotnet test WebEditor.slnx` in the `host` job |
+| Pinned upstream fixtures | 53 (19 accept / 34 refuse) | `npm run fixtures:verify` provenance check |
+| Canonical byte-stability tests | 64 | named suite |
+| Revision-family protection tests | 68 | named suite |
+| Multi-command R1 and closure tests | 77 | named suite |
+| CP0-A counting-boundary tests | 24 | named suite |
+| Playwright engine tests | 4 | `npm run test:e2e` |
+| Live Blazor interop tests | 9 | `npm run test:blazor` |
+| Production bundle | 389,556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **new** CI assertion that the engine bundle byte length and digest are unchanged after Playground additions |
+
+The last row is new: the Playground adds a second artifact, so the accepted figure needs an explicit guard rather than
+reliance on nobody touching it.
+
+## 2. Method requirements
+
+| # | Requirement |
+|---|---|
+| M-01 | Browser interaction tests use **actual browser interactions in Playwright** — `page.mouse`, `page.keyboard`, drag, real `beforeinput`/`selectionchange` observation — **not only direct JavaScript function calls**. Reading engine state through `page.evaluate` for assertion is allowed; driving the edit through `page.evaluate` is not. |
+| M-02 | Expected outcomes are **independently specified**: literal expected logical coordinates, literal expected canonical JSON fragments, literal expected refusal codes. No test may compute its own expectation by calling the same function it asserts on. |
+| M-03 | Every refusal test asserts **both** the typed code **and** that the document is unchanged (byte comparison against the pre-command serialization). |
+| M-04 | Every applied-command test asserts the resulting canonical document **and** the resulting logical selection. |
+| M-05 | New Playwright specs live under `e2e/playground/**` with their own config and runner; the existing `e2e/engine` and `e2e/blazor` suites are not modified. |
+| M-06 | DOM-free decision logic (coverage tables, offset maps, intent tables, post-selection policies) is additionally unit-tested under `browser/tests/**` in vitest, with `maxWorkers: 8` preserved. |
+| M-07 | Measurements record document size, shape, iteration count, environment and methodology (Architecture §12). |
+
+## 3. Scenario groups
+
+### V-01 Real browser DOM selection mapping
+
+| # | Scenario | Independently specified expectation |
+|---|---|---|
+| 01.1 | Click at a known pixel inside a known paragraph; read the session's logical selection. | exact `{ container, offset, affinity }` for that paragraph and offset |
+| 01.2 | Drag from one paragraph to a later paragraph; read the selection. | exact anchor and focus, direction `forward`, no reordering |
+| 01.3 | Drag backwards; read the selection. | direction `backward`, anchor/focus preserved in the same order as the DOM selection |
+| 01.4 | Double-click word selection. | refusal `playground.intentUnsupported`, no selection change |
+| 01.5 | Click on a placeholder for an unsupported block. | refusal `playground.positionUnmappable`, no selection change |
+| 01.6 | Click outside the projection. | ignored with `playground.outsideProjection`; selection unchanged |
+
+### V-02 UTF-16 and code-point conversion
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 02.1 | Paragraph containing astratic-plane characters (surrogate pairs); click after each visible character. | offsets equal **code-point** counts, never UTF-16 unit counts |
+| 02.2 | Select across a surrogate pair by drag; delete. | exactly one code point removed; export matches the hand-written expected JSON |
+| 02.3 | Round-trip: for every DOM caret position in a mixed BMP/astratic paragraph, resolve → project back. | exact identity for every position |
+| 02.4 | Insert text containing astratic characters. | inserted logical length equals code-point count; caret lands at `start + codePoints` |
+
+### V-03 Grapheme-safe navigation
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 03.1 | Right-arrow through a combining-sequence cluster and an emoji ZWJ sequence. | one cluster per keystroke, matching `moveCursor` results; no mid-cluster caret ever observed |
+| 03.2 | Backspace once on a multi-code-point cluster. | the engine's own caret semantics apply; the resulting document equals the hand-written expectation |
+| 03.3 | Assert the browser layer contains **no** segmentation implementation. | a source-level guard test: no `Intl.Segmenter`, no regex-based grapheme splitting in `browser/src/**` |
+
+### V-04 Empty paragraphs and zero-length runs
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 04.1 | Click into an empty paragraph. | `{ container, offset: 0 }`, caret visible |
+| 04.2 | Type into an empty paragraph. | text inserted at offset 0; export matches expectation |
+| 04.3 | Enter in an empty paragraph. | `splitBlock` applied; two empty paragraphs; caret at tail start |
+| 04.4 | Backspace at offset 0 of an empty paragraph with a merge-compatible predecessor. | `mergeBlocks` applied; caret at the join |
+| 04.5 | Paragraph containing a zero-length `text` run between two non-empty runs. | the zero-length run is not a distinct caret target; offsets resolve to the boundary; B-06 holds |
+
+### V-05 Multiple formatted text runs
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 05.1 | Paragraph with adjacent runs of different marks; click at each formatting boundary. | each boundary is a distinct caret position; no snapping across it (B-08) |
+| 05.2 | Select across three adjacent runs; set a mark. | `setMarks` applied; selection preserved (not collapsed) per §6 |
+| 05.3 | Clear a mark over a partial run boundary. | applied or refused per the accepted engine rules; either way the document matches the hand-written expectation |
+| 05.4 | Set a deferred mark kind from the toolbar. | refusal `playground.markUnsupported`, document unchanged, no dispatch reached |
+| 05.5 | Set a payload attribute on a `BARE_MARK_TYPES` kind. | engine refusal `transaction.markInvalid`, document unchanged |
+
+### V-06 Forward and backward selections
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 06.1 | Shift-right then shift-left past the anchor. | direction transitions `forward` → `collapsed` → `backward`, anchor/focus never reordered |
+| 06.2 | Delete with a backward selection. | same document result as the equivalent forward selection; caret per §6 `deleteSelection` policy |
+| 06.3 | Collapse with explicit `COLLAPSE_TARGET` to anchor and to focus. | two distinct caret positions, matching `collapseSelection` semantics (B-13) |
+
+### V-07 Stale DOM and stale snapshot rejection
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 07.1 | Resolve a coordinate captured before a re-render. | refusal `playground.staleNode` or `playground.projectionStale`; no coordinate produced |
+| 07.2 | Resolve a coordinate against a non-owned snapshot. | refusal `playground.snapshotStale`; `isOwnedSnapshot` consulted |
+| 07.3 | Resolve at generation *g*, then advance the generation, then dispatch. | refusal `playground.staleGeneration`; no command reaches the engine |
+| 07.4 | Feed a public `MappingStepRecord`'s offsets back into the bridge as positions. | rejected — step offsets are not replayable positions (B-17) |
+
+### V-08 All seven mutation commands
+
+Each command is exercised through a **real browser interaction**, and the adopted caret is asserted against InteractionContract §6.
+
+| # | Command | Browser path | Caret expectation |
+|---|---|---|---|
+| 08.1 | `insertText` | `page.keyboard.type` | collapsed at `start + insertedCodePoints` |
+| 08.2 | `deleteSelection` | `Backspace` and `Delete` with a selection | collapsed at the mapped start |
+| 08.3 | `replaceSelection` | typing over a selection | collapsed at `startOffset + insertedLength`, affinity `downstream` |
+| 08.4 | `splitBlock` | `Enter` | collapsed at tail start, affinity `downstream` |
+| 08.5 | `mergeBlocks` | `Backspace` at offset 0 with compatible predecessor | collapsed at the join |
+| 08.6 | `setMarks` | toolbar control | selection preserved, direction kept |
+| 08.7 | `clearMarks` | toolbar control | selection preserved, direction kept |
+| 08.8 | `no-change` | type an empty string / paste empty text | origin snapshot identity preserved, `commandsApplied: 0`, no re-projection forced |
+| 08.9 | dispatch count | each of 08.1–08.7 | exactly one `applyTransaction` dispatch per intent |
+
+### V-09 Refusal atomicity
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 09.1 | Split a paragraph carrying `listFormat`. | engine refusal `transaction.resultInvalid`; serialization byte-identical to pre-command; selection preserved |
+| 09.2 | Split with a `newId` that collides. | `transaction.identityInvalid`; document unchanged |
+| 09.3 | Split with an invalid `newId` shape (outside `[A-Za-z0-9_-.:]`, or > 64 chars). | `transaction.identityInvalid`; document unchanged |
+| 09.4 | Insert exceeding `maxInsertedCodePoints`. | `transaction.budgetExceeded`; document unchanged; the Playground did not raise the allowance |
+| 09.5 | Split a `heading`. | `playground.intentUnsupported`; no dispatch reached |
+| 09.6 | Any refusal | the pre-command selection is preserved or safely restored, and no partial edit is published |
+
+### V-10 Unexpected DOM mutation recovery
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 10.1 | Mutate a projected text node from the console while the guard is not held. | `playground.domMutationRecovered`; re-projection restores the authored text; serialization unchanged |
+| 10.2 | Delete a projected block element. | recovered; the block is present again; the logical selection is restored |
+| 10.3 | Let the browser complete an uncancelled `input` mutation. | treated as unexpected mutation, recovered, and **not** imported |
+| 10.4 | Drive real IME composition. | `playground.compositionUnsupported`; after `compositionend` the projection is re-projected and the serialization is byte-identical |
+| 10.5 | Mutation observer firing during session rendering. | ignored with `playground.reentrant`; no recursive dispatch |
+
+### V-11 Repeated editing and selection restoration
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 11.1 | Type 200 characters one keystroke at a time in a real browser. | final document equals the hand-written string; caret at the end; no caret drift at any sampled step |
+| 11.2 | Alternate typing, selecting, deleting and re-selecting 100 times. | document and selection match the scripted expectation at every sampled step |
+| 11.3 | Type across a paragraph boundary (Enter, then type). | two paragraphs with the expected split of text |
+| 11.4 | Assert no `selectionchange` from the session's own restoration is classified as user intent. | reentrancy guard observed; dispatch count unchanged |
+
+### V-12 Import/export canonical byte stability
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 12.1 | Open each built-in sample, export immediately. | byte-identical to the sample source |
+| 12.2 | Open a sample, edit, export, re-import, export again. | the second export is byte-identical to the first |
+| 12.3 | Open a document containing unsupported and opaque content, export. | byte-identical (R-07) |
+| 12.4 | Open an invalid document. | refused at the canonical boundary; the current session document is unchanged; no silent repair |
+| 12.5 | Open an oversized document. | refused at the canonical boundary; no limit raised; no truncation |
+
+### V-13 Unsupported content preservation
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 13.1 | Open a document with `opaque` blocks and inlines, `ext:` names, and an extension payload. | placeholders shown; serialization byte-identical; the extension payload is not interpreted |
+| 13.2 | Attempt to edit inside a placeholder. | refused per the coverage matrix; document unchanged |
+| 13.3 | Assert the placeholder displays only the authored kind name. | no authored attribute values, text, `styleId`s, resource ids or payloads appear in the DOM |
+
+### V-14 Malicious document content
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 14.1 | Text containing `<script>alert(1)</script>`, `<img onerror=...>`, and `]]>`-style fragments. | rendered as literal text; no script executes; no element with those names exists in the projection |
+| 14.2 | A `link` mark with `javascript:`, `data:`, `vbscript:`, `file:`, `blob:`, `about:` hrefs. | projected as plain text with a link affordance, **no anchor element** (L-01) |
+| 14.3 | A `link` mark with an `https:` href. | anchor created with `rel="noopener noreferrer"` and no document-derived `target` (L-02) |
+| 14.4 | A document whose `resources` registry declares `source.href` values. | **no network request is issued**; Playwright request interception asserts zero outbound requests attributable to the document (L-03) |
+| 14.5 | Authored `styleId`, `style`, `title`, `alt`, `description` values containing CSS/HTML fragments. | none appear in a `style` or `class` attribute; no authored value reaches `setAttribute` (S-03/S-04) |
+| 14.6 | Authored content containing a CSS `url()` or `@import`. | no stylesheet fetch (L-04) |
+| 14.7 | Diagnostic display of a refusal whose message would otherwise echo authored text. | bounded, escaped summary only (S-07) |
+| 14.8 | Assert no authored content ever reached `innerHTML`/`insertAdjacentHTML`/`outerHTML`/`document.write`. | a guard instrumentation test over the projection build |
+
+### V-15 Session replacement and disposal
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 15.1 | Open sample A, then open sample B. | session owns B's snapshot; A's snapshot is unreachable; generation advanced |
+| 15.2 | Open sample A, then attempt an invalid document. | A remains current and valid; typed refusal published |
+| 15.3 | Dispose, then attempt every session operation. | typed refusal for each; no throw; no console error |
+| 15.4 | Dispose twice. | idempotent |
+| 15.5 | After disposal, interact with the page (keyboard, mouse). | no dispatch reaches the engine; listeners are gone |
+| 15.6 | Replace the document while a selection is active. | the old selection is not carried onto the new document; initial selection established per Architecture §3.3 |
+
+### V-16 Bounded inspector retention
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 16.1 | Perform 5,000 edits with all inspectors open. | diagnostic record count stays at the ring-buffer bound; each record's payload stays bounded |
+| 16.2 | Measure retained snapshots and mappings after a long session. | exactly one owned snapshot and at most one current mapping |
+| 16.3 | Heap comparison across a long session at sampled intervals. | no monotonic growth attributable to inspector records, closures or listeners |
+| 16.4 | Assert no listener accumulates: listener count before and after a long session. | equal |
+
+### V-17 Development-only deployment isolation
+
+| # | Scenario | Expectation |
+|---|---|---|
+| 17.1 | `dotnet publish WebEditor/WebEditor.csproj -o dist-verification` in the CI `host` job. | the playground route artifacts, playground scripts and sample documents are **absent from, or restricted in**, the publish output |
+| 17.2 | Request the playground route in a production-configuration host. | not served, or served with the reviewed restriction; **not** merely absent from the navigation menu |
+| 17.3 | Assert the accepted engine asset is still published and unchanged. | `dist-verification/wwwroot/js/engine/index.mjs` present, 389,556 bytes, digest unchanged |
+| 17.4 | Assert no production page references the playground artifacts. | static reference check over the published HTML/JS graph |
+| 17.5 | Consistency with TD-67 | the same assertion style is applied to the playground as TD-67 requires for the verification harness; the register entry is referenced, not silently amended |
+
+## 4. Performance evaluation protocol
+
+The Playground must distinguish these stages and must never present engine transaction latency as complete user-visible
+editing latency:
+
+| Stage | What is timed |
+|---|---|
+| P-1 | browser event processing (event handler entry → intent resolved) |
+| P-2 | DOM-to-logical selection resolution (bridge forward direction) |
+| P-3 | engine transaction execution (`applyTransaction` call span) |
+| P-4 | position and selection mapping (`mapPosition` / `mapSelection` span) |
+| P-5 | rendering (projection rebuild and index rebuild) |
+| P-6 | selection restoration (logical → DOM selection) |
+| P-7 | total interaction processing time (event entry → selection restored) |
+
+| # | Requirement |
+|---|---|
+| PF-1 | Representative measurements are recorded for typing, deletion, formatting, paragraph splitting and paragraph merging. |
+| PF-2 | Each recorded figure carries document size, document shape, iteration count, environment (browser, version, host OS) and measurement methodology. |
+| PF-3 | P-3 alone is never labelled as user-visible editing latency; P-7 is the user-visible figure. |
+| PF-4 | Measurements are evidence artifacts, not assertions with tolerances, so CI does not become flaky on timing. Thresholds, if any, are advisory and recorded separately. |
+| PF-5 | No retained WE-M1.4 technical debt is optimized on the strength of these numbers. |
+
+## 5. CI wiring
+
+| Job | Change |
+|---|---|
+| `engine` | unchanged for the accepted suites; gains the engine-bundle byte-length and digest assertion |
+| `host` | unchanged for `dotnet restore/build`, `dotnet publish … -o dist-verification` and `dotnet test WebEditor.slnx`; gains the V-17 deployment-isolation assertions |
+| new `playground` | `npm ci` → `npm run typecheck` → browser-layer vitest → `playwright install chromium` → `e2e/playground` against a started Blazor host |
+
+The existing publish-output-at-checkout-root BLAZOR106 caution recorded in the workflow comment must be respected: any
+new publish-output assertion continues to write outside `WebEditor/`.
+
+## 6. Manual scenarios
+
+Permanent manual editing scenarios are recorded at P.4 as a checklist with expected outcomes, covering at least: free typing
+for two minutes; editing a document with astratic text and combining marks; editing a document with unsupported blocks;
+paste and cut; keyboard-only editing without ever using the mouse; and recovery after deliberately corrupting the projection
+from the console. Manual scenarios supplement, and never replace, the automated Playwright scenarios.
+
+## 7. What verification does not cover in this milestone
+
+No undo/redo behaviour. No inverse mapping. No IME composition correctness (only safe refusal). No layout or pagination
+correctness. No rich clipboard. No collaboration. No cross-container mutation. No production editing UI. No performance
+optimization claims.
