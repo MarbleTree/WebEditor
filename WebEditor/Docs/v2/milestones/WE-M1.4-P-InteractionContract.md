@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13)
+**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -391,7 +391,7 @@ P.1 must not imply coverage it does not have.
 | `playground.projectionStale` | A projection record whose DOM content no longer matches. | session unit test |
 | `playground.staleNode` | A DOM handle from a superseded projection (F02.3, F03). | session unit test |
 | `playground.oversizeImport` | Raw input over `maxImportBytes`, checked before any decode or parse (F07.1). | session unit test; e2e oversized-import scenario |
-| `playground.oversizeProjection` | A validated document too large to project (F07.2/F07.3), refused atomically per D-P01-07. | session unit test; e2e oversize-projection scenario |
+| `playground.oversizeProjection` | A validated document too large to project (F07.2/F07.3), refused atomically — by rollback per D-P01-07 at P.1, and by prepare-then-commit per **F03** at R1 (§14). | session unit test; e2e oversize-projection scenario |
 | `playground.inspectorOverflow` | Canonical text over `maxInspectorChars`, reported rather than truncated mid-document (F07.5). | host unit test; e2e inspector scenario |
 | `playground.diagnosticPayloadTruncated` | A diagnostic payload clipped to `maxDiagnosticPayloadChars` (F07.7). | diagnostics unit test |
 | `playground.sessionDisposed` | Any operation after disposal. | session unit test; e2e idempotent-detach scenario |
@@ -402,3 +402,42 @@ P.1 must not imply coverage it does not have.
 
 Engine refusals still surface with their own codes unchanged, so a developer can always tell whether the Playground or the
 engine declined an operation.
+
+## 14. WE-M1.4-P.1-R1 interaction record (2026-12-09)
+
+R1 adds two things to this contract — a **file-import interaction** and a **host lifecycle** — and changes **no code**. `browser/src/codes.ts`
+is byte-identical to its P.1 state: the 13 codes in §13 are still the whole vocabulary, and the P.2/P.3 codes §10 lists remain
+deliberately absent. That is the evidence that R1 satisfied its corrections without introducing selection, editing, clipboard or
+composition infrastructure.
+
+### 14.1 File import (F04)
+
+| Contract point | R1 behaviour |
+|---|---|
+| Selection mechanism | A real `<input type="file">` inside the Playground panel (`id="we-playground-file"`, `data-role="playground-file"`), bound by the browser layer. The textarea import and the sample controls are preserved alongside it — the file input is additive. |
+| Where the bytes go | Browser-local. The Playground module reads the chosen `File` in the browser and passes the text to the same canonical session boundary a textarea import uses. There is no server-side upload and no document-sized Blazor interop payload in either direction. |
+| Size enforcement | `File.size` is checked **before** the file's contents are read, against the **effective** import allowance, so an oversized pick never costs a read or a decode. A pick inside the import allowance but over the presentation allowance still reaches the canonical boundary and is refused there, with the previous document intact. |
+| Cancellation and read failure | A canceled selection (no file chosen) and a failed read are both reported through existing codes and leave the document untouched. |
+| Asynchronous safety | After the read completes, four guards run in order — disposed session, superseded command sequence, superseded file selection, superseded document generation — so a slow read can never replace a newer document or resurrect a disposed host. The disposal guard runs first, so a disposed session reports `sessionDisposed` rather than `notAttached`. |
+| Refusal atomicity | Every refused import preserves the current snapshot identity, both generations, the projection root and every live DOM handle (F03 semantics). |
+
+### 14.2 Host lifecycle (F05)
+
+| Lifecycle event | Contract |
+|---|---|
+| Explicit detach | `detach()` is idempotent, releases the selection listener, bumps the command sequence so any in-flight asynchronous work is superseded, and revokes outstanding Blob object URLs. Commands afterwards answer `notAttached` (no live session) or `sessionDisposed`. |
+| Component disposal | `PlaygroundPanel` implements `IAsyncDisposable`; `DisposeAsync` calls the module's detach **best-effort** inside a guard, because a disconnected circuit cannot be relied on for successful server interop, and then disposes the module-level host reference. |
+| Host replacement | `wePlaygroundAttach` refuses a superseded attach and disposes the host it is replacing **before** swapping the module reference, so no obsolete host stays alive behind the new one. |
+| Reattachment | A reattachment to a different container or with a different engine module URL registers exactly one live root; the previous root, session and projection references are released. Proven in a real browser by navigating away and back and reattaching against a distinct engine module instance. |
+| Resurrection | Pending asynchronous initialization or file import cannot revive a disposed host: the disposal guard is the first post-read check, and a `MutationObserver` on the container refuses to let a disposed host repopulate its stage. |
+
+### 14.3 Vocabulary after R1
+
+No new code was needed: F04 reuses `notAttached`, `documentRefused`, `oversizeImport` and `sessionDisposed`, and F05 reuses
+`sessionDisposed` and `notAttached`. The two new **command names** `bindFile` and `openFile` join the fixed command list the .NET
+gate asserts, but a command name is not a refusal code. Diagnostic **fields** grew additively (`detailTruncated`, `omitted`,
+`serializedBytes`, `responseBytes`, `charsOmitted`, `findingsOmitted`); the Razor side deserializes every command result as
+`Dictionary<string, JsonElement>`, so additive JSON fields are harmless to C#, and no field was removed.
+
+**P.2 remains unauthorized pending review of R1**, and nothing in this section authorizes a DOM-to-logical selection bridge, keyboard
+editing, clipboard editing or formatting commands.

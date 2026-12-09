@@ -6,7 +6,7 @@ through AD-P08 subject to those amendments. Acceptance of this document is **not
 WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.5 or WE-M1.6. No production behaviour changed at P.0: the accepted engine,
 its API surface, its bundle and its verification baseline are unchanged.
 **Date:** 2026-12-08
-**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 implementation in §15)
+**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 implementation in §15; 1.3 records the WE-M1.4-P.1-R1 conditional acceptance and corrections in §16)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document does not amend any accepted WE-M1.4 contract. It consumes
 `v2/ENGINE_API.md` revision 1.19, `adr/ADR-010-LogicalPositionsAndSelections.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`
@@ -362,3 +362,32 @@ One architectural fact P.1 established that the P.0 plan left open: **the engine
 artifact contains an engine import, so Q-P05's "do not bundle a second engine instance" is satisfied by construction rather than
 by a build-time rewrite, and the shared-instance property is proven behaviourally through the engine's own registered-root
 registry. See `WE-M1.4-P-ImplementationPlan.md` §10 for the full deviation list.
+
+## 16. WE-M1.4-P.1-R1 record (2026-12-09)
+
+The architect reviewed the P.1 submission and recorded a **conditional acceptance**: the fundamental architecture and
+AD-P01–AD-P08 are **approved**, and **WE-M1.4-P.1-R1** is authorized to correct six specific points (F01–F06) rather than
+re-open the architecture. Nothing in R1 changes a decision below; R1 makes three of them **stronger** and turns two recorded
+rules into **implemented facts**.
+
+| Decision | R1 status |
+|---|---|
+| AD-P01 canonical authority | **Held, and strengthened by F03.** Replacement is now prepare-then-commit: a validated candidate snapshot and a detached candidate projection are built with the active pair untouched, and only on success are they adopted together. A refusal preserves snapshot **identity**, snapshot generation, projection generation, the projection root and every live DOM handle, so there is no interval in which the presented document and the authoritative snapshot disagree. |
+| AD-P02 editor session | **Held.** Document replacement and disposal semantics are now the R1 definitions: replacement adopts a prepared candidate atomically, and disposal is idempotent and irreversible — a superseded attach, a replaced host, a disposed session and a superseded asynchronous file read are each refused rather than resurrecting state. |
+| AD-P03 browser-local editing | **Held, and strengthened by F04.** The new file-open path is browser-local end to end: the browser reads the chosen `File`, checks `File.size` before reading contents, and hands the text to the same canonical session boundary. No document-sized value crosses Blazor interop in either direction, and there is no server-side upload. |
+| AD-P06 rendering profile | **Held, and made accountable by F02.** The positive profile is unchanged; what changed is that its resource use is now **measured before allocation** rather than audited afterwards, in four distinct domains (structural occurrences, generated DOM nodes, projected text units, derived index entries) with a closed node ledger the renderer verifies against its own output on every build. |
+| AD-P07 history boundary | **Held, and strengthened by F06.** Diagnostic summaries remain ring-buffered and payload-bounded, and are now additionally bounded **in serialized bytes** at the point they cross into .NET, so neither the record allowance nor the payload cap can be the only thing limiting what a diagnostic response costs. |
+| AD-P08 development isolation | **Proven, and TD-67 closed on it.** The R1 review accepted the `WebEditorDevTooling` default-false exclusion mechanism as the way development infrastructure is excluded from published output, so the deployment-readiness requirement TD-67 carried is met and the item is closed within its original packaging scope. |
+| F01 allowance ownership | **Corrected.** One frozen default record, caller overrides that may narrow but never bypass an explicit ceiling, and an **owned immutable** effective record per consumer — no mutable effective allowance is handed to a caller, and the session, renderer and diagnostic collector hold the *same* resolved record by identity. |
+| F03 replacement atomicity | **Corrected**, superseding the P.1 adopt-render-rollback mechanism (deviation D-P01-07). |
+| F06 interop response bounds | **Corrected.** A conservative aggregate budget applies to **every** variable-length browser→Blazor response — diagnostics, inspection and export envelopes — measured in actual JSON wire bytes rather than characters, because the interop encoder expands markup and all non-ASCII to six bytes per code unit. Canonical export content is never trimmed; it leaves as an object URL. |
+
+Two architectural facts R1 established that the P.1 record left implicit. First, **a character bound is not a response bound**: the
+accepted 64 KiB inspector allowance could legally produce a ~384 KiB interop message, so the aggregate budget is expressed in
+serialized bytes and the measurement is the encoder's own escaping rules. Second, **presentation bounds must be reserved, not
+checked after the fact** — an allowance discovered to be exceeded after allocation has already spent the resource it was meant
+to limit, which is why the renderer predicts a node's cost, reserves it, and refuses before allocating.
+
+**WE-M1.4-P.2 remains unauthorized pending architectural review of R1.** No new engine API, command, allowance or public
+surface was introduced, and `codes.ts` is unchanged: R1 reuses the existing refusal vocabulary, which is the evidence that no
+interaction or editing layer was added to satisfy the corrections.

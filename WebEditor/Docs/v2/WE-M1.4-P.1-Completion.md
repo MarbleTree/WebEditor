@@ -1,10 +1,13 @@
 # WE-M1.4-P.1 — Playground Foundation: completion report
 
-**Revision:** 1.1 | **Date:** 2026-12-09 | **Status:** **P.1 implementation complete and verified locally and on Linux CI;
-submitted for architectural review.** Implementation completion, architectural acceptance and verification closure remain
-distinct: the Playground foundation now exists and passes the full inherited and new verification set on this machine and
-on `ubuntu-24.04` (§12), but no P.1 architectural acceptance has been recorded yet. **WE-M1.4-P.2 through WE-M1.4-P.4
-remain proposed and not authorized**; WE-M1.5 and WE-M1.6 remain unauthorized.
+**Revision:** 1.2 | **Date:** 2026-12-09 | **Status:** **P.1 implementation complete and verified locally and on Linux CI;
+conditionally accepted at the WE-M1.4-P.1-R1 review.** Implementation completion, architectural acceptance and verification
+closure remain distinct: the Playground foundation exists and passes the full inherited and new verification set on this
+machine and on `ubuntu-24.04` (§12), and the architect has now **conditionally** accepted it — the fundamental architecture,
+development isolation, engine dependency injection, read-only rendering profile and verification strategy are approved, and
+**WE-M1.4-P.1-R1** is authorized to address corrections F01–F06 only (§14). **WE-M1.4-P.2 through WE-M1.4-P.4 remain
+proposed and not authorized** — P.2 remains unauthorized pending architectural review of R1 — and WE-M1.5 and WE-M1.6
+remain unauthorized.
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`.
@@ -196,8 +199,11 @@ Playground, and `verify-production-isolation.mjs` asserts in a served default pu
 `/js/engine-interop/verification.mjs` and `/engine-interop` both return 404 while the engine asset is published byte for
 byte unchanged. The development verification host and its 9 live interop tests are preserved and still pass.
 
-TD-67 is **not declared resolved**. Resolution requires architectural review of this isolation approach, and the
-`RequireDevelopmentTooling` opt-in (D-P01-09) is a governance choice the architect may want to reconsider.
+At the time this section was written, TD-67 was **not declared resolved**: resolution required architectural review of
+this isolation approach, and the `RequireDevelopmentTooling` opt-in (D-P01-09) is a governance choice the architect could
+reasonably have reconsidered. **That is no longer the current state.** The WE-M1.4-P.1-R1 review approved TD-67 for closure
+within its original development-harness packaging scope and accepted the opt-in mechanism, so TD-67 is now **closed** on the
+evidence above. See §14 and `WE-M1.4-P.1-R1-Completion.md` §8 for the closure record.
 
 ## 12. CI observation
 
@@ -232,6 +238,33 @@ decide on D-P01-02 (browser-layer duplication) and D-P01-09 (explicit test opt-i
 Blob-download design is the right response to the interop message-size cliff, and either authorize WE-M1.4-P.2 or record a
 correction. **P.2 has not been started.**
 
-The governance record must keep visible: implementation completion is met for P.1; architectural acceptance is **pending**;
-verification closure is **met locally and on CI** but is not yet an architect decision. The Playground exists and works, and
-it is development-only by construction rather than by concealment.
+The governance record must keep visible: implementation completion is met for P.1; architectural acceptance was **pending**
+when this section was written and is now **conditional** (§14); verification closure is **met locally and on CI** and is the
+evidence base the conditional acceptance rests on. The Playground exists and works, and it is development-only by
+construction rather than by concealment.
+
+## 14. WE-M1.4-P.1-R1 addendum (2026-12-09)
+
+The architect reviewed this submission and recorded a **conditional acceptance**. The fundamental architecture, development
+isolation, engine dependency injection, read-only rendering profile and verification strategy are **approved**; the accepted
+engine artifact is unchanged at 389,556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. Six
+corrections were authorized as **WE-M1.4-P.1-R1**, and P.2 remains unauthorized pending review of R1:
+
+| Correction | Substance |
+|---|---|
+| F01 | Presentation allowance ownership: frozen default record, owned immutable effective records, explicit ceilings, no mutable effective reference handed to callers |
+| F02 | Bounded projection accounting: bounded traversal, charge-before-allocate, four distinct accounting domains and a closed node ledger |
+| F03 | Atomic document replacement: prepare-then-commit instead of adopt-render-rollback, with the active snapshot, projection root and DOM handles preserved on refusal |
+| F04 | Browser-local file import: a real file input, `File.size` checked before reading, no document-sized interop payload |
+| F05 | Host lifecycle: component and browser-host disposal, superseded hosts released, obsolete Blob URLs revoked, resurrection prevented |
+| F06 | Aggregate interop response bounds: a serialized-byte budget for diagnostic, inspection and export responses, with canonical export text never trimmed |
+
+The nine implementation deviations are dispositioned as follows, and the record is in `WE-M1.4-P.1-R1-Completion.md` §7: D-P01-01,
+D-P01-03, D-P01-04, D-P01-05, D-P01-08 and D-P01-09 are **accepted**; D-P01-06 is **accepted subject to F06**; D-P01-07 is
+**superseded by F03**; D-P01-02 (browser-layer code duplication) is **temporarily accepted**, with shared browser-module
+integration promoted to a mandatory WE-M1.4-P.2 entry requirement rather than an R1 item. TD-67 is **closed** on the §11
+evidence, within its original development-harness packaging scope.
+
+R1 is implemented at `e42c07654a6ccc667120605e85d517261a43be87` from the `54af742e02fbfa31967dc2088b997ecc74ea810f` baseline
+and is green on Linux CI run 81 (`48426105504`), including the Playground browser suite at 32 tests and the default-production
+isolation step. **P.2 has not been started and is not authorized.**

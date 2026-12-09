@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9)
+**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -345,3 +345,60 @@ own engine reference.
 | The interaction-processing interval table | P.4. P.1 records no latency figures and makes no performance claim. |
 | The exact Blazor interop message-size threshold | Measured only as "about 360 KB survives, about 640 KB kills the WebSocket". The design response is to bound every return, not to tune against a threshold that could move with the framework. |
 | Why the Razor compiler emits no `data-bind` for the Playground textarea | Unexplained. The workaround is complete and is itself better aligned with AD-P03, but the cause is not understood. |
+
+## 10. WE-M1.4-P.1-R1 verification evidence actually obtained (2026-12-09)
+
+The P.1 baseline in §9 is **preserved, not redefined**: every inherited count still holds, new tests are additive, and the
+accepted engine artifact is byte-identical. Three inherited **assertions** changed, each because a correction changed the behaviour
+being asserted — two `browser/tests/session.test.ts` cases that expected a projection rebuild after a refused replacement now
+expect the projection generation and root preserved (F03 replaces rollback with non-mutation), and one `browser/tests/renderer.test.ts`
+case's expected accounting figures changed because F02 distinguishes structural occurrences from generated DOM nodes.
+
+| Suite | Command | Result |
+|---|---|---|
+| TypeScript unit | `npx vitest run` | **2,321 tests across 104 files** (P.1 baseline 2,258 / 103, **+63**: `browser/tests/limits.test.ts` 19 new, `browser/tests/renderer.test.ts` 17 → 27, `browser/tests/session.test.ts` 28 → 34, `playground/tests/host.test.ts` 23 → 51) |
+| TypeScript typecheck | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
+| Engine browser | `npm run test:e2e` | **4 passed** (unchanged) |
+| Live Blazor interop | `npm run test:blazor` | **9 passed** (unchanged) |
+| Playground browser | `npm run test:playground` | **32 passed, exit 0** — 22 inherited plus 10 R1 (F04 ×5, F05 ×3, F06 ×2), against a real `dotnet run` host with each served asset SHA-256-compared to the artifact on disk |
+| .NET | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130 passed** (P.1 baseline 129, plus 1 component-disposal test); without the property the test project emits its intentional `RequireDevelopmentTooling` error |
+| Fixtures | `npm run fixtures:verify` | 53 fixtures, 19 accept / 34 refuse, provenance verified (unchanged) |
+| Production isolation | `npm run test:production-isolation` | exit 0, all six exclusions `ok` (unchanged) |
+
+Asset identities on disk after `npm run publish:playground`, reported separately as the R1 directive requires:
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `WebEditor/wwwroot/js/engine/index.mjs` | 389,556 | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` — **unchanged**, the accepted artifact |
+| `WebEditor/wwwroot/js/browser/index.mjs` | 32,719 | `5b0a0799b40a41d5767e9f2e26e57ef923709ec0b7b939f412be3187ddbd204d` — **new** (allowance ownership, bounded traversal, node ledger) |
+| `WebEditor/wwwroot/js/playground/index.mjs` | 51,326 | `ac196a1b83b7f5249d4876d125c3f5756f8eb3173ba687cc297bd8676f19946b` — **new** (file import, lifecycle, response shaping) |
+| `WebEditor/wwwroot/js/engine-interop/verification.mjs` | 14,568 | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` — unchanged |
+
+### 10.1 Correction-by-correction evidence
+
+| Correction | Unit evidence | Real-browser / host evidence |
+|---|---|---|
+| F01 | `browser/tests/limits.test.ts`: attempted mutation of the default and effective records, caller-owned override mutation, invalid values, ceiling boundaries, and identity idempotence of the resolver | `session.presentationAllowances()`, `renderer.allowancesEnforced()` and `diagnostics.allowancesEnforced()` asserted to be the *same* record |
+| F02 | `browser/tests/renderer.test.ts` +10: exact-boundary and boundary-plus-one for structural, inline, table and placeholder projections, including documents where the structural occurrence count differs from the generated DOM node count | The renderer verifies its own node ledger against its output on every projection, so a mismatch is a refusal rather than a silent under-count |
+| F03 | `browser/tests/session.test.ts` +6: canonical refusal, presentation refusal, first-open refusal, successful replacement and same-snapshot refresh, each asserting snapshot identity, both generations, the projection root and live handles | e2e refused-import scenarios assert the previous document and its rendered content intact |
+| F04 | `playground/tests/host.test.ts`: `File.size` pre-check, allowance enforcement, canceled selection, read failure, superseded asynchronous read, disposed session | 5 e2e tests driving the actual `<input type="file">` with valid, invalid and oversized files and asserting replacement atomicity |
+| F05 | `playground/tests/host.test.ts` and `WebEditor.Tests/PlaygroundTests.cs`: idempotent detach, component disposal, replaced-host disposal | 3 e2e tests: navigate away and return, reattach to a different container and engine module URL, and prove old roots/sessions/Blob URLs released against a **distinct** engine module instance |
+| F06 | `playground/tests/host.test.ts` +7: worst-case escaping, maximum diagnostic records, long diagnostic paths, oversized inspector output, successful large-document download, unsuccessful serialization handling, and the property `JSON.stringify(envelope).length <= envelope.responseBytes` across budgets from 256 upward | 2 e2e tests: a 30,000-code-unit CJK inspector view trimmed to the byte budget while the download stays whole, and a diagnostic window filled past its record allowance publishing 102 of 200 records inside 64 KiB with every detail capped at 512 characters |
+
+### 10.2 CI evidence
+
+Workflow `WE-M1 toolchain verification` **run 81** (`48426105504`) concluded `success` on `ubuntu-24.04` for the R1 implementation
+head `e42c07654a6ccc667120605e85d517261a43be87`. Both jobs passed; the `host` job's steps include the .NET tests, "Install Chromium
+for Playwright", "Playground browser integration tests" (job log: `32 passed (58.6s)`) and "Default-production isolation (WE-M1.4-P.1,
+WP1, Q-P04, TD-67)". Linux CI success is therefore established for the corrected head, not only locally.
+
+### 10.3 What R1 still does not evidence
+
+| Gap | Why |
+|---|---|
+| Pre-materialization prediction for inline content | The accepted public query surface cannot express a narrower bound than a whole inline subtree; the limitation is reported rather than worked around, and no private engine dependency or new engine API was introduced |
+| Selection bridge, keyboard navigation, mouse selection | P.2, still unauthorized pending review of R1 |
+| The seven mutation commands and refusal atomicity under mutation | P.3 |
+| The interaction-processing interval table and any performance claim | P.4; R1 makes no latency or throughput claim |
+| The exact Blazor interop message-size threshold | Still deliberately not tuned against — R1 bounds responses by a conservative serialized-byte budget instead, which is the point of F06 |
+| A degenerate interop budget below roughly 186 bytes | `fitTextResponse` cannot fit a record's own overhead, so it yields empty text with `responseBytes` above the budget; documented as a floor with an explicit test rather than silently widened |

@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12)
+**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -215,9 +215,58 @@ snapshot; it never writes to it, and no parallel document model exists.
 | Unsupported and opaque content | A fixed placeholder label bounded by `maxLabelChars`, carrying the kind or extension name and never the authored payload (R-04). The canonical content remains in the snapshot and is reachable through the inspector. |
 | Security | All text reaches the DOM through `createTextNode`; no authored value is ever assigned to `innerHTML`. The hostile-content sample's `<script>`/`<img onerror>`/`</p><p>injected` text produces text nodes only, asserted at element and attribute level rather than by an `outerHTML` substring check. |
 | Resources | Nothing in the renderer can load a resource: no `img`, no `link`, no `fetch`. The e2e suite asserts zero external requests while opening a document that references resources, with `blob:` excluded because the Playground's own download uses it. |
-| Gates | F07.2/F07.3 are checked **before** projection work, and a refusal is atomic (D-P01-07): the previous document is re-projected rather than a partial one being shown. |
+| Gates | F07.2/F07.3 are checked **before** projection work, and a refusal is atomic: at P.1 by rollback (D-P01-07), at R1 by prepare-then-commit (**F03**), so the previous projection root and DOM handles are never disturbed in the first place (§13). |
 
 Three defects in the first draft of the renderer were found by the unit tests written against the real API, and fixed in
 production code rather than papered over in the tests: colour tokens were keyed on the wrong member of `ColorValue`; the class
 names the renderer emitted did not match the stylesheet's prefix; and `refused()` did not record the refusal in `lastOutcome()`,
 so a refused render left a stale outcome visible. The third is the reason `lastOutcome()` now has an explicit test.
+
+## 13. WE-M1.4-P.1-R1 rendering accounting record (2026-12-09)
+
+The approved positive profile in §2–§6 and the placeholder policy in §5 are **unchanged** — R1 renders exactly what P.1 rendered.
+What R1 corrects is **how the renderer's resource use is bounded and reported**, because P.1 applied its structural bound *after*
+materializing an unbounded traversal (`snapshot.walk({ maxNodes: null })`) and reported one number where four different quantities
+were being conflated.
+
+### 13.1 The four accounting domains
+
+A projection result now reports these separately, and they are deliberately **not** interchangeable:
+
+| Domain | What it counts | Why it is separate |
+|---|---|---|
+| Structural occurrences | The structural nodes the traversal visited — the quantity `Snapshot.structuralNodeCount()` and the bounded `walk` bound apply to. | It is the engine-facing quantity; it is usually **smaller** than the DOM cost of the same document. |
+| Generated DOM nodes | Every node the renderer created: structural elements, inline wrappers, text nodes, empty-paragraph caret affordances, table auxiliary elements (`caption`, `thead`, `tbody`, `th`), placeholder elements and placeholder text. | This is the quantity the presentation allowance is meant to limit, and it is the one P.1 under-counted. |
+| Projected text units | Code units of text the renderer placed into text nodes. | Text volume grows independently of node count and is what the payload and inspector bounds protect. |
+| Derived index entries | Offset-map and coverage-table entries the renderer keeps for its own use. | These are transient presentation state, permitted by AD-P01, but they still cost memory and must be bounded. |
+
+### 13.2 Charge before allocate
+
+The renderer now **reserves** a node's cost before creating it. The build loop only *predicts* whether the next structural element
+fits (`fits(elementNodes)`, where an element costs 1 node for a label-less projection and 2 for a labelled one); the actual
+reservation happens inside `tag()` and `textNode()`, so the code that allocates is the code that charges. A refusal therefore
+means "this allocation would have exceeded the allowance", not "we built too much and noticed". The traversal itself is bounded
+first: a `structuralNodeCount()` pre-check, then `walk({ maxNodes: allowance + 1 })`, with `ok:false`, `truncated:true` and an
+over-allowance count each producing a refusal rather than a partial presentation.
+
+### 13.3 The closed node ledger
+
+Every reservation names one of the ledger's categories, and the renderer **verifies its own ledger against the nodes it actually
+built on every projection**, refusing with `projectionStale` if they disagree. This is what caught a real double-charge defect during
+R1: the build loop charged a structural element and `tag()` charged it again, and a placeholder was charged 3 but built 2 — a
+mismatch of 33 nodes built against 39 accounted on a fixture document. The ledger is not a diagnostic convenience; it is the
+mechanism that keeps the four domains honest, and the exact-boundary and boundary-plus-one tests in `browser/tests/renderer.test.ts`
+include documents where the structural occurrence count and the generated DOM node count **differ**, which is the case a single
+number would hide.
+
+### 13.4 Recorded limitation
+
+`inlineContentOf` still materializes an inline subtree's content before its node cost is known, so the inline projection is the
+one place where an over-allowance is discovered after a bounded intermediate exists rather than before it. The accepted public
+query surface cannot express a narrower bound than the whole inline subtree, and per the R1 directive the **limitation is reported
+rather than worked around**: no private engine dependency and no new engine API were introduced. The inline cost is still charged
+and still refused atomically, and the intermediate is released on refusal, so the bound holds — what is not yet achieved is
+*pre-materialization* prediction for inline content. This is carried as a limitation in `WE-M1.4-P.1-R1-Completion.md` §9.
+
+Rendering support remains **presentation only**: none of this authorizes mutation of any projected kind, and the mutation columns
+of §6 remain future checkpoints.
