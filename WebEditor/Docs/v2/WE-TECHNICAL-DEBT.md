@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.25 | Date: 2026-12-08 | Scope: WebEditor v2
+Revision: 1.26 | Date: 2026-12-08 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -29,6 +29,7 @@ Revision 1.22 records the **WE-M1.4.5-R1 closure patch** (C01, C02, C03) and int
 Revision 1.23 records the **WE-M1.4.6 CP0** checkpoint. It gives **TD-55** and **TD-64** their final closure, which the architect's acceptance of WE-M1.4.5-R1 now provides, and it reconciles **TD-65** with the CP0-A counting correction: the ceiling-equality corner inside TD-65's scope is closed, because a bounded count now reports whether it stopped early, so an exact count at an allowance and a capped count are distinguishable at every allowance including one exactly at `MODEL_NODE_CEILING`. **TD-65 itself stays open** — the intermediate gate still runs when the working view is rebuilt, so an oversized intermediate model is still materialized once before it is refused — and **no new debt item is introduced**. **TD-42, TD-52, TD-62, TD-63 and TD-66 are retained unchanged**; TD-34 … TD-64 are otherwise carried forward unchanged.
 Revision 1.24 records the **WE-M1.4.6 integration and verification milestone** (WP1–WP6). It introduces **one new item, TD-67** — the live interoperability verification harness is served from the host's production asset root — and **resolves one correctness defect** that AD-I02 established rather than leaving it as debt: the published net `addressCorrections` list was ordered by container **name**, which disagrees with the canonical traversal order for an `ext:` block carrying `blocks` alongside `items` or `rows`, so a correction to a nested block published before a correction to that block's own inline content, list items or table rows. The ordering function is aligned to the documented order; document order is not redefined. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**, now with WE-M1.4.6 measurement evidence attached (§21.10 of `milestones/WE-M1.4-Performance-Baseline.md`): the working copy is still acquired by print and re-read, 1 794 charged address corrections still publish as 599 net records, the mark prediction still prices nodes rather than run length, planning work is still reported only in refusal prose, a bounded temporary materialization still precedes refusal, and a published mapping's retained stage records still grow with the command count. No inherited allowance was widened and no optimization was performed in this milestone. TD-34 … TD-66 are otherwise carried forward unchanged.
 Revision 1.25 records the **WE-M1.4 final architectural acceptance** (2026-12-08), a **documentation-only** closure: no engine behaviour, allowance, test or bundle changed, and the production bundle stays at 389 556 bytes with SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained** — the architect authorizes **no performance optimization at this time** — and **TD-55, TD-61 and TD-64 remain resolved**. **TD-67 is accepted as temporary development-infrastructure packaging debt** and carries a forward **deployment-readiness requirement**: before production deployment the verification page and its associated assets must be excluded from the published output or appropriately restricted; that requirement is recorded in §26 and remains work for a later checkpoint authorized to change host packaging, not for this milestone. The architect also records a **condition on the §25 counting-consumer safety argument**: it holds only because each prediction site counts a **validated private working state** immediately after that state passed the working-view gate, and it must be re-established — not assumed — if a future architecture lets a consumer count a state that bypasses that guarantee. No new debt item is introduced by this closure, and TD-34 … TD-67 are otherwise carried forward unchanged.
+Revision 1.26 records the **WE-M1.4-P.1 Playground Foundation** checkpoint, which is the first checkpoint to attach **actual isolation evidence to TD-67** rather than a forward requirement. **TD-67 is not declared resolved**: the evidence is submitted for architectural review, and the opt-in mechanism it relies on is itself a governance choice recorded for that review. No new debt item is introduced. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged** — no engine behaviour, allowance, index or bundle changed, and the accepted production bundle stays at 389 556 bytes with SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. **TD-55, TD-61 and TD-64 remain resolved.** TD-34 … TD-66 are otherwise carried forward unchanged.
 
 ## 1. Debt items
 
@@ -363,3 +364,25 @@ items above are the **accepted open debt of the completed WE-M1.4 transaction en
 review, and no performance optimization is authorized for them at this time. TD-67 is accepted as temporary development-infrastructure
 packaging debt and carries the deployment-readiness requirement recorded in its row. The WE-M1.4 acceptance adds no debt item and
 changes no engine behaviour; see `WE-M1.4.6-Completion.md` §13 for the acceptance record.
+
+**TD-67 isolation evidence (WE-M1.4-P.1, 2026-12-08 — addendum, not a resolution).** The deployment-readiness requirement
+recorded in TD-67's row now has **measured evidence** rather than a forward promise. The host gained a `WebEditorDevTooling`
+property defaulting to **`false`**, and one conditional `Content Remove` list drops, under the default, the verification page
+`Components/EngineInterop.razor`, the smoke page `Components/Pages/EngineInteropSmoke.razor`, the Playground page and panel,
+and the `wwwroot/js/engine-interop/**`, `wwwroot/js/browser/**` and `wwwroot/js/playground/**` asset trees. The single list works
+because the host enumerates both its `.razor` pages and its `wwwroot/**` assets as **`Content`** items — established with
+`dotnet msbuild WebEditor/WebEditor.csproj -getItem:Content` — and a `None Remove` on a `wwwroot` path does nothing for static
+web assets, which is why the concern recurred when it was first addressed. `EditorEngine/tools/verify-production-isolation.mjs`
+is the permanent check: it publishes with the property left at its default into `dist-production-isolation/` at the checkout root
+and asserts in the **served** default publication that `/engine-interop`, `/playground`, `/js/engine-interop/verification.mjs`,
+`/js/browser/index.mjs` and `/js/playground/index.mjs` all return 404, while the accepted engine asset is published byte for byte
+unchanged at 389 556 bytes `ab2cf4e5…`. It exits 0, and it is wired into the CI workflow as a separate job step. The development
+verification host and its 9 live interoperability tests are preserved and still pass, now started with
+`--property:WebEditorDevTooling=true`.
+
+Two things keep this an **addendum rather than a resolution**. First, the isolation is achieved by an **explicit opt-in** rather
+than by a verification-only asset root, so the harness is still served from the production asset root whenever the switch is on —
+the shape TD-67's row proposed (`a verification-only root`) is not what was built, and the architect may prefer it. Second, the
+opt-in has a cost: `WebEditor.Tests` now raises a deliberate MSBuild error unless `WebEditorDevTooling=true` is supplied as a
+global property, so `dotnet test WebEditor.slnx` without it fails by design (recorded as deviation D-P01-09 and limitation L-05
+of `WE-M1.4-P.1-Completion.md`). TD-67 therefore **remains open** pending architectural review of that mechanism.

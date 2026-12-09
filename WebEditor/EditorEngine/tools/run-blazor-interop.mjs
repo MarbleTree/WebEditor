@@ -92,10 +92,12 @@ async function stopHost(pid) {
 }
 
 async function main() {
-    console.log(`[blazor-interop] starting host: dotnet run --profile http (${HOST_URL})`);
+    console.log(`[blazor-interop] starting host: dotnet run --profile http with WebEditorDevTooling=true (${HOST_URL})`);
     const host = spawn(
         'dotnet',
-        ['run', '--project', 'WebEditor/WebEditor.csproj', '--profile', 'http'],
+        // WE-M1.4-P.1 (WP1, Q-P04): the verification harness and the /engine-interop page are development-only and
+        // excluded from a default host build, so the live interop run has to opt in explicitly.
+        ['run', '--project', 'WebEditor/WebEditor.csproj', '--profile', 'http', '--property:WebEditorDevTooling=true'],
         { cwd: repoRoot, stdio: 'inherit' },
     );
 

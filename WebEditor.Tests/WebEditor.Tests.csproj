@@ -5,7 +5,19 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+
+    <!-- WE-M1.4-P.1 (WP1, Q-P04): this project exercises the host's development-only surface - the live interop
+         page, the verification harness and the Playground - which the host excludes unless WebEditorDevTooling is
+         supplied as an MSBuild global property. It must be global so the same value reaches the referenced host
+         project, which is why the development command is `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true`.
+         The value is deliberately not defaulted here: a local default would let this project compile against a host
+         that does not contain the surface. -->
   </PropertyGroup>
+
+  <Target Name="RequireDevelopmentTooling" BeforeTargets="CoreCompile">
+    <Error Condition="'$(WebEditorDevTooling)' != 'true'"
+           Text="WebEditor.Tests needs the host's development-only surface, so WebEditorDevTooling=true must be supplied as a global MSBuild property and reach WebEditor.csproj. Run: dotnet test WebEditor.slnx -p:WebEditorDevTooling=true" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="bunit" Version="2.15.2" />

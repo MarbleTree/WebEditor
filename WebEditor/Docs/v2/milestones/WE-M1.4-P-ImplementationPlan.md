@@ -1,9 +1,11 @@
 # WE-M1.4-P — Implementation plan
 
-**Status:** proposed at WE-M1.4-P.0 (2026-12-08) and **submitted for architectural review**. This plan describes work that
-has **not** begun. Only WE-M1.4-P.0 is authorized; **P.1 through P.4 are not authorized** and are recorded here as
-proposed scope only, as are WE-M1.5 and WE-M1.6. No production behaviour changed at P.0.
+**Status:** **accepted** at WE-M1.4-P.0 architectural review (revision 1.1, 2026-12-08) with the amendment recorded in
+§9. **WE-M1.4-P.1 is authorized** and is being implemented against this plan; **P.2 through P.4 remain unauthorized**, as are
+WE-M1.5 and WE-M1.6. The plan is the reviewed authority for module boundaries and checkpoints; where the P.1 implementation
+deviates, the deviation is recorded in §3 and in `WE-M1.4-P.1-Completion.md` rather than assumed.
 **Date:** 2026-12-08
+**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 implementation in §10)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Contracts this plan implements: `milestones/WE-M1.4-P-Architecture.md`,
 `milestones/WE-M1.4-P-InteractionContract.md`, `milestones/WE-M1.4-P-RenderingCoverage.md`; decisions:
@@ -115,7 +117,8 @@ reported as new counts, not folded into the accepted baseline figures.
 
 ## 3. Checkpoints
 
-Each implementation checkpoint remains subject to architectural review, and **none below P.0 is authorized**.
+Each implementation checkpoint remains subject to architectural review. **P.1 is authorized** by the P.0 architectural
+disposition; **none below P.1 is authorized**. 
 
 ### P.0 — Architecture and plan — **authorized, delivered at this checkpoint**
 
@@ -125,15 +128,15 @@ Documentation only. Deliverables: the five milestone documents, the P.0 completi
 Exit gate: the documents exist, cross-reference the accepted contracts accurately, record the starting SHA
 `798422015df26cf2e85c176c18494de47a239fde`, and are submitted for architectural review.
 
-### P.1 — Foundation — **proposed, not authorized**
+### P.1 — Foundation — **authorized by the P.0 architectural disposition**
 
 Scope: development host route; `EditorSession` lifecycle (initialize / replace / dispose); canonical loading and export;
 `FlowRenderer` for the P.1 projection set; JSON inspector. **Initially read-only** — mutation intents are refused with
 `playground.checkpointReadOnly`.
 
 Deliverables: `session.ts`, `renderer.ts`, `coverage.ts`, `diagnostics.ts`, `inspectorJson.ts`, `host.ts`,
-`Playground.razor`, the publish tool, the vitest/Playwright wiring, and the §5 isolation mechanism (if Q-P04 resolves to
-include it here).
+`Playground.razor`, the publish tool, the vitest/Playwright wiring, and the §5 isolation mechanism — which Q-P04 resolved to
+option (a), so it **is** in P.1 scope.
 
 Acceptance criteria: opening any built-in sample renders without console errors; export of an unedited sample is byte-identical
 to input; a refused import leaves the session document unchanged; disposal is idempotent and leaves no live listener;
@@ -209,7 +212,7 @@ manual scenario log.
 | R-11 | Composition silently corrupts the projection. | Composition flag suppresses text intents; `compositionend` re-projects; a Playwright scenario drives real composition and asserts the document is unchanged. |
 | R-12 | Playground work drifts into WE-M1.5 history or WE-M1.6 layout. | Scope exclusions in Architecture §13; any undo, inverse mapping or pagination code is a review violation, not an optimization. |
 
-## 5. Development isolation mechanism (proposed, pending Q-P04)
+## 5. Development isolation mechanism (resolved to option (a) by the P.0 disposition)
 
 Three levels, all required:
 
@@ -220,12 +223,42 @@ Three levels, all required:
    (or restricted in) the production publish output. The existing `dist-verification` publish check in the `host` job is
    extended to assert their absence (or restricted status) — this is the concrete consistency requirement with **TD-67**,
    which already records a deployment-readiness requirement for the verification harness.
-3. **Route** — the playground route must be gated by more than absence from `NavMenu.razor`. Candidate mechanisms (choice
-   pending review): a build-time conditional-compilation symbol around the page; a separate development-only Razor library;
-   or a runtime gate on an explicit development configuration that returns a refusal page otherwise.
+3. **Route** — the playground route must be gated by more than absence from `NavMenu.razor`. Q-P04 resolved to **build-time
+   conditional compilation**: the page is excluded from the `RazorComponent` item set unless an explicit opt-in property is set,
+   so in a default production publication the page is not compiled, is not registered with the router, and returns the host's
+   ordinary not-found response. A runtime guard is retained as defence in depth so a mis-set property cannot silently expose an
+   editing surface.
 
-P.0 changes none of these and does not amend the TD-67 register entry; it records the requirement so P.1 cannot quietly
-repeat the `/engine-interop` pattern.
+P.0 changed none of these and did not amend the TD-67 register entry; it recorded the requirement so P.1 could not quietly
+repeat the `/engine-interop` pattern. P.1 implements all three levels and reports the evidence against TD-67 without declaring
+it resolved.
+
+## 9. P.0 architectural disposition and normative amendment (accepted, 2026-12-08)
+
+**F07 — presentation resources and retention.** Concrete conservative Playground allowances are fixed **before** the renderer is
+written, so projection work is gated rather than measured after the fact. These are **Playground resource constraints, not new
+canonical validation rules**, and they must not widen any engine limit.
+
+| # | Allowance | Value | Enforcement point |
+|---|---|---|---|
+| F07.1 | **File import size before reading or parsing** | 2 MiB of encoded input | checked on the raw byte length before any decode or parse; over-limit is refused with `playground.oversizeImport` and no `Snapshot` is constructed |
+| F07.2 | **Projected DOM nodes** | 20,000 nodes per projection | counted during construction; on exceed the renderer stops and the session shows a refusal affordance instead of a partial document |
+| F07.3 | **Text and offset-index allocation** | 1,000,000 UTF-16 code units of projected text per projection | bounded by the same pre-projection budget pass as F07.2 |
+| F07.4 | **Placeholder label size** | 64 characters, the accepted `nodeIdShape` upper bound for a kind or extension name | the label is truncated to a fixed suffix marker; the authored value is never shown in full (R-04) |
+| F07.5 | **JSON inspector display** | 64 KiB of serialized text, with an explicit overflow state reported alongside it | the inspector refuses rather than truncating mid-document, so a developer cannot mistake a truncated view for the whole document. The value was reduced from the proposed 200 KiB at P.1: the display crosses the Blazor server interop boundary as JSON, where Razor escaping expands every `"` to `\u0022`, so a 200 KiB display costs roughly 360 KB of message on the wire. See §10 D-P01-06. |
+| F07.6 | **Diagnostic record count** | 200 records, ring-buffered | `DiagnosticsCollector` capacity; oldest records are evicted, never accumulated |
+| F07.7 | **Diagnostic payload size** | 512 characters per record payload | each record is scalar-bounded at insertion |
+
+Oversized presentation work is **refused without silently truncating the canonical document**: the session keeps owning the
+previous valid snapshot and the refusal is typed. Complete transaction results and mappings are released after their necessary
+use; only bounded scalar summaries are retained. Application-level reference retention (a reachable object) is distinguished from
+garbage-collection observations (an object the collector happens not to have reclaimed) — the tests assert the former through the
+session's own reachable state, not through GC timing.
+
+**F08 — performance terminology.** The interval previously described as "interaction latency" is renamed the **interaction-processing
+interval**: event entry → selection restoration. It explicitly **excludes** browser paint, compositing and network, so it must never
+be described as complete user-visible latency. Performance measurements are advisory evidence and are never timing-sensitive
+correctness assertions. The stage breakdown in `WE-M1.4-P-VerificationPlan.md` §4 uses the renamed term.
 
 ## 6. Acceptance criteria for WE-M1.4-P as a whole
 
@@ -255,3 +288,20 @@ The directive lists `EditorSession`, `FlowRenderer`, `DOMPositionBridge`, `Input
 modules (`coverage`, `offsetMap`, `intents`, `postSelection`, `clipboard`, `uriPolicy`, `codes`) so the reviewed tables
 are data rather than embedded conditionals, which makes them directly testable. This addition is a deviation and is recorded
 here for review rather than assumed.
+
+## 10. P.1 implementation record (2026-12-08)
+
+What P.1 actually built, and where it differs from this plan. Each item is a deviation offered for review, not a silent
+amendment.
+
+| # | Deviation | Reason | Effect on the plan |
+|---|---|---|---|
+| D-P01-01 | **The engine is injected, never imported.** `browser/src/engine.ts` declares only the `EngineModule` shape; `EditorSession` takes the engine module as a constructor argument, and the page holds its own `import` of the fingerprinted engine URL and passes that same URL to the Playground module. | The accepted verification harness already takes the engine URL as an argument (`wwwroot/js/engine-interop/verification.mjs` does `await import(engineUrl)`), so injection is the established pattern here. It also makes "do not bundle a second engine instance" true by construction: neither published artifact contains an engine import or the `@marbletree/webeditor-engine` specifier. | §2's boundaries are unchanged; the `paths` / `resolve.alias` configuration the plan assumed for a bare-specifier import was removed as dead config. |
+| D-P01-02 | **The Playground artifact bundles the browser layer.** `js/playground/index.mjs` (38,505 bytes) carries its own copy of the session and renderer classes rather than importing `js/browser/index.mjs`. | Q-P05 constrains the **engine**, which is shared by injection. Duplicating the Playground's own presentation code would buy nothing. The separately published `js/browser/index.mjs` (25,560 bytes) exists and is exercised standalone by the e2e suite, so separability is still demonstrated. | A-08 is evidenced by the standalone browser artifact rather than by the Playground artifact importing it. Revisit at P.2 if the browser layer grows enough that duplication matters. |
+| D-P01-03 | **Sample documents are embedded in `playground/src/samples.ts`**, not shipped as `wwwroot/playground/samples/*.json`. | The samples are development-only and already inside a development-only artifact; separate assets would add a fetch path and a second place for a sample to be wrong. | §4's "development-only sample documents" is satisfied by embedding. |
+| D-P01-04 | **The route page and the panel are separate components**: `Components/Pages/Playground.razor` renders `<PlaygroundPanel />`. | A component `Components/Playground.razor` alongside the same-named page compiles both into namespace `WebEditor.Components`, and `<Playground />` then binds to the *page* class — the panel's markup silently disappears with no compile error and no runtime error. | No plan change; a naming constraint worth carrying into P.2/P.3. |
+| D-P01-05 | **No `@bind` on the open-document textarea.** The browser layer reads the element (`OPEN_INPUT_ID`) itself. | The Razor compiler emits no `data-bind` for this textarea (proven by byte-scanning the built `WebEditor.dll`: the string is absent while `PlaygroundPanel` and the field name are present), and a bind would put a server round trip in front of every paste, which AD-P03 argues against anyway. | No plan change. The underlying Razor behaviour is unexplained and is listed as a remaining risk. |
+| D-P01-06 | **Export is a bounded envelope plus a browser-side download.** `wePlaygroundCommand(..., "export", ...)` returns `{kind:'export', ok, bytes, chars, preview, previewChars, previewTruncated, name, downloadUrl, findings}`; the canonical text is handed to the page as a `Blob` object URL and the panel renders a download anchor. | A JS→C# return value of about 640 KB kills the Blazor server-mode WebSocket (`Server returned an error on close: Connection closed with an error.`), after which the page stops responding to commands; about 360 KB survives. The exact threshold is unknown and is deliberately not tuned against. | F07.5's allowance was reduced to 64 KiB for the same reason. New normative rule: **nothing unbounded may be returned from JS to C#.** |
+| D-P01-07 | **A presentation refusal is atomic.** When the renderer cannot project a document that passed canonical validation, `session.open()` rolls the adoption back: the previous snapshot and generation are restored, the previous document is re-projected, and the refusal is published. | Showing a partial document would violate "refuse oversized presentation work without silently truncating the canonical document"; keeping the newly adopted document while refusing to display it would leave the session in a state the developer cannot see. | Refines F07.2/F07.3's enforcement point. |
+| D-P01-08 | **The development-environment gate is evaluated while rendering**, not only in `OnAfterRenderAsync`. | A gate that only sets a field after the first render lets the controls appear and then disappear; the render-time gate means a non-development host never receives the controls at all. The runtime check remains as the second half of the gate, because it is what stops the module imports. | Strengthens Q-P04 defence in depth. |
+| D-P01-09 | **The test command must opt the development tooling in explicitly**: `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true`, with an MSBuild `Error` target in the test project when the property is absent. | A `SetGlobals` on the `ProjectReference` is ignored at solution level, and defaulting the property on in Debug would defeat the isolation evidence Q-P04 asks for. The cost is that a developer running a bare `dotnet test` gets a precise build error rather than a passing run. | Recorded as the one ergonomic cost of the isolation mechanism, for review. |

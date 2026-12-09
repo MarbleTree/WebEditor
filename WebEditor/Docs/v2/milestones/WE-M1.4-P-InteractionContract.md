@@ -1,10 +1,12 @@
 # WE-M1.4-P — Browser interaction contract
 
-**Status:** proposed at WE-M1.4-P.0 (2026-12-08) and **submitted for architectural review**. This is the contract the
-Playground's browser interaction layer is required to satisfy; it is **not** implementation authorization for WE-M1.4-P.1
-through WE-M1.4-P.4, and no behaviour described here exists yet. Nothing in this document amends an accepted WE-M1.4
-contract: it consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
+**Status:** **accepted** at WE-M1.4-P.0 architectural review (revision 1.1, 2026-12-08) with the amendments recorded in
+§12. This is the contract the Playground's browser interaction layer is required to satisfy; acceptance of it is **not**
+implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.5 or WE-M1.6, and no behaviour described
+here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
+consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
+**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -288,4 +290,115 @@ so a developer can tell whether the Playground or the engine declined an operati
 
 No undo/redo. No inverse mapping. No typing-grouping policy. No pending typing marks. No rich HTML clipboard. No full IME
 composition system. No word or line segmentation of any kind. No pagination or layout-aware navigation. No table or image
-authoring. No cross-container mutation expansion. No new engine command kinds.
+authoring. No cross-container mutation integration. No new engine command kinds.
+
+## 12. P.0 architectural disposition and normative amendments (accepted, 2026-12-08)
+
+The architect accepted this contract and resolved the open questions that touched it. Q-P01 is resolved as controlled
+`contenteditable` with an explicit supported-intent allow-list (§9 option (c)); §3.1/§3.2 behaviour is normative, and P.1
+implements none of it because P.1 is read-only.
+
+**F02 — asynchronous event suppression.** A synchronous reentrancy guard is **necessary but not sufficient**. `MutationObserver`
+and `selectionchange` delivery is delayed relative to the mutation that caused it, so a guard that has already been released
+when the delayed event arrives cannot suppress it. The contract therefore additionally requires:
+
+| # | Requirement |
+|---|---|
+| F02.1 | **Expected-event ownership.** The session records the set of DOM mutations and selection changes it is itself about to
+cause (self-mutation attribution), so a delivered event can be classified as self-generated or user-generated rather than
+guarded by timing. |
+| F02.2 | **Observer lifecycle.** The `MutationObserver` and the `selectionchange` listener are owned by the session, are
+disconnected on disposal and on projection replacement, and are never left attached to a superseded root. |
+| F02.3 | **Projection-generation check.** Every delivered event carries the projection generation it was observed against
+(indirectly, through the node/root handles it names). An event naming handles from a superseded projection is dropped as
+`playground.staleNode` rather than recovered. |
+| F02.4 | **No recursive recovery.** A delayed self-generated event must not trigger a recovery render, and a recovery render
+must not itself enqueue another recovery. |
+| F02.5 | **Genuine events preserved.** Suppression must be specific: a real user event that follows a self-generated one must
+still be processed. Over-suppression is a defect, not a safe default. |
+
+Implementation of the complete policy is deferred to P.2/P.3. P.1 registers no mutation or selection listeners at all, so
+F02 is a contract requirement P.1 cannot yet evidence.
+
+**F03 — DOM coordinate semantics.** §5's `B-01`/`B-02` rows are refined as follows; these are normative from here.
+
+| # | Rule |
+|---|---|
+| F03.1 | A DOM position on a **text node** is `(node, offset)` where `offset` is a **UTF-16 code-unit offset** in `0..node.length`.
+A DOM position on an **element node** is `(node, offset)` where `offset` is a **child-boundary index** in `0..node.childNodes.length`
+— a count of children, never a character offset. The two must never be conflated. |
+| F03.2 | A logical position's `offset` is a **code-point** offset. Valid caret boundaries are **grapheme-aware**: an offset that
+falls inside a grapheme cluster is not a caret boundary even when it is a valid code-point boundary. |
+| F03.3 | Surrogate-pair interiors are invalid in both directions: a UTF-16 offset between a high and a low surrogate is rejected
+outright (`playground.invalidPosition`), never advanced or rewound to the nearest boundary. |
+| F03.4 | An **atomic inline item** contributes exactly **one logical unit** with a *before* and an *after* caret boundary and
+**no editable interior**. There is no in-item caret and no in-item text offset. |
+| F03.5 | **Equivalent DOM representations are permitted.** The bridge accepts any DOM projection that maps to the same logical
+position; it must not require a particular node identity. Round-trip acceptance is defined by **logical round-trip equivalence**
+(`DOM → logical → DOM → logical` yields the same logical position), not by DOM-node identity. |
+| F03.6 | Normalization is permitted **only** within that equivalence class. An invalid position is never relocated to a different
+logical offset (Q-P02). |
+
+**F04 — single intent dispatch.** §2's event-ordering note is upgraded to an explicit **event-authority policy**:
+
+| # | Rule |
+|---|---|
+| F04.1 | `beforeinput` is the **authority** for a supported mutation intent: it is cancelable, and it is where the session decides
+to dispatch or refuse. `keydown` is an authority only for the navigation and deletion keys §3.3 lists, and for those keys it
+`preventDefault()`s so no `beforeinput` is generated — the two paths are disjoint by construction. |
+| F04.2 | **Listener registration order is not event precedence.** Any implementation must be correct under arbitrary registration
+order; correctness may not depend on being first or last in the queue. |
+| F04.3 | `input` (post-facto, non-cancelable) is **never** an authority for dispatch. It is only a detection signal, and a
+self-attributed one is dropped per F02. |
+| F04.4 | **Exactly one transaction per supported mutation intent.** A double dispatch (for example `keydown` plus a later
+`beforeinput` for the same key) is a defect. |
+| F04.5 | Backspace and Delete use **accepted valid caret movement** (`moveCursor` with the appropriate affinity), never arbitrary
+one-code-point arithmetic. Grapheme clusters, atomic items and invalid boundaries therefore fall out of the engine's own rules.
+| F04.6 | Typing a character over a **non-collapsed** selection uses `replaceSelection`, not `insertText` at one end. |
+| F04.7 | `Enter` over a **non-collapsed** selection is **refused** unless a separately approved policy exists. |
+| F04.8 | A tab key must not insert a literal `\t` character as a substitute for a canonical tab inline item; if no accepted command
+produces the intended tab, the intent is refused with a typed reason. |
+
+**F06 — inert links.** §6's `L-01`/`L-02` rows are superseded for the Playground milestone: links render as **inert visual
+affordances**. No normal editing interaction may navigate through an authored link, so the anchor is not focusable as a navigation
+target and carries no navigation behaviour. The URI scheme allow-list is retained for *presentation* classification only, and the
+safe-attribute policy is reconciled in `WE-M1.4-P-RenderingCoverage.md` §6.
+
+**Q-P03 — clipboard.** Approved for **P.3** as: single-line plain-text paste; supported copy; supported cut; when both
+`text/plain` and `text/html` are present, consume `text/plain` and ignore HTML; refuse HTML-only, image, file and multiline
+paste; empty paste is a no-change; paste over a supported selection uses `replaceSelection`; and the clipboard projection of
+atomic and unsupported content must be **explicit** — selected content may not be silently omitted from the projection. No clipboard
+mutation integration exists at P.1.
+
+**F01 cross-reference.** §6's post-transaction selection table is read together with amendment F01 in
+`WE-M1.4-P-Architecture.md` §14: when the mapped result selection is unmappable, the applied snapshot is retained, the active
+selection is **cleared** rather than left origin-owned, a typed interaction diagnostic is published, and no replacement caret is
+fabricated.
+
+## 13. P.1 vocabulary record (2026-12-08)
+
+`browser/src/codes.ts` publishes exactly the codes a read-only session can produce, and no others. The interaction codes
+§10 lists for P.2/P.3 (`inputTypeUnknown`, `intentUnsupported`, `markUnsupported`, `historyUnsupported`,
+`compositionUnsupported`, `clipboardFormatUnsupported`, `clipboardMultilineUnsupported`, `positionUnmappable`,
+`selectionUnmappable`, `domMutationRecovered`, `reentrant`, `checkpointReadOnly`, `outsideProjection`,
+`selectionOutsideProjection`, `invalidPosition`) are deliberately **absent**: a code no path can emit is dead vocabulary, and
+P.1 must not imply coverage it does not have.
+
+| Code | Emitted by | P.1 test evidence |
+|---|---|---|
+| `playground.snapshotStale` | A coordinate or handle bound to a snapshot the session no longer owns. | session unit test |
+| `playground.staleGeneration` | An operation naming a superseded snapshot generation (F05). | session unit test |
+| `playground.projectionStale` | A projection record whose DOM content no longer matches. | session unit test |
+| `playground.staleNode` | A DOM handle from a superseded projection (F02.3, F03). | session unit test |
+| `playground.oversizeImport` | Raw input over `maxImportBytes`, checked before any decode or parse (F07.1). | session unit test; e2e oversized-import scenario |
+| `playground.oversizeProjection` | A validated document too large to project (F07.2/F07.3), refused atomically per D-P01-07. | session unit test; e2e oversize-projection scenario |
+| `playground.inspectorOverflow` | Canonical text over `maxInspectorChars`, reported rather than truncated mid-document (F07.5). | host unit test; e2e inspector scenario |
+| `playground.diagnosticPayloadTruncated` | A diagnostic payload clipped to `maxDiagnosticPayloadChars` (F07.7). | diagnostics unit test |
+| `playground.sessionDisposed` | Any operation after disposal. | session unit test; e2e idempotent-detach scenario |
+| `playground.notAttached` | A command against a Playground module with no live session. | host unit test; e2e post-detach scenario |
+| `playground.commandUnknown` | A command name the Playground does not implement. | host unit test |
+| `playground.documentRefused` | A canonical-boundary refusal, carrying the engine's own classification and code alongside it. | session unit test; e2e invalid-document scenario |
+| `playground.sampleRefused` | A built-in sample the canonical boundary declines. | samples unit test |
+
+Engine refusals still surface with their own codes unchanged, so a developer can always tell whether the Playground or the
+engine declined an operation.

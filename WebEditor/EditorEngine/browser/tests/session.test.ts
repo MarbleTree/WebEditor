@@ -1,0 +1,393 @@
+// @vitest-environment jsdom
+// WE-M1.4-P.1 (WP5): the read-only editor session's own guarantees.
+//
+// These are the P.1 exit-gate items that belong to the session rather than to the page: valid loading, empty
+// construction, refused imports, preservation of the current document after a refusal, generation movement,
+// stale-address rejection, canonical export, bounded diagnostics, and idempotent disposal.
+//
+// The engine is the real one, reached through the same injection the published artifact uses, so a test here exercises
+// the actual canonical boundary rather than a stand-in.
+
+import { describe, test, expect } from 'vitest';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot } from '../../src/index';
+import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
+import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
+import { structuralPathKey } from '../../src/traversal/types';
+
+const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot };
+
+const VALID_EMPTY = JSON.stringify({
+    schema: 'djson',
+    version: 2,
+    minor: 0,
+    layoutMode: 'flow',
+    features: ['styles', 'sections'],
+    sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [] }] }],
+});
+
+const VALID_TWO_PARAGRAPHS = JSON.stringify({
+    schema: 'djson',
+    version: 2,
+    minor: 0,
+    layoutMode: 'flow',
+    features: ['styles', 'sections'],
+    sections: [{
+        id: 's1',
+        blocks: [
+            { id: 'p1', type: 'paragraph', content: [{ text: 'first' }] },
+            { id: 'p2', type: 'paragraph', content: [{ text: 'second' }] },
+        ],
+    }],
+});
+
+const INVALID_DOCUMENT = JSON.stringify({
+    schema: 'djson',
+    version: 2,
+    minor: 0,
+    layoutMode: 'flow',
+    features: ['styles', 'sections'],
+    sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'not-a-block-type', content: [] }] }],
+});
+
+function session(overrides: Partial<PresentationAllowances> | null = null): EditorSession {
+    return new EditorSession(ENGINE, overrides);
+}
+
+describe('session initialization and ownership', () => {
+    test('starts with no document and no projection', () => {
+        const s = session();
+        s.initialize();
+        const summary = s.summary();
+        expect(summary.hasDocument).toBe(false);
+        expect(summary.snapshotIdentity).toBe(null);
+        expect(summary.snapshotGeneration).toBe(0);
+        expect(summary.projectionGeneration).toBe(0);
+        expect(s.projectedRoot()).toBe(null);
+    });
+
+    test('initialization is idempotent', () => {
+        const s = session();
+        s.initialize();
+        s.initialize();
+        expect(s.diagnosticsSummary().total).toBe(1);
+    });
+
+    test('adopts an accepted document and advances the snapshot generation', () => {
+        const s = session();
+        s.initialize();
+        const opened = s.open(VALID_EMPTY);
+        expect(opened.ok).toBe(true);
+        expect(opened.classification).toBe('accepted');
+        expect(opened.code).toBe(null);
+        expect(s.summary().snapshotGeneration).toBe(1);
+        expect(s.summary().hasDocument).toBe(true);
+        expect(s.summary().snapshotIdentity).not.toBe(null);
+    });
+
+    test('projects the adopted document into a flow root', () => {
+        const s = session();
+        s.initialize();
+        const opened = s.open(VALID_EMPTY);
+        expect(opened.render).not.toBe(null);
+        expect(opened.render!.ok).toBe(true);
+        const root = s.projectedRoot();
+        expect(root).not.toBe(null);
+        expect(root!.classList.contains('we-flow')).toBe(true);
+    });
+});
+
+describe('refused imports preserve the current session', () => {
+    test('refuses an invalid document through the canonical boundary', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const before = s.summary();
+
+        const refused = s.open(INVALID_DOCUMENT);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('documentRefused');
+        expect(refused.findings.length).toBeGreaterThan(0);
+
+        const after = s.summary();
+        expect(after.snapshotIdentity).toBe(before.snapshotIdentity);
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
+        expect(after.projectionGeneration).toBe(before.projectionGeneration);
+        expect(after.projectedElements).toBe(before.projectedElements);
+    });
+
+    test('refuses an oversized import before parsing it', () => {
+        const s = session({ maxImportBytes: 512 });
+        s.initialize();
+        const opened = s.open(VALID_EMPTY);
+        expect(opened.ok).toBe(true);
+
+        const huge = JSON.stringify({ sections: [], pad: 'x'.repeat(4096) });
+        expect(huge.length).toBeGreaterThan(512);
+        const refused = s.open(huge);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('oversizeImport');
+        expect(refused.classification).toBe('playground');
+
+        const after = s.summary();
+        expect(after.hasDocument).toBe(true);
+        expect(after.snapshotGeneration).toBe(1);
+    });
+
+    test('a document too large to project does not replace the session', () => {
+        // Allowance F07.2: the presentation gate is atomic like every other refusal. The canonical document is
+        // larger than the page may build, so the session keeps showing what it showed before rather than adopting
+        // a document it cannot display and leaving the page empty.
+        const s = session({ maxProjectedNodes: 3 });
+        s.initialize();
+        const before = s.open(VALID_EMPTY);
+        expect(before.ok).toBe(true);
+        const identityBefore = s.summary().snapshotIdentity;
+
+        const refused = s.open(VALID_TWO_PARAGRAPHS);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('oversizeProjection');
+        expect(refused.classification).toBe('playground');
+
+        const after = s.summary();
+        expect(after.snapshotIdentity).toBe(identityBefore);
+        expect(after.snapshotGeneration).toBe(1);
+        expect(after.hasDocument).toBe(true);
+        // The restored projection is a fresh one, so its generation moved while the snapshot's did not (F05).
+        expect(after.projectionGeneration).toBeGreaterThan(before.projectionGeneration);
+        expect(after.projectedElements ?? 0).toBeGreaterThan(0);
+    });
+
+    test('refuses a non-document string without replacing the session', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const before = s.summary();
+        const refused = s.open('this is not djson at all');
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('documentRefused');
+        expect(s.summary().snapshotIdentity).toBe(before.snapshotIdentity);
+    });
+});
+
+describe('document replacement and generations', () => {
+    test('replacement adopts a new snapshot identity', () => {
+        const s = session();
+        s.initialize();
+        const first = s.open(VALID_EMPTY);
+        const second = s.open(VALID_TWO_PARAGRAPHS);
+        expect(first.ok).toBe(true);
+        expect(second.ok).toBe(true);
+        expect(s.summary().snapshotGeneration).toBe(2);
+    });
+
+    test('a re-projection moves the projection generation but not the snapshot generation', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const before = s.summary();
+        const reRendered = s.render();
+        expect(reRendered).not.toBe(null);
+        const after = s.summary();
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
+        expect(after.projectionGeneration).toBeGreaterThan(before.projectionGeneration);
+    });
+
+    test('rejects an address from a superseded snapshot', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const root = s.projectedRoot();
+        document.body.appendChild(root!);
+        const identity = s.summary().snapshotIdentity!;
+        const stale = { snapshotId: identity + '-other', path: [{ container: 'sections', index: 0 }] };
+        expect(s.elementOf(stale)).toBe(null);
+        document.body.removeChild(root!);
+    });
+
+    test('rejects a handle for a node the projection never created', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const root = s.projectedRoot();
+        document.body.appendChild(root!);
+        const identity = s.summary().snapshotIdentity!;
+        const absent = {
+            snapshotId: identity,
+            path: [{ container: 'sections', index: 9 }, { container: 'blocks', index: 9 }],
+        };
+        expect(s.elementOf(absent)).toBe(null);
+        document.body.removeChild(root!);
+    });
+
+    test('resolves an address the projection did create', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_TWO_PARAGRAPHS);
+        // The session builds the projection; putting it on the page is the host's job, and `elementOf` only answers
+        // for elements that are actually in the page.
+        const root = s.projectedRoot();
+        expect(root).not.toBe(null);
+        document.body.appendChild(root!);
+
+        const identity = s.summary().snapshotIdentity!;
+        const address = {
+            snapshotId: identity,
+            path: [{ container: 'sections', index: 0 }, { container: 'blocks', index: 1 }],
+        };
+        const element = s.elementOf(address);
+        expect(element).not.toBe(null);
+        expect(element!.textContent).toBe('second');
+        document.body.removeChild(root!);
+    });
+
+    test('answers null for a current projection that is not on the page', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_TWO_PARAGRAPHS);
+        const identity = s.summary().snapshotIdentity!;
+        const address = {
+            snapshotId: identity,
+            path: [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }],
+        };
+        // The projection exists but was never attached, so there is no live DOM position to resolve it to.
+        expect(s.elementOf(address)).toBe(null);
+    });
+});
+
+describe('canonical export', () => {
+    test('exports the engine canonical text of the current document', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const exported = s.exportCanonical();
+        expect(exported.ok).toBe(true);
+        expect(exported.truncated).toBe(false);
+        expect(exported.text.length).toBeGreaterThan(0);
+        expect(exported.text).toBe(s.exportCanonical().text);
+    });
+
+    test('is byte-stable across an import/export round trip', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_TWO_PARAGRAPHS);
+        const first = s.exportCanonical().text;
+
+        const reopened = s.open(first);
+        expect(reopened.ok).toBe(true);
+        const second = s.exportCanonical().text;
+        expect(second).toBe(first);
+    });
+
+    test('reports no export when the session holds no document', () => {
+        const s = session();
+        s.initialize();
+        const exported = s.exportCanonical();
+        expect(exported.ok).toBe(false);
+        expect(exported.text).toBe('');
+    });
+});
+
+describe('bounded diagnostics', () => {
+    test('keeps at most the allowance number of records however many events occur', () => {
+        const s = session({ maxDiagnosticRecords: 4 });
+        s.initialize();
+        for (let index = 0; index < 20; index += 1) {
+            s.open(VALID_EMPTY);
+        }
+        const summary = s.diagnosticsSummary();
+        expect(summary.total).toBeGreaterThan(summary.retained);
+        expect(summary.retained).toBeLessThanOrEqual(4);
+        expect(summary.records.length).toBeLessThanOrEqual(4);
+        expect(summary.dropped).toBe(summary.total - summary.retained);
+    });
+
+    test('caps a diagnostic payload at the allowance', () => {
+        const s = session({ maxDiagnosticPayloadChars: 16 });
+        s.initialize();
+        s.open('not djson, and the reason for refusing it is long enough to exceed the allowance comfortably');
+        const records = s.diagnosticsSummary().records;
+        for (const record of records) {
+            expect(record.detail.length).toBeLessThanOrEqual(16);
+        }
+    });
+
+    test('returns fresh record copies so a caller cannot retain the internal store', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        const first = s.diagnosticsSummary();
+        const firstRecord = first.records[0];
+        firstRecord.detail = 'written by the caller';
+        expect(s.diagnosticsSummary().records[0].detail).not.toBe('written by the caller');
+    });
+});
+
+describe('disposal', () => {
+    test('releases the document and the projection', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        expect(s.dispose()).toBe(true);
+        const summary = s.summary();
+        expect(summary.disposed).toBe(true);
+        expect(summary.hasDocument).toBe(false);
+        expect(summary.snapshotIdentity).toBe(null);
+        expect(s.projectedRoot()).toBe(null);
+    });
+
+    test('is idempotent and reports later use rather than throwing', () => {
+        const s = session();
+        s.initialize();
+        s.open(VALID_EMPTY);
+        expect(s.dispose()).toBe(true);
+        expect(s.dispose()).toBe(false);
+        const refused = s.open(VALID_EMPTY);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('sessionDisposed');
+        expect(s.render()).toBe(null);
+        expect(s.exportCanonical().ok).toBe(false);
+    });
+});
+
+describe('allowance validation', () => {
+    test('refuses an allowance override that is not usable', () => {
+        expect(() => session({ maxImportBytes: 0 })).toThrow(TypeError);
+        expect(() => session({ maxProjectedNodes: -1 })).toThrow(TypeError);
+    });
+
+    test('accepts the reviewed defaults unchanged', () => {
+        const s = session();
+        s.initialize();
+        expect(s.presentationAllowances().maxImportBytes).toBe(DEFAULT_ALLOWANCES.maxImportBytes);
+    });
+});
+
+describe('the injected engine surface', () => {
+    test('refuses a module that is not the engine', () => {
+        expect(() => new EditorSession({ loadDocument, createSnapshot } as EngineModule)).toThrow(TypeError);
+    });
+
+    test('names the root the host claims in the engine registry', () => {
+        expect(PLAYGROUND_ROOT).toBe('we-playground');
+        expect(registerRoot(PLAYGROUND_ROOT)).toBe(true);
+        expect(disposeRoot(PLAYGROUND_ROOT)).toBe(true);
+    });
+});
+
+describe('the renderer structural key matches the engine\'s own', () => {
+    test('renders the same injective key for every container the traversal can name', () => {
+        const containers = ['sections', 'blocks', 'content', 'items', 'rows', 'columns', 'cells', 'marks'];
+        for (const container of containers) {
+            for (const index of [0, 1, 7, 42]) {
+                const path = [{ container, index }];
+                expect(pathKeyOf(path)).toBe(structuralPathKey(path));
+            }
+        }
+    });
+
+    test('rejects a container the traversal cannot name, as the engine does', () => {
+        const path = [{ container: 'paragraphs', index: 0 }];
+        expect(pathKeyOf(path)).toBe(null);
+        expect(structuralPathKey(path)).toBe(null);
+    });
+});

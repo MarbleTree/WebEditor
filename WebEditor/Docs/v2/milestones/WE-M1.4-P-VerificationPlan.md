@@ -1,8 +1,10 @@
 # WE-M1.4-P — Verification plan
 
-**Status:** proposed at WE-M1.4-P.0 (2026-12-08) and **submitted for architectural review**. No test described here exists
-yet; the plan is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 will be required to produce. **Only P.0 is authorized.**
+**Status:** **accepted** at WE-M1.4-P.0 architectural review (revision 1.1, 2026-12-08) with the amendments recorded in
+§8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
+P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
+**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -227,13 +229,15 @@ editing latency:
 | P-4 | position and selection mapping (`mapPosition` / `mapSelection` span) |
 | P-5 | rendering (projection rebuild and index rebuild) |
 | P-6 | selection restoration (logical → DOM selection) |
-| P-7 | total interaction processing time (event entry → selection restored) |
+| P-7 | total **interaction-processing** interval (event entry → selection restored) |
 
 | # | Requirement |
 |---|---|
 | PF-1 | Representative measurements are recorded for typing, deletion, formatting, paragraph splitting and paragraph merging. |
 | PF-2 | Each recorded figure carries document size, document shape, iteration count, environment (browser, version, host OS) and measurement methodology. |
-| PF-3 | P-3 alone is never labelled as user-visible editing latency; P-7 is the user-visible figure. |
+| PF-3 | P-3 alone is never labelled as user-visible editing latency. P-7 is the **interaction-processing interval** and is
+never labelled as complete user-visible latency either: it excludes browser paint, compositing and network, and no stage in this
+table measures those. Any user-visible-latency claim would require a different, separately reviewed measurement. |
 | PF-4 | Measurements are evidence artifacts, not assertions with tolerances, so CI does not become flaky on timing. Thresholds, if any, are advisory and recorded separately. |
 | PF-5 | No retained WE-M1.4 technical debt is optimized on the strength of these numbers. |
 
@@ -260,3 +264,84 @@ from the console. Manual scenarios supplement, and never replace, the automated 
 No undo/redo behaviour. No inverse mapping. No IME composition correctness (only safe refusal). No layout or pagination
 correctness. No rich clipboard. No collaboration. No cross-container mutation. No production editing UI. No performance
 optimization claims.
+
+## 8. P.0 architectural disposition and the P.1 verification subset (accepted, 2026-12-08)
+
+**F07 — presentation allowances are verified as gates, not observations.** The allowances fixed in
+`WE-M1.4-P-ImplementationPlan.md` §9 (import size 2 MiB, projected DOM nodes 20,000, projected text 1,000,000 UTF-16 code
+units, placeholder label 64 characters, JSON inspector display 64 KiB (reduced from the proposed 200 KiB — see
+`WE-M1.4-P-ImplementationPlan.md` §10 D-P01-06), diagnostic records 200, diagnostic payload 512 characters)
+are each verified by a test that **crosses the boundary** and asserts refusal, not by a test that merely reports a size. Each
+allowance test must also assert that the canonical document is **not** truncated and that the previously owned snapshot is still
+owned after the refusal. Retention is verified through the session's own reachable state — record counts, retained result
+references — never through garbage-collection timing.
+
+**F08 — terminology.** Every recorded figure uses the **interaction-processing interval** name from §4 `P-7`. Reports must state
+explicitly that browser paint and compositing are outside the measured interval. No test may assert a timing threshold as a
+correctness condition.
+
+### 8.1 P.1 verification subset
+
+P.1 produces the following scenario groups, and **only** these. The remaining groups remain future-checkpoint evidence.
+
+| Group | P.1 status |
+|---|---|
+| V-01 canonical loading | **in P.1** |
+| V-02 empty document construction | **in P.1** |
+| V-03 refused import | **in P.1** (invalid and oversized) |
+| V-04 rendering of supported flow content | **in P.1** |
+| V-05 nested structural projection | **in P.1** |
+| V-06 unsupported and opaque placeholders | **in P.1** |
+| V-07 canonical import/export byte stability | **in P.1** |
+| V-08 content-security rendering | **in P.1** (malicious authored content, inert links, zero external resource loading) |
+| V-09 presentation resource allowances | **in P.1** |
+| V-10 session replacement and disposal | **in P.1** |
+| V-11 bounded inspector and diagnostic retention | **in P.1** |
+| V-12 read-only posture | **in P.1** |
+| V-13 deployment isolation | **in P.1** |
+| V-14 selection bridge | **not in P.1** — P.2 |
+| V-15 all seven mutation commands | **not in P.1** — P.3 |
+| V-16 refusal atomicity under mutation | **not in P.1** — P.3 |
+| V-17 repeated editing and restoration | **not in P.1** — P.3/P.4 |
+
+P.1 must additionally prove, and must not assume, that the host page, the browser layer and any Playground code share **one**
+engine module instance — the same `registeredRootCount` technique the existing `/engine-interop` harness uses, applied to the
+Playground route. P.1 must not claim P.2 selection coverage or P.3 editing coverage.
+
+## 9. P.1 verification evidence actually obtained (2026-12-08)
+
+Counts and identities as measured on the P.1 working tree. New tests are additive; no accepted count changed.
+
+| Suite | Command | Result |
+|---|---|---|
+| TypeScript unit | `npx vitest run` | **2,258 tests across 103 files** (baseline 2,181 across 99 files, plus 77 across 4 new files: `browser/tests/session.test.ts` 28, `browser/tests/renderer.test.ts` 17, `playground/tests/samples.test.ts` 9, `playground/tests/host.test.ts` 23) |
+| TypeScript typecheck | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
+| Engine browser | `npm run test:e2e` | **4 passed** (unchanged) |
+| Live Blazor interop | `npm run test:blazor` | **9 passed** (unchanged) |
+| Playground browser | `npm run test:playground` | **22 passed** — real browser, real engine, real Blazor host, buttons clicked through the page |
+| .NET | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **129 passed** (baseline 123, plus 6 in `WebEditor.Tests/PlaygroundTests.cs`) |
+| Production isolation | `npm run test:production-isolation` | exit 0 — a default `dotnet publish` excludes `wwwroot/js/browser/**`, `wwwroot/js/playground/**` and `wwwroot/js/engine-interop/**`; the published app answers 404 for `/playground`, `/engine-interop` and all three module URLs, and still serves the engine asset |
+
+Asset identities on disk after `npm run publish:playground`:
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `WebEditor/wwwroot/js/engine/index.mjs` | 389,556 | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` — **unchanged** |
+| `WebEditor/wwwroot/js/browser/index.mjs` | 25,560 | `3da5b226df113b86e1c852483cbcd3ac5a31c94c7d63c32a093ace29af00b5ee` |
+| `WebEditor/wwwroot/js/playground/index.mjs` | 38,505 | `c742c09fd88e6de06528197eb840f3cba32a0ea91a023804865358cef4435264` |
+| `WebEditor/wwwroot/js/engine-interop/verification.mjs` | 14,568 | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` — unchanged |
+
+Neither the browser nor the Playground artifact contains `@marbletree/webeditor-engine` or `js/engine/index.mjs`, which is the
+artifact-level half of the single-instance proof; the behavioural half is the registered-root count moving through the page's
+own engine reference.
+
+### 9.1 What P.1 does **not** yet evidence
+
+| Gap | Why |
+|---|---|
+| F02 asynchronous event suppression | P.1 registers no mutation or selection listeners at all. Deferred to P.2/P.3 as the disposition states. |
+| Selection bridge, keyboard navigation, mouse selection | P.2. |
+| The seven mutation commands, refusal atomicity under mutation, repeated editing | P.3. |
+| The interaction-processing interval table | P.4. P.1 records no latency figures and makes no performance claim. |
+| The exact Blazor interop message-size threshold | Measured only as "about 360 KB survives, about 640 KB kills the WebSocket". The design response is to bound every return, not to tune against a threshold that could move with the framework. |
+| Why the Razor compiler emits no `data-bind` for the Playground textarea | Unexplained. The workaround is complete and is itself better aligned with AD-P03, but the cause is not understood. |

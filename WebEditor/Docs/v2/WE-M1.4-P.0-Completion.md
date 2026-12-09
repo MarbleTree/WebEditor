@@ -1,10 +1,11 @@
 # WE-M1.4-P.0 — Architecture and plan: completion report
 
-**Revision:** 1.0 | **Date:** 2026-12-08 | **Status:** **P.0 delivered and submitted for architectural review.**
-Implementation completion, architectural acceptance and verification closure are distinct: P.0 is complete as a
-documentation checkpoint, **not** architecturally accepted, and **not** verification closed. **Only WE-M1.4-P.0 is
-authorized.** WE-M1.4-P.1 through WE-M1.4-P.4 remain **proposed and not authorized**; WE-M1.5 and WE-M1.6 remain
-unauthorized.
+**Revision:** 1.1 | **Date:** 2026-12-08 | **Status:** **P.0 delivered, and architecturally accepted at the P.0 review**
+(see §13). Implementation completion, architectural acceptance and verification closure remain distinct: P.0 is complete as a
+documentation checkpoint and its architecture is accepted **subject to the amendments the review recorded**; verification
+closure is not applicable to a documentation checkpoint. **WE-M1.4-P.1 is now authorized** and is reported separately in
+`WE-M1.4-P.1-Completion.md`. WE-M1.4-P.2 through WE-M1.4-P.4 remain **proposed and not authorized**; WE-M1.5 and WE-M1.6
+remain unauthorized.
 
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`.
@@ -175,3 +176,28 @@ happens, WE-M1.4-P remains a documented direction with no implementation.
 The distinction the governance record must keep visible: **implementation completion**, **architectural acceptance** and
 **verification closure** are three separate states. P.0 has none of them for the Playground as a whole — it has only
 delivered the plan that makes them reviewable.
+
+## 13. Addendum — P.0 architectural acceptance (2026-12-08)
+
+The architectural review has since taken place. The architect **accepted** the P.0 planning deliverables and the fundamental
+architecture of ADR-012 with AD-P01 through AD-P08, resolved Q-P01 through Q-P09, and **authorized WE-M1.4-P.1**. No additional
+standalone P.0 corrective milestone was required: the review's corrections were applied as **amendments F01 through F08** folded
+into the existing planning documents, which is why those documents are now at revision 1.1 rather than superseded.
+
+| Disposition | Outcome |
+|---|---|
+| Q-P01 | controlled `contenteditable` with an explicit supported-intent allow-list (option (c)); P.1 remains read-only |
+| Q-P02 | normalization only between equivalent DOM representations of the same logical position; invalid positions rejected |
+| Q-P03 | limited plain-text clipboard approved **for P.3**; no clipboard mutation integration at P.1 |
+| Q-P04 | development-tooling isolation implemented **at P.1**, build/publish opt-in disabled by default; hidden navigation rejected as isolation |
+| Q-P05 | separate browser-layer and Playground artifacts with the engine dependency externalized; shared engine module instance must be proven |
+| Q-P06 | session-local deterministic candidate generation with collision checking through the public query surface; **deferred to P.3** |
+| Q-P07 | formatting controls disabled where the engine does not authorize the selection; typed refusal as backstop; no pending typing marks |
+| Q-P08 | the limited flow rendering profile approved, with mutation authorization reconciled separately per command family and container type |
+| Q-P09 | browser infrastructure potentially reusable but development-only for this milestone; no permanent production-facing browser API |
+
+The §11 limitations L-03 (unspecified isolation mechanism) and L-05 (unexercised rendering matrix) are addressed by P.1. L-02
+is partially addressed: the review approved the proposed paths and names rather than renaming them. L-06 stands unchanged — the
+`beforeinput` matrix remains a point-in-time enumeration requiring a reviewed amendment if browsers change. The §12 statement that
+"P.0 has none of" the three governance states remains true of P.0 itself; the acceptance above is a record **about** P.0's
+deliverables, made at the review that authorized P.1.

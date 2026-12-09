@@ -1,0 +1,381 @@
+// WE-M1.4-P.1 (WP2): the browser-local editor session.
+//
+// The session is the single owner of the document the Playground is presenting. It holds one published snapshot,
+// one renderer and one bounded diagnostic collector, and it is the only place a document enters the browser layer.
+// Everything it publishes about the document is derived from that snapshot through the public query surface, so there
+// is no second mutable document model anywhere in the browser layer (AD-P01).
+//
+// P.1 is read-only by decision: there is no mutation dispatch here, no DOM selection integration and no fabricated
+// initial caret. The session deliberately has no method that could change a document, which is what makes the read-only
+// posture a structural fact rather than a UI convention.
+
+import type { Snapshot, SnapshotResult } from '../../src/snapshot/snapshot';
+import type { SnapshotAddress } from '../../src/traversal/types';
+import type { Finding } from '../../src/validation/diagnostics';
+import type { RenderOutcome, RenderFault } from './renderer';
+
+import { FlowRenderer } from './renderer';
+import { DiagnosticsCollector } from './diagnostics';
+import { PresentationAllowances, allowancesOf, utf8Length } from './limits';
+import { PlaygroundCode, codeText } from './codes';
+import { EngineModule, isEngineModule } from './engine';
+
+/** What one open attempt did. Every field is a scalar or an engine finding, so the outcome can be displayed safely. */
+export interface OpenOutcome {
+    ok: boolean;
+    /** The canonical classification the boundary reported, or the Playground layer's own when it declined first. */
+    classification: string;
+    /** A Playground-layer code when this layer refused, otherwise null. */
+    code: PlaygroundCode | null;
+    /** The engine's own findings, bounded for display. Never used to decide anything. */
+    findings: Finding[];
+    /** The snapshot generation now in force. Unchanged when the open was refused. */
+    snapshotGeneration: number;
+    /** The projection generation now in force. Unchanged when the open was refused. */
+    projectionGeneration: number;
+    /** Structural occurrences the boundary counted for the accepted document. */
+    nodeCount: number;
+    /** The projection built for the accepted document, or null. */
+    render: RenderOutcome | null;
+}
+
+/** A scalar summary of the session, for the host's status strip and the inspectors. */
+export interface SessionSummary {
+    disposed: boolean;
+    hasDocument: boolean;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    snapshotIdentity: string | null;
+    revision: number | null;
+    structuralNodes: number | null;
+    projectedElements: number | null;
+    projectedTextUnits: number | null;
+    placeholders: number | null;
+    readOnlyProjections: number | null;
+    linkAffordances: number | null;
+}
+
+export class EditorSession {
+    private readonly engine: EngineModule;
+    private readonly allowances: PresentationAllowances;
+    private readonly renderer: FlowRenderer;
+    private readonly diagnostics: DiagnosticsCollector;
+
+    private snapshot: Snapshot | null = null;
+    private snapshotGeneration = 0;
+    private initialized = false;
+    private disposed = false;
+
+    /**
+     * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
+     * same resolved module URL and therefore share one module instance (Q-P05).
+     */
+    constructor(engine: EngineModule, allowances?: Partial<PresentationAllowances> | null) {
+        if (!isEngineModule(engine)) {
+            throw new TypeError('the injected module is not the published engine module');
+        }
+        const resolved = allowancesOf(allowances ?? null);
+        if (resolved.faults.length > 0) {
+            throw new TypeError(
+                'invalid presentation allowance: ' + resolved.faults.join('; '));
+        }
+        this.engine = engine;
+        this.allowances = resolved.allowances;
+        // The collector is built after the allowances are resolved, so an override bounds diagnostic retention and
+        // payload size as well as projection size.
+        this.diagnostics = new DiagnosticsCollector(this.allowances);
+        this.renderer = new FlowRenderer(this.allowances);
+    }
+
+    /**
+     * The presentation allowances this session enforces.
+     *
+     * Published read-only so a host can show what it is enforcing and size its own display work to the same
+     * allowance, without being able to widen anything.
+     */
+    presentationAllowances(): PresentationAllowances {
+        return this.allowances;
+    }
+
+    /**
+     * Put the session into its empty live state.
+     *
+     * Initialization deliberately does not create a document. A session with no snapshot is a distinct state from a
+     * session holding an empty document, and the host needs to be able to tell them apart.
+     */
+    initialize(): void {
+        if (this.initialized || this.disposed) {
+            return;
+        }
+        this.initialized = true;
+        this.diagnostics.record('session-initialize', null, 'session initialized with no document', 0, 0);
+    }
+
+    /**
+     * Open a canonical DJSON document, replacing whatever the session holds.
+     *
+     * One path serves both the first open and every later replacement, so a replacement cannot drift from an
+     * initialization. A refused open leaves the current snapshot, the current projection and both generations
+     * exactly as they were: the session is never left holding a half-loaded document.
+     */
+    open(input: string | Uint8Array): OpenOutcome {
+        if (this.disposed) {
+            return this.refuse('sessionDisposed', 'the session has been disposed', null, null);
+        }
+
+        // Allowance F07.1: the size gate runs before any decode or parse, so an oversized import is refused without
+        // first allocating a parsed copy of itself.
+        const bytes = typeof input === 'string' ? utf8Length(input) : input.byteLength;
+        if (bytes > this.allowances.maxImportBytes) {
+            this.diagnostics.record('open', 'oversizeImport',
+                bytes + ' bytes exceed the import allowance of ' + this.allowances.maxImportBytes,
+                this.snapshotGeneration, this.renderer.projectionId());
+            return this.refuse('oversizeImport',
+                bytes + ' bytes exceed the import allowance of ' + this.allowances.maxImportBytes,
+                null, null);
+        }
+
+        const loaded = this.engine.loadDocument(input, null);
+        if (!loaded.accepted || loaded.document === null) {
+            const findings = this.bound(loaded.diagnostics);
+            this.diagnostics.record('open', 'documentRefused',
+                'classification ' + loaded.classification + ': ' + findings.map((f) => f.code).join(', '),
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                ok: false,
+                classification: loaded.classification,
+                code: 'documentRefused',
+                findings,
+                snapshotGeneration: this.snapshotGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+                nodeCount: loaded.nodeCount,
+                render: null,
+            };
+        }
+
+        const created: SnapshotResult = this.engine.createSnapshot(loaded.document, null);
+        if (!created.ok || created.snapshot === null) {
+            const findings = this.bound(created.diagnostics);
+            this.diagnostics.record('open', 'documentRefused',
+                'the accepted document could not be published as a snapshot',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                ok: false,
+                classification: 'snapshot',
+                code: 'documentRefused',
+                findings,
+                snapshotGeneration: this.snapshotGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+                nodeCount: loaded.nodeCount,
+                render: null,
+            };
+        }
+
+        // Adoption. The renderer is told about the new snapshot by a fresh projection, which advances the projection
+        // generation as well: a projection rebuild invalidates old DOM handles even when the snapshot did not change
+        // (amendment F05). The prior state is captured first, because a presentation refusal has to be atomic too
+        // (allowance F07): refusing to display a document must not leave the session holding it while the page shows
+        // nothing.
+        const previousSnapshot = this.snapshot;
+        const previousGeneration = this.snapshotGeneration;
+
+        this.snapshot = created.snapshot;
+        this.snapshotGeneration += 1;
+
+        const render = this.renderer.render(created.snapshot);
+        if (!render.ok) {
+            // Roll the adoption back and re-project the document the session was already showing. The re-projection
+            // is a fresh projection, so its handles are new and its generation moves, which is exactly what amendment
+            // F05 requires of a rebuild.
+            this.snapshot = previousSnapshot;
+            this.snapshotGeneration = previousGeneration;
+            const restored = previousSnapshot === null ? null : this.renderer.render(previousSnapshot);
+            this.diagnostics.record('open', render.faults[0].code, render.faults[0].detail,
+                previousGeneration, this.renderer.projectionId());
+            return {
+                ok: false,
+                classification: 'playground',
+                code: render.faults[0].code,
+                findings: [],
+                snapshotGeneration: previousGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+                nodeCount: loaded.nodeCount,
+                render: restored,
+            };
+        }
+
+        this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
+            this.snapshotGeneration, render.projectionId);
+
+        return {
+            ok: true,
+            classification: 'accepted',
+            code: null,
+            findings: [],
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: render.projectionId,
+            nodeCount: loaded.nodeCount,
+            render,
+        };
+    }
+
+    /**
+     * Create a valid empty document.
+     *
+     * The document is built as canonical text and then run through the same boundary as every other open, so its
+     * validity is the boundary's answer rather than an assumption made here. It carries one section with one empty
+     * paragraph, which is a supported caret target; nothing invents a caret itself.
+     */
+    newEmpty(): OpenOutcome {
+        return this.open(EMPTY_DOCUMENT_TEXT);
+    }
+
+    /**
+     * Re-project the current snapshot without re-reading any input.
+     *
+     * Used when the host needs a fresh projection - after the page changed around it, or when the inspector wants a
+     * new set of handles. The snapshot generation does not move; the projection generation does.
+     */
+    render(): RenderOutcome | null {
+        if (this.disposed) {
+            return null;
+        }
+        if (this.snapshot === null) {
+            return null;
+        }
+        return this.renderer.render(this.snapshot);
+    }
+
+    /**
+     * The canonical serialization of the current document.
+     *
+     * Serialization goes through the snapshot's own canonical text, so what the Playground exports is the byte
+     * sequence the accepted engine would publish for the state it holds - which is what makes an import/export
+     * round trip a byte-stability test rather than a formatting comparison.
+     */
+    exportCanonical(): { ok: boolean; text: string; findings: Finding[]; truncated: boolean } {
+        if (this.disposed || this.snapshot === null) {
+            return { ok: false, text: '', findings: [], truncated: false };
+        }
+
+        const serialized = this.snapshot.canonicalText();
+        return {
+            ok: serialized.ok,
+            text: serialized.text,
+            findings: this.bound(serialized.diagnostics),
+            truncated: serialized.truncated,
+        };
+    }
+
+    /** The element this session's projection created for an address, or null when it is not part of it. */
+    elementOf(address: SnapshotAddress): HTMLElement | null {
+        return this.renderer.elementOf(address);
+    }
+
+    /** The projected root, or null when nothing is projected. */
+    projectedRoot(): HTMLElement | null {
+        const outcome = this.renderer.lastOutcome();
+        return outcome === null || !outcome.ok ? null : outcome.root;
+    }
+
+    /** The scalar state of the session. Nothing here retains a snapshot, a mapping or a DOM node. */
+    summary(): SessionSummary {
+        const outcome = this.renderer.lastOutcome();
+        const projected = outcome !== null && outcome.ok;
+
+        return {
+            disposed: this.disposed,
+            hasDocument: this.snapshot !== null,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+            snapshotIdentity: this.snapshot === null ? null : this.snapshot.identity,
+            revision: this.snapshot === null ? null : this.snapshot.revision,
+            structuralNodes: projected ? outcome.nodes : null,
+            projectedElements: projected ? outcome.elements : null,
+            projectedTextUnits: projected ? outcome.textUnits : null,
+            placeholders: projected ? outcome.placeholders : null,
+            readOnlyProjections: projected ? outcome.readOnly : null,
+            linkAffordances: projected ? outcome.linkAffordances : null,
+        };
+    }
+
+    /** The bounded diagnostic summary. */
+    diagnosticsSummary() {
+        return this.diagnostics.summary();
+    }
+
+    /**
+     * Dispose the session.
+     *
+     * Idempotent: a second disposal is a no-op, and every later operation reports `sessionDisposed` rather than
+     * throwing. The projection is detached, every DOM handle is released, the diagnostic store is cleared and the
+     * snapshot reference is dropped, so a disposed session cannot keep a document alive through a closure.
+     */
+    dispose(): boolean {
+        if (this.disposed) {
+            return false;
+        }
+        this.disposed = true;
+        this.renderer.dispose();
+        this.diagnostics.clear();
+        this.snapshot = null;
+        this.diagnostics.record('session-dispose', null, 'session disposed', this.snapshotGeneration, this.renderer.projectionId());
+        return true;
+    }
+
+    private refuse(code: PlaygroundCode, detail: string, classification: string | null, nodeCount: number | null): OpenOutcome {
+        return {
+            ok: false,
+            classification: classification === null ? 'playground' : classification,
+            code,
+            findings: [],
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+            nodeCount: nodeCount === null ? 0 : nodeCount,
+            render: null,
+        };
+    }
+
+    /** Bound engine findings for display, without using them to decide anything (allowances F07.6/F07.7). */
+    private bound(findings: Finding[]): Finding[] {
+        const kept: Finding[] = [];
+        for (let index = 0; index < findings.length && index < this.allowances.maxDiagnosticRecords; index += 1) {
+            const finding = findings[index];
+            const message = finding.message.length > this.allowances.maxDiagnosticPayloadChars
+                ? finding.message.substring(0, this.allowances.maxDiagnosticPayloadChars)
+                : finding.message;
+            kept.push({ code: finding.code, severity: finding.severity, message, path: finding.path });
+        }
+        return kept;
+    }
+}
+
+/**
+ * The canonical text of a valid empty document: one section holding one empty paragraph.
+ *
+ * The paragraph carries an empty `content` collection rather than no content at all, so the document is a supported
+ * caret target from the moment it is created.
+ */
+const EMPTY_DOCUMENT_TEXT = JSON.stringify({
+    schema: 'djson',
+    version: 2,
+    minor: 0,
+    layoutMode: 'flow',
+    features: ['styles', 'sections'],
+    sections: [
+        {
+            id: 's1',
+            blocks: [
+                { id: 'p1', type: 'paragraph', content: [] },
+            ],
+        },
+    ],
+});
+
+/** The published form of a Playground code, re-exported so a caller does not import two modules for one label. */
+export function playgroundCodeText(code: PlaygroundCode): string {
+    return codeText(code);
+}
+
+/** A fault shape is re-exported so the host can type a render fault without importing the renderer. */
+export type SessionRenderFault = RenderFault;

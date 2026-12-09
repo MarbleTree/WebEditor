@@ -1,9 +1,10 @@
-// Unit tests live only under tests/; browser specs under e2e/ are run by Playwright.
+// Unit tests live only under tests/; browser specs under e2e/ are run by Playwright. WE-M1.4-P.1 adds the browser
+// and playground layers, whose unit tests live beside them under browser/tests and playground/tests.
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
     test: {
-        include: ['tests/**/*.test.ts'],
+        include: ['tests/**/*.test.ts', 'browser/tests/**/*.test.ts', 'playground/tests/**/*.test.ts'],
 
         // O03 (WE-M1.4.6): an uncapped run spawns one fork per test file (99 on this suite). The heaviest worker
         // peaks above 384 MB - tests/r1-traversal-allocation.test.ts dies at a 384 MB V8 heap and passes at 512 MB -

@@ -1,0 +1,188 @@
+using System.Net;
+using Bunit;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+
+namespace WebEditor.Tests;
+
+/// WE-M1.4-P.1 (WP5): the .NET side of Playground isolation and single-engine-instance wiring.
+///
+/// These tests are the host-side half of Q-P04 and Q-P05: the development-only assets are actually served when the
+/// development tooling is compiled in, the Playground route answers with the panel's DOM contract, the panel holds its
+/// own reference to the published engine module rather than receiving one through the Playground module, and the
+/// environment gate stops the panel offering controls even when it has been compiled into a non-development host.
+/// The interactive behaviour behind these assertions is covered by the real-browser suite
+/// (e2e/playground/playground.spec.ts); nothing here drives a browser.
+public class PlaygroundTests
+{
+    private const string EngineModuleUrl = "http://localhost/js/engine/index.mjs";
+    private const string PlaygroundModuleUrl = "http://localhost/js/playground/index.mjs";
+
+    // The commands the panel offers before the Playground module has answered anything. The sample buttons are
+    // additional: they are generated from the sample list the module reports, so a first render has none of them.
+    private static readonly string[] FixedCommandNames =
+        ["new", "openSupplied", "refresh", "export", "inspect", "diagnostics", "detach"];
+
+    [Fact]
+    public async Task Browser_layer_is_served_from_the_Blazor_static_asset_root()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/js/browser/index.mjs");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var script = await response.Content.ReadAsStringAsync();
+        Assert.Contains("EditorSession", script);
+        Assert.Contains("DEFAULT_ALLOWANCES", script);
+
+        // Q-P05: the browser layer is written against an injected engine, so the published artifact carries no
+        // engine copy and no engine URL of its own.
+        Assert.DoesNotContain("@marbletree/webeditor-engine", script);
+        Assert.DoesNotContain("js/engine/index.mjs", script);
+    }
+
+    [Fact]
+    public async Task Playground_module_is_served_from_the_Blazor_static_asset_root()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/js/playground/index.mjs");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var script = await response.Content.ReadAsStringAsync();
+        Assert.Contains("wePlaygroundAttach", script);
+        Assert.Contains("wePlaygroundCommand", script);
+
+        // The engine arrives as an argument the page supplies, never as a bundled second instance.
+        Assert.DoesNotContain("@marbletree/webeditor-engine", script);
+        Assert.DoesNotContain("js/engine/index.mjs", script);
+    }
+
+    [Fact]
+    public async Task Playground_route_serves_the_panel_dom_contract()
+    {
+        await using var factory = new WebApplicationFactory<Program>();
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/playground");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("data-role=\"playground-root\"", html);
+        Assert.Contains("id=\"we-playground-stage\"", html);
+        Assert.Contains("data-role=\"playground-open\"", html);
+        Assert.Contains("data-role=\"playground-report\"", html);
+        Assert.Contains("data-role=\"playground-status\"", html);
+        Assert.Contains("data-role=\"playground-engine-root-count\"", html);
+        foreach (var command in FixedCommandNames)
+        {
+            Assert.Contains($"data-command=\"{command}\"", html);
+        }
+
+        // The sample buttons are driven by the sample list the module reports, so they are not in the first render.
+        Assert.DoesNotContain("data-command=\"sample\"", html);
+
+        // P.1 is read-only: there is no editing surface on the page at all.
+        Assert.DoesNotContain("data-role=\"playground-toolbar\"", html);
+        Assert.DoesNotContain("contenteditable", html);
+    }
+
+    [Fact]
+    public void Playground_page_imports_the_engine_and_the_playground_module_once_each()
+    {
+        using var context = NewContext(environmentName: "Development");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+
+        context.Render<Components.PlaygroundPanel>();
+
+        // Two imports, one per module: the page's own engine reference is what makes the registered-root count
+        // meaningful, because the Playground module is handed the very same URL and therefore receives this module
+        // object. A third import, or an engine import from inside the Playground artifact, would mean two engine
+        // instances, which is what this count guards against.
+        context.JSInterop.VerifyInvoke("import", calledTimes: 2);
+        Assert.Contains(context.JSInterop.Invocations, invocation =>
+            invocation.Identifier == "import" && Equals(invocation.Arguments[0], EngineModuleUrl));
+        Assert.Contains(context.JSInterop.Invocations, invocation =>
+            invocation.Identifier == "import" && Equals(invocation.Arguments[0], PlaygroundModuleUrl));
+    }
+
+    [Fact]
+    public void Playground_panel_owns_the_stage_the_browser_layer_may_write_into()
+    {
+        using var context = NewContext(environmentName: "Development");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var rendered = context.Render<Components.PlaygroundPanel>();
+
+        // The page keeps DOM ownership: the browser layer is named one element and is never handed an element handle.
+        Assert.True(rendered.Find("div[id='we-playground-stage'][data-role='playground-stage']") is not null,
+            "The panel supplies the single container the Playground may project into.");
+        Assert.True(rendered.Find("textarea[id='we-playground-open'][data-role='playground-open']") is not null,
+            "The supplied-document control is a page element the browser layer reads directly, with no server bind.");
+        Assert.True(rendered.Find("pre[data-role='playground-report']") is not null,
+            "The panel renders the browser layer's report verbatim.");
+        Assert.True(rendered.Find("span[data-role='playground-engine-root-count']") is not null,
+            "The panel publishes the engine's registered root count read through its own engine reference.");
+        Assert.Equal(FixedCommandNames.Length, rendered.FindAll("button[data-role='playground-command']").Count);
+        foreach (var command in FixedCommandNames)
+        {
+            Assert.True(rendered.Find($"button[data-role='playground-command'][data-command='{command}']") is not null,
+                $"The panel exposes a control for the {command} command.");
+        }
+        Assert.Empty(rendered.FindAll("button[data-role='playground-command'][data-command='sample']"));
+    }
+
+    [Fact]
+    public void Playground_panel_refuses_to_offer_controls_outside_a_development_environment()
+    {
+        using var context = NewContext(environmentName: "Production");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var rendered = context.Render<Components.PlaygroundPanel>();
+
+        // Defence in depth for Q-P04: the packaging gate removes the page from a production publication entirely,
+        // and this gate means the page is inert even in the case where a development build is served elsewhere.
+        Assert.True(rendered.Find("p[data-role='playground-refusal']") is not null,
+            "The panel states that it only runs in a development environment.");
+        Assert.Empty(rendered.FindAll("button[data-role='playground-command']"));
+        Assert.True(rendered.Find("div[id='we-playground-stage']") is not null,
+            "The stage element is still present so the refusal is not mistaken for a broken page.");
+        context.JSInterop.VerifyNotInvoke("import");
+    }
+
+    /// A test context whose host environment is named explicitly, so both sides of the environment gate can be
+    /// asserted without depending on what a rendering framework registers by default. bUnit supplies no host
+    /// environment of its own, so one is offered through a fallback provider.
+    private static BunitContext NewContext(string environmentName)
+    {
+        var context = new BunitContext();
+        context.Services.AddFallbackServiceProvider(new NamedEnvironmentProvider(new NamedEnvironment(environmentName)));
+        return context;
+    }
+
+    /// The smallest provider that can answer the panel's host-environment injection.
+    private sealed class NamedEnvironmentProvider(NamedEnvironment environment) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) =>
+            serviceType == typeof(IHostEnvironment) ? environment : null;
+    }
+
+    /// The host environment as the panel sees it. Only the environment name matters for the gate, so the
+    /// remaining members are filled in with real values rather than faked; nothing in the panel reads a content root.
+    private sealed class NamedEnvironment : IHostEnvironment
+    {
+        public NamedEnvironment(string environmentName)
+        {
+            EnvironmentName = environmentName;
+        }
+
+        public string EnvironmentName { get; set; }
+        public string ApplicationName { get; set; } = "WebEditor.Tests";
+        public string RootPath { get; set; } = Directory.GetCurrentDirectory();
+        public string ContentRootPath { get; set; } = Directory.GetCurrentDirectory();
+        public IFileProvider ContentRootFileProvider { get; set; } = null!;
+    }
+}

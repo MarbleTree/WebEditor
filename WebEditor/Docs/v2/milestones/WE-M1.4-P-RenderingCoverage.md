@@ -1,10 +1,13 @@
 # WE-M1.4-P — Rendering coverage and content-security contract
 
-**Status:** proposed at WE-M1.4-P.0 (2026-12-08) and **submitted for architectural review**. This is the positive rendering
-coverage matrix and content-security policy the Playground renderer is required to satisfy. It is **not** implementation
-authorization for WE-M1.4-P.1 through WE-M1.4-P.4, and no renderer described here exists yet. No accepted WE-M1.4 contract
-is amended; the vocabularies consulted below are quoted from the accepted validator and transaction layers as written.
+**Status:** **accepted** at WE-M1.4-P.0 architectural review (revision 1.1, 2026-12-08) with the amendment recorded in
+§11. This is the positive rendering coverage matrix and content-security policy the Playground renderer is required to satisfy;
+it is **not** implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.5 or WE-M1.6. The P.1 renderer
+implements the positive profile in §2/§3/§4 and the placeholder policy in §5; the mutation columns remain future checkpoints.
+No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
+layers as written.
 **Date:** 2026-12-08
+**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -164,3 +167,57 @@ No pagination. No fixed layout. No production document layout. No page or column
 rendering of tables or images as authored content. No rich HTML clipboard rendering. No extension payload interpretation.
 No external resource loading. No font resolution or substitution. No print stylesheet. No zoom, scroll or viewport
 virtualization behaviour beyond what the browser provides natively. No incremental layout caching or index redesign.
+
+## 11. P.0 architectural disposition and normative amendment (accepted, 2026-12-08)
+
+**Q-P08 — approved as the limited flow rendering profile.** The positive profile is: paragraphs, headings, code blocks, text
+runs, line breaks and tabs. Blockquotes, groups, lists and tables are projected **read-only**. Unsupported content uses safe
+placeholders. Critically, the architect requires that mutation authorization be reconciled **separately for every command family
+and container type** against the accepted WE-M1.4 command coverage: the §2/§3 mutation columns are not a consequence of the
+rendering columns, and a construct that renders is not thereby authorized for mutation. Rendering authorization never implies
+mutation authorization.
+
+**F06 — rendering security reconciliation.** The following supersede or tighten §4 and §6 as written:
+
+| # | Rule |
+|---|---|
+| F06.1 | **Links are inert visual affordances for the whole Playground milestone.** §6 `L-01`/`L-02` are superseded: no anchor
+navigation behaviour is created at all, so no normal editing interaction can navigate through an authored link. The scheme
+allow-list in `L-01` is retained only to classify a link for *presentation* (affordance vs plain text); it no longer gates the
+creation of a navigable anchor, because no navigable anchor is created. |
+| F06.2 | **Accepted colour and style token mapping is a fixed renderer-owned table.** A `color` or `highlight` mark's value is
+looked up in an allow-list of named tokens; a `style` mark's `styleId` is looked up in an allow-list of style tokens. An
+**unsupported value falls back to the unstyled projection** plus an affordance, and is never written into a DOM `style` attribute
+or an arbitrary class name. This is the §4 `color`/`highlight`/`style` rows made explicit. |
+| F06.3 | **Hidden text is an inspection policy, not a deletion policy.** A `hidden` mark is projected so the content remains
+present, selectable and inspectable, and the presentation must make clear that the de-emphasis is a presentation affordance. The
+canonical `hidden` mark is unchanged by projection. |
+| F06.4 | **Presentation-only labels are distinguished from canonical content.** Placeholder text, affordance markers, structural
+projection captions and inspector chrome are renderer-owned labels. They must be visually and structurally distinguishable from
+projected canonical content, must never be reachable as caret targets, and must never be mistaken for document text (this
+sharpens `R-04` and `R-06`). |
+| F06.5 | **Canonical byte stability is scoped to canonical serialized input.** The `R-07` round-trip requirement means: serializing
+the current owned snapshot and re-importing it yields identical bytes. It does **not** claim that arbitrary original JSON whitespace
+or formatting is preserved — an import whose input is non-canonical whitespace is not expected to export back to that input. Tests
+must compare against the canonical serialization of the input, not against the raw uploaded bytes. |
+
+## 12. P.1 renderer implementation record (2026-12-08)
+
+`browser/src/renderer.ts` implements the approved positive profile against the public snapshot query surface. It reads the
+snapshot; it never writes to it, and no parallel document model exists.
+
+| Area | What P.1 does |
+|---|---|
+| Structure | Paragraphs, headings, code blocks, blockquotes, lists, tables, groups, horizontal rules and page breaks are projected through `coverage.ts` tables. Containers that are projected read-only are labelled as such by the renderer, so a developer cannot mistake a rendered table for an editable one. |
+| Text | Text runs, line breaks and tabs are projected as elements, never as characters. An empty paragraph becomes an empty block rather than being omitted, which is what keeps logical position counting honest. |
+| Formatting | Colour and highlight values are looked up in a renderer-owned token table keyed on the mark's `ColorValue`, and the resulting class name is the renderer's own prefixed name. An unmapped value falls back to the unstyled projection (F06.2). |
+| Links | A link mark produces an inert affordance element with **no `href` at all**, so F06.1 is satisfied structurally rather than by removing behaviour. The e2e suite asserts `{anchors: 0, withHref: 0}` inside the stage. |
+| Unsupported and opaque content | A fixed placeholder label bounded by `maxLabelChars`, carrying the kind or extension name and never the authored payload (R-04). The canonical content remains in the snapshot and is reachable through the inspector. |
+| Security | All text reaches the DOM through `createTextNode`; no authored value is ever assigned to `innerHTML`. The hostile-content sample's `<script>`/`<img onerror>`/`</p><p>injected` text produces text nodes only, asserted at element and attribute level rather than by an `outerHTML` substring check. |
+| Resources | Nothing in the renderer can load a resource: no `img`, no `link`, no `fetch`. The e2e suite asserts zero external requests while opening a document that references resources, with `blob:` excluded because the Playground's own download uses it. |
+| Gates | F07.2/F07.3 are checked **before** projection work, and a refusal is atomic (D-P01-07): the previous document is re-projected rather than a partial one being shown. |
+
+Three defects in the first draft of the renderer were found by the unit tests written against the real API, and fixed in
+production code rather than papered over in the tests: colour tokens were keyed on the wrong member of `ColorValue`; the class
+names the renderer emitted did not match the stylesheet's prefix; and `refused()` did not record the refusal in `lastOutcome()`,
+so a refused render left a stale outcome visible. The third is the reason `lastOutcome()` now has an explicit test.

@@ -1,0 +1,296 @@
+@using Microsoft.JSInterop
+@using System.Text.Json
+@using Microsoft.Extensions.Hosting
+@rendermode InteractiveServer
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject IHostEnvironment HostEnvironment
+
+@* WE-M1.4-P.1 (WP1, WP4, AD-P08, Q-P04, Q-P05, Q-P09): the development-only Playground.
+
+   The page owns three things and nothing else: the container element the Playground may write into, the published
+   module URLs the Playground needs, and the buttons a developer clicks. Every document decision - validation,
+   canonical ownership, projection, refusal - belongs to the browser layer behind it.
+
+   Two imports, not one: the page holds its own reference to the published engine module, and the Playground module
+   imports the same fingerprinted URL. The registered-root count therefore only moves when both sides hold the same
+   module object, which is the single-engine-instance proof Q-P05 asks for.
+
+   This file is removed from compilation unless WebEditorDevTooling=true (WP1). The environment check below is
+   defence in depth for the case where a development build is served outside a development environment. *@
+
+<div class="we-playground" data-role="playground-root" data-engine-module-url="@(_engineModuleUrl)">
+    <p class="we-playground-note">
+        Development-only document playground. The canonical document lives in the editor engine; this page
+        displays it and never edits it. P.1 has no editing affordance at all.
+    </p>
+
+    <div id="@ContainerId" class="we-playground-stage" data-role="playground-stage"></div>
+
+    @if (RefusalText is not null)
+    {
+        <p class="we-playground-refusal" data-role="playground-refusal">@RefusalText</p>
+    }
+    else
+    {
+        <div class="we-playground-controls">
+            <button type="button" data-role="playground-command" data-command="new"
+                    disabled="@(_playground is null)" @onclick="NewAsync">New empty document</button>
+
+            <button type="button" data-role="playground-command" data-command="openSupplied"
+                    disabled="@(_playground is null)" @onclick="OpenAsync">Open supplied document</button>
+
+            @foreach (var sampleName in _sampleNames)
+            {
+                <button type="button" data-role="playground-command" data-command="sample" data-argument="@sampleName"
+                        disabled="@(_playground is null)" @onclick="() => SampleAsync(sampleName)">Load @sampleName</button>
+            }
+
+            <button type="button" data-role="playground-command" data-command="refresh"
+                    disabled="@(_playground is null)" @onclick="RefreshCommandAsync">Re-project</button>
+            <button type="button" data-role="playground-command" data-command="export"
+                    disabled="@(_playground is null)" @onclick="ExportAsync">Export canonical DJSON</button>
+            <button type="button" data-role="playground-command" data-command="inspect"
+                    disabled="@(_playground is null)" @onclick="InspectAsync">Inspect canonical JSON</button>
+            <button type="button" data-role="playground-command" data-command="diagnostics"
+                    disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Show diagnostics</button>
+            <button type="button" data-role="playground-command" data-command="detach"
+                    disabled="@(_playground is null)" @onclick="DetachAsync">Detach playground</button>
+        </div>
+
+        <label class="we-playground-open-label" for="we-playground-open">Canonical DJSON to open</label>
+        @* The Playground module reads this element directly (OPEN_INPUT_ID). No @bind: a bind would put a server
+           round trip in front of every paste, and the value the developer sees is already the value that opens. *@
+        <textarea id="we-playground-open" class="we-playground-open" data-role="playground-open"
+                  rows="6" spellcheck="false"></textarea>
+
+        <pre class="we-playground-report" data-role="playground-report">@(_report)</pre>
+
+        @* The canonical text never crosses into C#: the browser layer hands it over as an object URL and this page
+            only renders the link plus the byte count. The link is released when a newer export replaces it or when
+            the Playground detaches. *@
+        @if (_downloadUrl is not null)
+        {
+            <a class="we-playground-download" data-role="playground-download" href="@_downloadUrl"
+               download="@_downloadName">Download @(_downloadBytes) bytes</a>
+        }
+
+        <dl class="we-playground-status" data-role="playground-status">
+            @foreach (var field in StatusFields)
+            {
+                <dt data-role="playground-status-field" data-field="@field">@field</dt>
+                <dd data-role="playground-status-value" data-field="@field">@StatusValue(field)</dd>
+            }
+        </dl>
+
+        <span class="we-playground-engine-roots" data-role="playground-engine-root-count">@(_engineRootCount)</span>
+    }
+</div>
+
+@code {
+    // Published by EditorEngine (`npm run publish:playground`) into development-only asset roots.
+    private const string PlaygroundModulePath = "js/playground/index.mjs";
+    private const string EngineModulePath = "js/engine/index.mjs";
+
+    // The one element the Playground may write into. Naming it, rather than passing an element handle, keeps DOM
+    // ownership with the page.
+    private const string ContainerId = "we-playground-stage";
+
+    private static readonly string[] StatusFields =
+    [
+        "attached", "disposed", "hasDocument", "snapshotGeneration", "projectionGeneration",
+        "snapshotIdentity", "revision", "structuralNodes", "projectedElements", "projectedTextUnits",
+        "placeholders", "readOnlyProjections", "linkAffordances", "diagnosticRecords", "latestDiagnostic",
+        "engineRootRegistered",
+    ];
+
+    private IJSObjectReference? _playground;
+    private IJSObjectReference? _engine;
+    private string? _engineModuleUrl;
+    private string? _refusal;
+    private string _report = string.Empty;
+
+    // The environment gate is evaluated while rendering, so a non-development host never receives the controls at
+    // all rather than seeing them appear and then disappear. The runtime check in OnAfterRenderAsync stays as the
+    // second half of the gate: it is what stops the module imports.
+    private const string DevelopmentRefusal = "The playground only runs in a development environment.";
+    private string? RefusalText => HostEnvironment.IsDevelopment() ? _refusal : DevelopmentRefusal;
+    private int _engineRootCount;
+    private List<string> _sampleNames = new();
+    private Dictionary<string, JsonElement> _summary = new();
+    private Dictionary<string, JsonElement> _lastResult = new();
+    private string? _downloadUrl;
+    private string? _downloadName;
+    private int _downloadBytes;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        if (!HostEnvironment.IsDevelopment())
+        {
+            _refusal = DevelopmentRefusal;
+            return;
+        }
+
+        // Assets[...] resolves to the fingerprinted URL; the module entry needs an absolute one.
+        _engineModuleUrl = Navigation.ToAbsoluteUri(Assets[EngineModulePath]).ToString();
+        var playgroundModuleUrl = Navigation.ToAbsoluteUri(Assets[PlaygroundModulePath]).ToString();
+
+        // The page's own engine reference is what makes the root count meaningful: the Playground module asks for
+        // the same URL, so it receives this very module object.
+        _engine = await JS.InvokeAsync<IJSObjectReference>("import", _engineModuleUrl);
+        _playground = await JS.InvokeAsync<IJSObjectReference>("import", playgroundModuleUrl);
+
+        await AttachAsync();
+        // OnAfterRenderAsync completion does not schedule another render.
+        StateHasChanged();
+    }
+
+    private async Task AttachAsync()
+    {
+        if (_playground is null || _engineModuleUrl is null)
+        {
+            return;
+        }
+
+        var attached = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+            "wePlaygroundAttach", _engineModuleUrl, ContainerId);
+        _report = JsonSerializer.Serialize(attached ?? new Dictionary<string, JsonElement>());
+        await RefreshStatusAsync();
+    }
+
+    private async Task RunAsync(string command, string? argument)
+    {
+        if (_playground is null || _engineModuleUrl is null)
+        {
+            return;
+        }
+
+        var result = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+            "wePlaygroundCommand", _engineModuleUrl, command, argument ?? string.Empty);
+        _lastResult = result ?? new Dictionary<string, JsonElement>();
+        _report = JsonSerializer.Serialize(_lastResult);
+        await RefreshStatusAsync();
+    }
+
+    private async Task NewAsync() => await RunAsync("new", null);
+    private async Task OpenAsync() => await RunAsync("openSupplied", null);
+    private async Task SampleAsync(string sampleName) => await RunAsync("sample", sampleName);
+    private async Task RefreshCommandAsync() => await RunAsync("refresh", null);
+    private async Task InspectAsync() => await RunAsync("inspect", null);
+    private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
+
+    private async Task ExportAsync()
+    {
+        await RunAsync("export", null);
+        CaptureDownload();
+    }
+
+    private async Task DetachAsync()
+    {
+        await RunAsync("detach", null);
+        // A detach envelope is not an export envelope, so this releases the page's download link at the point the
+        // browser layer revokes the object URL behind it.
+        CaptureDownload();
+    }
+
+    private void CaptureDownload()
+    {
+        _downloadUrl = null;
+        _downloadName = null;
+        _downloadBytes = 0;
+
+        if (!_lastResult.TryGetValue("kind", out var kind) || kind.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+        if (kind.GetString() != "export")
+        {
+            return;
+        }
+        if (!_lastResult.TryGetValue("downloadUrl", out var url) || url.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        _downloadUrl = url.GetString();
+        _downloadName = _lastResult.TryGetValue("name", out var name) && name.ValueKind == JsonValueKind.String
+            ? name.GetString()
+            : null;
+        _downloadBytes = _lastResult.TryGetValue("bytes", out var bytes) && bytes.ValueKind == JsonValueKind.Number
+            ? bytes.GetInt32()
+            : 0;
+    }
+
+    private async Task RefreshStatusAsync()
+    {
+        if (_playground is null || _engineModuleUrl is null)
+        {
+            return;
+        }
+
+        var envelope = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+            "wePlaygroundCommand", _engineModuleUrl, "summary", string.Empty);
+        // The command returns a discriminated record, so the fields live under the record's "summary" member.
+        if (envelope is not null && envelope.TryGetValue("summary", out var summaryElement))
+        {
+            var parsedSummary = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(summaryElement.ToString())
+                ?? new Dictionary<string, JsonElement>();
+            _summary = parsedSummary;
+        }
+        else
+        {
+            _summary = envelope ?? new Dictionary<string, JsonElement>();
+        }
+
+        if (_sampleNames.Count == 0)
+        {
+            var samples = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+                "wePlaygroundCommand", _engineModuleUrl, "samples", string.Empty);
+            if (samples is not null && samples.TryGetValue("samples", out var element))
+            {
+                var parsed = JsonSerializer.Deserialize<List<Dictionary<string, string>>>(element.ToString()) ?? new List<Dictionary<string, string>>();
+                foreach (var sample in parsed)
+                {
+                    _sampleNames.Add(sample["name"]);
+                }
+            }
+        }
+
+        // Read back through the page's own engine reference: a root the Playground registered is visible here only
+        // when the page and the Playground hold the same engine module instance.
+        var engine = _engine;
+        if (engine is not null)
+        {
+            _engineRootCount = await engine.InvokeAsync<int>("registeredRootCount");
+        }
+    }
+
+    private string StatusValue(string field)
+    {
+        if (!_summary.TryGetValue(field, out var value))
+        {
+            return string.Empty;
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString() ?? string.Empty;
+        }
+        if (value.ValueKind == JsonValueKind.Null)
+        {
+            return "-";
+        }
+        if (value.ValueKind == JsonValueKind.True || value.ValueKind == JsonValueKind.False)
+        {
+            // The strip is read by tests as well as by people, so a boolean is rendered in the JSON spelling the
+            // browser layer published rather than the .NET one.
+            return value.ValueKind == JsonValueKind.True ? "true" : "false";
+        }
+        return value.ToString();
+    }
+}

@@ -5,6 +5,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+
+    <!-- WE-M1.4-P.1 (WP1, AD-P08, Q-P04): development tooling is an explicit opt-in and is OFF by default, so a
+         default build or publication of the host contains no Playground page, no browser artifact, no Playground
+         artifact and no engine verification harness. Enable it with -p:WebEditorDevTooling=true; the development
+         CI and the .NET test project do exactly that. Hidden navigation is not isolation, so the development pages
+         are removed from compilation rather than merely unlinked, and the development assets are removed from the
+         static asset set rather than merely unreferenced. -->
+    <WebEditorDevTooling Condition="'$(WebEditorDevTooling)' == ''">false</WebEditorDevTooling>
   </PropertyGroup>
 
   <ItemGroup>
@@ -13,6 +21,14 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.11.0" />
+  </ItemGroup>
+
+  <!-- WE-M1.4-P.1 (WP1): the development-only surface. Both halves are removed by the same switch, so the
+       Playground and the WE-M1.4.6 live-interop verification harness are packaged consistently (TD-67). The host
+       enumerates both its .razor pages and its wwwroot assets as Content items, so one Remove list covers
+       compilation and publication. -->
+  <ItemGroup Condition="'$(WebEditorDevTooling)' != 'true'">
+    <Content Remove="Components\PlaygroundPanel.razor;Components\Pages\Playground.razor;Components\EngineInterop.razor;Components\Pages\EngineInteropSmoke.razor;wwwroot\js\browser\**;wwwroot\js\playground\**;wwwroot\js\engine-interop\**" />
   </ItemGroup>
 
 </Project>

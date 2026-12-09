@@ -1,10 +1,12 @@
 # WE-M1.4-P — Developer Playground architecture
 
-**Status:** proposed at WE-M1.4-P.0 (2026-12-08) and **submitted for architectural review**. This document records the
-architecture, contracts and boundaries that P.0 was authorized to prepare. It is **not** an acceptance record and it is
-**not** implementation authorization for WE-M1.4-P.1 through WE-M1.4-P.4, nor for WE-M1.5 or WE-M1.6. No production
-behaviour changed at P.0: the accepted engine, its API surface, its bundle and its verification baseline are unchanged.
+**Status:** **accepted** at WE-M1.4-P.0 architectural review (revision 1.1, 2026-12-08) with the amendments recorded in
+§14. It was proposed and submitted for review at P.0; the architect accepted the fundamental architecture and AD-P01
+through AD-P08 subject to those amendments. Acceptance of this document is **not** implementation authorization for
+WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.5 or WE-M1.6. No production behaviour changed at P.0: the accepted engine,
+its API surface, its bundle and its verification baseline are unchanged.
 **Date:** 2026-12-08
+**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 implementation in §15)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document does not amend any accepted WE-M1.4 contract. It consumes
 `v2/ENGINE_API.md` revision 1.19, `adr/ADR-010-LogicalPositionsAndSelections.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`
@@ -301,3 +303,62 @@ No table or image authoring. No pagination. No production editing UI. No history
 No collaboration. No incremental engine-index redesign. No unrelated performance optimization.
 
 WE-M1.5 and WE-M1.6 remain unauthorized.
+
+## 14. P.0 architectural disposition (accepted, 2026-12-08)
+
+The architect accepted the fundamental architecture and AD-P01 through AD-P08, approved WE-M1.4-P.1, and resolved the §12
+questions as follows. The dispositions are normative from here; the open-question table above is retained as the record of
+what was asked, not as a live choice.
+
+| # | Disposition | Effect on this document |
+|---|---|---|
+| Q-P01 | **Option (c)** — controlled `contenteditable` with an explicit supported-intent allow-list. Cancel supported and unsupported cancelable mutation events before native mutation; detect and recover non-cancelable or unexpected mutations from the authoritative snapshot. | §5 AD-P04 is realized as option (c). P.1 remains read-only: no interactive mutation handling is implemented at P.1. |
+| Q-P02 | **Option (b), narrowly** — normalization is permitted only between *equivalent DOM representations of the same logical position*. Invalid surrogate-pair interiors, invalid mutation caret boundaries, stale projections and out-of-range positions are rejected. No silent relocation to another logical offset. Any further normalization requires review. | §6 AD-P05's "no silent snapping" rule stands; the equivalence class is defined in `WE-M1.4-P-InteractionContract.md` §5 (amendment F03). |
+| Q-P03 | Approved for **P.3**, not P.0/P.1: single-line plain-text paste, supported copy and supported cut; `text/plain` consumed and HTML ignored when both are present; HTML-only, image, file and multiline paste refused; empty paste is no-change; paste over a supported selection uses `replaceSelection`; clipboard projection must be explicit for atomic and unsupported content. | §12 row retained; the policy is written in `WE-M1.4-P-InteractionContract.md` §8. No clipboard mutation integration at P.1. |
+| Q-P04 | **Option (a)** — P.1 introduces the build/publish opt-in, disabled by default for production publication. Hidden navigation is explicitly not isolation. | §9 AD-P08 is realized at P.1. TD-67 gains isolation evidence but stays open until that evidence is reviewed. |
+| Q-P05 | **Option (a)** — separate browser-layer and Playground artifacts, with the engine dependency externalized and no second engine instance bundled. The accepted browser-independent engine bundle is preserved. | §10 module boundaries are realized as proposed; the shared engine module instance must be proven, not assumed. |
+| Q-P06 | **Option (a)** — bounded session-local deterministic candidate generation with collision checking through the public snapshot query surface. The engine remains the final identity authority; no new engine identity API. **Implementation deferred to P.3.** | §12 row resolved; nothing at P.1 authors an identity. |
+| Q-P07 | Formatting controls are **disabled** when the accepted engine does not authorize the current selection, with typed refusal retained as a backstop. No pending typing marks. | §12 row resolved; controls do not exist at P.1. |
+| Q-P08 | Approved as the limited flow rendering profile: paragraphs, headings, code blocks, text runs, line breaks and tabs render; blockquotes, groups, lists and tables render as read-only structural projections; unsupported content uses safe placeholders. Mutation authorization is reconciled **separately** for every command family and container type — rendering authorization never implies mutation authorization. | §7 AD-P06 and `WE-M1.4-P-RenderingCoverage.md` are the profile of record. |
+| Q-P09 | The browser infrastructure is potentially reusable but **development-only for this milestone**: no permanent production-facing browser API, and the browser artifact is not shipped in the default production publication. | §10 keeps the layer separate and reusable in shape while §9 keeps it out of production. |
+
+Two normative amendments were folded into this document:
+
+**F01 — applied result with unmappable selection.** An origin-owned logical selection is **never** retained as the active
+selection of a result snapshot. An applied transaction stays applied even when selection mapping or restoration fails: the
+session retains the accepted result snapshot, clears the invalid active selection, publishes a typed interaction diagnostic,
+and allows a new valid selection to be established. No replacement caret is fabricated. This supersedes the §11 wording that
+suggested the pre-command selection could be preserved across an applied result.
+
+**F05 — generation separation.** *Snapshot generation* and *projection generation* are distinct counters. A projection rebuild
+with no snapshot change still invalidates old DOM handles. Both generations have defined lifecycle behaviour, restated in
+§3.1/§3.2 of this document as: a snapshot-generation change invalidates logical selections, DOM handles and mapping results;
+a projection-generation change invalidates DOM handles only, and leaves the logical selection valid.
+
+A further constraint, recorded as **F02** in `WE-M1.4-P-InteractionContract.md`, notes that the §11 synchronous reentrancy
+guard is necessary but not sufficient: delayed `MutationObserver` and `selectionchange` delivery must be handled by expected-event
+ownership, observer lifecycle and projection-generation checks. The complete policy is deferred to P.2/P.3.
+
+## 15. P.1 implementation record (2026-12-08)
+
+This section distinguishes **the architecture as approved** from **the architecture as implemented and verified**. P.1 does not
+re-open any disposition above; it reports which of them P.1 has evidence for.
+
+| Decision | P.1 status |
+|---|---|
+| AD-P01 canonical authority | **Held.** The session owns one snapshot at a time and every read the page performs goes through the snapshot query surface or the inspector's serialization of it. The e2e suite asserts that no control on the page can change the canonical document, and that export re-imports byte-identically. |
+| AD-P02 editor session | **Implemented for the read-only subset.** Initialization, owned snapshot, snapshot generation, projection generation, validated replacement, refused-import preservation, idempotent disposal, listener/projection cleanup and bounded diagnostics all exist and are tested. No mutation dispatch path exists, as P.1 requires. |
+| AD-P03 browser-local editing | **Held, and strengthened.** There is no per-keystroke interop because there are no keystrokes yet; the one place a document enters the session crosses browser→browser (the page's textarea is read by the Playground module), so no server round trip sits in front of document entry either. |
+| AD-P04 controlled input | **Not started, by design.** No `contenteditable`, no `beforeinput`, no `keydown` handling exists at P.1. The page carries no `contenteditable` attribute at all, which the .NET suite asserts. |
+| AD-P05 DOM position bridge | **Not started, by design.** P.2 scope. The code vocabulary deliberately omits every position-mapping code (see `WE-M1.4-P-InteractionContract.md` §13). |
+| AD-P06 rendering profile | **Implemented** as the approved positive profile, with read-only structural projections and bounded placeholders. |
+| AD-P07 history boundary | **Held.** No snapshot history, no inverse mapping, no typing grouping. Diagnostic records are ring-buffered at 200 and payload-bounded at 512 characters; the e2e suite asserts the cap holds under repeated refusals. |
+| AD-P08 development isolation | **Proven at three levels** — compilation (`Content Remove`), publication (the assets are absent from a default `dotnet publish`) and routing (the published app answers 404 for `/playground` and every development module URL). The environment gate is now evaluated at render time, so a non-development host never receives the controls. |
+| F01 | **Not exercised at P.1** — there is no applied transaction to map a selection for. The rule is recorded, not yet evidenced. |
+| F05 generation separation | **Implemented and tested.** A re-project command moves the projection generation with the snapshot generation unchanged, and the old DOM handles are invalidated; the e2e suite asserts both counters independently. |
+| F07 allowances | **Implemented as gates.** Each allowance is crossed by a test that asserts refusal and asserts that the canonical document was not truncated. |
+
+One architectural fact P.1 established that the P.0 plan left open: **the engine is injected, not imported.** Neither published
+artifact contains an engine import, so Q-P05's "do not bundle a second engine instance" is satisfied by construction rather than
+by a build-time rewrite, and the shared-instance property is proven behaviourally through the engine's own registered-root
+registry. See `WE-M1.4-P-ImplementationPlan.md` §10 for the full deviation list.

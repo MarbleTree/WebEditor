@@ -1,10 +1,13 @@
 # ADR-012 — Browser editor session and canonical DOM projection
 
-**Status:** proposed at WE-M1.4-P.0 (2026-12-08). **Not accepted.** This ADR records the decision that WE-M1.4-P.0 was
-authorized to prepare; it becomes **accepted** only at a WE-M1.4-P architectural review checkpoint, and only after the
-P.1–P.4 implementation checkpoints are authorized, delivered and reviewed. Recording a proposed ADR is not implementation
-authorization for any later checkpoint, and it does not authorize WE-M1.5 or WE-M1.6.
+**Status:** **accepted — architecture only** (revision 1.2, 2026-12-08). The architect accepted this ADR and AD-P01 through
+AD-P08 at the WE-M1.4-P.0 review, subject to the amendments recorded below, and authorized WE-M1.4-P.1. **Acceptance of the
+architecture is not acceptance of the implementation:** the ADR remains *pending verification* for every behaviour it describes
+that has not yet been built and reviewed. At P.1 only the read-only session, the flow renderer and the development packaging
+are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
+are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
+**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation status below)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -216,5 +219,37 @@ deployment-readiness requirement. No unauthenticated production document-editing
 
 ## Amendments
 
-None. This ADR is recorded as proposed at WE-M1.4-P.0 and carries no amendment. Accepted WE-M1.4 contracts are not
-amended by it.
+Accepted at the WE-M1.4-P.0 review (2026-12-08). The architecture stands; the following normative refinements were folded into
+the milestone contracts, and they refine this ADR without changing its decision. Accepted WE-M1.4 contracts are not amended.
+
+| # | Amendment | Where recorded |
+|---|---|---|
+| F01 | An applied transaction stays applied even when selection mapping fails; the result snapshot is retained, the invalid active selection is **cleared** rather than left origin-owned, a typed interaction diagnostic is published, and no replacement caret is fabricated. | `milestones/WE-M1.4-P-Architecture.md` §14 |
+| F02 | A synchronous reentrancy guard is insufficient: expected-event ownership, observer lifecycle and projection-generation checks are required, and delayed self-generated events must not trigger recursive recovery while genuine later user events must not be suppressed. | `milestones/WE-M1.4-P-InteractionContract.md` §12 |
+| F03 | Text-node UTF-16 offsets and element-node child-boundary indexes are distinct; logical code-point offsets and grapheme-aware caret boundaries are distinct; atomic items have one logical unit with no editable interior; acceptance is defined by logical round-trip equivalence rather than DOM-node identity. | `milestones/WE-M1.4-P-InteractionContract.md` §12 |
+| F04 | An explicit event-authority policy with exactly one transaction per supported mutation intent; listener registration order is not event precedence; deletion uses accepted caret movement; typing over a non-collapsed selection uses `replaceSelection`; `Enter` over a non-collapsed selection is refused; no literal tab substitute. | `milestones/WE-M1.4-P-InteractionContract.md` §12 |
+| F05 | Snapshot generation and projection generation are separate counters; a projection rebuild with no snapshot change still invalidates DOM handles. | `milestones/WE-M1.4-P-Architecture.md` §14 |
+| F06 | Links are inert visual affordances for the milestone; fixed colour/style token mapping with unsupported-value fallback; hidden text is an inspection policy; presentation-only labels are distinguished from canonical content; byte stability is scoped to canonical serialized input. | `milestones/WE-M1.4-P-RenderingCoverage.md` §11 |
+| F07 | Conservative Playground presentation allowances are fixed before the renderer is written, oversized work is refused without truncating the canonical document, and retention is asserted through reachable session state rather than GC timing. | `milestones/WE-M1.4-P-ImplementationPlan.md` §9 |
+| F08 | The event-entry-to-selection-restoration timing is the **interaction-processing interval** and excludes browser paint; measurements are advisory, never timing-sensitive correctness assertions. | `milestones/WE-M1.4-P-VerificationPlan.md` §4/§8 |
+
+## Implementation status (WE-M1.4-P.1, 2026-12-08)
+
+The decision above is unchanged. This section records which parts of it P.1 has built and tested, so that acceptance of the
+architecture and evidence for the implementation stay separate claims. Nothing here is authorized for P.2 or later.
+
+| Consequence of this ADR | Status after P.1 |
+|---|---|
+| The engine-owned canonical snapshot is the sole authoritative document state. | **Implemented and verified.** A real browser asserts that no page control can change the canonical document, and that export re-imports byte-identically. |
+| The DOM is a disposable presentation projection. | **Implemented and verified.** A re-project command moves the projection generation with the snapshot generation unchanged and invalidates the previous DOM handles. |
+| A browser-local session coordinates snapshot, rendering, diagnostics and disposal. | **Implemented for the read-only subset** — initialization, owned snapshot, both generations, validated replacement, refused-import preservation, idempotent disposal, listener and projection cleanup, bounded diagnostics. |
+| Keystroke processing, DOM position resolution and transaction dispatch live in TypeScript. | **Not started.** P.1 registers no input listeners and no `contenteditable`. The one document-entry path that exists crosses browser→browser, so no server round trip sits in front of it. |
+| No second engine instance. | **True by construction, and proven behaviourally.** The engine is *injected*: neither published artifact contains an engine import or the `@marbletree/webeditor-engine` specifier, and the engine's registered-root count only moves when the page and the Playground module hold the same module object. |
+| Development-only. | **Proven at compilation, publication and routing level.** A default `dotnet publish` omits the browser, Playground and verification-harness assets, and the published app answers 404 for `/playground` and each development module URL while still serving the unchanged engine asset. |
+| Selection restoration, clipboard, identity authorship, controlled input. | **Proposed only.** No code, no tests, no claim. |
+
+One implementation fact the ADR did not anticipate: the **Blazor server-mode interop boundary has a message-size cliff** (about
+360 KB survives, about 640 KB kills the WebSocket and the page stops responding). This does not change the decision, but it
+makes a normative rule for every later checkpoint: **nothing unbounded may be returned from JavaScript to C#.** The Playground
+therefore exports through a browser-side object URL and a download affordance rather than returning canonical text. See
+`milestones/WE-M1.4-P-ImplementationPlan.md` §10 D-P01-06.

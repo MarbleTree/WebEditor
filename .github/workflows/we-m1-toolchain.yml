@@ -102,6 +102,11 @@ jobs:
         working-directory: WebEditor/EditorEngine
         run: npm run build
 
+      - name: Publish the development-only browser and Playground artifacts
+        # WE-M1.4-P.1 (WP1, Q-P05): separate artifacts, published separately from the accepted engine bundle.
+        working-directory: WebEditor/EditorEngine
+        run: npm run publish:playground
+
       - name: Record Node.js and npm versions
         working-directory: WebEditor/EditorEngine
         run: |
@@ -114,8 +119,11 @@ jobs:
       - name: Restore .NET dependencies
         run: dotnet restore WebEditor.slnx
 
-      - name: Build .NET host
-        run: dotnet build WebEditor.slnx
+      - name: Build .NET host with the development tooling enabled
+        # WE-M1.4-P.1 (WP1, Q-P04): the host excludes the Playground, the browser layer and the verification harness
+        # unless WebEditorDevTooling is supplied as a global property. The .NET tests exercise that surface, so the
+        # development build passes it explicitly; the default (no property) publication is the production shape.
+        run: dotnet build WebEditor.slnx -p:WebEditorDevTooling=true
 
       - name: Publish .NET host and verify the generated engine asset is in the publish output
         # The publish output goes to a directory at the checkout root, NOT inside WebEditor/.
@@ -126,4 +134,11 @@ jobs:
           ls -l dist-verification/wwwroot/js/engine/index.mjs
 
       - name: .NET tests (xUnit, bUnit, Blazor JS interop)
-        run: dotnet test WebEditor.slnx
+        run: dotnet test WebEditor.slnx -p:WebEditorDevTooling=true
+
+      - name: Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)
+        # Publishes with WebEditorDevTooling left at its default and asserts that the Playground route, the browser
+        # artifact, the Playground artifact and the verification harness are neither published nor served, while the
+        # accepted engine asset is published byte for byte unchanged.
+        working-directory: WebEditor/EditorEngine
+        run: npm run test:production-isolation

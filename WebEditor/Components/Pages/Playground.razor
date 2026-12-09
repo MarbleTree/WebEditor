@@ -1,0 +1,18 @@
+@page "/playground"
+
+<PageTitle>WebEditor document playground</PageTitle>
+
+<h2>Document playground (development only)</h2>
+
+<p>
+    The page below loads the browser editing layer and the Playground driver published by
+    <code>EditorEngine</code> (<code>npm run publish:playground</code>) and imports the same compiled
+    engine module the rest of the host uses.
+</p>
+
+<p>
+    This route exists only when the host is built with <code>-p:WebEditorDevTooling=true</code>. A default
+    build and a default publication contain neither this route nor the Playground assets.
+</p>
+
+<PlaygroundPanel />
