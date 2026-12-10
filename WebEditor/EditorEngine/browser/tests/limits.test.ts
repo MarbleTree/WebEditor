@@ -18,6 +18,7 @@ import {
     DEFAULT_ALLOWANCES,
     PRESENTATION_ALLOWANCE_KEYS,
     PRESENTATION_CEILINGS,
+    MIN_INTEROP_RESPONSE_BYTES,
     allowancesOf,
     utf8Length,
     serializedBytes,
@@ -108,6 +109,18 @@ describe('allowance record ownership (R1 F01)', () => {
 describe('allowance ceilings and fault behaviour (R1 F01)', () => {
     test('an override may narrow any gate', () => {
         for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            // CP0 C03 changes this inherited expectation for one gate only. The interop response budget now has a
+            // supported minimum as well as a ceiling: a budget below it cannot carry the fixed part of any response
+            // this layer publishes, so narrowing it to 1 is no longer a valid configuration. Every other gate still
+            // narrows to 1 unchanged.
+            if (key === 'maxInteropResponseBytes') {
+                const resolved = allowancesOf({ [key]: 1 } as Record<string, number>);
+                expect(resolved.faults).toEqual([
+                    'the interop response budget may not be below the supported minimum ' + MIN_INTEROP_RESPONSE_BYTES,
+                ]);
+                expect(resolved.allowances[key]).toBe(MIN_INTEROP_RESPONSE_BYTES);
+                continue;
+            }
             const resolved = allowancesOf({ [key]: 1 } as Record<string, number>);
             expect(resolved.faults).toEqual([]);
             expect(resolved.allowances[key]).toBe(1);
@@ -175,6 +188,124 @@ describe('allowance ceilings and fault behaviour (R1 F01)', () => {
         expect(renderer.allowancesEnforced()).toBe(enforced);
         expect(collector.allowancesEnforced()).toBe(enforced);
         expect(renderer.allowancesEnforced()).toBe(collector.allowancesEnforced());
+    });
+});
+
+describe('effective allowance provenance (CP0 C01)', () => {
+    /** The reviewed default for one allowance, read by name. */
+    function defaultFor(key: string): number {
+        const values: Record<string, number> = { ...DEFAULT_ALLOWANCES };
+        return values[key];
+    }
+
+    /** A complete, in-range record built by the test rather than by the resolver. */
+    function externalRecord(valueFor: (key: string) => number): Record<string, number> {
+        const record: Record<string, number> = {};
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            record[key] = valueFor(key);
+        }
+        return record;
+    }
+
+    test('an externally frozen record is sampled, never adopted as the effective record', () => {
+        const frozen = Object.freeze(externalRecord(defaultFor));
+        const resolved = allowancesOf(frozen);
+        expect(resolved.faults).toEqual([]);
+        expect(resolved.allowances).toEqual(frozen);
+        // Identity is provenance, not shape: being frozen, complete and in range is not enough to be reused by reference.
+        expect(resolved.allowances).not.toBe(frozen);
+        // The record this layer built is eligible, so sharing one object across the layers still works.
+        expect(allowancesOf(resolved.allowances).allowances).toBe(resolved.allowances);
+    });
+
+    test('a frozen record with accessor properties is read exactly once per allowance', () => {
+        let reads = 0;
+        let current = 12;
+        const accessors = {} as Record<string, unknown>;
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            const fallback = defaultFor(key);
+            Object.defineProperty(accessors, key, {
+                enumerable: true,
+                get: () => {
+                    reads += 1;
+                    return key === 'maxLabelChars' ? current : fallback;
+                },
+            });
+        }
+        const frozen = Object.freeze(accessors);
+
+        const first = allowancesOf(frozen);
+        expect(first.faults).toEqual([]);
+        expect(first.allowances.maxLabelChars).toBe(12);
+        // One read per allowance: the value that is validated is the value that is consumed.
+        expect(reads).toBe(PRESENTATION_ALLOWANCE_KEYS.length);
+
+        // Freezing does not make an accessor's value stable. The drift is real, and the record already resolved does not
+        // follow it, because its gates were captured as scalars rather than held as a live reference.
+        current = 20;
+        expect(first.allowances.maxLabelChars).toBe(12);
+        const second = allowancesOf(frozen);
+        expect(second.allowances.maxLabelChars).toBe(20);
+        expect(second.allowances).not.toBe(first.allowances);
+    });
+
+    test('the reviewed defaults are sampled rather than handed out as an effective record', () => {
+        const resolved = allowancesOf(DEFAULT_ALLOWANCES);
+        expect(resolved.faults).toEqual([]);
+        expect(resolved.allowances).toEqual(DEFAULT_ALLOWANCES);
+        expect(resolved.allowances).not.toBe(DEFAULT_ALLOWANCES);
+        expect(Object.isFrozen(resolved.allowances)).toBe(true);
+        expect(allowancesOf(resolved.allowances).allowances).toBe(resolved.allowances);
+    });
+
+    test('an accessor that throws is a configuration fault rather than an exception through the resolver', () => {
+        const accessors = {} as Record<string, unknown>;
+        for (const key of PRESENTATION_ALLOWANCE_KEYS) {
+            const fallback = defaultFor(key);
+            const hostile = key === 'maxImportBytes';
+            Object.defineProperty(accessors, key, {
+                enumerable: true,
+                get: hostile
+                    ? () => {
+                        throw new Error('hostile accessor');
+                    }
+                    : () => fallback,
+            });
+        }
+        const resolved = allowancesOf(Object.freeze(accessors));
+        expect(resolved.faults).toEqual(['the presentation allowance maxImportBytes could not be read']);
+        expect(resolved.allowances.maxImportBytes).toBe(DEFAULT_ALLOWANCES.maxImportBytes);
+    });
+
+    test('a record whose own key list throws keeps every default', () => {
+        const hostile = new Proxy({} as Record<string, number>, {
+            ownKeys: () => {
+                throw new Error('hostile record');
+            },
+            get: () => 1,
+        });
+        const resolved = allowancesOf(hostile);
+        expect(resolved.faults).toEqual(['the supplied presentation allowance record could not be read']);
+        expect(resolved.allowances).toEqual(DEFAULT_ALLOWANCES);
+    });
+
+    test('a session handed an external record still shares one owned record with the renderer and collector', () => {
+        const external = Object.freeze(externalRecord(defaultFor));
+        const session = new EditorSession(ENGINE, external);
+        const effective = session.presentationAllowances();
+        expect(effective).not.toBe(external);
+        expect(effective).toEqual(external);
+
+        const renderer = new FlowRenderer(effective);
+        const collector = new DiagnosticsCollector(effective);
+        expect(renderer.allowancesEnforced()).toBe(effective);
+        expect(collector.allowancesEnforced()).toBe(effective);
+
+        // The caller still holds its own object; widening it cannot move any gate the layers enforce.
+        expect(() => {
+            (external as Record<string, number>).maxLabelChars = 1;
+        }).toThrow();
+        expect(renderer.allowancesEnforced().maxLabelChars).toBe(DEFAULT_ALLOWANCES.maxLabelChars);
     });
 });
 

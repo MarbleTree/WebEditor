@@ -7,7 +7,7 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.2 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation status below)
+**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation status; 1.3 records the WE-M1.4-P.2-CP0 status below)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -253,3 +253,19 @@ One implementation fact the ADR did not anticipate: the **Blazor server-mode int
 makes a normative rule for every later checkpoint: **nothing unbounded may be returned from JavaScript to C#.** The Playground
 therefore exports through a browser-side object URL and a download affordance rather than returning canonical text. See
 `milestones/WE-M1.4-P-ImplementationPlan.md` §10 D-P01-06.
+
+### Status after WE-M1.4-P.2-CP0 (2026-12-09)
+
+The decision and every amendment above are unchanged. CP0 closed three R1 corrections and integrated the shared browser module;
+three consequences of this ADR moved from "true by construction" to "true by construction **and enforced**":
+
+| Consequence of this ADR | Status after CP0 |
+|---|---|
+| No second engine instance. | **Still true, and now with a sibling guarantee:** there is one **browser-infrastructure runtime** per resolved module identity as well. The Playground artifact imports the shared browser module instead of compiling a second copy of it, so `EditorSession`, `FlowRenderer` and the allowance records are single definitions shared by the page and the Playground. Proven by served-artifact content plus a runtime prototype patch, not by artifact size. |
+| A browser-local session coordinates snapshot, rendering, diagnostics and disposal. | **Strengthened at the boundary.** Attachment ownership is now an explicit **token issued by the page**, so disposal invalidates an attachment that has not finished importing the engine, a same-id replacement container is refused, and an obsolete component cannot release a newer component's host. The session's own semantics are unchanged. |
+| Nothing unbounded may cross browser→host. | **Completed.** The aggregate budget now covers the **whole envelope** rather than the payload, every variable-length refusal field is bounded at construction, and the budget has a documented **minimum** so a caller cannot ask for a response that cannot fit. The encoding model remains a conservative estimate of the interop encoder, not measured transport framing. |
+| Configuration handed to the session is trusted. | **Corrected.** An allowance record's authority comes from **private provenance**, not from `Object.isFrozen`: only resolver-created records take the identity fast path, and an accepted external value is captured once and then validated and consumed from that capture. |
+| Selection bridge, mutation dispatch, clipboard, identity authorship. | **Still proposed only.** CP0 added no listener, no coordinate conversion and no code in the interaction vocabulary. |
+
+The ADR's own consequence list did not anticipate that the browser layer would need to be a **shared module** rather than a
+per-artifact copy; that is a packaging consequence of the same decision, and it is recorded here rather than as a new amendment.

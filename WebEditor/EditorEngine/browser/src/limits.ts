@@ -82,36 +82,52 @@ export const PRESENTATION_CEILINGS: PresentationAllowances = Object.freeze({
     maxInteropResponseBytes: 128 * 1024,
 });
 
+/**
+ * CP0 C03: the smallest interop response budget this layer supports.
+ *
+ * Every response this layer publishes has a fixed part - the discriminator, the wrapper field that carries the payload,
+ * the scalar counters and the widest each bounded field is allowed to be - and a budget smaller than that fixed part
+ * cannot be honoured at all: the only honest answer to a request for a response that cannot fit is no response, which
+ * is worse for a developer than a refusal that says so. Below this figure a configuration is therefore rejected rather
+ * than narrowed. `playground/tests/response-budget.test.ts` measures the fixed part of every published envelope and
+ * proves it sits inside this figure, which is what makes 4 KiB a supported minimum rather than an arbitrary one.
+ */
+export const MIN_INTEROP_RESPONSE_BYTES = 4 * 1024;
+
+/**
+ * CP0 C01: the records this module resolved.
+ *
+ * `Object.isFrozen` only says that no property can be added, deleted or redefined. It does not say that the value behind
+ * a property is stable: a frozen object may hold an accessor whose closure returns a different number on every read, and
+ * such an object would pass any structural or range inspection while its effective gates quietly moved underneath the
+ * layers that share it. Provenance is therefore tracked privately, and only a record this module built from captured
+ * scalar values may be reused by identity.
+ */
+const RESOLVED_RECORDS = new WeakSet<object>();
+
 function frozenRecord(values: Map<string, number>): PresentationAllowances {
     // Built key-by-key from the allowance inventory so the returned object is structurally complete, then frozen:
-    // the caller owns a record nothing else can write through.
+    // the caller owns a record nothing else can write through. Registration is what makes the record reusable, so a
+    // caller cannot obtain the fast path by constructing an object that merely looks resolved.
     const record: Record<keyof PresentationAllowances, number> = {} as Record<keyof PresentationAllowances, number>;
     for (const key of PRESENTATION_ALLOWANCE_KEYS) {
         record[key] = values.get(key as string) as number;
     }
-    return Object.freeze(record);
+    const frozen = Object.freeze(record);
+    RESOLVED_RECORDS.add(frozen);
+    return frozen;
 }
 
 /**
- * True when `candidate` is already a resolved effective record: frozen, structurally complete, and inside every
- * approved ceiling. Such a record needs no copying, which is what lets the session hand one object to the renderer
- * and the diagnostic collector and have all three layers enforce the same gates through the same reference.
+ * True when `candidate` is a record this module resolved: owned, frozen, structurally complete and inside every
+ * approved ceiling by construction. Such a record needs no copying, which is what lets the session hand one object
+ * to the renderer and the diagnostic collector and have all three layers enforce the same gates through the same
+ * reference.
+ *
+ * An externally supplied frozen object is not one, however complete and however well-behaved it looks.
  */
 function isResolvedRecord(candidate: unknown): candidate is PresentationAllowances {
-    if (typeof candidate !== 'object' || candidate === null || !Object.isFrozen(candidate)) {
-        return false;
-    }
-    const record = candidate as Record<string, unknown>;
-    if (Object.keys(record).length !== PRESENTATION_ALLOWANCE_KEYS.length) {
-        return false;
-    }
-    for (const key of PRESENTATION_ALLOWANCE_KEYS) {
-        const value = record[key as string];
-        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > PRESENTATION_CEILINGS[key]) {
-            return false;
-        }
-    }
-    return true;
+    return typeof candidate === 'object' && candidate !== null && RESOLVED_RECORDS.has(candidate);
 }
 
 /**
@@ -124,7 +140,9 @@ function isResolvedRecord(candidate: unknown): candidate is PresentationAllowanc
  * clamped to the ceiling so the fault is visible without a widened gate ever taking effect.
  *
  * A record this layer already resolved is returned as-is, so re-resolving the session's own record is a no-op and the
- * session, renderer and collector can share one effective record by reference.
+ * session, renderer and collector can share one effective record by reference. "This layer resolved it" is provenance,
+ * not shape (CP0 C01): an external record is always rebuilt from values captured once, so the object a caller hands in
+ * can never become the effective record the other layers share.
  */
 export function allowancesOf(overrides: Partial<PresentationAllowances> | null | undefined): {
     allowances: PresentationAllowances;
@@ -145,14 +163,32 @@ export function allowancesOf(overrides: Partial<PresentationAllowances> | null |
         return { allowances: frozenRecord(values), faults };
     }
 
-    for (const name of Object.keys(overrides)) {
+    // CP0 C01: each accepted key is read exactly once, and the value that is validated is the value that is consumed.
+    // A record whose properties are accessors is therefore sampled rather than interrogated repeatedly, and an accessor
+    // that throws - or a record whose key list itself throws - becomes a configuration fault instead of an exception
+    // escaping the resolver, which is how the browser configuration contract reports every other malformed override.
+    let names: string[];
+    try {
+        names = Object.keys(overrides);
+    } catch {
+        faults.push('the supplied presentation allowance record could not be read');
+        names = [];
+    }
+
+    for (const name of names) {
         if (!PRESENTATION_ALLOWANCE_KEYS.includes(name as keyof PresentationAllowances)) {
             faults.push('unrecognised presentation allowance ' + name);
             continue;
         }
 
         const key = name as keyof PresentationAllowances;
-        const value = overrides[key];
+        let value: unknown;
+        try {
+            value = overrides[key];
+        } catch {
+            faults.push('the presentation allowance ' + name + ' could not be read');
+            continue;
+        }
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
             faults.push('the presentation allowance ' + name + ' must be a positive safe integer');
             continue;
@@ -164,6 +200,17 @@ export function allowancesOf(overrides: Partial<PresentationAllowances> | null |
                 'the presentation allowance ' + name + ' may not exceed the approved presentation ceiling ' + ceiling,
             );
             values.set(name, ceiling);
+            continue;
+        }
+
+        // CP0 C03: the interop response budget has a supported floor as well as a ceiling. A budget below it cannot
+        // carry the fixed part of any published response, so the configuration is reported and the effective budget is
+        // raised to the minimum - the fault is visible, and no unsupportable gate takes effect.
+        if (name === 'maxInteropResponseBytes' && value < MIN_INTEROP_RESPONSE_BYTES) {
+            faults.push(
+                'the interop response budget may not be below the supported minimum ' + MIN_INTEROP_RESPONSE_BYTES,
+            );
+            values.set(name, MIN_INTEROP_RESPONSE_BYTES);
             continue;
         }
 

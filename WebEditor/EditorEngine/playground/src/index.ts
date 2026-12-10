@@ -17,22 +17,51 @@
 // adds the browser-local file controls, which stay browser-local in this module too - the page only ever names the
 // control. R1 (F06) puts the aggregate response budget on the diagnostic envelope as well as on the records inside it.
 
-import { EngineModule, isEngineModule, utf8Length } from '../../browser/src/index';
-import { PlaygroundHost, HostOutcome, HostSummary, fitFindingsList, fitTextResponse } from './host';
-import { PlaygroundCode, codeText } from '../../browser/src/codes';
+import { EngineModule, isEngineModule, utf8Length, DEFAULT_ALLOWANCES, capText, PlaygroundCode, codeText } from '../../browser/src/index';
+import { PlaygroundHost, HostOutcome, HostSummary, fitFindingsList, fitTextResponse, wrapperBytes } from './host';
 
 /** The one host the page drives. A page has one Playground, so a second attach of the same page reuses it. */
 let host: PlaygroundHost | null = null;
 let hostEngineUrl: string | null = null;
-/** Which container the current host was attached to, so a reattachment elsewhere is recognised as a replacement. */
-let hostContainerId: string | null = null;
+
 /**
- * R1 F05: the attach counter.
+ * CP0 C02: the lifecycle counter.
  *
- * Importing the engine module is the only await in an attach, and it is the window in which the page can dispose its
- * component, navigate away or start a newer attach. A call whose number has moved on must not publish a host.
+ * R1 F05 counted attaches, and that is not enough: an attach whose engine import is in flight has published nothing,
+ * so a disposal during that window has no host to replace and no counter to move. Every attach attempt and every
+ * disposal path moves this counter, which makes "has my attempt been superseded?" one question that covers both.
  */
-let attachSequence = 0;
+let lifecycleSequence = 0;
+/**
+ * CP0 C02: the attachment the current host was published under.
+ *
+ * The token is issued by the page rather than by this module, because an attach that has not returned has given the
+ * page nothing to hold. Carrying it lets a disposal invalidate an in-flight attach, and lets an obsolete component's
+ * delayed disposal be refused instead of releasing a newer component's host.
+ */
+let hostToken: string | null = null;
+/**
+ * CP0 C02: the element the current host was published into.
+ *
+ * Identity is the node, not the name: a replacement container carrying the same id is a different element, and a
+ * detached element with the right id is no longer in the page.
+ */
+let hostContainerElement: HTMLElement | null = null;
+/**
+ * The token of the most recent attach attempt, published or still in flight.
+ *
+ * This is what makes disposal answerable while nothing is published: the attachment that started the pending attach
+ * may release it, and any other caller is refused.
+ */
+let lastAttachment: string | null = null;
+/**
+ * The attach attempt that is still in flight, if any.
+ *
+ * Distinguishing "a disposal may release this pending attach" from "this Playground was already detached" is what keeps
+ * the accepted post-detach contract (a repeat detach is a `notAttached` refusal) while still letting a disposal
+ * invalidate an attachment whose engine import has not resolved.
+ */
+let pendingAttachment: string | null = null;
 /**
  * The state a detached Playground last reported.
  *
@@ -58,6 +87,38 @@ const DOWNLOAD_NAME = 'document.djson';
 const EXPORT_PREVIEW_CHARS = 512;
 
 /**
+ * CP0 C03: the fixed cost of the envelopes these commands publish.
+ *
+ * `responseBytes` is only an upper bound on the response if the discriminator and the field that names the payload
+ * are counted too, so each shape's wrapper is measured once with the same encoder the fitters use.
+ */
+const EXPORT_WRAPPER_BYTES = wrapperBytes('export', null);
+const INSPECT_WRAPPER_BYTES = wrapperBytes('inspect', 'inspect');
+
+/**
+ * CP0 C03: bound a refusal line.
+ *
+ * Most refusal details are constants, but several are built from a caller-supplied name - a command, a container id,
+ * a sample name - and none of those is bounded by anything else. They are cut to the diagnostic payload allowance,
+ * the same gate every other diagnostic field uses, and the cut is reported rather than left to the reader's guess.
+ */
+function refusal(code: PlaygroundCode, detail: string): { kind: 'refusal'; code: string; detail: string; detailTruncated: boolean } {
+    const bound = host === null
+        ? DEFAULT_ALLOWANCES.maxDiagnosticPayloadChars
+        : host.diagnosticPayloadBound();
+    const capped = capText(detail, bound);
+    return { kind: 'refusal', code: codeText(code), detail: capped.text, detailTruncated: capped.truncated };
+}
+
+/** The same bound applied to an attach failure, which is reported through its own `error` field. */
+function refusalText(detail: string): string {
+    const bound = host === null
+        ? DEFAULT_ALLOWANCES.maxDiagnosticPayloadChars
+        : host.diagnosticPayloadBound();
+    return capText(detail, bound).text;
+}
+
+/**
  * Release the current host without being asked to (R1 F05).
  *
  * Used when the page removes the stage the host was attached to. The host's own detach releases its projection DOM,
@@ -73,7 +134,11 @@ function releaseHost(): void {
     revokeDownload();
     host = null;
     hostEngineUrl = null;
-    hostContainerId = null;
+    hostContainerElement = null;
+    hostToken = null;
+    // CP0 C02: releasing the host also invalidates an attach that is still in flight. This is the case the R1
+    // attach counter could not see - nothing had been published, so there was no host for a newer attach to replace.
+    lifecycleSequence += 1;
     disconnectLifecycleGuard();
 }
 
@@ -84,10 +149,20 @@ function disconnectLifecycleGuard(): void {
     }
 }
 
-/** Watch for the page taking the stage away, which is what component disposal and navigation look like in the DOM. */
-function installLifecycleGuard(container: HTMLElement): void {
+/**
+ * Watch for the page taking the stage away, which is what component disposal and navigation look like in the DOM.
+ *
+ * CP0 C02: the guard is bound to one attachment. A guard left behind by an obsolete attachment disconnects itself
+ * rather than releasing whatever host happens to be current, so a delayed teardown cannot take a newer page's
+ * Playground off the page.
+ */
+function installLifecycleGuard(container: HTMLElement, token: string): void {
     disconnectLifecycleGuard();
     lifecycleObserver = new MutationObserver(() => {
+        if (hostToken !== token) {
+            disconnectLifecycleGuard();
+            return;
+        }
         if (host === null || container.isConnected) {
             return;
         }
@@ -109,35 +184,72 @@ async function engineAt(engineModuleUrl: string): Promise<EngineModule> {
  *
  * The container is named rather than passed as an element handle so the page keeps ownership of the DOM: the Playground
  * is only ever allowed to write inside the element the page put there.
+ *
+ * CP0 C02: the page also supplies an attachment token. It has to come from the page, because an attach whose engine
+ * import is still in flight has returned nothing the page could hold, and a component disposed during that window
+ * still has to be able to invalidate it.
  */
 export async function wePlaygroundAttach(
     engineModuleUrl: string,
     containerId: string,
+    attachment: string | null,
 ): Promise<HostSummary & { attachedNow: boolean; error: string | null }> {
-    const container = document.getElementById(containerId);
-    if (container === null) {
+    if (attachment === null || attachment === '') {
         return {
             ...(host === null ? emptySummary() : host.summary()),
             attachedNow: false,
-            error: 'no container element with id ' + containerId,
+            error: 'attach needs an attachment token',
         };
     }
 
-    const attempt = attachSequence + 1;
-    attachSequence = attempt;
+    const container = document.getElementById(containerId);
+    if (container === null) {
+        // CP0 C03: the container id comes from the page, so this is the one attach failure whose text is caller-derived
+        // and therefore needs the same per-field bound every other diagnostic field gets.
+        return {
+            ...(host === null ? emptySummary() : host.summary()),
+            attachedNow: false,
+            error: refusalText('no container element with id ' + containerId),
+        };
+    }
+
+    const attempt = lifecycleSequence + 1;
+    lifecycleSequence = attempt;
+    lastAttachment = attachment;
+    pendingAttachment = attachment;
 
     const engine = await engineAt(engineModuleUrl);
 
-    // R1 F05: the page moved on while the module import was in flight. Nothing is created, disposed or published.
-    if (attempt !== attachSequence) {
+    // CP0 C02: the page moved on while the module import was in flight - it disposed its component, navigated away,
+    // or started a newer attach. Nothing is created, disposed or published.
+    if (attempt !== lifecycleSequence) {
+        if (pendingAttachment === attachment) {
+            pendingAttachment = null;
+        }
         return {
             ...(host === null ? emptySummary() : host.summary()),
             attachedNow: false,
-            error: 'a newer attach superseded this one',
+            error: 'a newer attach or a disposal superseded this one',
         };
     }
 
-    if (host !== null && hostEngineUrl === engineModuleUrl && hostContainerId === containerId) {
+    // CP0 C02: the element the page named may no longer be in the page, and an element carrying the same id is not
+    // necessarily the element the page meant. The recheck is against the node, immediately before publication.
+    if (!container.isConnected || document.getElementById(containerId) !== container) {
+        if (pendingAttachment === attachment) {
+            pendingAttachment = null;
+        }
+        return {
+            ...(host === null ? emptySummary() : host.summary()),
+            attachedNow: false,
+            error: 'the container element is no longer in the page',
+        };
+    }
+
+    // The same attachment of the same page reattaches to the same host. The comparison is the element and the token,
+    // not the id string, so a replacement container is recognised as a replacement.
+    if (host !== null && hostEngineUrl === engineModuleUrl && hostToken === attachment && hostContainerElement === container) {
+        pendingAttachment = null;
         return { ...host.summary(), attachedNow: false, error: null };
     }
 
@@ -148,12 +260,14 @@ export async function wePlaygroundAttach(
     }
 
     revokeDownload();
+    pendingAttachment = null;
     host = new PlaygroundHost(engine);
     hostEngineUrl = engineModuleUrl;
-    hostContainerId = containerId;
+    hostContainerElement = container;
+    hostToken = attachment;
     detachedSummary = null;
     const attached = host.attach(container);
-    installLifecycleGuard(container);
+    installLifecycleGuard(container, attachment);
     return { ...host.summary(), attachedNow: attached, error: null };
 }
 
@@ -162,11 +276,16 @@ export async function wePlaygroundAttach(
  *
  * Unknown commands are refused with a code rather than ignored, so a typo in the page shows up as a visible refusal
  * instead of a silent no-op.
+ *
+ * CP0 C02: `attachment` is the token the caller's attach used. It is checked for `detach`, which is the one command
+ * that has to be answerable when no host is published, because the attachment it would release may still be in
+ * flight.
  */
 export async function wePlaygroundCommand(
     engineModuleUrl: string,
     command: string,
     argument: string | null,
+    attachment: string | null,
 ): Promise<
     | { kind: 'outcome'; outcome: HostOutcome }
     | { kind: 'summary'; summary: HostSummary }
@@ -174,15 +293,64 @@ export async function wePlaygroundCommand(
     | { kind: 'inspect'; inspect: InspectorOutcomeShape }
     | { kind: 'samples'; samples: { name: string; description: string }[] }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
-    | { kind: 'refusal'; code: string; detail: string }
+    | { kind: 'refusal'; code: string; detail: string; detailTruncated: boolean }
 > {
+    // CP0 C02: disposal is handled before the attached guard, and before the engine-URL guard, because an obsolete
+    // component may hold a different engine URL and may be disposing while a newer attachment has not published
+    // yet. Ownership is decided by the token, not by what happens to be current.
+    if (command === 'detach') {
+        if (host !== null) {
+            if (hostEngineUrl !== engineModuleUrl || hostToken !== attachment) {
+                // An obsolete component: the host now in force belongs to a newer attachment and is left alone.
+                return refusal('staleGeneration', 'this component no longer owns the Playground host');
+            }
+            const detached = host.detach();
+            const summary = host.summary();
+            if (detached) {
+                revokeDownload();
+                disconnectLifecycleGuard();
+                host = null;
+                hostEngineUrl = null;
+                hostContainerElement = null;
+                hostToken = null;
+                detachedSummary = summary;
+                // CP0 C02: the counter moves even though the host was already released, so an attach that is still
+                // importing its engine module cannot publish afterwards.
+                lifecycleSequence += 1;
+            }
+            return { kind: 'summary', summary };
+        }
+
+        // Nothing is published, but an attachment may still be in flight. Only the caller that started that attachment
+        // may release it; an obsolete component's delayed disposal is refused rather than disturbing the newer attachment.
+        if (pendingAttachment !== null) {
+            if (attachment !== pendingAttachment) {
+                return refusal('staleGeneration', 'this component no longer owns the Playground host');
+            }
+
+            // The caller owns the pending attachment. Releasing it means invalidating it: the pending attach's own
+            // post-import recheck turns it into a refusal, so no host is ever published for it. A disposal that lands
+            // before anything was published still leaves the page needing a final state to render, so the cached
+            // summary the detached page reads is filled in with the empty one rather than left null and turning the
+            // page's status read into a refusal.
+            lifecycleSequence += 1;
+            pendingAttachment = null;
+            detachedSummary = detachedSummary ?? emptySummary();
+            return { kind: 'summary', summary: detachedSummary };
+        }
+
+        // Accepted post-detach contract: with no live host and no attachment in flight, a further detach is a refusal
+        // rather than a second disposal, and the counter stays where it is.
+        return refusal('notAttached', 'the Playground is not attached');
+    }
+
     if (host === null || hostEngineUrl !== engineModuleUrl) {
         // After a detach the page still has to render its own final state, so one command is still answerable from
         // the cached summary. Everything else is refused rather than silently re-attaching.
         if (detachedSummary !== null && command === 'summary') {
             return { kind: 'summary', summary: detachedSummary };
         }
-        return { kind: 'refusal', code: codeText('notAttached'), detail: 'the Playground is not attached' };
+        return refusal('notAttached', 'the Playground is not attached');
     }
 
     switch (command) {
@@ -190,23 +358,25 @@ export async function wePlaygroundCommand(
             return { kind: 'outcome', outcome: host.newDocument() };
         case 'open':
             if (argument === null) {
-                return { kind: 'refusal', code: codeText('documentRefused'), detail: 'open needs document text' };
+                return refusal('documentRefused', 'open needs document text');
             }
             return { kind: 'outcome', outcome: host.openText(argument) };
         case 'openSupplied':
             return { kind: 'outcome', outcome: host.openSuppliedText() };
         case 'sample':
             if (argument === null) {
-                return { kind: 'refusal', code: codeText('sampleRefused'), detail: 'sample needs a name' };
+                return refusal('sampleRefused', 'sample needs a name');
             }
             return { kind: 'outcome', outcome: host.openSample(argument) };
         case 'refresh':
             return { kind: 'outcome', outcome: host.refresh() };
         case 'export': {
             const exported = host.exportText();
-            const url = offerDownload(exported.text);
-            // R1 F06: the canonical text leaves as an object URL and is never cut. What is bounded is the response
-            // beside it - the preview and the findings - which is the part that crosses into C#.
+            // CP0 C03: a download is offered only for a successful, complete canonical serialization. A failed or
+            // truncated export must not hand the developer a file they would reasonably believe is the document.
+            // The previous export's URL is revoked first, so a refusal cannot leave a stale download on the page.
+            revokeDownload();
+            const url = exported.ok && !exported.truncated ? offerDownload(exported.text) : null;
             const envelope = {
                 ok: exported.ok,
                 bytes: utf8Length(exported.text),
@@ -220,7 +390,18 @@ export async function wePlaygroundCommand(
                 findingsOmitted: 0,
                 responseBytes: 0,
             };
-            fitFindingsList(envelope, host.responseBudget());
+            // R1 F06: the canonical text leaves as an object URL and is never cut. What is bounded is the response
+            // beside it - the preview and the findings - which is the part that crosses into C#.
+            // CP0 C03: the measurement includes this response's discriminator and wrapper, so responseBytes bounds
+            // the whole browser-to-host message rather than only the record inside it.
+            if (!fitFindingsList(envelope, host.responseBudget(), EXPORT_WRAPPER_BYTES)) {
+                // The preview is the only variable field left once the findings are trimmed. Dropping it keeps the
+                // scalars and the download intact and says so, rather than publishing an oversized response.
+                envelope.preview = '';
+                envelope.previewChars = 0;
+                envelope.previewTruncated = true;
+                fitFindingsList(envelope, host.responseBudget(), EXPORT_WRAPPER_BYTES);
+            }
             return { kind: 'export', ...envelope };
         }
         case 'inspect': {
@@ -239,7 +420,17 @@ export async function wePlaygroundCommand(
             // the interop encoder expands markup and non-ASCII text. The counters it updates only ever shrink the
             // record (shownChars gets no larger, truncated only ever goes false to true), so the measured size stays
             // an upper bound on what is published.
-            fitTextResponse(envelope, host.responseBudget());
+            if (!fitTextResponse(envelope, host.responseBudget(), INSPECT_WRAPPER_BYTES)) {
+                // Shortening the text cannot rescue this record - the fixed part alone exceeds the budget - so the
+                // inspector's own overflow shape is published instead: nothing shown, the total still reported, and
+                // the code that already means "this view did not fit".
+                envelope.ok = false;
+                envelope.text = '';
+                envelope.shownChars = 0;
+                envelope.truncated = inspected.totalChars > 0;
+                envelope.code = codeText('inspectorOverflow');
+                fitTextResponse(envelope, host.responseBudget(), INSPECT_WRAPPER_BYTES);
+            }
             envelope.shownChars = envelope.text.length;
             if (envelope.charsOmitted > 0) {
                 envelope.truncated = true;
@@ -251,7 +442,7 @@ export async function wePlaygroundCommand(
         case 'bindFile':
             // R1 F04: the page names its file control; the selection itself never leaves the browser.
             if (argument === null) {
-                return { kind: 'refusal', code: codeText('notAttached'), detail: 'bindFile needs a file control id' };
+                return refusal('notAttached', 'bindFile needs a file control id');
             }
             return { kind: 'outcome', outcome: host.bindFileInput(argument) };
         case 'openFile':
@@ -271,21 +462,10 @@ export async function wePlaygroundCommand(
         }
         case 'summary':
             return { kind: 'summary', summary: host.summary() };
-        case 'detach': {
-            const detached = host.detach();
-            const summary = host.summary();
-            if (detached) {
-                revokeDownload();
-                disconnectLifecycleGuard();
-                host = null;
-                hostEngineUrl = null;
-                hostContainerId = null;
-                detachedSummary = summary;
-            }
-            return { kind: 'summary', summary };
-        }
         default:
-            return { kind: 'refusal', code: codeText('commandUnknown'), detail: 'unknown Playground command ' + command };
+            // CP0 C02: `detach` never reaches the switch - it is answered by the ownership check above, so it stays
+            // available when no host is published. `commandUnknown` is the only way this arm is reached.
+            return refusal('commandUnknown', 'unknown Playground command ' + command);
     }
 }
 

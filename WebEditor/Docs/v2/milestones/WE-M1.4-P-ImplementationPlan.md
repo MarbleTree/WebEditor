@@ -5,7 +5,7 @@
 WE-M1.5 and WE-M1.6. The plan is the reviewed authority for module boundaries and checkpoints; where the P.1 implementation
 deviates, the deviation is recorded in §3 and in `WE-M1.4-P.1-Completion.md` rather than assumed.
 **Date:** 2026-12-08
-**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 implementation in §10; 1.3 records the WE-M1.4-P.1-R1 corrections in §11)
+**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 implementation in §10; 1.3 records the WE-M1.4-P.1-R1 corrections in §11; 1.4 records the WE-M1.4-P.2-CP0 closure corrections and shared-module integration in §12)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Contracts this plan implements: `milestones/WE-M1.4-P-Architecture.md`,
 `milestones/WE-M1.4-P-InteractionContract.md`, `milestones/WE-M1.4-P-RenderingCoverage.md`; decisions:
@@ -336,3 +336,32 @@ generated DOM nodes. No other inherited assertion was touched, and the accepted 
 identities and the recorded limitations. The one limitation this plan should carry forward is that the inline projection still
 materializes before its node cost is known: the accepted public query surface cannot express a narrower bound than a whole inline
 subtree, and no private engine dependency or new engine API was introduced to work around that.
+
+## 12. WE-M1.4-P.2-CP0 record (2026-12-09)
+
+The R1 review **conditionally accepted R1**: F02, F03 and F04 were accepted on the submitted evidence, and F01, F05 and F06
+required localized closure corrections. **WE-M1.4-P.2-CP0** is authorized to make those corrections (C01–C03), to complete the
+mandatory shared browser-module integration (WP2), and to prepare the P.2 plan (WP3). It adds **no** selection or editing
+infrastructure, and no separate R2 milestone was required.
+
+| Closure | What changed | Where |
+|---|---|---|
+| C01 effective allowance provenance | The identity fast path no longer trusts `Object.isFrozen`. A private `WeakSet` of resolver-created records is the only thing that qualifies; an externally supplied frozen record is rebuilt from values captured **exactly once**, so an accessor that returns a different number per read cannot smuggle a wider value through, and a faulting accessor or key list becomes a configuration fault the session surfaces as a `TypeError`. The approved defaults and ceilings are unchanged, and one effective record is still shared by the session, renderer and diagnostics collector. | `browser/src/limits.ts`; `browser/tests/limits.test.ts` (+6) |
+| C02 pending attachment lifecycle | Attachment ownership is an explicit **token the page issues**, not engine-URL or container-id equality. `wePlaygroundAttach(engineModuleUrl, containerId, attachment)` rechecks the lifecycle counter, the container's connectivity and the container's **element identity** after the engine import; `wePlaygroundCommand(..., attachment)` answers `detach` before the attached and engine-URL guards, so a disposal during engine import invalidates the pending attempt, an obsolete component cannot release a newer host, and a replacement container carrying the same id is not mistaken for the original. | `playground/src/index.ts`, `WebEditor/Components/PlaygroundPanel.razor`; `playground/tests/attachment.test.ts` (11 tests), `e2e/playground/playground.spec.ts` (+3) |
+| C03 complete response budget and export closure | The budget now covers the **whole published envelope**: each shape's discriminator and wrapper fields are measured (`wrapperBytes`), every variable-length refusal field is bounded, `diagnosticsPublished` accounts for the host's wrapper overhead, and Blob creation is gated on a **complete** canonical serialization with the previous object URL revoked first. A supported **minimum** of 4 KiB is enforced, so a configuration whose fixed envelope cannot fit is rejected rather than answered with an oversized response. | `browser/src/limits.ts`, `browser/src/session.ts`, `playground/src/{host,index}.ts`; `playground/tests/response-budget.test.ts` (14 tests) |
+| WP2 shared browser-module integration | The Playground artifact no longer embeds the browser layer. `playground/src/{index,host,inspectorJson}.ts` import one shared specifier, the Vite build keeps it external (`resolveId`, `enforce: 'pre'` → `../browser/index.mjs`), and Blazor's existing fingerprinted import map resolves that relative specifier to the same URL the page already imports — so the page has **one** browser infrastructure instance and one engine instance. The standalone browser artifact remains the same file the Playground depends on. | `vite.playground.config.ts`, `browser/src/index.ts`, `playground/src/*`; `e2e/playground/playground.spec.ts` (+1 identity probe) |
+
+**D-P01-02 is resolved by WP2.** The Playground artifact fell from 51,326 bytes to 22,723 bytes and now contains exactly one
+import of the shared module and none of the browser layer's payload; the browser artifact is 33,073 bytes. The identity claim is
+evidenced at runtime — patching `EditorSession.prototype.render` on the fingerprinted browser URL changes what the Playground's
+own `refresh` control projects — not by artifact size or by searching for a specifier string.
+
+**Two inherited assertions changed at CP0**, each justified: one `limits.test.ts` case that narrowed *every* gate now excludes
+`maxInteropResponseBytes`, because C03 makes values below the 4 KiB minimum a configuration fault rather than a legal narrowing;
+one `host.test.ts` pair that asserted a fitted payload exactly at the old budget now expects the smaller fitted size, because C03
+adds the envelope wrapper to the measurement those tests share. No other inherited assertion was touched, and the accepted engine
+artifact is byte-identical (389,556 bytes, `ab2cf4e5…`).
+
+**P.2 implementation remains unauthorized pending review of `WE-M1.4-P.2-ImplementationPlan.md`**, which is where the bridge,
+selection and interaction modules of §2 are now specified in detail, including the eight unresolved questions that must be
+settled before implementation.

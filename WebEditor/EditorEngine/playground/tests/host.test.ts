@@ -7,7 +7,8 @@
 
 import { describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount } from '../../src/index';
-import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, fitFindingsList, fitTextResponse } from '../src/host';
+import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, fitFindingsList, fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
+import { MIN_INTEROP_RESPONSE_BYTES } from '../../browser/src/index';
 import { projectInspectorJson } from '../src/inspectorJson';
 
 const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount };
@@ -646,11 +647,14 @@ function nestedBadBlock(depth: number): string {
 
 describe('aggregate interop response bounds (R1 F06)', () => {
     test('a response with more findings than the budget can carry is trimmed, and the trim is reported', () => {
-        const { host } = attachedHost({ maxDiagnosticRecords: 1000, maxInteropResponseBytes: 2048 });
+        // CP0 C03: this used 2048, which is below the supported minimum interop budget C03 introduces. The smallest
+        // supportable budget is used instead, so the test exercises the same trim through a configuration the layer
+        // will actually accept.
+        const { host } = attachedHost({ maxDiagnosticRecords: 1000, maxInteropResponseBytes: MIN_INTEROP_RESPONSE_BYTES });
         const outcome = host.openText(manyBadBlocks(300));
         expect(outcome.ok).toBe(false);
         expect(outcome.findingsOmitted).toBeGreaterThan(0);
-        expect(outcome.responseBytes).toBeLessThanOrEqual(2048);
+        expect(outcome.responseBytes).toBeLessThanOrEqual(MIN_INTEROP_RESPONSE_BYTES);
         // The reported size is an upper bound on the envelope as published, so the budget is provably respected
         // on the wire rather than estimated.
         expect(JSON.stringify(outcome).length).toBeLessThanOrEqual(outcome.responseBytes);
@@ -688,9 +692,11 @@ describe('aggregate interop response bounds (R1 F06)', () => {
         expect(escapes).toBeGreaterThan(0);
         // JSON.stringify leaves those characters alone; the measured budget expands each one by five bytes, plus the
         // reserved width of the two counters it writes after measuring.
+        // CP0 C03: responseBytes now bounds the complete browser-to-host response, so the fixed cost of the
+        // `{ kind: 'outcome', outcome: ... }` envelope is part of the expectation rather than an unaccounted gap.
         const wire = JSON.stringify(outcome).length;
-        expect(outcome.responseBytes).toBeGreaterThanOrEqual(wire + 5 * escapes);
-        expect(outcome.responseBytes).toBeLessThanOrEqual(wire + 5 * escapes + 38);
+        expect(outcome.responseBytes).toBeGreaterThanOrEqual(wire + 5 * escapes + OUTCOME_WRAPPER_BYTES);
+        expect(outcome.responseBytes).toBeLessThanOrEqual(wire + 5 * escapes + OUTCOME_WRAPPER_BYTES + 38);
     });
 
     test('a long canonical path is cut with its own indicator rather than published whole', () => {

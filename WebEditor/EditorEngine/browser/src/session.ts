@@ -336,9 +336,13 @@ export class EditorSession {
      *
      * The per-record payload cap bounds one record; this bounds the whole response. The number of records removed is
      * reported rather than left implicit, so a developer can tell a trimmed tail from the complete retained set.
+     *
+     * CP0 C03: `responseOverheadBytes` is the fixed cost of the envelope the caller publishes this window inside.
+     * The caller measures it with `serializedBytes` rather than estimating it, so the reported size bounds the
+     * complete browser-to-host response instead of only the window within it.
      */
-    diagnosticsPublished(): DiagnosticSummary {
-        return this.diagnostics.publish();
+    diagnosticsPublished(responseOverheadBytes = 0): DiagnosticSummary {
+        return this.diagnostics.publish(responseOverheadBytes);
     }
 
     /**

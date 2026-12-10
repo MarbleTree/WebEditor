@@ -25,10 +25,15 @@
 // R1 F03 also changes what a refused replacement paints: the host only writes to the container when a projection
 // completed, so a rejected document leaves the page showing the document it was already showing.
 
-import { EditorSession, EngineModule, isEngineModule, PLAYGROUND_ROOT } from '../../browser/src/index';
-import { DEFAULT_ALLOWANCES, PresentationAllowances, escapeByteFor, serializedBytes } from '../../browser/src/limits';
-import { RENDERER_STYLESHEET, STYLESHEET_MARKER } from '../../browser/src/renderer';
-import { PlaygroundCode, codeText } from '../../browser/src/codes';
+// CP0-WP2: the Playground depends on the browser layer through its entry module only. The published artifact therefore
+// carries one import of that module instead of a second copy of its implementation (D-P01-02), which is what keeps one
+// editor runtime per page.
+import {
+    EditorSession, EngineModule, isEngineModule, PLAYGROUND_ROOT,
+    DEFAULT_ALLOWANCES, PresentationAllowances, capText, escapeByteFor, serializedBytes,
+    RENDERER_STYLESHEET, STYLESHEET_MARKER,
+    PlaygroundCode, codeText,
+} from '../../browser/src/index';
 import { projectInspectorJson, InspectorOutcome, inspectorCodeText } from './inspectorJson';
 import { SAMPLE_NAMES, SAMPLE_DESCRIPTIONS, sampleText } from './samples';
 
@@ -55,11 +60,20 @@ export const FILE_INPUT_ID = 'we-playground-file';
  */
 const COUNTER_DIGITS = 19;
 
+/**
+ * CP0 C03: the fixed cost of the `{ kind: 'outcome', outcome: ... }` envelope every HostOutcome is published inside.
+ * Measured once with the same encoder the fitters use, so a reported `responseBytes` bounds the complete response.
+ * Exported so verification can state the envelope cost rather than assume it away.
+ */
+export const OUTCOME_WRAPPER_BYTES = wrapperBytes('outcome', 'outcome');
+
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
     ok: boolean;
     /** What the control did, in one line. */
     detail: string;
+    /** CP0 C03: true when `detail` was cut to the diagnostic payload allowance. Absent when nothing was cut. */
+    detailTruncated?: boolean;
     /** The Playground code when this layer refused, otherwise null. */
     code: string | null;
     /** The canonical classification the boundary reported, or `playground` when this layer declined first. */
@@ -420,14 +434,46 @@ export class PlaygroundHost {
      * R1 F06: trim a variable-length response to the aggregate interop budget.
      *
      * The per-record bounds are already applied by the session; this is the aggregate one.
+     *
+     * CP0 C03: the measurement includes the envelope this record is published inside, and the two variable fields
+     * are bounded in order - the findings array first, then the caller-derived detail line, which is built from a
+     * sample name, a command name or a container id and is therefore not bounded by anything else. A response is
+     * never published oversized: if the fixed part alone cannot fit, the detail line is dropped and the code and
+     * generations still say what happened.
      */
     private fitFindings(outcome: HostOutcome): void {
-        fitFindingsList(outcome, this.responseBudget());
+        if (fitFindingsList(outcome, this.responseBudget(), OUTCOME_WRAPPER_BYTES)) {
+            return;
+        }
+
+        const capped = capText(outcome.detail, this.session.presentationAllowances().maxDiagnosticPayloadChars);
+        outcome.detail = capped.text;
+        outcome.detailTruncated = capped.truncated;
+        if (fitFindingsList(outcome, this.responseBudget(), OUTCOME_WRAPPER_BYTES)) {
+            return;
+        }
+
+        // The supported minimum budget makes this path unreachable in a supported configuration - `response-budget.test.ts`
+        // measures the fixed part of every published envelope and proves it fits inside MIN_INTEROP_RESPONSE_BYTES -
+        // so it only runs for a configuration that has already been reported as unsupportable.
+        outcome.detail = '';
+        outcome.detailTruncated = true;
+        fitFindingsList(outcome, this.responseBudget(), OUTCOME_WRAPPER_BYTES);
     }
 
     /** The aggregate budget every response this layer publishes is measured against (R1 F06). */
     responseBudget(): number {
         return this.session.presentationAllowances().maxInteropResponseBytes;
+    }
+
+    /**
+     * CP0 C03: the per-field bound for a refusal line this entry builds itself.
+     *
+     * The entry, not the host, produces a few refusal details (an unknown command, a missing argument), so it needs the
+     * same gate the host uses rather than a second constant that could drift from the effective allowance.
+     */
+    diagnosticPayloadBound(): number {
+        return this.session.presentationAllowances().maxDiagnosticPayloadChars;
     }
 
     /**
@@ -522,6 +568,37 @@ export class PlaygroundHost {
     }
 
     /**
+     * CP0 C03: the fixed cost of the diagnostics response this layer publishes.
+     *
+     * The collector trims against the summary shape it measures itself. What the page actually publishes is a
+     * differently shaped record - the window is named `diagnostics` and five differently-named scalars sit beside it -
+     * so the difference between the two shapes is declared rather than assumed. It is measured against the summary's
+     * own record shape, which carries `seq` and `detailTruncated` that the published records do not, so the declared
+     * figure over-states rather than under-states the cost.
+     */
+    diagnosticsWrapperBytes(): number {
+        const summaryShape = {
+            total: 0,
+            retained: 0,
+            dropped: 0,
+            byCode: [] as { code: string; count: number }[],
+            records: [] as unknown[],
+            omitted: 0,
+            serializedBytes: 0,
+        };
+        const publishedShape = {
+            kind: 'diagnostics',
+            diagnostics: [] as unknown[],
+            diagnosticsTotal: 0,
+            diagnosticsRetained: 0,
+            diagnosticsDropped: 0,
+            diagnosticsOmitted: 0,
+            diagnosticsBytes: 0,
+        };
+        return Math.max(0, serializedBytes(publishedShape) - serializedBytes(summaryShape));
+    }
+
+    /**
      * The diagnostic window as it may cross the interop boundary (R1 F06).
      *
      * `publish()` applies the aggregate response budget on top of the per-record payload cap, so a full ring of
@@ -542,7 +619,7 @@ export class PlaygroundHost {
             snapshotGeneration: number | null;
             projectionGeneration: number | null;
         }[] = [];
-        for (const record of this.session.diagnosticsPublished().records) {
+        for (const record of this.session.diagnosticsPublished(this.diagnosticsWrapperBytes()).records) {
             listed.push({
                 kind: record.kind,
                 code: record.code,
@@ -556,7 +633,7 @@ export class PlaygroundHost {
 
     /** R1 F06: how much of the diagnostic window the response budget carried, and how much it had to leave out. */
     diagnosticsReport(): { total: number; retained: number; dropped: number; omitted: number; serializedBytes: number } {
-        const published = this.session.diagnosticsPublished();
+        const published = this.session.diagnosticsPublished(this.diagnosticsWrapperBytes());
         return {
             total: published.total,
             retained: published.retained,
@@ -596,6 +673,23 @@ export class PlaygroundHost {
 }
 
 /**
+ * CP0 C03: the fixed cost the published response envelope adds on top of the record the fitters measure.
+ *
+ * A response is never only the record: the host wraps it in `{ kind, ... }` or `{ kind, name: record }`, and that
+ * wrapper is part of what crosses the interop boundary. Measuring it by building the envelope around a minimal
+ * payload and subtracting the minimal payload gives the exact wrapper cost under the same encoder the fitters use,
+ * because the wrapper text does not depend on the payload. `key === null` means the response fields are spread
+ * into the same object as the discriminator, which costs the same as naming a wrapper field.
+ */
+export function wrapperBytes(kind: string, key: string | null): number {
+    const payload = { probe: '' };
+    const envelope = key === null
+        ? { kind, probe: '' }
+        : { kind, [key]: payload };
+    return serializedBytes(envelope) - serializedBytes(payload);
+}
+
+/**
  * R1 F06: trim a findings array to the aggregate response budget.
  *
  * The envelope is measured with an empty findings array and then grown item by item against the serialized encoding,
@@ -603,16 +697,21 @@ export class PlaygroundHost {
  * counted rather than left implicit. The two counters are written after the measurement, so their final width is
  * reserved up front: a safe integer is at most 19 digits, which makes the reported size an upper bound on the
  * envelope as published rather than an estimate of it.
+ *
+ * CP0 C03: `wrapper` is the fixed cost of the envelope this record is published inside, so `responseBytes` bounds
+ * the complete browser-to-host response rather than only the record within it. The return value says whether the
+ * complete response fits; a caller told it does not must publish a bounded refusal instead of this record.
  */
 export function fitFindingsList(
     envelope: { findings: unknown[]; findingsOmitted: number; responseBytes: number },
     budget: number,
-): void {
+    wrapper = 0,
+): boolean {
     const supplied = envelope.findings;
     const kept: unknown[] = [];
     envelope.findings = kept;
 
-    let serialized = serializedBytes(envelope) + 2 * COUNTER_DIGITS;
+    let serialized = serializedBytes(envelope) + 2 * COUNTER_DIGITS + wrapper;
     for (let index = 0; index < supplied.length; index += 1) {
         const cost = serializedBytes(supplied[index]) + (kept.length === 0 ? 0 : 1);
         if (serialized + cost > budget) {
@@ -624,6 +723,7 @@ export function fitFindingsList(
 
     envelope.findingsOmitted = supplied.length - kept.length;
     envelope.responseBytes = serialized;
+    return serialized <= budget;
 }
 
 /**
@@ -633,14 +733,19 @@ export function fitFindingsList(
  * wrong unit for what the transport carries: the interop encoder turns markup and non-ASCII text into six bytes per
  * code unit, so a view inside the character allowance can still be several times the byte budget. The cut is made at
  * the largest prefix the budget can carry and the characters it left out are counted, not dropped silently.
+ *
+ * CP0 C03: `wrapper` is the fixed cost of the envelope this record is published inside, and the return value says
+ * whether the complete response fits. When it does not, shortening the text field cannot rescue the record: the
+ * caller must publish a bounded refusal instead.
  */
 export function fitTextResponse(
     envelope: { text: string; charsOmitted: number; responseBytes: number },
     budget: number,
-): void {
+    wrapper = 0,
+): boolean {
     // The envelope is measured with the text removed, so what is left is the fixed cost of the record itself plus the
-    // widest the two counters written after the measurement can be.
-    const overhead = serializedBytes({ ...envelope, text: '' }) + 2 * COUNTER_DIGITS;
+    // widest the two counters written after the measurement can be, plus the envelope published around it.
+    const overhead = serializedBytes({ ...envelope, text: '' }) + 2 * COUNTER_DIGITS + wrapper;
     const allowed = budget - overhead;
 
     let used = 0;
@@ -667,6 +772,7 @@ export function fitTextResponse(
     envelope.charsOmitted = envelope.text.length - cut;
     envelope.text = envelope.text.slice(0, cut);
     envelope.responseBytes = overhead + used;
+    return overhead <= budget;
 }
 
 /** The allowances the host was built with, so the page can show what it is enforcing. */

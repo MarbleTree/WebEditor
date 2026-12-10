@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14)
+**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -441,3 +441,39 @@ gate asserts, but a command name is not a refusal code. Diagnostic **fields** gr
 
 **P.2 remains unauthorized pending review of R1**, and nothing in this section authorizes a DOM-to-logical selection bridge, keyboard
 editing, clipboard editing or formatting commands.
+
+## 15. WE-M1.4-P.2-CP0 lifecycle and envelope record (2026-12-09)
+
+CP0 closes three R1 corrections and integrates the shared browser module. It changes **no code in the interaction vocabulary**
+and adds no interaction: the §5 bridge rules B-01…B-18 and the §12 amendments F02.1–F02.5 and F03.1–F03.6 remain the normative
+authority for P.2 exactly as written, and `WE-M1.4-P.2-ImplementationPlan.md` is where they are applied in detail.
+
+### 15.1 Attachment ownership refines §14.2
+
+| Contract point | CP0 behaviour |
+|---|---|
+| What identifies an attachment | An **attachment token the page issues**, not the engine URL and not the container id. `wePlaygroundAttach(engineModuleUrl, containerId, attachment)` and `wePlaygroundCommand(engineModuleUrl, command, argument, attachment)` both take it. A missing or empty token is refused rather than guessed. |
+| Disposal during engine import | A `detach` that lands while an attachment's engine import is in flight **invalidates that attachment**: the pending attempt's own post-import recheck turns it into a refusal, so no host, no engine root and no projection are ever published for it. This is the case R1 F05 could not express, because nothing had been published yet. |
+| Container identity | The recheck immediately before publication is against the **element**, not the id: a disconnected element and a replacement element carrying the same id are both refused (`the container element is no longer in the page`). |
+| Obsolete disposal | A component whose token no longer owns the host is refused with `playground.staleGeneration` and cannot release a newer component's host, whether or not that newer attachment has published yet. |
+| Post-detach semantics preserved | A detach with no live host and no attachment in flight is still the `playground.notAttached` refusal R1 defined, and it disposes nothing; the `summary` command is still answerable once from the cached final state. Idempotence means "refuses without disposing twice", not "answers a second summary". |
+
+### 15.2 Response envelope contract (C03)
+
+| Rule | Contract |
+|---|---|
+| Minimum budget | `maxInteropResponseBytes` has a supported **minimum of 4 KiB**; a configuration below it is a configuration fault, so no caller can ask for an envelope whose fixed part does not fit. Default 64 KiB and ceiling 128 KiB are unchanged. |
+| What is measured | The **complete published envelope** — discriminator, wrapper fields and payload — as a conservative encoded-byte estimate of the interop encoder, not exact transport framing. A short-form JSON escape occupies **two bytes**. `responseBytes` bounds the whole response under that model. |
+| Refusal fields | Every variable-length refusal detail, including ones built from a caller-supplied command name, container id or sample name, is bounded by `maxDiagnosticPayloadChars` with `detailTruncated` reported. |
+| Download gating | A Blob object URL is created **only** for a successful, complete canonical serialization, and the previous URL is revoked first. A failed or incomplete serialization never produces downloadable content, and canonical bytes are never truncated. |
+
+### 15.3 Vocabulary after CP0
+
+`browser/src/codes.ts` is unchanged: the 13 codes of §13 are still the whole vocabulary, and the P.2/P.3 codes §10 lists remain
+deliberately unemittable. CP0 reuses `playground.notAttached`, `playground.staleGeneration` and `playground.sessionDisposed`, and
+adds no code — with the 4 KiB minimum enforced, every published envelope's fixed part fits, so a "response overflow" code would
+be dead vocabulary. Diagnostic **fields** grew additively again (`detailTruncated`); the Razor side deserializes every command
+result as `Dictionary<string, JsonElement>`, so additive fields are harmless to C# and no field was removed.
+
+**P.2 implementation remains unauthorized pending review of `WE-M1.4-P.2-ImplementationPlan.md`.** Nothing in this section
+authorizes a selection bridge, a selection controller, keyboard editing, clipboard editing or contenteditable editing behaviour.

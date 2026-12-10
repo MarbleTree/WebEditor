@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10)
+**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -402,3 +402,57 @@ WP1, Q-P04, TD-67)". Linux CI success is therefore established for the corrected
 | The interaction-processing interval table and any performance claim | P.4; R1 makes no latency or throughput claim |
 | The exact Blazor interop message-size threshold | Still deliberately not tuned against — R1 bounds responses by a conservative serialized-byte budget instead, which is the point of F06 |
 | A degenerate interop budget below roughly 186 bytes | `fitTextResponse` cannot fit a record's own overhead, so it yields empty text with `responseBytes` above the budget; documented as a floor with an explicit test rather than silently widened |
+
+## 11. WE-M1.4-P.2-CP0 verification evidence actually obtained (2026-12-09)
+
+CP0 is a closure milestone, so the R1 baseline is preserved exactly and every new test is additive. The counts below are the
+**actual** observed results of the full inherited and new pipeline run locally against the CP0 working tree.
+
+| Suite | Command | Result |
+|---|---|---|
+| TypeScript unit | `npx vitest run` | **2,352 tests across 106 files** — R1 baseline 2,321 / 104 **+31**: `browser/tests/limits.test.ts` 19 → 25 (C01 provenance), `playground/tests/attachment.test.ts` 11 new (C02), `playground/tests/response-budget.test.ts` 14 new (C03) |
+| TypeScript typecheck | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
+| Engine browser | `npm run test:e2e` | **4 passed** (unchanged) |
+| Live Blazor interop | `npm run test:blazor` | **9 passed** (unchanged) |
+| Playground browser | `npm run test:playground` | **36 passed, exit 0** — 32 inherited plus 4 CP0 (pending-attachment disposal, same-ID container replacement, delayed obsolete disposal, shared module identity) |
+| .NET | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130 passed** (unchanged from R1) |
+| Fixtures | `npm run fixtures:verify` | 53 fixtures, 19 accept / 34 refuse, provenance verified (unchanged) |
+| Production isolation | `npm run test:production-isolation` | exit 0, all six exclusions `ok`, re-run **after** the shared-module change |
+
+### 11.1 New evidence classes
+
+| Class | What it proves |
+|---|---|
+| Provenance regression (`limits.test.ts`) | An **externally frozen** record carrying accessors that answer differently on each read is rebuilt from a single capture rather than adopted by identity; a faulting accessor or key list becomes a configuration fault; a legitimately resolver-created record still takes the fast path. |
+| Deterministic attachment races (`attachment.test.ts`) | Disposal during engine import, removal during attachment, same-id container replacement, competing attachments and delayed obsolete disposal. Determinism comes from the fact that `wePlaygroundAttach` suspends at `await import(url)` while the detach path contains no `await`, so an un-awaited detach is guaranteed to land inside the import window — no production seam or timer was introduced. |
+| Independent byte accounting (`response-budget.test.ts`) | The budget is checked against a **test-side** UTF-8/JSON escape encoder written from the escaping rules, not against the same helper that implements the budget, plus exact-boundary and boundary-plus-one cases for export, inspector, diagnostics and refusal envelopes. |
+| Real-browser lifecycle (`playground.spec.ts`) | The two critical C02 cases — disposal while an attachment is in flight, and a same-id replacement container — are verified against a real `dotnet run` host, not only in jsdom. |
+| **Shared runtime identity** | The required proof is behavioural and artifact-based together: the served Playground artifact contains exactly one `from "../browser/index.mjs"` import and does **not** contain the browser layer's own payload marker, while the served browser artifact does; and patching `EditorSession.prototype.render` on the **fingerprinted browser URL the page itself loaded** makes the Playground's next render carry a marker element. Artifact size and specifier search alone are explicitly **not** accepted as evidence. |
+
+### 11.2 Inherited assertions changed at CP0
+
+Three inherited assertions changed, each because a correction changed the behaviour being asserted:
+
+| Test | Change | Reason |
+|---|---|---|
+| `browser/tests/limits.test.ts` "an override may narrow any gate" | The narrowing sweep now excludes `maxInteropResponseBytes` | C03 establishes a **supported minimum** of 4 KiB for that key, so "any gate may be narrowed" is no longer true for it; a separate test asserts the floor is refused. |
+| `playground/tests/host.test.ts` R1 F06 fitted-size pair (×2) | Expected fitted sizes changed | R1 measured the **payload**; C03 measures the **complete envelope** including discriminator and wrapper fields, so the retained-record count at a given budget legitimately differs. |
+
+The detach-after-detach expectation in the CP0-authored `attachment.test.ts` and in the CP0-authored e2e scenarios was written to
+match the **accepted** R1 contract from the start — a detach with nothing live is a `playground.notAttached` refusal — and the
+inherited R1 F05 e2e spec's three direct interop calls were updated for the new attachment-token parameter without changing what
+they assert.
+
+### 11.3 What CP0 still does not evidence
+
+| Gap | Why |
+|---|---|
+| Pre-materialization prediction for inline content | Carried forward unchanged from R1 §10.3; CP0 neither resolved nor widened it |
+| Selection bridge, coordinate conversion, mouse/keyboard selection | P.2, still unauthorized pending review of CP0 and `WE-M1.4-P.2-ImplementationPlan.md` |
+| The seven mutation commands and refusal atomicity under mutation | P.3 |
+| The interaction-processing interval table and any performance claim | P.4; CP0 makes no latency or throughput claim |
+| Exact transport framing of an interop message | The budget remains a **conservative encoded-byte estimate** of the interop encoder. CP0's contribution is that the estimate now covers the whole envelope and has a documented minimum; it is still not measured WebSocket framing, and is not described as such |
+
+The §10.3 row about a degenerate budget below ~186 bytes is **closed by C01/C03**: `maxInteropResponseBytes` now has a supported
+minimum of 4 KiB and a configuration below it is refused as a configuration fault, so no caller can request a budget smaller than
+the fixed part of the response it asked for.

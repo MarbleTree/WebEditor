@@ -161,7 +161,7 @@ applied to every variable-length browser→Blazor response.
 `limits.ts` measures `serializedBytes()` as a recursive JSON wire-byte count rather than a character count, using the
 interop encoder's escaping model: `"` and `\` keep their two-byte JSON escapes, and every other character is priced by
 `escapeByteFor(unit)` (278) — the five short-form control escapes (`\b`, `\t`, `\n`, `\f`, `\r`, i.e. 0x08/0x09/0x0a/0x0c/
-0x0d) cost one byte each, and everything else that the encoder escapes — markup characters, `'`, and all non-ASCII — costs
+0x0d) cost **two bytes each** (a backslash plus one character, the same as any other escape), and everything else that the encoder escapes — markup characters, `'`, and all non-ASCII — costs
 six bytes as `\uXXXX`. Each surrogate half costs six bytes, so a pair costs twelve. The earlier belief that quote characters
 cost six bytes on the wire was Razor's HTML-JSON escaping, not interop; the measurement now reflects the encoder that actually
 runs.
@@ -212,6 +212,10 @@ The Blazor panel passes **no** overrides, so a live page runs the defaults; `weP
 exposes no allowances parameter. A caller that does supply overrides may narrow any gate and may not widen one past its
 ceiling. The approved P.1 defaults are unchanged by R1; `maxInteropResponseBytes` is the one new key, added because F06
 requires an aggregate response bound that no existing key expresses.
+
+Two details of this section were superseded by **WE-M1.4-P.2-CP0**, which approved the ceiling values above as written: the
+attach entry point gained a third parameter (an attachment token, C02), and `maxInteropResponseBytes` gained a supported
+minimum of 4 KiB below which configuration is rejected (C03). See `WE-M1.4-P.2-CP0-Completion.md`.
 
 ## 5. Verification
 

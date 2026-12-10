@@ -152,15 +152,21 @@ export class DiagnosticsCollector {
      * therefore applied to the serialized encoding: records are removed oldest-first until the published summary
      * fits, and the removal is reported through `omitted` so the reader knows the window is a view rather than
      * the whole retained set.
+     *
+     * CP0 C03: `responseOverheadBytes` is the fixed cost of the envelope the caller will actually publish around
+     * this summary - the discriminator and the wrapper field that names it. Declaring it here is what makes
+     * `serializedBytes` bound the complete response rather than only the summary inside it, and it is measured
+     * by the caller through `serializedBytes` rather than guessed, so the two layers cannot disagree about the
+     * encoding model.
      */
-    publish(): DiagnosticSummary {
+    publish(responseOverheadBytes = 0): DiagnosticSummary {
         const budget = this.allowances.maxInteropResponseBytes;
         const full = this.summary();
 
         // Measure the envelope once, then add records newest-first with explicit separator accounting. Re-serializing
         // the whole object per candidate would be quadratic in the record allowance for no gain in accuracy.
         const envelope = { ...full, records: [] as DiagnosticRecord[] };
-        let serialized = serializedBytes(envelope);
+        let serialized = serializedBytes(envelope) + responseOverheadBytes;
         const kept: DiagnosticRecord[] = [];
         let omitted = 0;
 

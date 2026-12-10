@@ -4,6 +4,11 @@
 // separate from the engine bundle: the engine is an external dependency of this module rather than a copy inside it
 // (Q-P05), so the host, the browser layer and the Playground all resolve to one engine module instance.
 //
+// CP0-WP2 makes that single-module rule apply one level up as well. The Playground now imports this module and nothing
+// else from the browser layer, so the published Playground artifact holds one import of it rather than a second copy
+// of the browser implementation (D-P01-02). The consequence is that this surface has to carry everything the Playground
+// actually consumes, which is why the measurement helpers below are re-exported here.
+//
 // The layer is development-only for this milestone (Q-P09). It is not a production-facing editor API and nothing here
 // is offered as one.
 
@@ -21,7 +26,10 @@ export type { RenderOutcome, RenderFault } from './renderer';
 export { DiagnosticsCollector } from './diagnostics';
 export type { DiagnosticRecord, DiagnosticSummary } from './diagnostics';
 
-export { DEFAULT_ALLOWANCES, allowancesOf, utf8Length } from './limits';
+export {
+    DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,
+    allowancesOf, utf8Length, serializedBytes, escapeByteFor, capText,
+} from './limits';
 export type { PresentationAllowances } from './limits';
 
 export { PLAYGROUND_CODES, isPlaygroundCode, codeText } from './codes';

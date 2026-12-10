@@ -6,7 +6,7 @@ through AD-P08 subject to those amendments. Acceptance of this document is **not
 WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.5 or WE-M1.6. No production behaviour changed at P.0: the accepted engine,
 its API surface, its bundle and its verification baseline are unchanged.
 **Date:** 2026-12-08
-**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 implementation in §15; 1.3 records the WE-M1.4-P.1-R1 conditional acceptance and corrections in §16)
+**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 implementation in §15; 1.3 records the WE-M1.4-P.1-R1 conditional acceptance and corrections in §16; 1.4 records the WE-M1.4-P.2-CP0 closure and shared-module integration in §17)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. This document does not amend any accepted WE-M1.4 contract. It consumes
 `v2/ENGINE_API.md` revision 1.19, `adr/ADR-010-LogicalPositionsAndSelections.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`
@@ -391,3 +391,35 @@ to limit, which is why the renderer predicts a node's cost, reserves it, and ref
 **WE-M1.4-P.2 remains unauthorized pending architectural review of R1.** No new engine API, command, allowance or public
 surface was introduced, and `codes.ts` is unchanged: R1 reuses the existing refusal vocabulary, which is the evidence that no
 interaction or editing layer was added to satisfy the corrections.
+
+## 17. WE-M1.4-P.2-CP0 record (2026-12-09)
+
+The architect reviewed R1 and recorded a **conditional acceptance**: F02, F03 and F04 are **accepted** on the submitted evidence,
+the §4 presentation ceilings are **approved as written**, and three points required localized closure — **C01** (allowance
+provenance), **C02** (pending-attachment lifecycle) and **C03** (complete response budget and export closure). CP0 also carries
+the two mandatory preparation items: **shared browser-module integration** and the **P.2 implementation plan**. No separate R2
+milestone was required. Nothing below changes an approved decision; CP0 makes two of them *enforceable* and resolves one recorded
+deviation.
+
+| Decision | CP0 status |
+|---|---|
+| AD-P01 canonical authority | **Held unchanged.** CP0 touches no canonical state path. The prepare-then-commit replacement R1 introduced is not re-opened, and the shared-module work changes only *which module instance* the code lives in, never what it owns. |
+| AD-P02 editor session | **Held, and its lifecycle is now explicit.** Attachment ownership is a **token the page issues**, not something the browser infers from an engine URL or a container id. Disposal invalidates an attachment that is still importing the engine, so "dispose before it finished attaching" is a defined state rather than a race. |
+| AD-P03 browser-local editing | **Held, and strengthened by C03.** The aggregate response budget now covers the **whole envelope** — discriminator, wrapper fields and payload — and has a documented **minimum**, so a caller cannot request a budget smaller than the fixed part of the response it asked for. |
+| AD-P06 rendering profile | **Held unchanged.** The coverage matrix and the four accounting domains are exactly as R1 recorded them; CP0 changed no renderer rule. |
+| AD-P07 history boundary | **Held, and strengthened by C03.** Diagnostic publication is wrapper-aware, and every variable-length **refusal** field is payload-bounded at the point of construction, so a refusal cannot become an unbounded channel while the accepted records remain bounded. |
+| AD-P08 development isolation | **Held, and re-proven after the module change.** The shared-module build changes how the Playground artifact *references* the browser layer; development-only packaging and default-production isolation were re-verified against the new artifacts, and the browser layer remains absent from published production output. |
+| F01 allowance ownership (C01) | **Corrected.** Ownership is now **provenance**, not frozenness: only records the resolver itself created qualify for the identity fast path, and an accepted external value is captured **once** and then validated and consumed from that capture. `Object.isFrozen` was never a statement about value immutability — a frozen object can hold accessors that answer differently on every read. |
+| F05 host lifecycle (C02) | **Corrected.** Attachment ownership, container **element identity**, post-import rechecks and obsolete-component disposal are now owned explicitly; a failed or superseded attachment registers no root and retains no session. |
+| F06 response bounds (C03) | **Completed.** Blob creation is gated on a successful, complete canonical serialization, and the encoding model is described honestly as a **conservative estimate of the interop encoder**, not measured transport framing. |
+| D-P01-02 browser-layer duplication | **Resolved.** The Playground now *imports* the shared browser module instead of embedding a second copy, so there is one browser-infrastructure runtime per resolved module identity and one engine per editor runtime. This was a mandatory P.2 entry requirement, and it was done **without** adding any selection or editing infrastructure. |
+
+Two architectural facts CP0 established. First, **frozenness is not ownership**: an identity fast path over configuration records
+is only sound if the identity belongs to the resolver, which is why provenance is tracked privately rather than inferred from
+`Object.isFrozen`. Second, **module identity is a runtime property, not a build-time one**: the Playground artifact's own import
+of the shared browser module is resolved by the browser through the import map Blazor already emits, so the proof of a single
+instance is a served-artifact and runtime-behaviour observation — patching the prototype reached by the *page's* import and seeing
+the Playground's rendering change — and not an artifact-size comparison or a specifier search.
+
+**WE-M1.4-P.2 selection implementation remains unauthorized pending review of CP0 and `WE-M1.4-P.2-ImplementationPlan.md`.**
+`codes.ts` is again unchanged at CP0, and the eight unresolved P.2 questions are recorded in the plan rather than answered in code.

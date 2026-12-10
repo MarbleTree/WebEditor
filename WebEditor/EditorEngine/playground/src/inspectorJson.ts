@@ -9,7 +9,7 @@
 // itself is never truncated (amendment F07: refuse oversized presentation work without silently truncating the
 // canonical document).
 
-import { PlaygroundCode, codeText } from '../../browser/src/codes';
+import { PlaygroundCode, codeText } from '../../browser/src/index';
 
 export interface InspectorOutcome {
     ok: boolean;

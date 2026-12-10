@@ -1,9 +1,11 @@
-// WE-M1.4-P.1 (WP5): permanent real-browser Playground verification.
+// WE-M1.4-P.1 (WP5) and WE-M1.4-P.2-CP0: permanent real-browser Playground verification.
 //
 // These specs drive the live Blazor page through the controls a developer uses - clicking the page's buttons and
 // typing into its textarea - and read the page's own report, status strip and projected DOM. They do not call the
-// Playground module directly, with one deliberate exception: the last spec imports the published browser artifact
-// itself, which is what proves that artifact is usable on its own and shares the page's single engine instance.
+// Playground module directly, with two deliberate exceptions: the last P.1 spec imports the published browser artifact
+// itself, which is what proves that artifact is usable on its own and shares the page's single engine instance, and
+// the WE-M1.4-P.2-CP0 specs import the published Playground and browser artifacts by the URLs the page actually
+// resolved, because attachment ownership and module identity are only observable from the module itself.
 //
 // Expected outcomes are stated independently of the implementation: counts come from the page's own status strip,
 // and security assertions are made element- and attribute-level rather than by substring, because escaped hostile
@@ -11,6 +13,14 @@
 import { test, expect } from '@playwright/test';
 
 const PAGE_URL = process.env.PLAYGROUND_URL ?? 'http://localhost:5190/playground';
+
+/**
+ * A rule that exists only in the standalone browser layer's published artifact.
+ *
+ * Minification keeps the renderer's stylesheet text verbatim, so this string identifies which artifact carries which
+ * payload - the evidence behind the shared-module claim in WE-M1.4-P.2-CP0.
+ */
+const BROWSER_RULE = '.we-placeholder{font-family:ui-monospace,monospace';
 
 const STAGE = '#we-playground-stage';
 const REPORT = '[data-role="playground-report"]';
@@ -746,7 +756,9 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
 
         // The engine is also served at its plain path, which the server resolves to the same fingerprinted file, so
         // that URL alone is not a second module. A query string is: the browser keys its module map on the full URL,
-        // which is what makes "the old host released its root" observable rather than inferred.
+        // which is what makes "the old host released its root" observable rather than inferred. The Playground module
+        // itself is imported by URL only to reach the published entry; the page's own controls drive the same module
+        // instance, because the browser has already cached it under the URL the page loaded.
         const otherEngineUrl = new URL('/js/engine/index.mjs?probe=1', page.url()).href;
         expect(otherEngineUrl).not.toBe(engineUrl);
 
@@ -770,11 +782,14 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
             other.setAttribute('data-role', 'playground-stage');
             document.body.appendChild(other);
 
-            const reattached = await playground.wePlaygroundAttach(urls.otherEngine, 'we-playground-alt-stage');
+            // CP0 C02: the published entry now takes an attachment token from its caller, because a disposal has to be
+            // able to invalidate an attachment that is still importing its engine module. The probe supplies one per
+            // attachment, which is what the Blazor component does with its own per-instance token.
+            const reattached = await playground.wePlaygroundAttach(urls.otherEngine, 'we-playground-alt-stage', 'r1-alt-attachment');
             // A freshly attached host projects nothing until it is given a document, so the new stage is opened once
             // before its children are counted. What is being proved is that the projection belongs to the new host's
             // stage and that the stage the replaced host owned was emptied.
-            const openedNow = await playground.wePlaygroundCommand(urls.otherEngine, 'new', null);
+            const openedNow = await playground.wePlaygroundCommand(urls.otherEngine, 'new', null, 'r1-alt-attachment');
             const replaced = {
                 attachedNow: reattached.attachedNow,
                 openedOk: (openedNow as { outcome?: { ok?: boolean } }).outcome?.ok === true,
@@ -784,8 +799,10 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
                 newStageChildren: other.children.length,
             };
 
-            // Put the page back the way it was, so its own controls keep working afterwards.
-            const restored = await playground.wePlaygroundAttach(urls.pageEngine, 'we-playground-stage');
+            // Put the page back the way it was, so its own controls keep working afterwards. The page's own component
+            // holds a different token, which is fine: only `detach` is owned by the token, and the commands the page
+            // clicks are owned by the engine URL the host was attached with.
+            const restored = await playground.wePlaygroundAttach(urls.pageEngine, 'we-playground-stage', 'r1-page-attachment');
             other.remove();
             return {
                 before,
@@ -936,5 +953,239 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         const after = await clickCommand(page, 'sample', 'flow-basic');
         expect((after.outcome as Record<string, unknown>).ok).toBe(true);
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+    });
+
+    test.describe('WE-M1.4-P.2-CP0 closure', () => {
+        // Each test gets a fresh page, so an attachment started by one case cannot leak into the next.
+        test.beforeEach(async ({ page }) => {
+            await page.goto(PAGE_URL);
+            await page.waitForSelector('[data-role="playground-root"]');
+            await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        });
+
+        // The fingerprinted URLs the page actually fetched. These are the module identities the browser resolved
+        // through Blazor's import map, so they are what a shared-module claim has to be measured against.
+        async function moduleUrls(page: import('@playwright/test').Page): Promise<{ playground: string; browser: string; engine: string }> {
+            const urls = await page.evaluate(() => {
+                const seen = (pattern: RegExp) => performance.getEntriesByType('resource')
+                    .map((entry) => entry.name)
+                    .find((name) => pattern.test(name)) ?? '';
+                return {
+                    playground: seen(/\/js\/playground\/index[^/]*\.mjs$/),
+                    browser: seen(/\/js\/browser\/index[^/]*\.mjs$/),
+                    engine: document.querySelector('[data-role="playground-root"]')?.getAttribute('data-engine-module-url') ?? '',
+                };
+            });
+            expect(urls.playground).not.toBe('');
+            expect(urls.browser).not.toBe('');
+            expect(urls.engine).not.toBe('');
+            return urls;
+        }
+
+        // The page's controls answer with an envelope; the ok flag lives on the outcome inside it.
+        async function runOk(page: import('@playwright/test').Page, command: string, argument?: string): Promise<void> {
+            const result = await clickCommand(page, command, argument);
+            expect(result.kind).toBe('outcome');
+            expect((result.outcome as Record<string, unknown>).ok).toBe(true);
+        }
+
+        // CP0 C02: an attachment token is what identifies an attachment attempt, so a disposal that lands while
+        // the engine module is still being imported has something to invalidate. The page's own host is detached
+        // first, which leaves no published host for the pending attachment to be confused with; the attach is then
+        // started and left unawaited while the disposal is issued against it.
+        test('a disposal during engine import leaves no host, no root and no projection', async ({ page }) => {
+            await runOk(page, 'sample', 'flow-basic');
+            expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+
+            const urls = await moduleUrls(page);
+
+            // The component's own disposal, so nothing is published when the pending attachment starts.
+            expect((await clickCommand(page, 'detach')).kind).toBe('summary');
+
+            const outcome = await page.evaluate(async ({ urls, id, token }) => {
+                const playground = await import(urls.playground);
+                const engine = await import(urls.engine);
+                const stage = document.createElement('div');
+                stage.id = id;
+                document.body.appendChild(stage);
+                // The attach suspends at its dynamic import; the disposal is issued against the attempt it started.
+                const attempt = playground.wePlaygroundAttach(urls.engine, id, token);
+                const disposal = await playground.wePlaygroundCommand(urls.engine, 'detach', null, token);
+                const attached = await attempt;
+                return {
+                    disposal,
+                    attached,
+                    roots: engine.registeredRootCount(),
+                    stageChildren: stage.childElementCount,
+                    pageStageChildren: document.querySelector('#we-playground-stage')?.childElementCount ?? -1,
+                };
+            }, { urls, id: 'we-playground-c02-pending', token: 'c02-pending' });
+
+            expect(outcome.disposal.kind).toBe('summary');
+            expect(outcome.attached.attachedNow).toBe(false);
+            expect(outcome.attached.error).toContain('superseded');
+            expect(outcome.roots).toBe(0);
+            expect(outcome.stageChildren).toBe(0);
+            expect(outcome.pageStageChildren).toBe(0);
+
+            // The refusal is scoped to the superseded attempt: a fresh attachment still works, and the module is
+            // not left in a state where nothing can be published.
+            const recovered = await page.evaluate(async ({ urls, id, token }) => {
+                const playground = await import(urls.playground);
+                const engine = await import(urls.engine);
+                const attached = await playground.wePlaygroundAttach(urls.engine, id, token);
+                const released = await playground.wePlaygroundCommand(urls.engine, 'detach', null, token);
+                return { attached, released, roots: engine.registeredRootCount() };
+            }, { urls, id: 'we-playground-c02-pending', token: 'c02-recover' });
+
+            expect(recovered.attached.attachedNow).toBe(true);
+            expect(recovered.released.kind).toBe('summary');
+            expect(recovered.roots).toBe(0);
+        });
+
+        // CP0 C02: container identity, not container ID. The element the caller named is gone by the time the
+        // engine import resolves, so publishing a host for it would project into a detached node.
+        test('a same-ID container replacement during attachment is refused', async ({ page }) => {
+            await runOk(page, 'sample', 'flow-basic');
+
+            const urls = await moduleUrls(page);
+            const attached = await page.evaluate(async ({ urls, id }) => {
+                const playground = await import(urls.playground);
+                const engine = await import(urls.engine);
+                const stage = document.createElement('div');
+                stage.id = id;
+                document.body.appendChild(stage);
+                const attempt = playground.wePlaygroundAttach(urls.engine, id, 'c02-sameid');
+                // Synchronous surgery lands before the suspended import resolves: the ID is still in the page,
+                // but the element the caller named is no longer the element in the page.
+                const original = document.getElementById(id) as HTMLElement;
+                original.replaceWith(original.cloneNode(true));
+                const result = await attempt;
+                return {
+                    result,
+                    roots: engine.registeredRootCount(),
+                    stageChildren: stage.childElementCount,
+                };
+            }, { urls, id: 'we-playground-c02-sameid' });
+
+            expect(attached.result.attachedNow).toBe(false);
+            expect(attached.result.error).toContain('no longer in the page');
+            // The refused attachment released nothing: the page's own host is untouched, still owns its root,
+            // and still answers its own controls.
+            expect(attached.roots).toBe(1);
+            expect(attached.stageChildren).toBe(0);
+            await runOk(page, 'sample', 'flow-basic');
+            expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+        });
+
+        // CP0 C02: an obsolete component's delayed disposal must not release a newer component's host.
+        test('a delayed obsolete disposal cannot release a newer attachment', async ({ page }) => {
+            const urls = await moduleUrls(page);
+
+            const probe = await page.evaluate(async ({ urls }) => {
+                const playground = await import(urls.playground);
+                const engine = await import(urls.engine);
+                const oldStage = document.createElement('div');
+                oldStage.id = 'we-playground-c02-old';
+                document.body.appendChild(oldStage);
+                const newStage = document.createElement('div');
+                newStage.id = 'we-playground-c02-new';
+                document.body.appendChild(newStage);
+                const first = await playground.wePlaygroundAttach(urls.engine, 'we-playground-c02-old', 'c02-obsolete');
+                const second = await playground.wePlaygroundAttach(urls.engine, 'we-playground-c02-new', 'c02-newer');
+                // A freshly attached host projects nothing until it is given a document, so the newer attachment is
+                // opened once before its projection is used as evidence that it is still in force.
+                const opened = await playground.wePlaygroundCommand(urls.engine, 'new', null, 'c02-newer');
+                const obsolete = await playground.wePlaygroundCommand(urls.engine, 'detach', null, 'c02-obsolete');
+                const afterObsolete = {
+                    roots: engine.registeredRootCount(),
+                    newStageChildren: newStage.childElementCount,
+                };
+                // A second delayed disposal from the same obsolete component is refused the same way.
+                const obsoleteAgain = await playground.wePlaygroundCommand(urls.engine, 'detach', null, 'c02-obsolete');
+                const current = await playground.wePlaygroundCommand(urls.engine, 'detach', null, 'c02-newer');
+                const afterCurrent = {
+                    roots: engine.registeredRootCount(),
+                    newStageChildren: newStage.childElementCount,
+                };
+                // With nothing live and nothing in flight, a further disposal is the accepted refusal rather than a
+                // second release: it must not throw, and it must not dispose the newer attachment's state again.
+                const again = await playground.wePlaygroundCommand(urls.engine, 'detach', null, 'c02-newer');
+                oldStage.remove();
+                newStage.remove();
+                return { first, second, opened, obsolete, obsoleteAgain, current, again, afterObsolete, afterCurrent };
+            }, { urls });
+
+            expect(probe.first.attachedNow).toBe(true);
+            expect(probe.second.attachedNow).toBe(true);
+            expect((probe.opened.outcome as Record<string, unknown>).ok).toBe(true);
+            expect(probe.obsolete.kind).toBe('refusal');
+            expect(probe.obsolete.code).toBe('playground.staleGeneration');
+            expect(probe.afterObsolete.roots).toBe(1);
+            expect(probe.afterObsolete.newStageChildren).toBeGreaterThan(0);
+            expect(probe.obsoleteAgain.kind).toBe('refusal');
+            expect(probe.current.kind).toBe('summary');
+            expect(probe.afterCurrent.roots).toBe(0);
+            expect(probe.afterCurrent.newStageChildren).toBe(0);
+            expect(probe.again.kind).toBe('refusal');
+        });
+
+        // CP0-WP2: the Playground artifact imports the shared browser module instead of embedding a copy of it,
+        // so the page has exactly one browser infrastructure instance. Patching the prototype of the module the
+        // browser resolved for the shared specifier has to change what the Playground's own render produces; an
+        // embedded copy would be unaffected by the patch.
+        test('the Playground and the standalone browser layer share one module instance', async ({ page }) => {
+            await runOk(page, 'sample', 'flow-basic');
+
+            const urls = await moduleUrls(page);
+            const patched = await page.evaluate(async ({ browserUrl }) => {
+                const browser = await import(browserUrl);
+                const original = browser.EditorSession.prototype.render;
+                let calls = 0;
+                browser.EditorSession.prototype.render = function (this: unknown) {
+                    calls += 1;
+                    const outcome = original.call(this);
+                    if (outcome !== null) {
+                        outcome.root.setAttribute('data-we-cp0-identity', 'shared');
+                    }
+                    return outcome;
+                };
+                return { originalName: original.name, calls };
+            }, { browserUrl: urls.browser });
+            expect(patched.originalName).toBe('render');
+
+            // The page's own refresh control re-renders through the Playground's session, which reaches the
+            // patched prototype only if the Playground is using the module the browser already resolved.
+            const refreshed = await clickCommand(page, 'refresh');
+            expect(refreshed.kind).toBe('outcome');
+            expect((refreshed.outcome as Record<string, unknown>).ok).toBe(true);
+            await expect(page.locator('#we-playground-stage [data-we-cp0-identity]')).toHaveCount(1);
+
+            // The served artifacts agree: the Playground imports the shared specifier, and the browser layer's
+            // own payload is not duplicated inside it.
+            // The renderer's own stylesheet rule, present only in the browser layer's artifact. Minification keeps it
+            // verbatim, so it identifies which artifact carries which payload.
+            const artifacts = await page.evaluate(async ({ playgroundUrl, browserUrl, rule }) => {
+                const text = async (url: string) => (await fetch(url, { cache: 'reload' })).text();
+                const playground = await text(playgroundUrl);
+                const browser = await text(browserUrl);
+                return {
+                    playgroundImportsShared: /from\s+["']\.\.\/browser\/index\.mjs["']/.test(playground),
+                    playgroundImportCount: (playground.match(/from\s+["']\.\.\/browser\/index\.mjs["']/g) ?? []).length,
+                    playgroundCarriesBrowserPayload: playground.includes(rule),
+                    browserCarriesOwnPayload: browser.includes(rule),
+                };
+            }, { playgroundUrl: urls.playground, browserUrl: urls.browser, rule: BROWSER_RULE });
+
+            expect(artifacts.playgroundImportsShared).toBe(true);
+            expect(artifacts.playgroundImportCount).toBe(1);
+            expect(artifacts.playgroundCarriesBrowserPayload).toBe(false);
+            expect(artifacts.browserCarriesOwnPayload).toBe(true);
+
+            // One engine instance and one root for the whole page, before and after the shared-module probe.
+            expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+            await runOk(page, 'sample', 'flow-basic');
+            expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
+        });
     });
 });

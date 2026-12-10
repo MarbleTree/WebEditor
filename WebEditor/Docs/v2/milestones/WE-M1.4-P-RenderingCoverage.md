@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13)
+**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -270,3 +270,19 @@ and still refused atomically, and the intermediate is released on refusal, so th
 
 Rendering support remains **presentation only**: none of this authorizes mutation of any projected kind, and the mutation columns
 of §6 remain future checkpoints.
+
+## 14. WE-M1.4-P.2-CP0 rendering record (2026-12-09)
+
+CP0 changed **no rendering rule**. The block, inline and mark matrices in §2–§4, the placeholder policy in §5, the safe DOM
+construction policy in §7 and the invariants in §9 are exactly as R1 recorded them, and no projected kind gained or lost support.
+What CP0 changed is **where the renderer lives**:
+
+| Aspect | CP0 status |
+|---|---|
+| Coverage matrix | **Unchanged.** No kind was added, removed or re-classified, and the read-only structural projections and placeholders are byte-identical in behaviour. |
+| Accounting domains | **Unchanged.** The four domains of §13.1 and the closed node ledger of §13.3 are untouched; the renderer's own test file is not modified by CP0. |
+| Charge-before-allocate | **Unchanged**, including the §13.4 limitation: `inlineContentOf` still materializes an inline subtree's content before its node cost is known. CP0 neither resolved nor widened it, and no private engine dependency or new engine API was introduced. |
+| Module ownership | **Changed.** `FlowRenderer`, its stylesheet and its coverage constants are exported from the shared browser module and *imported* by the Playground artifact instead of being compiled into it. The renderer is therefore a single definition per resolved module identity, and the Playground artifact no longer contains a second copy of it. |
+| Stylesheet guard | **Unchanged, and clarified as evidence.** `installStylesheet()` is guarded per **document**, not per module instance, so the presence of the renderer stylesheet proves nothing about how many copies of the browser module were loaded. Single-instance proof is the served-artifact and prototype-patch observation recorded in `WE-M1.4-P.2-CP0-Completion.md`, never a stylesheet check. |
+
+The mutation columns of §6 remain future checkpoints, and CP0 introduced no interaction that could mutate any of them.

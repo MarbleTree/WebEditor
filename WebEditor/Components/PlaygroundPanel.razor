@@ -118,6 +118,13 @@
         "engineRootRegistered",
     ];
 
+    // CP0 C02: this component's attachment identity. The browser layer invalidates a pending attachment when this token
+    // is no longer the one in force, so a disposal that lands while an engine import is still in flight is observed, and
+    // an obsolete component's late disposal cannot release a newer component's host. Neither the engine URL nor the
+    // container id can carry that meaning: a pending attachment has not returned a value the page could hold, and two
+    // components can name the same container id.
+    private readonly string _attachmentToken = Guid.NewGuid().ToString();
+
     private IJSObjectReference? _playground;
     private IJSObjectReference? _engine;
     private string? _engineModuleUrl;
@@ -175,7 +182,7 @@
         }
 
         var attached = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-            "wePlaygroundAttach", _engineModuleUrl, ContainerId);
+            "wePlaygroundAttach", _engineModuleUrl, ContainerId, _attachmentToken);
         _report = JsonSerializer.Serialize(attached ?? new Dictionary<string, JsonElement>());
         await RefreshStatusAsync();
     }
@@ -188,7 +195,7 @@
         }
 
         var bound = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-            "wePlaygroundCommand", _engineModuleUrl, "bindFile", FileInputId);
+            "wePlaygroundCommand", _engineModuleUrl, "bindFile", FileInputId, _attachmentToken);
         _report = JsonSerializer.Serialize(bound ?? new Dictionary<string, JsonElement>());
     }
 
@@ -200,7 +207,7 @@
         }
 
         var result = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-            "wePlaygroundCommand", _engineModuleUrl, command, argument ?? string.Empty);
+            "wePlaygroundCommand", _engineModuleUrl, command, argument ?? string.Empty, _attachmentToken);
         _lastResult = result ?? new Dictionary<string, JsonElement>();
         _report = JsonSerializer.Serialize(_lastResult);
         await RefreshStatusAsync();
@@ -264,7 +271,7 @@
         }
 
         var envelope = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-            "wePlaygroundCommand", _engineModuleUrl, "summary", string.Empty);
+            "wePlaygroundCommand", _engineModuleUrl, "summary", string.Empty, _attachmentToken);
         // The command returns a discriminated record, so the fields live under the record's "summary" member.
         if (envelope is not null && envelope.TryGetValue("summary", out var summaryElement))
         {
@@ -280,7 +287,7 @@
         if (_sampleNames.Count == 0)
         {
             var samples = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-                "wePlaygroundCommand", _engineModuleUrl, "samples", string.Empty);
+                "wePlaygroundCommand", _engineModuleUrl, "samples", string.Empty, _attachmentToken);
             if (samples is not null && samples.TryGetValue("samples", out var element))
             {
                 var parsed = JsonSerializer.Deserialize<List<Dictionary<string, string>>>(element.ToString()) ?? new List<Dictionary<string, string>>();
@@ -341,7 +348,7 @@
                 try
                 {
                     await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-                        "wePlaygroundCommand", _engineModuleUrl, "detach", string.Empty);
+                        "wePlaygroundCommand", _engineModuleUrl, "detach", string.Empty, _attachmentToken);
                 }
                 catch
                 {
