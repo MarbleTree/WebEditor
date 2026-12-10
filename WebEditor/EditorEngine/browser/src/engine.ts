@@ -12,6 +12,7 @@
 import type { DocumentModel } from '../../src/model/kinds';
 import type { LoadResult } from '../../src/api';
 import type { SnapshotResult, Snapshot } from '../../src/snapshot/snapshot';
+import type { PositionContextResult } from '../../src/selection/types';
 
 export interface EngineModule {
     /** The published canonical boundary: parse, validate and build a model in one call. */
@@ -27,6 +28,16 @@ export interface EngineModule {
     registerRoot(root: string): boolean;
     /** Release a previously claimed root. */
     disposeRoot(root: string): boolean;
+    /**
+     * P.2b: resolve one canonical position into its full context.
+     *
+     * This is the published API the coordinate bridge uses to prove a position exists and to learn whether its offset
+     * is a legal caret: `context.caret` is false for an offset inside a grapheme cluster, and the call never relocates
+     * the coordinate it was given (plan §9, CC-07, CC-16). It is declared here as a type only - the engine bundle
+     * already exports it, so no engine code is added or changed, and the browser artifact still carries no engine
+     * import.
+     */
+    resolvePosition(snapshot: Snapshot, position: unknown): PositionContextResult;
 }
 
 /** The root name this layer claims in the engine's registry. */
@@ -46,5 +57,8 @@ export function isEngineModule(candidate: unknown): boolean {
     return typeof record.loadDocument === 'function'
         && typeof record.createSnapshot === 'function'
         && typeof record.registerRoot === 'function'
-        && typeof record.disposeRoot === 'function';
+        && typeof record.disposeRoot === 'function'
+        // P.2b: a module that cannot answer whether a canonical position is a legal caret is not the engine this
+        // layer's coordinate bridge was written against.
+        && typeof record.resolvePosition === 'function';
 }

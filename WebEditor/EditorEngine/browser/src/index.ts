@@ -21,7 +21,7 @@ export { isEngineModule, PLAYGROUND_ROOT } from './engine';
 export type { EngineModule } from './engine';
 
 export { FlowRenderer, RENDERER_STYLESHEET, STYLESHEET_MARKER, pathKeyOf } from './renderer';
-export type { RenderOutcome, RenderFault } from './renderer';
+export type { RenderOutcome, RenderFault, ProvenanceKind } from './renderer';
 
 export { DiagnosticsCollector } from './diagnostics';
 export type { DiagnosticRecord, DiagnosticSummary } from './diagnostics';
@@ -36,6 +36,14 @@ export type { PresentationAllowances } from './limits';
 // Playground artifact, so the Playground reaches it through this module and one instance is shared (D-P01-02).
 export { buildOffsetMap } from './offsetMap';
 export type { OffsetMap, OffsetConversion, OffsetMapRefusal } from './offsetMap';
+
+// P.2b: the bidirectional coordinate bridge. The session owns the instance, so a host normally reaches conversion
+// through `EditorSession`; the class and its result shapes are published here so a developer-facing control can name
+// them, and so the shared-module rule (D-P01-02) keeps one copy in the browser artifact rather than a second in the
+// Playground artifact.
+export { CoordinateBridge, BRIDGE_AFFINITY } from './bridge';
+export type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeConversion,
+    BridgeIndexSummary } from './bridge';
 
 export { PLAYGROUND_CODES, isPlaygroundCode, codeText } from './codes';
 export type { PlaygroundCode } from './codes';

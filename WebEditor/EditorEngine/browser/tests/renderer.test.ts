@@ -190,7 +190,14 @@ describe('FlowRenderer projection shape', () => {
         const { renderer, root } = projected(FLOW);
         const section = root.firstElementChild as HTMLElement;
         const empty = section.children[1] as HTMLElement;
-        expect(empty.children.length).toBe(0);
+        // P.2b changes this inherited assertion. An empty flow block is a supported caret target (CC-12), so it now
+        // projects one caret affordance standing for logical offset zero. The affordance is still not content: it is
+        // empty, aria-hidden, and the block's text is still the empty string, so nothing invented reaches the page.
+        expect(empty.children.length).toBe(1);
+        expect((empty.children[0] as HTMLElement).className).toBe('we-caret');
+        expect((empty.children[0] as HTMLElement).getAttribute('data-we-role')).toBe('caret-affordance');
+        expect((empty.children[0] as HTMLElement).getAttribute('aria-hidden')).toBe('true');
+        expect((empty.children[0] as HTMLElement).children.length).toBe(0);
         expect(empty.textContent).toBe('');
 
         const paragraph = section.children[0] as HTMLElement;
@@ -511,7 +518,11 @@ describe('FlowRenderer bounded projection accounting (R1 F02)', () => {
         const renderer = new FlowRenderer();
         const outcome = renderer.render(made.snapshot);
         expect(outcome.nodeLedger.map((entry) => entry.category)).toEqual([...NODE_LEDGER_CATEGORIES]);
-        expect(ledgerOf(outcome, 'caret-affordance')).toBe(0);
+        // P.2b: FLOW carries exactly one empty flow block, so exactly one caret affordance is projected for it (CC-12).
+        // The placeholder and table categories stay at zero for this fixture, which is what keeps a measured zero
+        // distinguishable from a category that was never measured at all.
+        expect(ledgerOf(outcome, 'caret-affordance')).toBe(1);
+        expect(ledgerOf(outcome, 'placeholder-element')).toBe(0);
         expect(ledgerOf(outcome, 'inline-wrapper')).toBeGreaterThan(0);
         expect(ledgerOf(outcome, 'inline-text')).toBeGreaterThan(0);
         expect(ledgerOf(outcome, 'structural-element')).toBeGreaterThan(0);

@@ -127,7 +127,7 @@ one run record in a projection-wide index (P.2b, which must charge the run entri
 | Reserve before allocation | the counting pass returns the pair count; `pairs > maxBridgeIndexEntries` is refused **before** `new Int32Array(pairs)` runs, so an oversized index is never allocated | 
 | No unbounded temporary list | the counting pass holds only two scalars (`pairs`, `cursor`); there is no intermediate array whose size is discovered after the fact |
 | Bounded counting pass then bounded construction pass | two scans of the same string, each bounded by `maxProjectedTextCodeUnits`, which is checked **first** |
-| Construction work is measured, not charged against the conversion gate | `constructionUnits` is `utf16Length` on the identity path and `2 × utf16Length` on the pair path, and is published for diagnostics |
+| Construction work is measured, not charged against the conversion gate | `constructionUnits` counts **accounted text units across the construction passes** — `utf16Length` on the identity path and `2 × utf16Length` on the pair path, because the pair path scans the same text twice — and is published for diagnostics. It is an accounting figure over those passes, not a census of the character reads an implementation happens to perform |
 | Storage is reported | `indexBytes = 4 × pairs` |
 | Gate order is normative | `maxProjectedTextCodeUnits` then `maxBridgeIndexEntries` — an index cannot be built for text the projection was not allowed to project (plan §7.1, RA-01) |
 
@@ -139,7 +139,7 @@ It does not bound construction.
 | Rule | Implementation |
 |---|---|
 | Step definition | one comparison against an index element. `countBelow` increments a counter at each probe and refuses when it exceeds the allowance, so a refusal reports `steps = maxSteps + 1` and the caller's `limit` |
-| Worst case is bounded by the index ceiling | a ceiling-sized index (100,001 elements) needs at most `ceil(log2(100001)) = 17` comparisons; the default 4,096 leaves a margin of 241×, and a test asserts `17 < 4096` rather than trusting the arithmetic |
+| Worst case is bounded by the index ceiling | a ceiling-sized index (**100,000** elements — the ceiling, not one past it) needs at most `ceil(log2(100000)) = 17` comparisons; the default 4,096 leaves a margin of 241×, and a test asserts `17 < 4096` rather than trusting the arithmetic |
 | Identity maps cost nothing | a BMP-only run converts with `steps: 0`, so the conversion gate cannot make ordinary BMP selection unavailable |
 | Refusal is explicit | `{ ok: false, reason: 'conversionBudgetExceeded', steps, limit }` — the work it would have cost is reported, and no partial offset is returned |
 | Not a proxy for interaction latency | the plan keeps the interaction-processing interval in P.4; P.2a makes no timing claim |

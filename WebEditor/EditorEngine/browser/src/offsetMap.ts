@@ -20,14 +20,18 @@
 //     text, no tree and no reconstructed content (RA-05).
 //   - It is not a grapheme or normalization layer. It performs no Unicode normalization, no `Intl.Segmenter` call, no
 //     `String.prototype` iteration and no combining-mark table (CC-07, AD-P05). Whether a code-point offset is a legal
-//     caret is answered only by the engine's `moveCursor` / `normalizePosition`.
+//     caret is answered only by the canonical engine, and P.2b (plan §9) establishes which published query answers it:
+//     `resolvePosition` reports `context.caret` for the exact coordinate supplied, without relocating it. `normalizePosition`
+//     is deliberately not used, because it relocates a coordinate rather than reporting whether it may be used (CC-16).
 //   - It is not a DOM bridge. It has no DOM dependency at all. The P.2b bridge is the path that binds a refusal to
 //     `playground.invalidPosition`; this module reports its own typed reasons, because a code no published path can
 //     emit is dead vocabulary (InteractionContract §13).
 //
 // Ownership: the index lives in private backing storage captured by the returned map's closures. It is never a property
-// of a published object. `Object.freeze` is not the immutability mechanism for the typed array - freezing an `Int32Array`
-// stops property writes but not `array[0] = 999` - so never handing the array out is what makes it immutable.
+// of a published object, and never handing the array out is what makes it immutable. Freezing is not the mechanism, and
+// for a non-empty view it is not available either: current JavaScript rejects Object.freeze on an Int32Array that has
+// elements (\"Cannot freeze array buffer views with elements\"), and freezing an empty view would protect none of the
+// entries that matter. The published map object is frozen; the array behind it is simply unreachable.
 
 import { PresentationAllowances, allowancesOf } from './limits';
 
@@ -70,7 +74,12 @@ export interface OffsetMap {
     readonly surrogatePairCount: number;
     /** Bytes of private backing storage actually reserved (4 per indexed entry; 0 for an identity map). */
     readonly indexBytes: number;
-    /** Code units scanned to build the map: one pass to count, a second to fill. */
+    /**
+     * The text units accounted for across the construction passes (C04, plan §7.1: measured and reported, never charged
+     * against `maxConversionSteps`). This is an accounting figure over construction passes, not a count of character-read
+     * operations: a BMP-only run is accounted for its length once, a run carrying surrogate pairs for its length twice -
+     * the bounded counting pass and the bounded filling pass.
+     */
     readonly constructionUnits: number;
     /** True when the run is BMP-only and both directions are the identity. */
     readonly isIdentity: boolean;
@@ -80,6 +89,55 @@ export interface OffsetMap {
     toCodePoint(utf16Offset: number): OffsetConversion;
     /** Engine scale to DOM scale, for one logical offset. */
     toUtf16(codePointOffset: number): OffsetConversion;
+}
+
+/**
+ * Count the surrogate pairs in `text`, up to `limit`, without materialising anything.
+ *
+ * This is the bounded counting pass RA-01 requires: an oversized run costs a scan and a refusal, never an allocation.
+ * It is published so a caller that must reserve capacity for several runs at once - the P.2b bridge, which charges one
+ * entry per run plus one per pair against one aggregate allowance - can discover each run's cost before allocating it.
+ * The scan lives here and nowhere else, so the pair count and the index built from it cannot disagree.
+ */
+export type PairCount =
+    | { ok: true; count: number }
+    | { ok: false; reason: 'notText' }
+    | { ok: false; reason: 'malformedText'; unitIndex: number; unit: number }
+    | { ok: false; reason: 'overLimit'; countedPairs: number; limit: number };
+
+export function countSurrogatePairs(text: string, limit: number): PairCount {
+    if (typeof text !== 'string') {
+        return { ok: false, reason: 'notText' };
+    }
+    if (!Number.isSafeInteger(limit) || limit < 0) {
+        return { ok: false, reason: 'overLimit', countedPairs: 0, limit: 0 };
+    }
+
+    const utf16Length = text.length;
+    let pairCount = 0;
+    for (let index = 0; index < utf16Length;) {
+        const unit = text.charCodeAt(index);
+        if (unit >= 0xd800 && unit <= 0xdbff) {
+            if (index + 1 >= utf16Length) {
+                return { ok: false, reason: 'malformedText', unitIndex: index, unit };
+            }
+            const trail = text.charCodeAt(index + 1);
+            if (trail < 0xdc00 || trail > 0xdfff) {
+                return { ok: false, reason: 'malformedText', unitIndex: index, unit };
+            }
+            pairCount += 1;
+            if (pairCount > limit) {
+                return { ok: false, reason: 'overLimit', countedPairs: pairCount, limit };
+            }
+            index += 2;
+        } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+            // A low surrogate with no high surrogate before it.
+            return { ok: false, reason: 'malformedText', unitIndex: index, unit };
+        } else {
+            index += 1;
+        }
+    }
+    return { ok: true, count: pairCount };
 }
 
 /**
@@ -115,35 +173,24 @@ export function buildOffsetMap(
 
     // Counting pass. Deliberately a *bounded counting pass followed by a bounded construction pass*: the pair count is
     // discovered without materialising a temporary list of pairs, so an oversized run costs a scan and a refusal rather
-    // than an unbounded allocation (RA-01).
-    let pairCount = 0;
-    for (let index = 0; index < utf16Length;) {
-        const unit = text.charCodeAt(index);
-        if (unit >= 0xd800 && unit <= 0xdbff) {
-            if (index + 1 >= utf16Length) {
-                return { ok: false, reason: 'malformedText', unitIndex: index, unit };
-            }
-            const trail = text.charCodeAt(index + 1);
-            if (trail < 0xdc00 || trail > 0xdfff) {
-                return { ok: false, reason: 'malformedText', unitIndex: index, unit };
-            }
-            pairCount += 1;
-            if (pairCount > effective.maxBridgeIndexEntries) {
-                return {
-                    ok: false,
-                    reason: 'indexBudgetExceeded',
-                    countedPairs: pairCount,
-                    limit: effective.maxBridgeIndexEntries,
-                };
-            }
-            index += 2;
-        } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-            // A low surrogate with no high surrogate before it.
-            return { ok: false, reason: 'malformedText', unitIndex: index, unit };
-        } else {
-            index += 1;
+    // than an unbounded allocation (RA-01). The scan is `countSurrogatePairs`, which the bridge also uses when it must
+    // reserve capacity for several runs against one aggregate allowance before allocating any of them.
+    const counted = countSurrogatePairs(text, effective.maxBridgeIndexEntries);
+    if (!counted.ok) {
+        if (counted.reason === 'notText') {
+            return { ok: false, reason: 'notText' };
         }
+        if (counted.reason === 'malformedText') {
+            return { ok: false, reason: 'malformedText', unitIndex: counted.unitIndex, unit: counted.unit };
+        }
+        return {
+            ok: false,
+            reason: 'indexBudgetExceeded',
+            countedPairs: counted.countedPairs,
+            limit: counted.limit,
+        };
     }
+    const pairCount = counted.count;
 
     if (pairCount === 0) {
         // BMP-only, including the empty run: the two scales coincide, so no storage is reserved and no comparison is

@@ -26,6 +26,21 @@
 // replaced only when a build completes. A presentation refusal therefore leaves the page, the projected root and
 // every handle the caller holds exactly as they were, and there is no rollback path because nothing is adopted
 // speculatively.
+//
+// P.2b adds two things to this module, both of them required by the coordinate bridge rather than by the page.
+//
+// Renderer-issued node provenance (AD-S01, plan §3 PO-01/PO-02/PO-03): every node this projection creates is stamped
+// in a WeakMap keyed on the actual node, carrying the canonical container and inline occurrence it projects, the
+// snapshot identity it came from and the projection generation that created it. A WeakMap on the node is the only
+// ownership proof the bridge accepts - no DOM attribute, class name or caller-supplied record is trusted - and the map
+// belongs to one generation, so it is replaced wholesale when a new projection is committed and released on disposal
+// (PO-05/PO-07). A weak set of every node this renderer ever stamped lets a superseded node be recognised as `staleNode`
+// without retaining the superseded projection itself (PO-08).
+//
+// The empty-flow-block caret affordance (plan §4.3 CC-12, Q-P2-04): a flow block with no inline occurrences projects
+// one empty, `aria-hidden` span that stands for logical offset zero. It carries provenance, is charged in the
+// `caret-affordance` ledger category, contains no authored or invented character, and cannot reach canonical
+// serialization because serialization goes through the snapshot rather than through the DOM.
 
 import type { Snapshot } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress, TraversalNode } from '../../src/traversal/types';
@@ -65,6 +80,103 @@ export function pathKeyOf(path: readonly { container: string; index: number }[])
     return key;
 }
 
+/**
+ * The kinds of node a projection can stamp (AD-S01, plan §3 PO-01/PO-02/PO-03).
+ *
+ * `container` is a flow block element that owns a canonical text-bearing container; `run` is a projected inline
+ * occurrence and the text node inside it; `affordance` is the presentation-only node standing for an empty block's
+ * logical offset zero; `presentation` is everything else the renderer makes, which is genuinely part of the projection
+ * but carries no coordinate.
+ */
+export const PROVENANCE_KIND = {
+    container: 'container',
+    run: 'run',
+    affordance: 'affordance',
+    presentation: 'presentation',
+} as const;
+
+/** The four kinds of node a projection can stamp. */
+export type ProvenanceKind = (typeof PROVENANCE_KIND)[keyof typeof PROVENANCE_KIND];
+
+/**
+ * The ownership record the renderer attaches to a node it creates.
+ *
+ * This record is the only thing the coordinate bridge accepts as proof that a node belongs to this projection: PO-01
+ * requires the ownership triple to be re-proved on every use, and the directive forbids trusting DOM attributes, class
+ * names or caller-supplied metadata. The bridge looks the node itself up in the current generation's map and accepts
+ * nothing else. `containerAddress` is the canonical container the node projects and `inlineIndex` is the occurrence's
+ * position in that container's inline content, which is what lets the bridge resolve a coordinate without reading the
+ * DOM; `projectionGeneration` is what distinguishes a node stamped by a superseded projection (`staleNode`) from a
+ * coordinate naming an old generation (`staleGeneration`) - plan §8.1 requires those two refusals to be distinct.
+ */
+export interface NodeProvenance {
+    readonly kind: ProvenanceKind;
+    /** True only for the three coordinate-bearing kinds; a presentation node is owned but has no coordinate. */
+    readonly addressable: boolean;
+    /** The refusal a non-addressable owned node produces, or null when the node is addressable. */
+    readonly refusal: PlaygroundCode | null;
+    /** A short machine-readable reason for `refusal`. */
+    readonly reason: string;
+    /** The projection's key for the owning container. */
+    readonly containerKey: string;
+    /** The canonical container address, or null for a node outside a text-bearing container. */
+    readonly containerAddress: SnapshotAddress | null;
+    /** The inline occurrence index, or -1 for a container or affordance record. */
+    readonly inlineIndex: number;
+    /** The canonical inline occurrence type, or '' when the record is not a run. */
+    readonly inlineType: string;
+    /** The snapshot identity that owned the build which created the node. */
+    readonly snapshotId: string;
+    /** The projection generation that created the node. */
+    readonly projectionGeneration: number;
+}
+
+/** The fields one stamp call supplies; snapshot identity and generation are added by the renderer. */
+interface ProvenanceSeed {
+    readonly kind: ProvenanceKind;
+    readonly addressable: boolean;
+    readonly refusal: PlaygroundCode | null;
+    readonly reason: string;
+    readonly containerKey: string;
+    readonly containerAddress: SnapshotAddress | null;
+    readonly inlineIndex: number;
+    readonly inlineType: string;
+}
+
+/**
+ * The default ownership record for a node, derived from the ledger category that created it.
+ *
+ * Every node the renderer makes is owned by the projection, but only three kinds carry a coordinate, so the default
+ * says "owned, no coordinate" and names the refusal the bridge should give: a read-only or non-text-bearing structural
+ * projection is outside the addressable projection (CC-11), while a wrapper, placeholder, label, line break or tab
+ * has no addressable interior and is unmappable (CC-08/CC-09/CC-10). The three coordinate-bearing sites replace it.
+ */
+function defaultSeedOf(category: string): ProvenanceSeed {
+    switch (category) {
+        case 'structural-element':
+            return { kind: PROVENANCE_KIND.presentation, addressable: false, refusal: 'outsideProjection',
+                reason: 'structural-projection-has-no-coordinate', containerKey: '', containerAddress: null,
+                inlineIndex: -1, inlineType: '' };
+        case 'placeholder-element':
+            return { kind: PROVENANCE_KIND.presentation, addressable: false, refusal: 'positionUnmappable',
+                reason: 'placeholder', containerKey: '', containerAddress: null,
+                inlineIndex: -1, inlineType: '' };
+        case 'placeholder-label':
+            return { kind: PROVENANCE_KIND.presentation, addressable: false, refusal: 'positionUnmappable',
+                reason: 'placeholder-label', containerKey: '', containerAddress: null,
+                inlineIndex: -1, inlineType: '' };
+        case 'caret-affordance':
+            return { kind: PROVENANCE_KIND.presentation, addressable: false, refusal: 'positionUnmappable',
+                reason: 'caret-affordance', containerKey: '', containerAddress: null,
+                inlineIndex: -1, inlineType: '' };
+        default:
+            // `inline-wrapper`, `inline-text` and `table-auxiliary`: owned, but nothing inside them is a coordinate.
+            return { kind: PROVENANCE_KIND.presentation, addressable: false, refusal: 'positionUnmappable',
+                reason: 'no-addressable-interior', containerKey: '', containerAddress: null,
+                inlineIndex: -1, inlineType: '' };
+    }
+}
+
 /** One fault the renderer can report. Codes are Playground-layer codes, never engine codes. */
 export interface RenderFault {
     code: PlaygroundCode;
@@ -74,9 +186,10 @@ export interface RenderFault {
 /**
  * The closed set of node categories R1 F02 accounts for.
  *
- * `caret-affordance` is part of the inventory because an empty paragraph is a supported caret target and a later
- * milestone may present one; P.1 generates none, and the category is reported at zero so a reader can tell "measured
- * and absent" from "never measured".
+ * `caret-affordance` is part of the inventory because an empty paragraph is a supported caret target: P.1 generated
+ * none and reported the category at zero so a reader could tell "measured and absent" from "never measured", and P.2b
+ * generates exactly one per empty flow block so the bridge has an addressable node for logical offset zero (CC-12).
+ * Every category stays present even at zero for that same reason.
  */
 export const NODE_LEDGER_CATEGORIES = [
     'structural-element',
@@ -126,6 +239,8 @@ export interface RenderOutcome {
     readOnly: number;
     /** Inert link affordances applied to projected runs. */
     linkAffordances: number;
+    /** P.2b (plan §7.1): projection-owned DOM nodes that carry a coordinate, charged in the aggregate bridge budget. */
+    addressableNodes: number;
     /** R1 F02: per-category node accounting, with every category present even at zero. */
     nodeLedger: { category: string; count: number }[];
     faults: RenderFault[];
@@ -246,6 +361,21 @@ export class FlowRenderer {
     private candidateRoot: HTMLElement | null = null;
     private indexEntries = 0;
 
+    // P.2b: renderer-issued node provenance (AD-S01). One WeakMap per projection generation, keyed on the actual node,
+    // so ownership is proved against the node itself and a superseded generation's records are released by dropping the
+    // map rather than by walking a DOM tree (PO-05/PO-07/PO-08).
+    private provenance: WeakMap<Node, NodeProvenance> | null = null;
+    private candidateProvenance: WeakMap<Node, NodeProvenance> | null = null;
+    private candidateAddressable = 0;
+    // The addressable records of the generation in force, and of the build in progress. Records, never nodes.
+    private addressableRecordsOfActive: readonly NodeProvenance[] = Object.freeze([]) as readonly NodeProvenance[];
+    private candidateAddressableRecords: NodeProvenance[] = [];
+    // The snapshot identity of the build in progress, needed while nodes are stamped and before the commit adopts it.
+    private pendingIdentity: string | null = null;
+    // Every node this renderer has ever stamped, held weakly. It is what lets a node from a superseded projection be
+    // recognised as `staleNode` instead of `outsideProjection` while retaining none of that projection (PO-02/PO-08).
+    private everStamped: WeakSet<Node> = new WeakSet<Node>();
+
     constructor(allowances?: Partial<PresentationAllowances> | null) {
         // `allowancesOf` is idempotent over an already-resolved record, so a session may hand it its own effective
         // record and the renderer enforces exactly the same gates, ceilings and defaults.
@@ -281,6 +411,12 @@ export class FlowRenderer {
         this.candidateHandles = new Map<string, HTMLElement>();
         this.candidateRoot = null;
         this.indexEntries = 0;
+        // A build stamps a fresh generation's provenance; the generation still in force keeps its own map until this
+        // build completes, which is what keeps a refused replacement from invalidating handles the caller holds.
+        this.candidateProvenance = new WeakMap<Node, NodeProvenance>();
+        this.candidateAddressable = 0;
+        this.candidateAddressableRecords = [];
+        this.pendingIdentity = snapshot.identity;
 
         // R1 F02: the structural bound is applied to the traversal rather than to a fully materialized walk. The
         // snapshot publishes its own node count as a scalar, so an over-bound document costs a comparison instead of
@@ -387,6 +523,11 @@ export class FlowRenderer {
                         blockNodes += this.inlineNodeCost(projected[at]);
                         blockUnits += projected[at].text.length;
                     }
+                    // CC-12: an empty flow block projects one caret affordance, so the prediction made before this
+                    // block's DOM exists includes it. The builder beneath still makes the actual reservation.
+                    if (projected.length === 0) {
+                        blockNodes += 1;
+                    }
                     if (textUnits + blockUnits > this.allowances.maxProjectedTextCodeUnits) {
                         faults.push({
                             code: 'oversizeProjection',
@@ -452,11 +593,22 @@ export class FlowRenderer {
             }
 
             if (projected !== null) {
-                const created = this.fillInlineContent(element, projected);
+                const created = this.fillInlineContent(element, projected, node.address);
                 if (created !== projected.length) {
                     faults.push({
                         code: 'oversizeProjection',
                         detail: 'projection exceeded the node allowance of ' + allowance + ' inside a block projection',
+                    });
+                    aborted = true;
+                    break;
+                }
+                // CC-12: a flow block with no inline occurrences still has a caret at logical offset zero, so it projects
+                // one affordance node for that position. The node was charged for above, before this block's DOM existed.
+                if (projected.length === 0 && !this.appendCaretAffordance(element, node.address)) {
+                    faults.push({
+                        code: 'oversizeProjection',
+                        detail: 'projection exceeded the node allowance of ' + allowance
+                            + ' at an empty block caret affordance',
                     });
                     aborted = true;
                     break;
@@ -513,12 +665,16 @@ export class FlowRenderer {
             return this.refused(faults, walked.nodes.length, textUnits, placeholders, readOnly, linkAffordances);
         }
 
-        // Commit. This is the only place the active projection changes: the candidate root, its identity and its
-        // handle index are adopted together, and the projection generation advances.
+        // Commit. This is the only place the active projection changes: the candidate root, its identity, its handle
+        // index and its provenance map are adopted together, and the projection generation advances. A same-snapshot
+        // refresh advances the generation too, which retires the previous projection's handles and provenance records
+        // (PO-05).
         this.releasePreviousRoot();
         this.root = this.candidateRoot;
         this.identity = snapshot.identity;
         this.handles = this.candidateHandles;
+        this.provenance = this.candidateProvenance;
+        this.addressableRecordsOfActive = Object.freeze(this.candidateAddressableRecords) as readonly NodeProvenance[];
         this.generation += 1;
 
         const outcome: RenderOutcome = {
@@ -534,6 +690,7 @@ export class FlowRenderer {
             placeholders,
             readOnly,
             linkAffordances,
+            addressableNodes: this.candidateAddressable,
             nodeLedger: this.budget.ledger(),
             faults,
         };
@@ -562,6 +719,27 @@ export class FlowRenderer {
         }
         // A node the caller removed from the page is no longer part of the projection.
         return found.isConnected ? found : null;
+    }
+
+    /**
+     * The element the projection in force created for an address, whether or not the host has attached it yet.
+     *
+     * `elementOf` deliberately refuses a node that is no longer on the page, because a caller's stale DOM handle must
+     * become a refusal (amendment F05). Index construction has to ask the opposite question: the session builds the
+     * coordinate index as part of the commit, before the host attaches the new root, so a projection that is not yet
+     * on the page is still the projection in force. Connectivity is re-proved on every conversion instead (PO-04),
+     * so this lookup cannot be used to adopt a detached node as an editable position.
+     */
+    handleOf(address: SnapshotAddress): HTMLElement | null {
+        if (this.root === null || address.snapshotId !== this.identity) {
+            return null;
+        }
+        const key = pathKeyOf(address.path);
+        if (key === null) {
+            return null;
+        }
+        const found = this.handles.get(key);
+        return found === undefined ? null : found;
     }
 
     /** The projection generation this renderer is on. Zero means nothing has ever been projected. */
@@ -602,6 +780,14 @@ export class FlowRenderer {
         this.identity = null;
         this.handles = new Map<string, HTMLElement>();
         this.active = null;
+        // PO-07: disposal releases the generation-scoped provenance as well as the DOM handles. Nothing is retained
+        // across a disposal, and a later `render` on a disposed renderer starts a fresh generation.
+        this.provenance = null;
+        this.candidateProvenance = new WeakMap<Node, NodeProvenance>();
+        this.candidateAddressable = 0;
+        this.candidateAddressableRecords = [];
+        this.addressableRecordsOfActive = Object.freeze([]) as readonly NodeProvenance[];
+        this.everStamped = new WeakSet<Node>();
     }
 
     /** Take the active root off the page, if something else put it there. */
@@ -636,6 +822,8 @@ export class FlowRenderer {
             placeholders,
             readOnly,
             linkAffordances,
+            // A refused build stamps no generation, so this describes the attempt that was discarded.
+            addressableNodes: this.candidateAddressable,
             nodeLedger: this.budget.ledger(),
             faults,
         };
@@ -747,8 +935,176 @@ export class FlowRenderer {
         if (element === null) {
             return null;
         }
+        // CC-11: only a flow block owns an addressable canonical text container. A read-only structural projection is
+        // genuinely part of the projection, so the bridge refuses its coordinates as outside the addressable projection
+        // rather than as foreign, and a flow block nested inside one keeps its own addressability (CC-13: the nesting is
+        // not flattened and the projection is not made read-only as a whole).
+        if (coverage !== null && coverage.render === BLOCK_RENDER.flow) {
+            this.markContainer(element, node.address);
+        }
         if (readOnly) {
             element.classList.add('we-readonly');
+        }
+        return element;
+    }
+
+    /** The outcome of the projection that is actually in force. */
+    provenanceOf(node: Node): NodeProvenance | null {
+        if (this.provenance === null) {
+            return null;
+        }
+        const found = this.provenance.get(node);
+        return found === undefined ? null : found;
+    }
+
+    /**
+     * The addressable provenance records of the projection in force.
+     *
+     * The bridge builds its coordinate index from exactly these records, which is why the index is established during
+     * authorized rendering rather than reconstructed from DOM content (directive §4). The records name containers and
+     * occurrence indices; they hold no DOM node, so publishing them retains no projection.
+     */
+    addressableRecords(): readonly NodeProvenance[] {
+        return this.addressableRecordsOfActive;
+    }
+
+    /**
+     * True when this renderer stamped the node in any generation it has ever built.
+     *
+     * This is what separates a node from a superseded projection (`staleNode`) from a node the renderer never made
+     * (`outsideProjection`) without retaining the superseded projection or its nodes (PO-02/PO-08).
+     */
+    wasEverStamped(node: Node): boolean {
+        return this.everStamped.has(node);
+    }
+
+    /**
+     * Stamp a node this build created with its provenance (AD-S01, PO-01).
+     *
+     * The map key is the actual node, which is why no attribute, class name or caller-supplied record can stand in for
+     * this record. A stamp never demotes a coordinate-bearing record: the builders stamp a category default first and
+     * the three addressable sites upgrade it, so the order in which a node is built cannot change what it proves.
+     */
+    private stamp(node: Node, seed: ProvenanceSeed): void {
+        if (this.candidateProvenance === null) {
+            return;
+        }
+        const previous = this.candidateProvenance.get(node);
+        if (previous !== undefined && previous.addressable && !seed.addressable) {
+            return;
+        }
+        const record = Object.freeze({
+            kind: seed.kind,
+            addressable: seed.addressable,
+            refusal: seed.refusal,
+            reason: seed.reason,
+            containerKey: seed.containerKey,
+            containerAddress: seed.containerAddress,
+            inlineIndex: seed.inlineIndex,
+            inlineType: seed.inlineType,
+            // The generation this build will be committed as. A node built during a build belongs to the next
+            // generation, which is what lets a superseded node be recognised without retaining its projection.
+            snapshotId: this.pendingIdentity === null ? '' : this.pendingIdentity,
+            projectionGeneration: this.generation + 1,
+        }) as NodeProvenance;
+        this.candidateProvenance.set(node, record);
+        this.everStamped.add(node);
+        if (record.addressable && (previous === undefined || !previous.addressable)) {
+            this.candidateAddressable += 1;
+            this.candidateAddressableRecords.push(record);
+        }
+    }
+
+    /** Upgrade a flow block element to an addressable canonical text container. */
+    private markContainer(element: HTMLElement, address: SnapshotAddress): void {
+        this.stamp(element, {
+            kind: PROVENANCE_KIND.container,
+            addressable: true,
+            refusal: null,
+            reason: '',
+            containerKey: pathKeyOf(address.path) ?? '',
+            containerAddress: address,
+            inlineIndex: -1,
+            inlineType: '',
+        });
+    }
+
+    /**
+     * Upgrade a projected run's wrapper and text node to addressable records for the same occurrence.
+     *
+     * The occurrence index is the block's own inline-content index, which is the coordinate the bridge needs to find
+     * the run's canonical text in the snapshot; it is never derived from the DOM.
+     */
+    private markRun(element: HTMLElement, text: Text, containerAddress: SnapshotAddress, inlineIndex: number,
+        inlineType: string): void {
+        const seed: ProvenanceSeed = {
+            kind: PROVENANCE_KIND.run,
+            addressable: true,
+            refusal: null,
+            reason: '',
+            containerKey: pathKeyOf(containerAddress.path) ?? '',
+            containerAddress,
+            inlineIndex,
+            inlineType,
+        };
+        this.stamp(element, seed);
+        this.stamp(text, seed);
+    }
+
+    /**
+     * Append the caret affordance for an empty flow block (CC-12, Q-P2-04).
+     *
+     * The node is presentation-only: it carries no text at all, so no authored or invented placeholder character enters
+     * the projection, and it cannot reach canonical serialization because serialization reads the snapshot rather than
+     * the DOM. It is charged in the `caret-affordance` ledger category and stamped as an addressable record for
+     * logical offset zero, which makes it the only addressable node in an empty flow block.
+     */
+    private appendCaretAffordance(element: HTMLElement, containerAddress: SnapshotAddress): boolean {
+        const affordance = this.tag('span', 'we-caret', 'caret-affordance', 'caret-affordance');
+        if (affordance === null) {
+            return false;
+        }
+        affordance.setAttribute('aria-hidden', 'true');
+        element.appendChild(affordance);
+        this.stamp(affordance, {
+            kind: PROVENANCE_KIND.affordance,
+            addressable: true,
+            refusal: null,
+            reason: '',
+            containerKey: pathKeyOf(containerAddress.path) ?? '',
+            containerAddress,
+            inlineIndex: -1,
+            inlineType: 'caret-affordance',
+        });
+        return true;
+    }
+
+    /**
+     * Give a non-text inline occurrence its container and occurrence index.
+     *
+     * A line break, a tab or a placeholder contributes a logical position but no addressable interior, so the record stays
+     * non-addressable and keeps the category's refusal; naming the occurrence is what lets the bridge resolve a container
+     * child boundary on either side of it instead of refusing an owned position as unmappable.
+     */
+    private stampInlineOccurrence(element: HTMLElement | null, containerAddress: SnapshotAddress,
+        inlineIndex: number, inlineType: string): HTMLElement | null {
+        if (element === null) {
+            return null;
+        }
+        const previous = this.candidateProvenance === null
+            ? undefined
+            : this.candidateProvenance.get(element);
+        if (previous === undefined || !previous.addressable) {
+            this.stamp(element, {
+                kind: PROVENANCE_KIND.presentation,
+                addressable: false,
+                refusal: previous === undefined || previous.refusal === null ? 'positionUnmappable' : previous.refusal,
+                reason: previous === undefined ? 'no-addressable-interior' : previous.reason,
+                containerKey: pathKeyOf(containerAddress.path) ?? '',
+                containerAddress,
+                inlineIndex,
+                inlineType,
+            });
         }
         return element;
     }
@@ -766,6 +1122,7 @@ export class FlowRenderer {
             // markup, and it is bounded by the canonical limits. It is published for inspection, never interpreted.
             element.setAttribute('data-we-id', contentId);
         }
+        this.stamp(element, defaultSeedOf(category));
         return element;
     }
 
@@ -774,7 +1131,9 @@ export class FlowRenderer {
         if (!this.budget.chargeOrFail(1, category)) {
             return null;
         }
-        return document.createTextNode(text);
+        const node = document.createTextNode(text);
+        this.stamp(node, defaultSeedOf(category));
+        return node;
     }
 
     private placeholder(contentId: string, label: string): HTMLElement | null {
@@ -842,11 +1201,12 @@ export class FlowRenderer {
      * Returns the number of occurrences projected. A short count means the node allowance ran out mid-block, which
      * the caller treats as a refusal; the candidate is discarded, so no partial block is ever presented.
      */
-    private fillInlineContent(element: HTMLElement, occurrences: InlineOccurrenceRecord[]): number {
+    private fillInlineContent(element: HTMLElement, occurrences: InlineOccurrenceRecord[],
+        containerAddress: SnapshotAddress): number {
         let created = 0;
         for (let index = 0; index < occurrences.length; index += 1) {
             const occurrence = occurrences[index];
-            const child = this.inlineElement(occurrence);
+            const child = this.inlineElement(occurrence, containerAddress, index);
             if (child === null) {
                 return created;
             }
@@ -857,13 +1217,19 @@ export class FlowRenderer {
         return created;
     }
 
-    private inlineElement(occurrence: InlineOccurrenceRecord): HTMLElement | null {
+    private inlineElement(occurrence: InlineOccurrenceRecord, containerAddress: SnapshotAddress,
+        inlineIndex: number): HTMLElement | null {
         const coverage = Object.prototype.hasOwnProperty.call(INLINE_COVERAGE, occurrence.type)
             ? INLINE_COVERAGE[occurrence.type]
             : null;
 
         if (coverage === null) {
-            return this.placeholder('', isExtensionName(occurrence.type) ? '[extension]' : '[inline-unsupported]');
+            // An unrecognised inline occurrence still occupies one logical position in the container, so the placeholder
+            // that stands for it must still name the occurrence: the container's child boundaries on either side of it
+            // are coordinates even though the placeholder itself has no addressable interior (CC-09).
+            return this.stampInlineOccurrence(
+                this.placeholder('', isExtensionName(occurrence.type) ? '[extension]' : '[inline-unsupported]'),
+                containerAddress, inlineIndex, occurrence.type);
         }
 
         switch (coverage.render) {
@@ -877,11 +1243,20 @@ export class FlowRenderer {
                     return null;
                 }
                 element.appendChild(text);
+                // The wrapper and its text node are the two addressable nodes for this occurrence: the bridge resolves
+                // an element child boundary through the wrapper and a text coordinate through the text node, and both
+                // records name the same container and occurrence index.
+                this.markRun(element, text, containerAddress, inlineIndex, occurrence.type);
                 this.applyMarks(element, occurrence.marks);
                 return element;
             }
-            case 'break':
-                return this.tag('br', 'we-break', 'break', 'inline-wrapper');
+            case 'break': {
+                const lineBreak = this.tag('br', 'we-break', 'break', 'inline-wrapper');
+                // The element is owned but has no addressable interior (CC-08); its record still names the occurrence,
+                // so a container child boundary on either side of it can be resolved.
+                this.stampInlineOccurrence(lineBreak, containerAddress, inlineIndex, occurrence.type);
+                return lineBreak;
+            }
             case 'tab': {
                 // A presentation-only label. The canonical tab inline is not replaced by a literal tab character
                 // (amendment F04.7), and the label is not canonical content (amendment F06.4).
@@ -896,10 +1271,12 @@ export class FlowRenderer {
                     return null;
                 }
                 element.appendChild(glyph);
+                this.stampInlineOccurrence(element, containerAddress, inlineIndex, occurrence.type);
                 return element;
             }
             default:
-                return this.placeholder('', '[' + occurrence.type + ']');
+                return this.stampInlineOccurrence(
+                    this.placeholder('', '[' + occurrence.type + ']'), containerAddress, inlineIndex, occurrence.type);
         }
     }
 

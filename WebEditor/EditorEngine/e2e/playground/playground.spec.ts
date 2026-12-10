@@ -207,13 +207,18 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
 
     test('an empty paragraph is projected as an empty block, not omitted', async ({ page }) => {
         await clickCommand(page, 'sample', 'flow-basic');
+        // WE-M1.4-P.2b: an empty paragraph now carries the caret affordance, which is presentation-only and aria-hidden.
+        // The claim this case makes is unchanged - the block is present and holds no authored content - so the measure
+        // allows the affordance and still rejects any paragraph carrying authored text.
         const empty = await page.evaluate((selector: string) => {
             const stage = document.querySelector(selector) as HTMLElement;
             let paragraphs = 0;
             let emptyParagraphs = 0;
             for (const element of Array.from(stage.querySelectorAll('.we-paragraph'))) {
                 paragraphs += 1;
-                if (element.children.length === 0 && element.textContent === '') {
+                const presentationOnly = Array.from(element.children)
+                    .every((child) => child.getAttribute('aria-hidden') === 'true');
+                if (presentationOnly && element.textContent === '') {
                     emptyParagraphs += 1;
                 }
             }
@@ -1187,5 +1192,363 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
             await runOk(page, 'sample', 'flow-basic');
             expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
         });
+    });
+});
+
+test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
+    // Each test gets a fresh page, so a projection built by one case cannot answer another case's probe.
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+    });
+
+    async function runOk(page: import('@playwright/test').Page, command: string, argument?: string): Promise<void> {
+        const result = await clickCommand(page, command, argument);
+        expect(result.kind).toBe('outcome');
+        expect((result.outcome as Record<string, unknown>).ok).toBe(true);
+    }
+
+    // The fingerprinted URLs the page actually fetched. The artifact assertions below are made against what the browser
+    // really loaded, which is the only thing a claim about "the served browser artifact" can mean.
+    async function servedUrls(page: import('@playwright/test').Page): Promise<{ playground: string; browser: string }> {
+        const urls = await page.evaluate(() => {
+            const seen = (pattern: RegExp) => performance.getEntriesByType('resource')
+                .map((entry) => entry.name)
+                .find((name) => pattern.test(name)) ?? '';
+            return {
+                playground: seen(/\/js\/playground\/index[^/]*\.mjs$/),
+                browser: seen(/\/js\/browser\/index[^/]*\.mjs$/),
+            };
+        });
+        expect(urls.playground).not.toBe('');
+        expect(urls.browser).not.toBe('');
+        return urls;
+    }
+
+    /**
+     * Type one coordinate into the page's probe control and click the page's probe button.
+     *
+     * The inspect click is a sentinel, not part of the behaviour under test: two identical probe requests publish
+     * identical JSON, so the page's report area would not change and the wait would have nothing to observe.
+     */
+    async function probeReport(page: import('@playwright/test').Page, request: string): Promise<Record<string, unknown>> {
+        await page.locator('#we-playground-probe').fill(request);
+        await clickCommand(page, 'inspect');
+        await page.locator('[data-role="playground-command"][data-command="probe"]').first().click();
+        await expect.poll(() => report(page).then((value) => String(value.kind)), { timeout: 20_000 }).toBe('probe');
+        return await report(page);
+    }
+
+    function probeOf(envelope: Record<string, unknown>): Record<string, unknown> {
+        expect(envelope.kind).toBe('probe');
+        return envelope.probe as Record<string, unknown>;
+    }
+
+    // A one-block flow document carrying exactly the text under test, so the coordinate being probed is a fact about
+    // this document rather than about the sample set.
+    function singleParagraph(text: string): string {
+        return JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [{ text }] }] }],
+        });
+    }
+
+    test('the page offers a coordinate probe, and a request it cannot parse is refused', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+        await expect(page.locator('[data-role="playground-command"][data-command="probe"]')).toHaveCount(1);
+        await expect(page.locator('#we-playground-probe')).toHaveCount(1);
+        // A probe control is not an editing surface: nothing on the page becomes contenteditable because one exists.
+        expect(await page.evaluate(() => document.querySelectorAll('[contenteditable]').length)).toBe(0);
+
+        const empty = probeOf(await probeReport(page, ''));
+        expect(empty.ok).toBe(false);
+        expect(empty.code).toBe('playground.invalidPosition');
+        expect(empty.reason).toBe('no probe request was entered');
+        expect(empty.direction).toBe(null);
+
+        const malformed = probeOf(await probeReport(page, 'not json'));
+        expect(malformed.reason).toBe('the probe request is not JSON');
+
+        // Affinity is required at the bridge boundary: the layer does not choose a default side of a boundary.
+        const noAffinity = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":1}'));
+        expect(noAffinity.reason).toBe('the probe affinity must be upstream or downstream');
+        expect(noAffinity.ok).toBe(false);
+    });
+
+    test('DOM coordinates in the served projection become canonical coordinates', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+
+        // "The quick brown fox" is the first run of the first paragraph: root > section > p > span > text.
+        const ascii = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}'));
+        expect(ascii.ok).toBe(true);
+        expect(ascii.containerPath).toBe('sections/0, blocks/0');
+        expect(ascii.logicalOffset).toBe(5);
+        expect(ascii.domPath).toEqual([0, 0, 0, 0]);
+        expect(ascii.domOffset).toBe(5);
+        expect(ascii.nodeKind).toBe('run');
+        expect(ascii.nodeAddressable).toBe(true);
+        expect(ascii.caret).toBe(true);
+        expect(ascii.indexAvailable).toBe(true);
+        expect(Number(ascii.steps)).toBeGreaterThan(0);
+        expect(Number(ascii.delegatedCalls)).toBeGreaterThanOrEqual(1);
+
+        // The bold run starts at canonical 20 because the line break contributes one logical unit of its own, and the
+        // fox run ends at 19. These are the two spellings of one boundary, kept apart by affinity rather than snapped
+        // together.
+        const boldStart = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,2,0],"offset":0,"affinity":"downstream"}'));
+        expect(boldStart.logicalOffset).toBe(20);
+        const foxEnd = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":19,"affinity":"upstream"}'));
+        expect(foxEnd.logicalOffset).toBe(19);
+
+        // The fourth paragraph's last run starts at 23 (6+6+1+5+1+3+1), and the third paragraph's second text run
+        // starts at 11 because the tab is one logical unit: three code points into it is canonical 14.
+        const deferredStart = probeOf(await probeReport(page, '{"direction":"dom","path":[0,3,7,0],"offset":0,"affinity":"downstream"}'));
+        expect(deferredStart.logicalOffset).toBe(23);
+        expect(deferredStart.nodeKind).toBe('run');
+        const tabbed = probeOf(await probeReport(page, '{"direction":"dom","path":[0,2,2,0],"offset":3,"affinity":"downstream"}'));
+        expect(tabbed.containerPath).toBe('sections/0, blocks/2');
+        expect(tabbed.logicalOffset).toBe(14);
+
+        // A line break is owned by the projection and has no addressable interior, so it is refused rather than
+        // resolved to one of the boundaries beside it.
+        const lineBreak = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,1],"offset":0,"affinity":"downstream"}'));
+        expect(lineBreak.ok).toBe(false);
+        expect(lineBreak.code).toBe('playground.positionUnmappable');
+        expect(lineBreak.logicalOffset).toBe(null);
+    });
+
+    test('the empty paragraph affordance carries a coordinate both ways and never enters the export', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+
+        const affordance = probeOf(await probeReport(page, '{"direction":"dom","path":[0,1,0],"offset":0,"affinity":"downstream"}'));
+        expect(affordance.ok).toBe(true);
+        expect(affordance.containerPath).toBe('sections/0, blocks/1');
+        expect(affordance.logicalOffset).toBe(0);
+        expect(affordance.nodeKind).toBe('affordance');
+        expect(affordance.nodeAddressable).toBe(true);
+        expect(affordance.atContainerStart).toBe(true);
+        expect(affordance.atContainerEnd).toBe(true);
+
+        const back = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/1"],"offset":0,"affinity":"upstream"}'));
+        expect(back.ok).toBe(true);
+        expect(back.domPath).toEqual([0, 1, 0]);
+        expect(back.domOffset).toBe(0);
+        expect(back.nodeKind).toBe('affordance');
+
+        // The affordance is presentation-only: it is in the served DOM and absent from the canonical document the page
+        // offers for download.
+        await expect(page.locator('#we-playground-stage [data-we-role="caret-affordance"]')).toHaveCount(1);
+        const canonicalText = await downloadedText(page);
+        const canonical = JSON.parse(canonicalText) as {
+            sections: { id: string; blocks: { id: string; type?: string; content?: unknown[] }[] }[];
+        };
+        const p2 = canonical.sections[0].blocks.find((block) => block.id === 'p2');
+        expect(p2?.type).toBe('paragraph');
+        expect(p2?.content ?? []).toEqual([]);
+        // The affordance's own vocabulary appears nowhere in the canonical document the page offers.
+        expect(canonicalText).not.toContain('caret');
+
+        // An offset beyond the empty paragraph's length is refused; it is not clamped to the affordance.
+        const beyond = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/1"],"offset":1,"affinity":"downstream"}'));
+        expect(beyond.ok).toBe(false);
+        expect(beyond.logicalOffset).toBe(null);
+    });
+
+    test('affinity decides which of two equivalent boundary spellings is returned', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+
+        // Canonical 6 in the fourth paragraph is the boundary between "plain " and "italic".
+        const down = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/3"],"offset":6,"affinity":"downstream"}'));
+        expect(down.ok).toBe(true);
+        expect(down.domPath).toEqual([0, 3, 1, 0]);
+        expect(down.domOffset).toBe(0);
+        const up = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/3"],"offset":6,"affinity":"upstream"}'));
+        expect(up.ok).toBe(true);
+        expect(up.domPath).toEqual([0, 3, 0, 0]);
+        expect(up.domOffset).toBe(6);
+
+        // Beside an atomic inline item there is no text node to place a caret in, so the boundary is the paragraph
+        // element with a child index - and the two affinities still name different sides of the break.
+        const beforeBreak = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":19,"affinity":"downstream"}'));
+        expect(beforeBreak.domPath).toEqual([0, 0]);
+        expect(beforeBreak.domOffset).toBe(1);
+        expect(beforeBreak.nodeKind).toBe('container');
+        const afterBreak = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":20,"affinity":"upstream"}'));
+        expect(afterBreak.domPath).toEqual([0, 0]);
+        expect(afterBreak.domOffset).toBe(2);
+
+        // The container's own end: downstream names the child boundary after the last child, upstream names the end of
+        // the last text run. Both report the container end the engine reported.
+        const endDown = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":43,"affinity":"downstream"}'));
+        expect(endDown.domPath).toEqual([0, 0]);
+        expect(endDown.domOffset).toBe(3);
+        expect(endDown.atContainerEnd).toBe(true);
+        const endUp = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":43,"affinity":"upstream"}'));
+        expect(endUp.domPath).toEqual([0, 0, 2, 0]);
+        expect(endUp.domOffset).toBe(23);
+        expect(endUp.atContainerEnd).toBe(true);
+    });
+
+    test('a caret inside a grapheme cluster is refused with its bounds instead of snapped', async ({ page }) => {
+        await supplyDocument(page, singleParagraph('e\u0300x'));
+        await runOk(page, 'openSupplied');
+
+        // "e" plus a combining mark is one grapheme cluster, so canonical 1 is a real coordinate and not a caret.
+        const interior = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":1,"affinity":"downstream"}'));
+        expect(interior.ok).toBe(false);
+        expect(interior.code).toBe('playground.positionUnmappable');
+        expect(interior.reason).toBe('the offset is inside a grapheme cluster and is not a caret');
+        expect(interior.lowerBound).toBe(0);
+        expect(interior.upperBound).toBe(2);
+        expect(interior.logicalOffset).toBe(null);
+        expect(interior.domPath).toBe(null);
+
+        // The two legal carets around the cluster do resolve, and they are exactly the bounds the refusal reported.
+        const lower = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":0,"affinity":"downstream"}'));
+        expect(lower.ok).toBe(true);
+        expect(lower.domPath).toEqual([0, 0, 0, 0]);
+        expect(lower.domOffset).toBe(0);
+        const upper = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":2,"affinity":"downstream"}'));
+        expect(upper.ok).toBe(true);
+        expect(upper.domOffset).toBe(2);
+
+        // Nothing was written into the page while the coordinate was being refused.
+        expect(await page.locator('#we-playground-stage p span').first().textContent()).toBe('e\u0300x');
+    });
+
+    test('a DOM offset inside a surrogate pair is refused, and the pair counts once', async ({ page }) => {
+        await supplyDocument(page, singleParagraph('A\uD83D\uDE00B'));
+        await runOk(page, 'openSupplied');
+
+        // The text node holds four UTF-16 code units for three logical units, so offset 2 is the low surrogate: it is
+        // not a boundary at all, in either scale.
+        const interior = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}'));
+        expect(interior.ok).toBe(false);
+        expect(interior.code).toBe('playground.invalidPosition');
+        expect(interior.reason).toBe('the offset is inside a surrogate pair');
+        expect(interior.domOffset).toBe(null);
+        expect(interior.logicalOffset).toBe(null);
+
+        // Either side of the pair is a coordinate, and the pair contributes one to the canonical offset.
+        const before = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":1,"affinity":"downstream"}'));
+        expect(before.ok).toBe(true);
+        expect(before.logicalOffset).toBe(1);
+        const after = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":3,"affinity":"downstream"}'));
+        expect(after.ok).toBe(true);
+        expect(after.logicalOffset).toBe(2);
+    });
+
+    test('nodes the projection did not create, and paths it does not have, are refused', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+        const canonical = await downloadedText(page);
+
+        // A node injected inside the active root is inside the DOM and outside the projection. Root containment is
+        // not ownership, and the injected node carries the same attributes a real run carries.
+        await page.evaluate(() => {
+            const section = document.querySelector('#we-playground-stage div.we-flow div.we-section');
+            const injected = document.createElement('span');
+            injected.setAttribute('data-we-role', 'run');
+            injected.textContent = 'injected';
+            section?.appendChild(injected);
+        });
+
+        const foreign = probeOf(await probeReport(page, '{"direction":"dom","path":[0,4],"offset":0,"affinity":"downstream"}'));
+        expect(foreign.ok).toBe(false);
+        expect(foreign.code).toBe('playground.outsideProjection');
+        expect(foreign.reason).toBe('the node is not one this projection created');
+        expect(foreign.logicalOffset).toBe(null);
+
+        // A path with no node behind it is a different refusal from a node that is not owned.
+        const missing = probeOf(await probeReport(page, '{"direction":"dom","path":[0,9],"offset":0,"affinity":"downstream"}'));
+        expect(missing.ok).toBe(false);
+        expect(missing.reason).toBe('the request path does not name a node of the projection in force');
+
+        // The document in force is untouched by what was injected into its presentation.
+        expect(await downloadedText(page)).toBe(canonical);
+    });
+
+    test('the probe report is scalars only, inside the published budget, and does not accumulate index entries', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+
+        const envelope = await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}');
+        expect(Object.keys(envelope)).toEqual(['kind', 'probe']);
+        const probe = probeOf(envelope);
+        expect(Number(probe.responseBytes)).toBeGreaterThan(0);
+        expect(Number(probe.responseBytes)).toBeLessThanOrEqual(64 * 1024);
+
+        // Nothing about the DOM tree, the coordinate index or an engine handle crosses into the report the page shows.
+        const text = await reportText(page);
+        for (const forbidden of ['outerHTML', 'nodeValue', 'childNodes', 'snapshot:', 'provenance']) {
+            expect(text).not.toContain(forbidden);
+        }
+
+        // The index belongs to the projection, not to the number of probes: two refreshes rebuild it, and the retained
+        // inventory is the same size afterwards.
+        const first = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}'));
+        await runOk(page, 'refresh');
+        await runOk(page, 'refresh');
+        const after = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}'));
+        expect(after.indexAvailable).toBe(true);
+        expect(after.indexEntriesUsed).toBe(first.indexEntriesUsed);
+        expect(after.indexContainers).toBe(first.indexContainers);
+        expect(after.indexRuns).toBe(first.indexRuns);
+        expect(Number(after.indexEntriesUsed)).toBeLessThanOrEqual(Number(after.indexEntryAllowance));
+        expect(Number(after.indexEntryAllowance)).toBeGreaterThan(0);
+    });
+
+    test('the served artifacts carry the bridge, and the page loaded the fingerprinted ones', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+        const urls = await servedUrls(page);
+        // Blazor serves content-hashed copies, so the URL the browser resolved is not the published file name.
+        expect(urls.browser).not.toContain('index.mjs');
+        expect(urls.playground).not.toContain('index.mjs');
+
+        const markers = await page.evaluate(async ({ browserUrl, playgroundUrl }) => {
+            const text = async (url: string) => (await fetch(url, { cache: 'reload' })).text();
+            const browser = await text(browserUrl);
+            const playground = await text(playgroundUrl);
+            const bridgeOnly = 'the offset is inside a surrogate pair';
+            const probeOnly = 'no probe request was entered';
+            return {
+                browserCarriesBridge: browser.includes(bridgeOnly),
+                playgroundCarriesBridge: playground.includes(bridgeOnly),
+                playgroundCarriesProbe: playground.includes(probeOnly),
+                browserCarriesProbe: browser.includes(probeOnly),
+            };
+        }, { browserUrl: urls.browser, playgroundUrl: urls.playground });
+
+        // The bridge code is in the browser artifact the page loaded, and it is not duplicated inside the Playground
+        // artifact - the Playground reaches it through the shared module (D-P01-02 stays resolved).
+        expect(markers.browserCarriesBridge).toBe(true);
+        expect(markers.playgroundCarriesBridge).toBe(false);
+        expect(markers.playgroundCarriesProbe).toBe(true);
+        expect(markers.browserCarriesProbe).toBe(false);
+    });
+
+    test('round-trip equality holds in both directions (supplementary to the authored expectations above)', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+
+        const out = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":20,"affinity":"downstream"}'));
+        expect(out.ok).toBe(true);
+        const domPath = out.domPath as number[];
+        const domOffset = out.domOffset as number;
+        const back = probeOf(await probeReport(page, JSON.stringify({
+            direction: 'dom',
+            path: domPath,
+            offset: domOffset,
+            affinity: 'downstream',
+        })));
+        expect(back.containerPath).toBe('sections/0, blocks/0');
+        expect(back.logicalOffset).toBe(20);
+
+        // And the other way round: "under" spans canonical 13-18, so two code points into it is 15.
+        const there = probeOf(await probeReport(page, '{"direction":"dom","path":[0,3,3,0],"offset":2,"affinity":"upstream"}'));
+        expect(there.ok).toBe(true);
+        expect(there.logicalOffset).toBe(15);
+        const again = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/3"],"offset":15,"affinity":"upstream"}'));
+        expect(again.ok).toBe(true);
+        expect(again.domPath).toEqual([0, 3, 3, 0]);
+        expect(again.domOffset).toBe(2);
     });
 });

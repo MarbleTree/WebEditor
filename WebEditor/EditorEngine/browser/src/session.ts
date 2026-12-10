@@ -23,9 +23,11 @@
 import type { Snapshot, SnapshotResult } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress } from '../../src/traversal/types';
 import type { Finding } from '../../src/validation/diagnostics';
-import type { RenderOutcome, RenderFault } from './renderer';
+import type { RenderOutcome, RenderFault, ProvenanceKind } from './renderer';
 
 import { FlowRenderer } from './renderer';
+import { CoordinateBridge } from './bridge';
+import type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeIndexSummary } from './bridge';
 import { DiagnosticSummary, DiagnosticsCollector } from './diagnostics';
 import { PresentationAllowances, allowancesOf, capText, utf8Length } from './limits';
 import { PlaygroundCode, codeText } from './codes';
@@ -86,6 +88,13 @@ export class EditorSession {
     private readonly allowances: PresentationAllowances;
     private readonly renderer: FlowRenderer;
     private readonly diagnostics: DiagnosticsCollector;
+    /**
+     * P.2b: the coordinate bridge belongs to the session, not to the caller. It is constructed with the session's
+     * own fault-free effective allowance record, which is the only configuration it will consume (C03), and it
+     * owns one coordinate index per projection generation so the aggregate index accounting (C01) has a single
+     * owner across the whole projection.
+     */
+    private readonly bridge: CoordinateBridge;
 
     private snapshot: Snapshot | null = null;
     private snapshotGeneration = 0;
@@ -111,6 +120,7 @@ export class EditorSession {
         // payload size as well as projection size.
         this.diagnostics = new DiagnosticsCollector(this.allowances);
         this.renderer = new FlowRenderer(this.allowances);
+        this.bridge = new CoordinateBridge(this.engine, this.renderer, this.allowances);
     }
 
     /**
@@ -220,9 +230,12 @@ export class EditorSession {
         }
 
         // Commit. The validated candidate snapshot and its completed projection are adopted together, in one step, so
-        // there is no interval in which the session holds a document the page is not showing.
+        // there is no interval in which the session holds a document the page is not showing. The coordinate index
+        // for the new projection is built as part of the same commit; if it is refused, the projection is still
+        // adopted and still readable, and only coordinate conversion reports the refusal (P.2b section 8).
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
+        this.bridge.attach(created.snapshot, render);
 
         this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
             this.snapshotGeneration, render.projectionId);
@@ -263,7 +276,13 @@ export class EditorSession {
         if (this.snapshot === null) {
             return null;
         }
-        return this.renderer.render(this.snapshot);
+        const outcome = this.renderer.render(this.snapshot);
+        // A successful refresh retires the previous projection's handles and coordinate index; a refused refresh
+        // leaves both exactly as they were, because nothing was adopted.
+        if (outcome !== null && outcome.ok) {
+            this.bridge.attach(this.snapshot, outcome);
+        }
+        return outcome;
     }
 
     /**
@@ -290,6 +309,40 @@ export class EditorSession {
     /** The element this session's projection created for an address, or null when it is not part of it. */
     elementOf(address: SnapshotAddress): HTMLElement | null {
         return this.renderer.elementOf(address);
+    }
+
+    /**
+     * P.2b: the scalar ownership facts for one node, for a developer report.
+     *
+     * The provenance record itself is deliberately not handed out: it carries a canonical container address, which is
+     * engine-shaped and must not cross an interop boundary. These two scalars say whether the node is one this projection
+     * stamped and whether it carries a coordinate, which is all a bounded report can honestly claim about it.
+     */
+    nodeOwnershipOf(node: Node): { kind: ProvenanceKind; addressable: boolean } | null {
+        const provenance = this.renderer.provenanceOf(node);
+        return provenance === null ? null : { kind: provenance.kind, addressable: provenance.addressable };
+    }
+
+    /** P.2b: browser coordinate to canonical logical coordinate. See `CoordinateBridge.mapDomPosition`. */
+    mapDomPosition(node: Node, domOffset: number, affinity: BridgeAffinity,
+        projectionGeneration?: number): BridgeCoordinate | BridgeRefusal {
+        return this.bridge.mapDomPosition(node, domOffset, affinity, projectionGeneration);
+    }
+
+    /**
+     * P.2b: canonical logical coordinate to browser coordinate. See `CoordinateBridge.mapLogicalPosition`.
+     *
+     * The session supplies its own current snapshot rather than asking the caller for one: a snapshot is an engine-owned
+     * handle, and the host is not allowed to hold or transport one (directive section 11).
+     */
+    mapLogicalPosition(container: SnapshotAddress, offset: number, affinity: BridgeAffinity,
+        projectionGeneration?: number): BridgeCoordinate | BridgeRefusal {
+        return this.bridge.mapLogicalPosition(this.snapshot, container, offset, affinity, projectionGeneration);
+    }
+
+    /** P.2b: the scalar shape of the current coordinate index, including its aggregate accounting inventory. */
+    coordinateIndexSummary(): BridgeIndexSummary | null {
+        return this.bridge.indexSummary();
     }
 
     /**
@@ -357,6 +410,7 @@ export class EditorSession {
             return false;
         }
         this.disposed = true;
+        this.bridge.detach();
         this.renderer.dispose();
         this.diagnostics.clear();
         this.snapshot = null;

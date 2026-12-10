@@ -10,7 +10,7 @@
 
 // @vitest-environment jsdom
 import { describe, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot } from '../../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition } from '../../src/index';
 import { EditorSession, EngineModule } from '../src/index';
 import { FlowRenderer } from '../src/renderer';
 import { DiagnosticsCollector } from '../src/diagnostics';
@@ -25,7 +25,7 @@ import {
     capText,
 } from '../src/limits';
 
-const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot };
+const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition };
 
 const ALL_KEYS = [
     'maxImportBytes',

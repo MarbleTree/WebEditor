@@ -58,6 +58,12 @@
                     disabled="@(_playground is null)" @onclick="ExportAsync">Export canonical DJSON</button>
             <button type="button" data-role="playground-command" data-command="inspect"
                     disabled="@(_playground is null)" @onclick="InspectAsync">Inspect canonical JSON</button>
+
+            @* P.2b: one coordinate probe. The page only clicks the button - the browser layer reads the request from
+               this page's own control and publishes a scalar report, so no coordinate travels through C# on the way
+               in and no DOM node, provenance record, coordinate index or engine handle travels on the way out. *@
+            <button type="button" data-role="playground-command" data-command="probe"
+                    disabled="@(_playground is null)" @onclick="ProbeAsync">Probe a coordinate</button>
             <button type="button" data-role="playground-command" data-command="diagnostics"
                     disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Show diagnostics</button>
             <button type="button" data-role="playground-command" data-command="detach"
@@ -74,6 +80,13 @@
            the file, so an oversized document costs a stat rather than a decode. *@
         <label class="we-playground-file-label" for="@FileInputId">Canonical DJSON file to open</label>
         <input type="file" id="@FileInputId" class="we-playground-file" data-role="playground-file" />
+
+        @* P.2b: the coordinate-probe request. Owned and read by the browser layer (PROBE_INPUT_ID), like the open
+           control: no @bind, because a bind would put a server round trip in front of every coordinate the developer
+           types. The request is a JSON coordinate, never a document. *@
+        <label class="we-playground-probe-label" for="@ProbeInputId">Coordinate probe request (JSON)</label>
+        <input type="text" id="@ProbeInputId" class="we-playground-probe" data-role="playground-probe"
+               spellcheck="false" />
 
         <pre class="we-playground-report" data-role="playground-report">@(_report)</pre>
 
@@ -109,6 +122,11 @@
 
     // R1 F04: the file chooser this page offers, named here and handed to the browser layer so the id has one owner.
     private const string FileInputId = "we-playground-file";
+
+    // P.2b: the coordinate-probe request control. Named here for the same reason as the file chooser - one owner for
+    // the id - but unlike the file control this page never passes it anywhere: the browser layer reads the element
+    // itself, which is what keeps a coordinate from crossing the interop boundary in either direction.
+    private const string ProbeInputId = "we-playground-probe";
 
     private static readonly string[] StatusFields =
     [
@@ -219,6 +237,7 @@
     private async Task SampleAsync(string sampleName) => await RunAsync("sample", sampleName);
     private async Task RefreshCommandAsync() => await RunAsync("refresh", null);
     private async Task InspectAsync() => await RunAsync("inspect", null);
+    private async Task ProbeAsync() => await RunAsync("probe", null);
     private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
 
     private async Task ExportAsync()

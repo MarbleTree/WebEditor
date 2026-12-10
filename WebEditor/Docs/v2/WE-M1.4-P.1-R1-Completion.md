@@ -220,8 +220,9 @@ minimum of 4 KiB below which configuration is rejected (C03). See `WE-M1.4-P.2-C
 **Addendum (WE-M1.4-P.2a, 2026-12-10 — not a correction).** The table above remains the R1 allowance set and its approved
 ceilings are unchanged. P.2a adds two further approved presentation allowances to the same effective record —
 `maxBridgeIndexEntries` (default 20,000, ceiling 100,000) and `maxConversionSteps` (default 4,096, ceiling 65,536) — so the
-complete set is nine keys, and it confirms that `maxSelectionEndpoints` is **not** a key: a selection has exactly two endpoints
-and no configuration can make a third legal. See `WE-M1.4-P.2-ImplementationPlan.md` §7.1 and `WE-M1.4-P.2a-Completion.md` §7.
+complete set is **ten keys** (`WE-M1.4-P.2b` C04 corrects this sentence, which read "nine" when written), and it confirms that
+`maxSelectionEndpoints` is **not** a key: a selection has exactly two endpoints and no configuration can make a third legal.
+See `WE-M1.4-P.2-ImplementationPlan.md` §7.1 and `WE-M1.4-P.2a-Completion.md` §7.
 
 ## 5. Verification
 

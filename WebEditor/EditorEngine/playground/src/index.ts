@@ -18,7 +18,7 @@
 // control. R1 (F06) puts the aggregate response budget on the diagnostic envelope as well as on the records inside it.
 
 import { EngineModule, isEngineModule, utf8Length, DEFAULT_ALLOWANCES, capText, PlaygroundCode, codeText } from '../../browser/src/index';
-import { PlaygroundHost, HostOutcome, HostSummary, fitFindingsList, fitTextResponse, wrapperBytes } from './host';
+import { PlaygroundHost, HostOutcome, HostSummary, ProbeReport, fitFindingsList, fitTextResponse, wrapperBytes } from './host';
 
 /** The one host the page drives. A page has one Playground, so a second attach of the same page reuses it. */
 let host: PlaygroundHost | null = null;
@@ -292,6 +292,7 @@ export async function wePlaygroundCommand(
     | { kind: 'export'; ok: boolean; bytes: number; chars: number; preview: string; previewChars: number; previewTruncated: boolean; name: string; downloadUrl: string | null; findings: string[]; findingsOmitted: number; responseBytes: number }
     | { kind: 'inspect'; inspect: InspectorOutcomeShape }
     | { kind: 'samples'; samples: { name: string; description: string }[] }
+    | { kind: 'probe'; probe: ProbeReport }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
     | { kind: 'refusal'; code: string; detail: string; detailTruncated: boolean }
 > {
@@ -447,6 +448,11 @@ export async function wePlaygroundCommand(
             return { kind: 'outcome', outcome: host.bindFileInput(argument) };
         case 'openFile':
             return { kind: 'outcome', outcome: await host.openFile() };
+        case 'probe':
+            // P.2b: one coordinate probe. The page only clicks the button - the request is read from the page's own
+            // control and the report is scalars only, so no coordinate comes in through C# and no node, provenance
+            // record, coordinate index or engine handle goes out (directive section 11).
+            return { kind: 'probe', probe: host.probe() };
         case 'diagnostics': {
             // R1 F06: the records stay an array for the page, and the scalars beside them say what the budget left out.
             const report = host.diagnosticsReport();

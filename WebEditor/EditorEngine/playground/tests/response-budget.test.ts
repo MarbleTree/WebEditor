@@ -10,16 +10,16 @@
 // budget checked only with the helper that implements it cannot discover that the helper is wrong.
 
 import { describe, beforeEach, afterEach, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount } from '../../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition } from '../../src/index';
 import { wePlaygroundAttach, wePlaygroundCommand } from '../src/index';
 import {
     DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,
     allowancesOf, serializedBytes,
 } from '../../browser/src/index';
-import { PlaygroundHost, fitFindingsList, fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
+import { PlaygroundHost, fitFindingsList, fitTextResponse, fitProbeReport, OUTCOME_WRAPPER_BYTES } from '../src/host';
 
 const ENGINE_URL = '../../src/index';
-const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount };
+const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition };
 const BUDGET = DEFAULT_ALLOWANCES.maxInteropResponseBytes;
 
 /** How much of the canonical text the export response may show. The downloaded file is never cut. */
@@ -128,6 +128,7 @@ describe('the supported interop response budget (CP0 C03)', () => {
             await run('export'),
             await run('inspect'),
             await run('diagnostics'),
+            await run('probe'),
             await run('no-such-command'),
             await run('open', null),
         ];
@@ -237,6 +238,72 @@ describe('complete response envelopes (CP0 C03)', () => {
         // same kind instead of an oversized one.
         const fixedOnly = { text: '', charsOmitted: 0, responseBytes: 0 };
         expect(fitTextResponse(fixedOnly, 16, OUTCOME_WRAPPER_BYTES)).toBe(false);
+    });
+
+    test('a probe report is capped field by field, and its published figure bounds the envelope', async () => {
+        // The report starts as the real one the layer publishes for a refused request, so the shape under test is the
+        // published shape rather than a hand-written approximation of it.
+        const base = await run('probe');
+        if (base.kind !== 'probe') {
+            throw new Error('expected a probe envelope, got ' + base.kind);
+        }
+        const report = base.probe;
+
+        // Every variable field is pushed past its own allowance at once: the reason line and the canonical container
+        // path past the per-record diagnostic allowance, the child-index path past its published maximum entry count.
+        const bound = DEFAULT_ALLOWANCES.maxDiagnosticPayloadChars;
+        report.reason = 'z'.repeat(bound + 500);
+        report.containerPath = 'c'.repeat(bound + 500);
+        report.domPath = Array.from({ length: 70 }, (_, index) => index);
+
+        fitProbeReport(report, BUDGET, bound);
+
+        expect(report.reason.length).toBe(bound);
+        expect(report.reasonTruncated).toBe(true);
+        if (report.containerPath === null) {
+            throw new Error('the container path should have been capped, not dropped');
+        }
+        expect(report.containerPath.length).toBe(bound);
+        expect(report.containerPathTruncated).toBe(true);
+        if (report.domPath === null) {
+            throw new Error('the child-index path should have been capped, not dropped');
+        }
+        expect(report.domPath.length).toBe(64);
+        expect(report.domPathTruncated).toBe(true);
+
+        // The independent encoder confirms the message really is no larger than the published figure, and the figure
+        // is inside the budget.
+        const measured = wireBytes({ kind: 'probe', probe: report });
+        expect(measured).toBeLessThanOrEqual(report.responseBytes);
+        expect(report.responseBytes).toBeLessThanOrEqual(BUDGET);
+    });
+
+    test('a probe report that cannot fit even when capped drops its variable fields and keeps the scalars', async () => {
+        const base = await run('probe');
+        if (base.kind !== 'probe') {
+            throw new Error('expected a probe envelope, got ' + base.kind);
+        }
+        const report = base.probe;
+        const bound = DEFAULT_ALLOWANCES.maxDiagnosticPayloadChars;
+        report.reason = 'z'.repeat(bound);
+        report.containerPath = 'c'.repeat(bound);
+        report.domPath = Array.from({ length: 64 }, (_, index) => index);
+
+        // A budget far below the fixed part: the three variable fields are dropped, and the fields that say what
+        // happened - the code, the accounting, the allowances - survive untouched.
+        const code = report.code;
+        const entryAllowance = report.indexEntryAllowance;
+        fitProbeReport(report, 64, bound);
+
+        expect(report.reason).toBe('');
+        expect(report.reasonTruncated).toBe(true);
+        expect(report.containerPath).toBeNull();
+        expect(report.containerPathTruncated).toBe(true);
+        expect(report.domPath).toBeNull();
+        expect(report.domPathTruncated).toBe(true);
+        expect(report.code).toBe(code);
+        expect(report.indexEntryAllowance).toBe(entryAllowance);
+        expect(wireBytes({ kind: 'probe', probe: report })).toBeLessThanOrEqual(report.responseBytes);
     });
 
     test('an inspector view that exceeds the byte allowance is cut to bytes, not to characters', async () => {

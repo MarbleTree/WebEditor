@@ -30,9 +30,9 @@
 // editor runtime per page.
 import {
     EditorSession, EngineModule, isEngineModule, PLAYGROUND_ROOT,
-    DEFAULT_ALLOWANCES, PresentationAllowances, capText, escapeByteFor, serializedBytes,
+    DEFAULT_ALLOWANCES, PresentationAllowances, capText, escapeByteFor, serializedBytes, utf8Length,
     RENDERER_STYLESHEET, STYLESHEET_MARKER,
-    PlaygroundCode, codeText,
+    PlaygroundCode, codeText, BridgeAffinity,
 } from '../../browser/src/index';
 import { projectInspectorJson, InspectorOutcome, inspectorCodeText } from './inspectorJson';
 import { SAMPLE_NAMES, SAMPLE_DESCRIPTIONS, sampleText } from './samples';
@@ -55,6 +55,24 @@ export const OPEN_INPUT_ID = 'we-playground-open';
 export const FILE_INPUT_ID = 'we-playground-file';
 
 /**
+ * P.2b: the page's coordinate-probe control.
+ *
+ * Named here for the same reason as the other two controls this layer reads: the request is a coordinate, and reading
+ * it here keeps the bridge call inside the browser layer (AD-P03) - the page only names the element and clicks the
+ * button. What comes back is a scalar report: no DOM node, no provenance record, no coordinate index and no engine
+ * handle is ever published across the interop boundary (directive section 11).
+ */
+export const PROBE_INPUT_ID = 'we-playground-probe';
+
+/**
+ * P.2b: the longest child-index path a probe report may carry.
+ *
+ * A projected tree can be as deep as the node allowance, so the path is bounded on its own rather than being left to
+ * the aggregate response budget alone, and the cut is reported rather than left to the reader's guess.
+ */
+const PROBE_PATH_MAX_ENTRIES = 64;
+
+/**
  * The widest a JSON number for a safe integer can be. `fitFindings` reserves two of these because the two counters
  * it writes (`findingsOmitted`, `responseBytes`) are not known when the envelope is measured.
  */
@@ -66,6 +84,9 @@ const COUNTER_DIGITS = 19;
  * Exported so verification can state the envelope cost rather than assume it away.
  */
 export const OUTCOME_WRAPPER_BYTES = wrapperBytes('outcome', 'outcome');
+
+/** CP0 C03: the fixed cost of the `{ kind: 'probe', probe: ... }` envelope a coordinate report is published inside. */
+export const PROBE_WRAPPER_BYTES = wrapperBytes('probe', 'probe');
 
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
@@ -124,6 +145,71 @@ export interface HostSummary {
     /** True while this host holds a claimed root in the engine's registry. */
     engineRootRegistered: boolean;
 }
+
+/**
+ * P.2b: a bounded coordinate-probe report.
+ *
+ * Every field is a scalar. The two coordinate sides are named by what they are - a canonical container path spelled
+ * out as text and a browser child-index path - rather than by the things they address, because a DOM node, a provenance
+ * record, a coordinate index and an engine handle must not be serialized across the interop boundary. The accounting
+ * fields beside them are the bridge's own charged-step and aggregate-entry figures, so a developer can see the gate a
+ * refusal came from without the report becoming a dump of internal state.
+ */
+export interface ProbeReport {
+    ok: boolean;
+    /** Which conversion ran, or null when the request never reached one. */
+    direction: 'domToLogical' | 'logicalToDom' | null;
+    /** The Playground code when the bridge refused, otherwise null. */
+    code: string | null;
+    /** The bridge's own machine-readable reason, capped to the diagnostic payload allowance. */
+    reason: string;
+    reasonTruncated: boolean;
+    /** The canonical side: each structural step spelled `container/index`, joined with `, `. */
+    containerPath: string | null;
+    containerPathTruncated: boolean;
+    logicalOffset: number | null;
+    /** The browser side: the child-index path from the projected root, and the DOM offset within that node. */
+    domPath: number[] | null;
+    domPathTruncated: boolean;
+    domOffset: number | null;
+    /** The renderer's provenance kind for the resolved node, and whether it carries a coordinate. */
+    nodeKind: string | null;
+    nodeAddressable: boolean | null;
+    /** The affinity the conversion resolved with, as the bridge understood it. */
+    affinity: string | null;
+    /** The engine's own caret answer for the canonical coordinate. */
+    caret: boolean | null;
+    atContainerStart: boolean | null;
+    atContainerEnd: boolean | null;
+    /** The grapheme cluster around the coordinate, in logical offsets, when the engine reports one. */
+    graphemeStartOffset: number | null;
+    graphemeEndOffset: number | null;
+    /** The nearest addressable coordinates the bridge reported instead of snapping, and the budget figures. */
+    lowerBound: number | null;
+    upperBound: number | null;
+    limit: number | null;
+    counted: number | null;
+    /** Conversion-work accounting for this one conversion (plan section 7.1, C02). */
+    steps: number;
+    delegatedCalls: number;
+    stepAllowance: number;
+    /** The coordinate index's aggregate accounting (plan section 7.1, C01). */
+    indexAvailable: boolean;
+    indexContainers: number;
+    indexRuns: number;
+    indexAddressableNodes: number;
+    indexPairEntries: number;
+    indexEntriesUsed: number;
+    indexEntryAllowance: number;
+    /** R1 F06: serialized size of this report as published, including the envelope around it. */
+    responseBytes: number;
+}
+
+/** P.2b: the closed shape of a parsed probe request. */
+type ProbeRequest =
+    | { ok: false; code: PlaygroundCode; reason: string }
+    | { ok: true; direction: 'domToLogical'; path: number[]; offset: number; affinity: BridgeAffinity }
+    | { ok: true; direction: 'logicalToDom'; path: { container: string; index: number }[]; offset: number; affinity: BridgeAffinity };
 
 export class PlaygroundHost {
     private readonly engine: EngineModule;
@@ -355,6 +441,342 @@ export class PlaygroundHost {
         return projectInspectorJson(exported.text, this.session.presentationAllowances().maxInspectorChars);
     }
     /**
+     * P.2b: run one coordinate probe and publish a bounded scalar report.
+     *
+     * The request is read from the page's own control, exactly like the supplied-document and file controls, so no
+     * coordinate travels through C# on the way in and no node, index or handle travels on the way out. The bridge does
+     * all of the coordinate work; this layer only turns its result into scalars and bounds the report.
+     */
+    probe(): ProbeReport {
+        const control = document.getElementById(PROBE_INPUT_ID) as HTMLInputElement | null;
+        const request = control === null ? '' : control.value;
+        return this.probeText(request);
+    }
+
+    private probeText(request: string): ProbeReport {
+        const allowances = this.session.presentationAllowances();
+        const report: ProbeReport = {
+            ok: false,
+            direction: null,
+            code: null,
+            reason: '',
+            reasonTruncated: false,
+            containerPath: null,
+            containerPathTruncated: false,
+            logicalOffset: null,
+            domPath: null,
+            domPathTruncated: false,
+            domOffset: null,
+            nodeKind: null,
+            nodeAddressable: null,
+            affinity: null,
+            caret: null,
+            atContainerStart: null,
+            atContainerEnd: null,
+            graphemeStartOffset: null,
+            graphemeEndOffset: null,
+            lowerBound: null,
+            upperBound: null,
+            limit: null,
+            counted: null,
+            steps: 0,
+            delegatedCalls: 0,
+            stepAllowance: allowances.maxConversionSteps,
+            indexAvailable: false,
+            indexContainers: 0,
+            indexRuns: 0,
+            indexAddressableNodes: 0,
+            indexPairEntries: 0,
+            indexEntriesUsed: 0,
+            indexEntryAllowance: allowances.maxBridgeIndexEntries,
+            responseBytes: 0,
+        };
+
+        // The index inventory is reported whatever the conversion decides, so a developer can tell an unavailable index
+        // from an unavailable coordinate without asking the layer for its internals.
+        const index = this.session.coordinateIndexSummary();
+        if (index !== null) {
+            report.indexAvailable = index.available;
+            report.indexContainers = index.containers;
+            report.indexRuns = index.runs;
+            report.indexAddressableNodes = index.addressableNodes;
+            report.indexPairEntries = index.pairIndexEntries;
+            report.indexEntriesUsed = index.entriesUsed;
+            report.indexEntryAllowance = index.entryAllowance;
+        }
+
+        const parsed = this.parseProbe(request);
+        if (!parsed.ok) {
+            report.code = codeText(parsed.code);
+            report.reason = parsed.reason;
+            this.fitProbe(report);
+            return report;
+        }
+        report.direction = parsed.direction;
+        report.affinity = parsed.affinity;
+
+        if (parsed.direction === 'domToLogical') {
+            const node = this.nodeFromPath(parsed.path);
+            if (node === null) {
+                // The request does not name a node of the projection in force. The bridge is not asked about a node this
+                // layer could not resolve, and nothing is guessed at a nearby path.
+                report.code = codeText('outsideProjection');
+                report.reason = 'the request path does not name a node of the projection in force';
+                this.fitProbe(report);
+                return report;
+            }
+            const converted = this.session.mapDomPosition(node, parsed.offset, parsed.affinity);
+            if (!converted.ok) {
+                report.code = codeText(converted.code);
+                report.reason = converted.reason;
+                report.steps = converted.steps;
+                report.delegatedCalls = converted.delegatedCalls;
+                report.limit = converted.limit;
+                report.counted = converted.counted;
+                report.lowerBound = converted.lowerBound;
+                report.upperBound = converted.upperBound;
+                this.fitProbe(report);
+                return report;
+            }
+            const path = this.pathFromRoot(converted.node);
+            if (path === null) {
+                // The bridge proved this node connected before handing it back, so an unreachable node means the
+                // projection changed underneath the conversion. Refused rather than reported as a coordinate.
+                report.code = codeText('projectionStale');
+                report.reason = 'the resolved node is no longer reachable from the projected root';
+                this.fitProbe(report);
+                return report;
+            }
+            report.ok = true;
+            report.containerPath = this.containerPathOf(converted.container.path);
+            report.logicalOffset = converted.logicalOffset;
+            report.domPath = path.path;
+            report.domPathTruncated = path.truncated;
+            report.domOffset = converted.domOffset;
+            const ownership = this.session.nodeOwnershipOf(converted.node);
+            report.nodeKind = ownership === null ? null : ownership.kind;
+            report.nodeAddressable = ownership === null ? null : ownership.addressable;
+            report.caret = converted.caret;
+            report.atContainerStart = converted.atContainerStart;
+            report.atContainerEnd = converted.atContainerEnd;
+            report.graphemeStartOffset = converted.graphemeStartOffset;
+            report.graphemeEndOffset = converted.graphemeEndOffset;
+            report.steps = converted.steps;
+            report.delegatedCalls = converted.delegatedCalls;
+            this.fitProbe(report);
+            return report;
+        }
+
+        // The canonical side is addressed by the snapshot in force, which this layer qualifies itself: a snapshot is an
+        // engine-owned handle, so the developer names only the structural path (directive section 11).
+        const snapshotIdentity = this.session.summary().snapshotIdentity;
+        if (snapshotIdentity === null) {
+            report.code = codeText('sessionDisposed');
+            report.reason = 'the session holds no document to address';
+            this.fitProbe(report);
+            return report;
+        }
+        const container = { snapshotId: snapshotIdentity, path: parsed.path };
+        const converted = this.session.mapLogicalPosition(container, parsed.offset, parsed.affinity);
+        if (!converted.ok) {
+            report.code = codeText(converted.code);
+            report.reason = converted.reason;
+            report.steps = converted.steps;
+            report.delegatedCalls = converted.delegatedCalls;
+            report.limit = converted.limit;
+            report.counted = converted.counted;
+            report.lowerBound = converted.lowerBound;
+            report.upperBound = converted.upperBound;
+            this.fitProbe(report);
+            return report;
+        }
+        const path = this.pathFromRoot(converted.node);
+        if (path === null) {
+            report.code = codeText('projectionStale');
+            report.reason = 'the resolved node is no longer reachable from the projected root';
+            this.fitProbe(report);
+            return report;
+        }
+        report.ok = true;
+        report.containerPath = this.containerPathOf(converted.container.path);
+        report.logicalOffset = converted.logicalOffset;
+        report.domPath = path.path;
+        report.domPathTruncated = path.truncated;
+        report.domOffset = converted.domOffset;
+        const ownership = this.session.nodeOwnershipOf(converted.node);
+        report.nodeKind = ownership === null ? null : ownership.kind;
+        report.nodeAddressable = ownership === null ? null : ownership.addressable;
+        report.caret = converted.caret;
+        report.atContainerStart = converted.atContainerStart;
+        report.atContainerEnd = converted.atContainerEnd;
+        report.graphemeStartOffset = converted.graphemeStartOffset;
+        report.graphemeEndOffset = converted.graphemeEndOffset;
+        report.steps = converted.steps;
+        report.delegatedCalls = converted.delegatedCalls;
+        this.fitProbe(report);
+        return report;
+    }
+
+    /**
+     * P.2b: parse the probe request the page's control holds.
+     *
+     * The grammar is closed and the request is measured before it is parsed, the way an oversized import is: a request
+     * that cannot fit the response budget cannot produce a report that fits it either, and refusing it costs no work.
+     */
+    private parseProbe(request: string): ProbeRequest {
+        if (request === '') {
+            return { ok: false, code: 'invalidPosition', reason: 'no probe request was entered' };
+        }
+        if (utf8Length(request) > this.responseBudget()) {
+            return { ok: false, code: 'oversizeImport',
+                reason: 'the probe request exceeds the interop response budget and was not parsed' };
+        }
+        let value: unknown;
+        try {
+            value = JSON.parse(request);
+        } catch {
+            return { ok: false, code: 'invalidPosition', reason: 'the probe request is not JSON' };
+        }
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+            return { ok: false, code: 'invalidPosition', reason: 'the probe request is not an object' };
+        }
+        const record = value as Record<string, unknown>;
+        const direction = record.direction;
+        if (direction !== 'dom' && direction !== 'logical') {
+            return { ok: false, code: 'invalidPosition', reason: 'the probe request needs direction dom or logical' };
+        }
+        const rawPath = record.path;
+        if (!Array.isArray(rawPath) || rawPath.length > PROBE_PATH_MAX_ENTRIES) {
+            return { ok: false, code: 'invalidPosition',
+                reason: 'the probe request path must be an array of at most ' + PROBE_PATH_MAX_ENTRIES + ' entries' };
+        }
+        const offset = record.offset;
+        if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+            return { ok: false, code: 'invalidPosition', reason: 'the probe offset is not a non-negative safe integer' };
+        }
+        const affinity = record.affinity;
+        if (affinity !== 'upstream' && affinity !== 'downstream') {
+            return { ok: false, code: 'invalidPosition', reason: 'the probe affinity must be upstream or downstream' };
+        }
+        if (direction === 'dom') {
+            const path: number[] = [];
+            for (const entry of rawPath) {
+                if (typeof entry !== 'number' || !Number.isSafeInteger(entry) || entry < 0) {
+                    return { ok: false, code: 'invalidPosition',
+                        reason: 'a dom path entry is not a non-negative child index' };
+                }
+                path.push(entry);
+            }
+            return { ok: true, direction: 'domToLogical', path, offset, affinity };
+        }
+        // The canonical side is spelled the way the engine spells it - one `container/index` step per entry - so the
+        // request can be checked against the structural address without this layer inventing a second address grammar.
+        const path: { container: string; index: number }[] = [];
+        for (const entry of rawPath) {
+            if (typeof entry !== 'string' || entry.length === 0 || entry.length > PROBE_PATH_MAX_ENTRIES) {
+                return { ok: false, code: 'invalidPosition', reason: 'a logical path entry is not a structural segment' };
+            }
+            const split = entry.lastIndexOf('/');
+            const container = split < 0 ? '' : entry.slice(0, split);
+            const indexText = split < 0 ? '' : entry.slice(split + 1);
+            if (container === '' || !/^[0-9]+$/.test(indexText)) {
+                return { ok: false, code: 'invalidPosition',
+                    reason: 'a logical path entry must be spelled container/index' };
+            }
+            const index = Number(indexText);
+            if (!Number.isSafeInteger(index) || index < 0) {
+                return { ok: false, code: 'invalidPosition', reason: 'a logical path index is not a safe child index' };
+            }
+            path.push({ container, index });
+        }
+        return { ok: true, direction: 'logicalToDom', path, offset, affinity };
+    }
+
+    /**
+     * P.2b: the node a child-index path names, or null when it names none.
+     *
+     * The walk starts at the projection in force, so a path can only ever address a node this projection created; a
+     * text node has no children, which is what makes a path that tries to descend into one refuse on its own terms.
+     */
+    private nodeFromPath(path: number[]): Text | HTMLElement | null {
+        const root = this.session.projectedRoot();
+        if (root === null) {
+            return null;
+        }
+        let current: Node = root;
+        for (const entry of path) {
+            const child = current.childNodes.item(entry);
+            if (child === null) {
+                return null;
+            }
+            current = child;
+        }
+        // The root is an element and every projected child is either an element or a text node, so a path that resolves
+        // at all resolves to one of the two node kinds the bridge accepts.
+        return current as Text | HTMLElement;
+    }
+
+    /**
+     * P.2b: the canonical container path as text, spelled the way the engine spells it.
+     *
+     * A snapshot address is engine-shaped and must not be serialized across the interop boundary, so the report carries
+     * the same information as a plain string: every structural step as `container/index`, in order.
+     */
+    private containerPathOf(path: readonly { container: string; index: number }[]): string {
+        const parts: string[] = [];
+        for (const step of path) {
+            parts.push(step.container + '/' + step.index);
+        }
+        return parts.join(', ');
+    }
+
+    /**
+     * P.2b: the child-index path from the projected root to one node, which is how a browser coordinate is named
+     * without naming the node.
+     *
+     * The walk goes up to the root and never past it, so a disconnected or foreign node has no path at all rather than a
+     * plausible-looking one. The path is cut to the published maximum with the cut reported.
+     */
+    private pathFromRoot(node: Node): { path: number[]; truncated: boolean } | null {
+        const root = this.session.projectedRoot();
+        if (root === null) {
+            return null;
+        }
+        const reversed: number[] = [];
+        let current: Node | null = node;
+        let hops = 0;
+        while (current !== null && current !== root) {
+            const parent: Node | null = current.parentNode;
+            if (parent === null) {
+                return null;
+            }
+            const children = parent.childNodes;
+            let index = -1;
+            for (let position = 0; position < children.length; position += 1) {
+                if (children.item(position) === current) {
+                    index = position;
+                    break;
+                }
+            }
+            if (index < 0) {
+                return null;
+            }
+            reversed.push(index);
+            current = parent;
+            hops += 1;
+            if (hops > 4096) {
+                return null;
+            }
+        }
+        if (current !== root) {
+            return null;
+        }
+        reversed.reverse();
+        const truncated = reversed.length > PROBE_PATH_MAX_ENTRIES;
+        return { path: truncated ? reversed.slice(0, PROBE_PATH_MAX_ENTRIES) : reversed, truncated };
+    }
+
+    /**
      * Re-project the current document.
      *
      * The snapshot generation does not move; the projection generation does, which is the F05 rule: handles from the
@@ -464,6 +886,11 @@ export class PlaygroundHost {
     /** The aggregate budget every response this layer publishes is measured against (R1 F06). */
     responseBudget(): number {
         return this.session.presentationAllowances().maxInteropResponseBytes;
+    }
+
+    /** P.2b: trim a coordinate report to the aggregate response budget. */
+    private fitProbe(report: ProbeReport): void {
+        fitProbeReport(report, this.responseBudget(), this.session.presentationAllowances().maxDiagnosticPayloadChars);
     }
 
     /**
@@ -773,6 +1200,44 @@ export function fitTextResponse(
     envelope.text = envelope.text.slice(0, cut);
     envelope.responseBytes = overhead + used;
     return overhead <= budget;
+}
+
+/**
+ * P.2b: trim a coordinate report to the aggregate response budget.
+ *
+ * Three fields can vary: the bridge's reason line and the canonical container path, both bounded by the per-record
+ * diagnostic allowance, and the child-index path, bounded by its own published maximum. If the report still does not
+ * fit, those three are dropped and the measurement is taken again - the scalars that say what happened (the code, the
+ * offsets, the accounting) are never the part that gets removed, and the removal is reported.
+ *
+ * The counter written after the measurement is reserved at its widest, so the figure published is an upper bound on the
+ * envelope as published rather than an estimate of it.
+ */
+export function fitProbeReport(report: ProbeReport, budget: number, diagnosticBound: number): void {
+    const cappedReason = capText(report.reason, diagnosticBound);
+    report.reason = cappedReason.text;
+    report.reasonTruncated = cappedReason.truncated;
+    if (report.containerPath !== null) {
+        const cappedPath = capText(report.containerPath, diagnosticBound);
+        report.containerPath = cappedPath.text;
+        report.containerPathTruncated = cappedPath.truncated;
+    }
+    if (report.domPath !== null && report.domPath.length > PROBE_PATH_MAX_ENTRIES) {
+        report.domPath = report.domPath.slice(0, PROBE_PATH_MAX_ENTRIES);
+        report.domPathTruncated = true;
+    }
+
+    if (serializedBytes(report) + 2 * COUNTER_DIGITS + PROBE_WRAPPER_BYTES <= budget) {
+        report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + PROBE_WRAPPER_BYTES;
+        return;
+    }
+    report.reason = '';
+    report.reasonTruncated = true;
+    report.containerPath = null;
+    report.containerPathTruncated = true;
+    report.domPath = null;
+    report.domPathTruncated = true;
+    report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + PROBE_WRAPPER_BYTES;
 }
 
 /** The allowances the host was built with, so the page can show what it is enforcing. */

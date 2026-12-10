@@ -26,9 +26,10 @@ public class PlaygroundTests
 
     // The commands the panel offers before the Playground module has answered anything. The sample buttons are
     // additional: they are generated from the sample list the module reports, so a first render has none of them.
-    // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding.
+    // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding. P.2b adds
+    // probe, which asks the browser layer to convert one coordinate; it is a verification control, not an editing one.
     private static readonly string[] FixedCommandNames =
-        ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "diagnostics", "detach"];
+        ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "probe", "diagnostics", "detach"];
 
     [Fact]
     public async Task Browser_layer_is_served_from_the_Blazor_static_asset_root()
@@ -83,6 +84,10 @@ public class PlaygroundTests
         // R1 F04: the file chooser is the browser's own control, published by the page and named by the page.
         Assert.Contains("id=\"we-playground-file\"", html);
         Assert.Contains("data-role=\"playground-file\"", html);
+        // P.2b: the coordinate-probe request is likewise a page element the browser layer reads, so a coordinate never
+        // travels through C# in either direction.
+        Assert.Contains("id=\"we-playground-probe\"", html);
+        Assert.Contains("data-role=\"playground-probe\"", html);
         Assert.Contains("data-role=\"playground-report\"", html);
         Assert.Contains("data-role=\"playground-status\"", html);
         Assert.Contains("data-role=\"playground-engine-root-count\"", html);
@@ -135,6 +140,11 @@ public class PlaygroundTests
         // layer binds its change event and reads File.size before reading the file, so no file contents cross here.
         Assert.True(rendered.Find("input[id='we-playground-file'][type='file'][data-role='playground-file']") is not null,
             "The page offers a browser-owned file chooser whose contents never travel through C#.");
+        // P.2b: the probe request control is a plain text input the browser layer reads when the probe button is clicked.
+        // It is not bound, so no coordinate crosses the interop boundary inbound, and the report the page renders back
+        // is scalars only.
+        Assert.True(rendered.Find("input[id='we-playground-probe'][type='text'][data-role='playground-probe']") is not null,
+            "The page publishes a coordinate-probe request control the browser layer reads directly, with no server bind.");
         Assert.True(rendered.Find("pre[data-role='playground-report']") is not null,
             "The panel renders the browser layer's report verbatim.");
         Assert.True(rendered.Find("span[data-role='playground-engine-root-count']") is not null,

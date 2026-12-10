@@ -9,12 +9,12 @@
 // the actual canonical boundary rather than a stand-in.
 
 import { describe, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot } from '../../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition } from '../../src/index';
 import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
 
-const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot };
+const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',
@@ -137,7 +137,10 @@ describe('refused imports preserve the current session', () => {
         // Allowance F07.2: the presentation gate is atomic like every other refusal. The canonical document is
         // larger than the page may build, so the session keeps showing what it showed before rather than adopting
         // a document it cannot display and leaving the page empty.
-        const s = session({ maxProjectedNodes: 3 });
+        // P.2b changes this inherited allowance from 3 to 4: the empty document's one paragraph now also projects one
+        // caret affordance (CC-12), so the fixture that must fit needs one more node than it did in P.1. The refusal
+        // being proved is unchanged - the two-paragraph document still exceeds the allowance.
+        const s = session({ maxProjectedNodes: 4 });
         s.initialize();
         const before = s.open(VALID_EMPTY);
         expect(before.ok).toBe(true);
@@ -437,7 +440,9 @@ describe('atomic document replacement (R1 F03)', () => {
     });
 
     test('a presentation refusal releases its candidate projection rather than publishing it', () => {
-        const s = session({ maxProjectedNodes: 3 });
+        // P.2b changes this inherited allowance from 3 to 4 for the same reason as the ledger tests: the empty
+        // document's paragraph projects one caret affordance (CC-12).
+        const s = session({ maxProjectedNodes: 4 });
         s.initialize();
         const first = s.open(VALID_EMPTY);
         expect(first.ok).toBe(true);

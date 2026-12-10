@@ -1,8 +1,10 @@
 # WE-M1.4-P.2 — Selection and interaction implementation plan
 
-**Status:** **revision 1.1** — revision 1.0 was **approved subject to the amendments recorded in §0** by the
-WE-M1.4-P.2a directive, which also **authorized WE-M1.4-P.2a**. **P.2b and P.2c require subsequent architectural
-authorization**; P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized. Where this plan contradicts the P.0 plan's P.2
+**Status:** **revision 1.1, governing** — revision 1.0 was **approved subject to the amendments recorded in §0** by the
+WE-M1.4-P.2a directive, which also **authorized WE-M1.4-P.2a**. The **WE-M1.4-P.2b directive** architecturally **accepts
+WE-M1.4-P.2a** (no separate P.2a-R1 milestone), keeps **revision 1.1 as the governing plan** and **authorizes WE-M1.4-P.2b**
+subject to the amendments recorded in **§12**. **P.2c requires subsequent architectural authorization**; P.3, P.4, WE-M1.5
+and WE-M1.6 remain unauthorized. Where this plan contradicts the P.0 plan's P.2
 sketch (`milestones/WE-M1.4-P-ImplementationPlan.md` §3 "P.2 — Selection and interaction"), this document is the later
 proposal and the review decides; the sketch is not silently overwritten.
 **Date:** 2026-12-10
@@ -10,7 +12,8 @@ proposal and the review decides; the sketch is not silently overwritten.
 **Amendments in revision 1.1:** §0 records the review's decisions (AD-S01…AD-S04 and the Q-P2-01…Q-P2-08 dispositions);
 §4.2 carries the corrected Unicode conversion mathematics; §7.1 states the approved allowance values and removes
 `maxSelectionEndpoints` as a configurable gate; §8.1 corrects the supplementary-plane and line-break expectations;
-§8.3 corrects the inherited baseline to the CP0 figures; §10 is closed.
+§8.3 corrects the inherited baseline to the CP0 figures; §10 is closed. **§12 is the P.2b addendum**, which narrows §7.1's
+entry definition to a closed four-kind inventory and names the published engine query that answers caret legality.
 **Entry state:** WE-M1.4-P.1-R1 implementation `e42c07654a6ccc667120605e85d517261a43be87` plus the WE-M1.4-P.2-CP0
 corrections recorded in `WE-M1.4-P.2-CP0-Completion.md`. Repository baseline for CP0: `3d16bc82b95702efa5b6810f8f77788b83cb7e4e`.
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
@@ -331,6 +334,12 @@ the canonical selection model (Q-P2-04).
 apply. `maxBridgeIndexEntries` is **reserved against** `maxProjectedTextCodeUnits`: an index cannot be built for text the
 projection was not allowed to project, so the two gates must be checked in that order.
 
+**P.2b amendment (directive C01).** The sentence above is the P.2a reading of "every entry the bridge retains". P.2b
+replaces it with a **closed inventory of four retained entry kinds** — `pair-index-element`, `run-record`, `node-association`
+and `container-record` — charged against **one** aggregate budget per projection generation, with capacity reserved before
+each allocation so aggregate overflow is discovered before the oversized allocation rather than after it. The definition is
+in §12 and in `browser/src/bridge.ts`'s header; the values in the table above are unchanged.
+
 ### 7.2 Accounting rules
 
 | # | Rule |
@@ -393,11 +402,11 @@ tests are additive and reported as new counts.
 | Sub-checkpoint | Scope | Exit evidence |
 |---|---|---|
 | **P.2a** — offset map and coordinate conversion, DOM-free (**authorized by the WE-M1.4-P.2a directive**) | `browser/src/offsetMap.ts` plus its unit tables and the two §7.1 gates | every §8.1 conversion row passes as an authored expectation in both directions; no DOM dependency in `offsetMap.ts`; index and conversion accounting reserved before allocation |
-| **P.2b** — bridge against a live projection (**requires subsequent authorization**) | `bridge.ts`, generation binding, refusal codes | both directions pass against a real browser page; stale/foreign/unsupported refusals carry the §10 codes |
+| **P.2b** — bridge against a live projection (**authorized by the WE-M1.4-P.2b directive; delivered**) | `bridge.ts`, generation binding, refusal codes | both directions pass against a real browser page; stale/foreign/unsupported refusals carry the §10 codes |
 | **P.2c** — selection state, restoration and event ownership (**requires subsequent authorization**) | `selection.ts`, `interaction.ts`, selection inspector, Razor wiring | drag/click/keyboard navigation produce the authored logical selection; restoration survives re-projection, replacement and disposal; the registered listener set equals the P.2 set |
 
-P.2a is authorized and delivered by this milestone. P.2b and P.2c remain subject to architectural review; neither is
-authorized by this document.
+P.2a and P.2b are authorized and delivered. **P.2c remains subject to architectural authorization** and is not authorized
+by this document.
 
 ---
 
@@ -429,4 +438,25 @@ index and conversion accounting are reserved before allocation and released with
 byte length and SHA-256 are unchanged; production isolation remains verified; and the full inherited and new verification
 pipeline passes locally and on Linux CI.
 
-**Do not begin P.3 automatically.**
+---
+
+## 12. P.2b addendum (authorized 2026-12-10 by the WE-M1.4-P.2b directive)
+
+The directive keeps revision 1.1 governing and amends it in four respects. These amendments are normative for P.2b and
+later checkpoints.
+
+| # | Amendment | Where implemented |
+|---|---|---|
+| C01 | `maxBridgeIndexEntries` is enforced **aggregately across the whole projection**, not per run, against the closed four-kind inventory in `browser/src/bridge.ts` (header): `pair-index-element`, `run-record`, `node-association` (exactly the renderer's addressable nodes) and `container-record` (element, affordance, child-slot table and cumulative-offset prefix — one prefix element per occurrence plus one terminal, charged only after those occurrences are charged as run records). Capacity is reserved before each allocation; the whole index is refused atomically on overflow. | `bridge.ts` `build` reservation loop, `BridgeIndexSummary` |
+| C02 | `maxConversionSteps` bounds **one complete coordinate conversion** with one continuous budget spanning provenance lookup, ancestor walk, container and run lookups, child-slot resolution and offset-map comparisons. Canonical engine work is counted separately as `delegatedCalls` and is **not** charged; the allowance bounds neither all engine work nor wall-clock latency. | `bridge.ts` header, `mapDomPosition`, `mapLogicalPosition` |
+| C03 | The bridge consumes the session's **owned, successfully resolved** effective allowance record; invalid configuration or unnoticed default substitution is refused, and the CP0 C01 provenance mechanism is preserved. | `limits.ts` `allowancesOf`, `session.ts` |
+| C04 | Documentation corrections: the typed-array freezing comment in `offsetMap.ts`; the "100,001-entry" wording in the P.2a report (the ceiling is **100,000**); the allowance inventory described as nine keys (**there are ten**); and `constructionUnits` described as **accounted text units across the construction passes** rather than exact character-read operations. No Unicode algorithm redesign. | `offsetMap.ts`, `WE-M1.4-P.2a-Completion.md`, `WE-M1.4-P.1-R1-Completion.md` |
+
+**Caret legality (plan §9, directive §9).** The published engine result that proves caret legality is
+`resolvePosition(snapshot, address, offset)` → `PositionContextResult`, whose `context.caret` is true only when the exact
+coordinate supplied is a caret boundary. `normalizePosition` is **never** called by the browser layer: it relocates a
+coordinate rather than reporting whether it may be used. This refines InteractionContract **B-04**, whose wording said a
+mid-grapheme caret "is normalized by `normalizePosition`"; the contract text is not silently rewritten — the refinement is
+recorded in `milestones/WE-M1.4-P-InteractionContract.md` §16 and in `WE-M1.4-P.2b-Completion.md` §8.
+
+**P.2c is not authorized by this addendum and was not started.**

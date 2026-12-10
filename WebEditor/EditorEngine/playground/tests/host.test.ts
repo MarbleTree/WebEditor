@@ -5,13 +5,13 @@
 // record, that a refusal never disturbs the document the developer was looking at, and that taking the host off the
 // page releases everything it claimed. The engine is the real one, injected exactly as the published artifact does it.
 
-import { describe, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount } from '../../src/index';
-import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, fitFindingsList, fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
-import { MIN_INTEROP_RESPONSE_BYTES } from '../../browser/src/index';
+import { describe, test, expect, afterEach } from 'vitest';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition } from '../../src/index';
+import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, PROBE_INPUT_ID, fitFindingsList, fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
+import { MIN_INTEROP_RESPONSE_BYTES, utf8Length } from '../../browser/src/index';
 import { projectInspectorJson } from '../src/inspectorJson';
 
-const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount };
+const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',
@@ -875,5 +875,256 @@ describe('response envelopes measured in serialized bytes (R1 F06)', () => {
 
         const narrowed = attachedHost({ maxInteropResponseBytes: 4096 }).host;
         expect(narrowed.responseBudget()).toBe(4096);
+    });
+});
+
+describe('coordinate probe (P.2b)', () => {
+    /**
+     * Open a document and put the page's probe control in the state the request needs.
+     *
+     * The request is written by hand as the child-index path and the canonical structural path, exactly as a developer
+     * would read them off the projection; nothing here is computed from a mirrored conversion.
+     */
+    function probing(documentText: string, request: string, overrides: Record<string, number> | null = null) {
+        const { host, container } = attachedHost(overrides);
+        expect(host.openText(documentText).ok).toBe(true);
+        const control = probeControl(request);
+        return { host, container, control };
+    }
+
+    /**
+     * The page's probe control, freshly created.
+     *
+     * Any control an earlier test left in the page is removed first: `getElementById` answers with the first element
+     * holding the id, so a stale control would silently decide which request this layer reads.
+     */
+    function probeControl(value: string): HTMLInputElement {
+        const stale = document.getElementById(PROBE_INPUT_ID);
+        if (stale !== null) {
+            stale.remove();
+        }
+        const control = document.createElement('input');
+        control.id = PROBE_INPUT_ID;
+        document.body.appendChild(control);
+        control.value = value;
+        return control;
+    }
+
+    afterEach(() => {
+        const control = document.getElementById(PROBE_INPUT_ID);
+        if (control !== null) {
+            control.remove();
+        }
+    });
+
+    test('the probe control is read from the page, not from a host field', () => {
+        const { host, control } = probing(VALID_TWO, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}');
+        const report = host.probe();
+        expect(report.ok).toBe(true);
+        expect(report.direction).toBe('domToLogical');
+
+        // The same host, a different request in the page's control, is a different answer: the host holds no coordinate.
+        control.value = '{"direction":"dom","path":[0,1,0,0],"offset":1,"affinity":"upstream"}';
+        const second = host.probe();
+        expect(second.ok).toBe(true);
+        expect(second.containerPath).toBe('sections/0, blocks/1');
+        expect(second.logicalOffset).toBe(1);
+        expect(second.domPath).toEqual([0, 1, 0, 0]);
+    });
+
+    test('browser coordinates become canonical ones, with the engine\'s caret answer beside them', () => {
+        const { host } = probing(VALID_TWO, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}');
+        const report = host.probe();
+
+        expect(report.ok).toBe(true);
+        expect(report.containerPath).toBe('sections/0, blocks/0');
+        expect(report.logicalOffset).toBe(2);
+        expect(report.domPath).toEqual([0, 0, 0, 0]);
+        expect(report.domOffset).toBe(2);
+        expect(report.affinity).toBe('downstream');
+        // The caret field is the published engine's own answer, not this layer's guess.
+        expect(report.caret).toBe(true);
+        expect(report.atContainerStart).toBe(false);
+        expect(report.atContainerEnd).toBe(false);
+        expect(report.nodeKind).toBe('run');
+        expect(report.nodeAddressable).toBe(true);
+        // Accounting is reported so a developer can see which gate a later refusal would come from.
+        expect(report.steps).toBeGreaterThan(0);
+        expect(report.steps).toBeLessThanOrEqual(report.stepAllowance);
+        expect(report.delegatedCalls).toBe(1);
+        expect(report.code).toBeNull();
+        expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
+    });
+
+    test('the index inventory is reported beside the answer, so an unavailable index is distinguishable', () => {
+        const { host } = probing(VALID_TWO, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}');
+        const report = host.probe();
+
+        // Two paragraphs of plain text: two containers, two runs, and three addressable nodes per paragraph.
+        expect(report.indexAvailable).toBe(true);
+        expect(report.indexContainers).toBe(2);
+        expect(report.indexRuns).toBe(2);
+        expect(report.indexAddressableNodes).toBe(6);
+        expect(report.indexPairEntries).toBe(0);
+        // C01: the aggregate inventory is the sum over the whole projection, not a per-run figure.
+        expect(report.indexEntriesUsed).toBe(10);
+        expect(report.indexEntryAllowance).toBe(HOST_ALLOWANCES.maxBridgeIndexEntries);
+    });
+
+    test('canonical coordinates become browser coordinates in the other direction', () => {
+        const { host } = probing(VALID_TWO,
+            '{"direction":"logical","path":["sections/0","blocks/1"],"offset":3,"affinity":"downstream"}');
+        const report = host.probe();
+
+        expect(report.ok).toBe(true);
+        expect(report.direction).toBe('logicalToDom');
+        expect(report.containerPath).toBe('sections/0, blocks/1');
+        expect(report.logicalOffset).toBe(3);
+        expect(report.domPath).toEqual([0, 1, 0, 0]);
+        expect(report.domOffset).toBe(3);
+        expect(report.nodeKind).toBe('run');
+        expect(report.caret).toBe(true);
+        expect(report.atContainerEnd).toBe(false);
+    });
+
+    test('a coordinate inside a grapheme cluster is refused, with the two real carets reported', () => {
+        // 'e' + U+0300 + 'x' is one cluster over the first two code points, so logical offset 1 is not a caret. The
+        // bridge must say so and name 0 and 2 rather than adopting either.
+        const combining = JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [{ text: 'e\u0300x' }] }] }],
+        });
+        const { host } = probing(combining,
+            '{"direction":"logical","path":["sections/0","blocks/0"],"offset":1,"affinity":"downstream"}');
+        const report = host.probe();
+
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.positionUnmappable');
+        expect(report.reason).toBe('the offset is inside a grapheme cluster and is not a caret');
+        expect(report.lowerBound).toBe(0);
+        expect(report.upperBound).toBe(2);
+        expect(report.logicalOffset).toBeNull();
+        expect(report.domPath).toBeNull();
+    });
+
+    test('a DOM offset inside a surrogate pair is refused without moving it to the pair boundary', () => {
+        const surrogate = JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [{ text: 'A\uD83D\uDE00B' }] }] }],
+        });
+        const { host } = probing(surrogate, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}');
+        const report = host.probe();
+
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.invalidPosition');
+        expect(report.reason).toBe('the offset is inside a surrogate pair');
+        // The pair occupies UTF-16 offsets 1 and 2, so 1 and 2 are the two boundaries a caller may legitimately use.
+        expect(report.lowerBound).toBe(1);
+        expect(report.upperBound).toBe(2);
+    });
+
+    test('a node the projection never created is refused even when it sits inside the projection', () => {
+        const { host, container } = attachedHost();
+        expect(host.openText(VALID_TWO).ok).toBe(true);
+        probeControl('{"direction":"dom","path":[0,0,1],"offset":0,"affinity":"downstream"}');
+
+        // Inject a node the renderer never stamped, in the position a hand-written path can name.
+        const root = container.children[0] as HTMLElement;
+        const paragraph = root.childNodes[0]!.childNodes[0]! as HTMLElement;
+        const injected = document.createElement('div');
+        paragraph.appendChild(injected);
+
+        const report = host.probe();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.outsideProjection');
+        expect(report.reason).toBe('the node is not one this projection created');
+    });
+
+    test('a path that names no node of the projection is refused before the bridge is asked', () => {
+        const { host } = probing(VALID_TWO, '{"direction":"dom","path":[9,9],"offset":0,"affinity":"downstream"}');
+        const report = host.probe();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.outsideProjection');
+        expect(report.reason).toBe('the request path does not name a node of the projection in force');
+        expect(report.steps).toBe(0);
+    });
+
+    test('the request grammar is closed, and a malformed request is refused rather than guessed at', () => {
+        const cases: [string, string][] = [
+            ['', 'no probe request was entered'],
+            ['not json', 'the probe request is not JSON'],
+            ['[0,1]', 'the probe request is not an object'],
+            ['{"direction":"sideways","path":[0],"offset":0,"affinity":"upstream"}',
+                'the probe request needs direction dom or logical'],
+            ['{"direction":"dom","path":"0","offset":0,"affinity":"upstream"}',
+                'the probe request path must be an array of at most 64 entries'],
+            ['{"direction":"dom","path":[0],"offset":-1,"affinity":"upstream"}',
+                'the probe offset is not a non-negative safe integer'],
+            ['{"direction":"dom","path":[0],"offset":0,"affinity":"nearest"}',
+                'the probe affinity must be upstream or downstream'],
+            ['{"direction":"dom","path":["0"],"offset":0,"affinity":"upstream"}',
+                'a dom path entry is not a non-negative child index'],
+            ['{"direction":"logical","path":["sections"],"offset":0,"affinity":"upstream"}',
+                'a logical path entry must be spelled container/index'],
+        ];
+        const { host, control } = probing(VALID_TWO, '');
+        for (const [request, reason] of cases) {
+            control.value = request;
+            const report = host.probe();
+            expect(report.ok).toBe(false);
+            expect(report.code).toBe('playground.invalidPosition');
+            expect(report.reason).toBe(reason);
+            expect(report.direction).toBeNull();
+        }
+    });
+
+    test('an oversized request is refused before it is parsed, the way an oversized import is', () => {
+        const { host, control } = probing(VALID_TWO, '', { maxInteropResponseBytes: 4096 });
+        control.value = '{"direction":"dom","path":[' + Array(3000).fill('0').join(',') + '],"offset":0,'
+            + '"affinity":"upstream"}';
+        expect(utf8Length(control.value)).toBeGreaterThan(host.responseBudget());
+
+        const report = host.probe();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.oversizeImport');
+        expect(report.reason).toBe('the probe request exceeds the interop response budget and was not parsed');
+    });
+
+    test('a probe before any document is open refuses without inventing a coordinate', () => {
+        const { host } = attachedHost();
+        const control = probeControl('{"direction":"logical","path":["sections/0","blocks/0"],"offset":0,"affinity":"upstream"}');
+
+        const report = host.probe();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.sessionDisposed');
+        expect(report.reason).toBe('the session holds no document to address');
+        expect(report.indexAvailable).toBe(false);
+    });
+
+    test('the report carries no document text, no node and no engine handle', () => {
+        const { host } = probing(VALID_TWO, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}');
+        const report = host.probe();
+        expect(report.ok).toBe(true);
+
+        const serialized = JSON.stringify(report);
+        // The words the document happens to contain never appear in a coordinate report.
+        expect(serialized).not.toContain('first');
+        expect(serialized).not.toContain('second');
+        // A snapshot handle is engine-shaped and must not be published.
+        expect(serialized).not.toContain('snapshot:');
+        for (const value of Object.values(report)) {
+            expect(typeof value === 'function').toBe(false);
+            expect(value instanceof Node).toBe(false);
+        }
+    });
+
+    test('the variable fields of a report are cut to the diagnostic allowance, with the cut reported', () => {
+        const { host } = probing(VALID_TWO, '', { maxDiagnosticPayloadChars: 24 });
+        const report = host.probe();
+        expect(report.ok).toBe(false);
+        expect(report.reason.length).toBeLessThanOrEqual(24);
+        expect(report.reasonTruncated).toBe(true);
+        expect(report.code).toBe('playground.invalidPosition');
+        expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
     });
 });
