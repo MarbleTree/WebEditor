@@ -1,12 +1,16 @@
 # WE-M1.4-P.2 — Selection and interaction implementation plan
 
-**Status:** prepared by **WE-M1.4-P.2-CP0** (CP0-WP3) and **submitted for architectural review**. This document authorizes
-nothing by itself: **P.2 implementation remains unauthorized until this plan is reviewed**. P.3, P.4, WE-M1.5 and WE-M1.6
-remain unauthorized. Where this plan contradicts the P.0 plan's P.2 sketch (`milestones/WE-M1.4-P-ImplementationPlan.md`
-§3 "P.2 — Selection and interaction"), this document is the later proposal and the review decides; the sketch is not
-silently overwritten.
-**Date:** 2026-12-09
-**Revision:** 1.0
+**Status:** **revision 1.1** — revision 1.0 was **approved subject to the amendments recorded in §0** by the
+WE-M1.4-P.2a directive, which also **authorized WE-M1.4-P.2a**. **P.2b and P.2c require subsequent architectural
+authorization**; P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized. Where this plan contradicts the P.0 plan's P.2
+sketch (`milestones/WE-M1.4-P-ImplementationPlan.md` §3 "P.2 — Selection and interaction"), this document is the later
+proposal and the review decides; the sketch is not silently overwritten.
+**Date:** 2026-12-10
+**Revision:** 1.1
+**Amendments in revision 1.1:** §0 records the review's decisions (AD-S01…AD-S04 and the Q-P2-01…Q-P2-08 dispositions);
+§4.2 carries the corrected Unicode conversion mathematics; §7.1 states the approved allowance values and removes
+`maxSelectionEndpoints` as a configurable gate; §8.1 corrects the supplementary-plane and line-break expectations;
+§8.3 corrects the inherited baseline to the CP0 figures; §10 is closed.
 **Entry state:** WE-M1.4-P.1-R1 implementation `e42c07654a6ccc667120605e85d517261a43be87` plus the WE-M1.4-P.2-CP0
 corrections recorded in `WE-M1.4-P.2-CP0-Completion.md`. Repository baseline for CP0: `3d16bc82b95702efa5b6810f8f77788b83cb7e4e`.
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
@@ -16,6 +20,33 @@ corrections recorded in `WE-M1.4-P.2-CP0-Completion.md`. Repository baseline for
 `milestones/WE-M1.4-P-Architecture.md` AD-P01…AD-P08; `milestones/WE-M1.4-P-RenderingCoverage.md` coverage matrix;
 `milestones/WE-M1.4-P-VerificationPlan.md`; `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`;
 `ENGINE_API.md` revision 1.19 (frozen public surface — **this plan adds no engine API**).
+
+---
+
+## 0. Review decisions incorporated in revision 1.1
+
+The WE-M1.4-P.2a directive approved revision 1.0 subject to the decisions below. They are recorded here because they
+constrain the implementation, not the review: an implementer may not re-decide any of them.
+
+| # | Decision | Consequence for the implementation |
+|---|---|---|
+| AD-S01 | **Node provenance.** Root containment alone does not prove node ownership. Provenance must be **renderer-issued** and bound to the actual node, its canonical container and its projection generation. | A foreign node injected inside the active projection root is rejected. Membership of the root subtree is never the ownership test. |
+| AD-S02 | **Selection lifecycle.** A refused replacement preserves the logical selection and its DOM handles. A successful same-snapshot refresh preserves the logical selection and regenerates the DOM representation. A successful unrelated document replacement clears the previous selection. | `mapSelection` is never called without a legitimate engine-owned transaction mapping. Transaction-mapped selection restoration belongs to **P.3**. Disposal releases selection state. |
+| AD-S03 | **Asynchronous event attribution.** Same-task suppression is insufficient. Programmatic selection writes carry **bounded attribution** to the expected native selection and the owning projection generation. | Asynchronous acknowledgment must not overwrite preserved logical affinity. Genuine user events are never suppressed by a blanket time-based window. Implementation is deferred to **P.2c**. |
+| AD-S04 | **Independent verification.** Both conversion directions need independently authored expected-value tables. | Round-trip equality is secondary evidence only, and can never be the sole assertion for a coordinate. |
+
+The questions §10 posed are resolved as follows (the dispositions are the directive's, not the implementer's):
+
+| # | Disposition |
+|---|---|
+| Q-P2-01 | **Exact conversion, no snapping.** An illegal grapheme-interior or surrogate-interior caret placement is refused. No silent relocation. |
+| Q-P2-02 | Element child-boundary offsets are accepted **only** at unambiguous same-container boundaries (CC-14 as written is sufficient). |
+| Q-P2-03 | **Eager** index construction per projection generation. A refused index makes selection **unavailable** without invalidating the read-only projection. |
+| Q-P2-04 | **Single-container** Playground selection only. The canonical selection model is not narrowed by this. |
+| Q-P2-05 | **Explicit affinity at the bridge boundary**; a default applies only to ordinary mouse placement at the interaction boundary. Engine-produced and programmatically restored affinity is preserved. |
+| Q-P2-06 | `maxBridgeIndexEntries` and `maxConversionSteps` are **approved** as new allowance keys (§7.1). Selection endpoint count is a **fixed invariant**, not a configurable allowance. |
+| Q-P2-07 | Both logical endpoints and both affinities are preserved. For a logically collapsed selection, the **focus affinity** determines the equivalent DOM representation. |
+| Q-P2-08 | Read-only **Left/Right**, **Shift+Left/Right** and logical-container **Home/End** navigation is authorized in **P.2c**. Visual vertical navigation and PageUp/PageDown are deferred. |
 
 ---
 
@@ -130,27 +161,47 @@ caret with independently specified expected logical coordinates.
 A text-bearing run's projected text node holds UTF-16 code units; the engine's `DocumentPosition.offset` is a **code-point**
 offset. The map is built per run, DOM-free, and unit-tested against explicit tables.
 
-**Representation (proposed):** store the list of UTF-16 offsets at which a **surrogate pair starts** in the run, as a
-frozen typed array, plus the run's UTF-16 length and code-point length.
+**Representation (approved):** the UTF-16 offsets at which a **surrogate pair starts** in the run, in increasing order,
+in **private backing storage**, plus the run's UTF-16 length and code-point length. Let `s[i]` be the UTF-16 offset at which
+the `i`-th pair starts (`i` zero-based), and let `p[i] = s[i] − i` be that pair's **code-point** start offset. `p` is
+strictly increasing, so it can be binary-searched **derived from `s[i]` and `i`**; no second complete array is stored.
 
 ```
-codePointOffset(utf16) = utf16 − (number of pair starts strictly below utf16)
-utf16Offset(cp)        = cp + (number of pair starts at or below cp)
+codePointOffset(u) = u − count(s[i] < u)      u a valid UTF-16 boundary
+utf16Offset(c)     = c + count(p[i] < c)      c a valid code-point boundary, with p[i] = s[i] − i
 ```
+
+Both comparisons are **strict**. The inverse formula compares a code-point offset against **code-point** offsets `p[i]`;
+comparing a code-point offset directly against the UTF-16 pair-start offsets `s[i]` is wrong, and is the defect this
+revision corrects. A UTF-16 offset lying **between the two code units of a pair** is rejected *before* the forward formula
+is applied, so the subtraction is never performed on a position that only looks addressable.
+
+Worked example — `A😀B`: UTF-16 length 4, code-point length 3, one pair with `s[0] = 1` and therefore `p[0] = 1`.
+
+| UTF-16 boundary | Forward result | Inverse (code point → UTF-16) |
+|---:|---|---|
+| 0 | `0 − 0 = 0` | code point 0 → `0 + 0 = 0` |
+| 1 | `1 − 0 = 1` | code point 1 → `1 + 0 = 1` |
+| 2 | **rejected** — surrogate interior, because `s[0] = 1 = 2 − 1` | n/a |
+| 3 | `3 − 1 = 2` | code point 2 → `2 + 1 = 3` |
+| 4 | `4 − 1 = 3` | code point 3 → `3 + 1 = 4` |
+
+The inverse expected offsets are therefore **0, 1, 3, 4**.
 
 Rationale: a full `Int32Array` of length `L+1` per run costs 4 bytes per UTF-16 code unit for every document, whereas the
 pair-start list costs 4 bytes per **non-BMP character**, which is the only thing that makes the two scales differ. The
 representation is exact for BMP text (empty list, identity conversion) and exact for astronomic text (binary search over
-the pair starts). It introduces **no** grapheme logic.
+the pair starts). It introduces **no** grapheme logic and retains **no** copy of the run's text, so it cannot become a
+secondary document model.
 
 | # | Conversion rule |
 |---|---|
-| CC-01 | A UTF-16 offset that falls **between a high and a low surrogate** is rejected outright with `playground.invalidPosition` (F03.3). It is never advanced or rewound. |
-| CC-02 | Offsets outside `0..length` are rejected with `playground.invalidPosition`, not clamped. |
+| CC-01 | A UTF-16 offset that falls **between a high and a low surrogate** is rejected outright (F03.3). It is never advanced or rewound. In P.2a the per-run map reports this as its own typed refusal reason; the P.2b bridge is the path that publishes it as `playground.invalidPosition`. |
+| CC-02 | Offsets outside `0..length` are rejected, not clamped — in the map by its own refusal reason, in the bridge as `playground.invalidPosition`. |
 | CC-03 | The map is built from the run's **own** text as the renderer saw it. It is never rebuilt by reading the DOM, and it is never rebuilt for a node of a superseded generation. |
 | CC-04 | Adjacent text runs in one container are addressed by **cumulative logical length** (B-07): the bridge walks the container's projected runs in order and subtracts each run's logical length to find the run a DOM caret falls in. A DOM caret at the boundary between two runs resolves to the single shared logical offset; the tie is broken by the explicit affinity argument, never by node identity. |
 | CC-05 | A **zero-length** run contributes 0 to the cumulative length and is never a caret target (B-06). It must still be counted, or every later offset shifts. |
-| CC-06 | A **formatting boundary** between two runs of identical text is not snapped: two DOM carets on either side of the boundary resolve to two different logical offsets only if the runs are distinct; where the runs are distinct they are distinct offsets (B-08). |
+| CC-06 | **Adjacent runs share a logical boundary** regardless of their text or formatting differences: the DOM caret at the junction of two runs and the DOM caret at the end of the first run resolve to the **same** logical offset. A formatting boundary is not snapped (B-08): two carets are distinct only where they address different logical offsets, never merely because a formatting change intervenes. |
 | CC-07 | **Grapheme legality is never decided in the browser.** The bridge returns the exact code-point offset and a classification (`caret-boundary` / `inside-cluster-unknown`); the caret legality question is answered only by `moveCursor` / `normalizePosition` (B-04, AD-P05). The browser layer contains no `Intl.Segmenter`, no `String.prototype` iteration and no combining-mark table. |
 | CC-08 | `lineBreak` and `tab` contribute exactly 1 logical unit (AD-04) and have no addressable interior. Their DOM representation is a single element; a DOM position inside it is refused. |
 | CC-09 | An **atomic inline item** contributes 1 logical unit with a before and an after boundary and no interior (B-09, F03.4). There is no in-item caret and no in-item text offset. |
@@ -168,7 +219,7 @@ The two directions are implemented and specified **separately**, and each has it
 
 | Direction | Input | Output | Independent evidence |
 |---|---|---|---|
-| DOM → logical | `(node, offset)` from `getSelection()`, a click, or a synthetic range | `DocumentPosition` + classification | hand-computed code-point tables in `browser/tests/offset-map.test.ts`; Playwright fixtures with authored expected coordinates |
+| DOM → logical | `(node, offset)` from `getSelection()`, a click, or a synthetic range | `DocumentPosition` + classification | hand-computed code-point tables in `browser/tests/offsetMap.test.ts`; Playwright fixtures with authored expected coordinates |
 | logical → DOM | a `DocumentPosition` the engine produced or the developer authored | `(node, offset)` pair the browser can address | authored DOM paths in `browser/tests/bridge.test.ts`; Playwright reads `getSelection()` and asserts node path + UTF-16 offset |
 
 A round-trip equality assertion alone is **not** acceptable evidence: a mirrored defect in both directions would hide it
@@ -253,17 +304,27 @@ The F02 asynchronous event-suppression amendment (InteractionContract §12, F02.
 
 ## 7. §6.5 Resource accounting
 
-### 7.1 New derived-index allowances (proposed; values need review)
+### 7.1 Approved derived-index allowances (Q-P2-06 resolved)
 
 These are **Playground/browser resource constraints, not canonical validation rules**, and must not widen any engine
-allowance. They join the existing effective allowance record so the session, renderer, bridge and diagnostics collector
-keep one shared effective record (C01).
+allowance. They join the existing effective allowance record, so the session, renderer, bridge and diagnostics collector
+keep one shared effective record (C01) and the two new gates travel through the same ownership and provenance mechanism as
+the existing ones.
 
-| Proposed key | Default | Ceiling | What it counts |
+| Key | Default | Ceiling | What it counts |
 |---|---:|---:|---|
-| `maxBridgeIndexEntries` | 20,000 | 100,000 | one entry per projected text-bearing run, plus one entry per surrogate pair in the projected text (the pair-start lists) |
-| `maxConversionSteps` | 4,096 | 65,536 | the run-walk and binary-search steps permitted for **one** coordinate conversion, so a pathological projection cannot make one click cost the whole document |
-| `maxSelectionEndpoints` | 2 | 2 | fixed: a selection has exactly two endpoints; a third is a defect, not a limit |
+| `maxBridgeIndexEntries` | 20,000 | 100,000 | every entry the bridge retains: one per projected text-bearing run **plus** one per surrogate pair in the projected text (the pair-start lists). P.2a's per-run map counts only the pair entries; the projection-wide bridge in P.2b must charge the run entries as well |
+| `maxConversionSteps` | 4,096 | 65,536 | the comparison work permitted for **one** coordinate conversion — the run-walk steps and the binary-search comparisons — so a pathological projection cannot make one click cost the whole document |
+
+**An index entry is** one 4-byte element of a pair-start list, or one run record in a projection-wide index. **A
+conversion step is** one comparison performed against an index during one conversion. The linear scan that builds a run's
+index is **not** charged against `maxConversionSteps` — it is bounded by `maxProjectedTextCodeUnits`, which is checked
+first — but it is measured and reported, and its storage is charged entry by entry against `maxBridgeIndexEntries` before
+allocation (RA-01).
+
+`maxSelectionEndpoints` is **not** an allowance and is not a key. A selection has exactly two endpoints; a third endpoint
+is a defect, and no configuration can make one legal. It is a fixed invariant of the selection model, and it does not narrow
+the canonical selection model (Q-P2-04).
 
 `maxProjectedNodes`, `maxProjectedTextCodeUnits`, `maxLabelChars`, `maxInspectorChars`, `maxDiagnosticRecords`,
 `maxDiagnosticPayloadChars` and `maxInteropResponseBytes` (with its CP0 C03 floor of 4 KiB) are unchanged and continue to
@@ -291,12 +352,12 @@ projection was not allowed to project, so the two gates must be checked in that 
 |---|---|---|---|
 | ASCII run | `Hello` in one run | click after `l` → `(paragraph 0/0, offset 3)` | offset 3 → `(text node, UTF-16 3)` |
 | Adjacent runs | `ab` bold + `cd` plain | boundary between runs → offset 2 with explicit affinity; caret after `c` → offset 3 | offset 2 → the shared boundary, tie broken by affinity only |
-| Supplementary plane | `A😀B` (UTF-16 length 4, code points 3) | UTF-16 1 → offset 1; UTF-16 3 → offset 2; **UTF-16 2 → `playground.invalidPosition`** | offset 1 → UTF-16 3; offset 2 → UTF-16 4 |
+| Supplementary plane | `A😀B` (UTF-16 length 4, code points 3) | UTF-16 0 → 0, 1 → 1, **2 → refused (surrogate interior)**, 3 → 2, 4 → 3 | code point 0 → UTF-16 0, 1 → 1, 2 → 3, 3 → 4 |
 | Combining marks | `e` + U+0300 + `x` | the bridge reports the exact code-point offset and does **not** decide caret legality | a legal caret from `moveCursor` addresses the cluster boundary |
 | Emoji ZWJ sequence | family emoji (multiple code points, one cluster) | interior offsets are reported exactly; legality is delegated | only engine-legal carets are addressed |
 | Empty paragraph | paragraph with no runs | the caret affordance → `(container, 0)` | `(container, 0)` → the affordance node |
 | Zero-length run | run with `""` between two runs | never a target; offsets after it are unshifted | no DOM caret is ever written inside it |
-| Line break / tab | `a`, lineBreak, `b` | lineBreak contributes 1; interior refused | offset 1 addresses the boundary after the break |
+| Line break / tab | `a`, lineBreak, `b` | the DOM caret after the break element → logical offset **2**; the interior of the break element is refused | offset 1 → the boundary **before** the break, offset 2 → the boundary **after** it |
 | Atomic item | image inline | before/after carets only | interior refused |
 | Placeholder | unsupported inline | `playground.positionUnmappable` with kind and nearest boundaries | no DOM write |
 | Read-only projection | table cell text | `playground.outsideProjection` | no DOM write |
@@ -320,7 +381,7 @@ tables are hand-computed; the logical → DOM tables name the expected DOM path 
 
 ### 8.3 Inherited counts that must not move
 
-2,321 TypeScript tests across 104 files (the CP0 figure), 130 .NET tests, 53 pinned upstream fixtures, 64 canonical
+2,352 TypeScript tests across 106 files (the CP0 figure), 130 .NET tests, 53 pinned upstream fixtures, 64 canonical
 byte-stability tests, 68 revision-family protection tests, 77 multi-command R1 and closure tests, 24 CP0-A counting-boundary
 tests, 4 engine Playwright tests, 9 live Blazor interop tests, 36 Playground Playwright tests (the CP0 figure). New P.2
 tests are additive and reported as new counts.
@@ -331,26 +392,31 @@ tests are additive and reported as new counts.
 
 | Sub-checkpoint | Scope | Exit evidence |
 |---|---|---|
-| **P.2a** — offset map and coordinate conversion, DOM-free | `offsetMap.ts` plus its unit tables | every §8.1 conversion row passes as an authored expectation; no DOM dependency in `offsetMap.ts` |
-| **P.2b** — bridge against a live projection | `bridge.ts`, generation binding, refusal codes | both directions pass against a real browser page; stale/foreign/unsupported refusals carry the §10 codes |
-| **P.2c** — selection state, restoration and event ownership | `selection.ts`, `interaction.ts`, selection inspector, Razor wiring | drag/click/keyboard navigation produce the authored logical selection; restoration survives re-projection, replacement and disposal; the registered listener set equals the P.2 set |
+| **P.2a** — offset map and coordinate conversion, DOM-free (**authorized by the WE-M1.4-P.2a directive**) | `browser/src/offsetMap.ts` plus its unit tables and the two §7.1 gates | every §8.1 conversion row passes as an authored expectation in both directions; no DOM dependency in `offsetMap.ts`; index and conversion accounting reserved before allocation |
+| **P.2b** — bridge against a live projection (**requires subsequent authorization**) | `bridge.ts`, generation binding, refusal codes | both directions pass against a real browser page; stale/foreign/unsupported refusals carry the §10 codes |
+| **P.2c** — selection state, restoration and event ownership (**requires subsequent authorization**) | `selection.ts`, `interaction.ts`, selection inspector, Razor wiring | drag/click/keyboard navigation produce the authored logical selection; restoration survives re-projection, replacement and disposal; the registered listener set equals the P.2 set |
 
-Each sub-checkpoint remains subject to architectural review; none is authorized by this document.
+P.2a is authorized and delivered by this milestone. P.2b and P.2c remain subject to architectural review; neither is
+authorized by this document.
 
 ---
 
-## 10. Unresolved architectural questions (must be settled before implementation)
+## 10. The revision 1.0 questions, and the dispositions that closed them
 
-| # | Question | Why it cannot be decided by the implementer |
+Revision 1.0 posed eight questions an implementer could not decide. The WE-M1.4-P.2a directive settled each of them; the
+dispositions are normative and are summarised in §0. The questions are kept here so the reasoning that produced them is
+not lost.
+
+| # | Question (as posed in revision 1.0) | Disposition |
 |---|---|---|
-| Q-P2-01 | **Grapheme-interior DOM caret.** A mouse click can land inside a cluster. Refuse (`playground.positionUnmappable`) or normalize to a cluster boundary? F03.6 permits normalization only inside the equivalence class, and a cluster boundary is a *different* logical offset. | It is exactly the "intentional browser-position normalization policy" AD-P05 says must be explicitly proposed and reviewed. |
-| Q-P2-02 | **Element child-boundary offsets.** Browsers hand element positions for clicks between inline runs. CC-14 accepts only unambiguous same-container boundaries; is that sufficient for usable mouse selection, or must the accepted set be widened? | Widening changes which DOM positions are addressable, i.e. the bridge's public semantics. |
-| Q-P2-03 | **Index construction timing.** Eager at render (bounded by the same pass as F07.2/F07.3, but costs every projection) or lazy per run on first coordinate query (cheaper, but the bound is discovered later and the "reserve before allocation" rule needs a per-run form)? | It changes where presentation refusal is observed and what a developer sees. |
-| Q-P2-04 | **Cross-container selection.** Refuse in P.2 (this plan's SL-05) or allow paragraph-crossing selection now? | It determines whether P.2's selection model is single-container, and P.3's `replaceSelection` reach depends on it. |
-| Q-P2-05 | **Affinity defaulting for DOM-derived positions.** SL-04 proposes `downstream` for clicks. Is a default acceptable at all, or must every DOM-derived entry point require an explicit affinity from the caller? | `MAP_POSITION_OPTION_KEYS = ['affinity']` is accepted surface; a default is a policy, not an implementation detail. |
-| Q-P2-06 | **New allowance keys.** `maxBridgeIndexEntries` and `maxConversionSteps` are new keys on the effective allowance record. Reusing existing gates instead would conflate projection size with index size. | Adding keys changes the approved ceiling table in `WE-M1.4-P.1-R1-Completion.md` §4, which CP0 approved as-is. |
-| Q-P2-07 | **Logically collapsed selection in the DOM.** The DOM cannot express affinity, so restoration must choose one representation. Which, and what does the inspector show? | It is a user-visible fidelity decision. |
-| Q-P2-08 | **Navigation keys in P.2.** The P.0 sketch put a navigation subset of `input.ts` in P.2. Keyboard navigation dispatches `moveCursor`, which is read-only, but it is still an editing-adjacent listener. | The scope exclusion "no keyboard editing" and the P.0 sketch are in tension; the review must say which wins. |
+| Q-P2-01 | **Grapheme-interior DOM caret.** A mouse click can land inside a cluster. Refuse or normalize to a cluster boundary? F03.6 permits normalization only inside the equivalence class, and a cluster boundary is a *different* logical offset. | **Exact coordinate conversion; refuse illegal placement.** No silent snapping. Surrogate interiors are refused by the map (CC-01); grapheme legality remains a question for `moveCursor` / `normalizePosition` (CC-07), which the browser layer never answers. |
+| Q-P2-02 | **Element child-boundary offsets.** Is CC-14's same-container set sufficient for usable mouse selection, or must it be widened? | **Sufficient as written.** Only unambiguous same-container element child boundaries are accepted; anything else is refused rather than guessed. |
+| Q-P2-03 | **Index construction timing.** Eager at render, or lazy per run on first coordinate query? | **Eager, per projection generation.** A refused index makes selection **unavailable** without invalidating the read-only projection (RA-02), so a developer keeps the view and loses the caret. |
+| Q-P2-04 | **Cross-container selection.** Refuse in P.2 or allow paragraph-crossing selection now? | **Single-container Playground selection only.** The canonical selection model is **not** narrowed; the refusal is a Playground policy, not a model change. |
+| Q-P2-05 | **Affinity defaulting for DOM-derived positions.** Is a default acceptable at all? | **Explicit affinity at the bridge boundary.** A default applies only to ordinary mouse placement at the interaction boundary; engine-produced and programmatically restored affinity is preserved unchanged. |
+| Q-P2-06 | **New allowance keys.** Would adding keys to the effective allowance record disturb the ceiling table CP0 approved? | **Approved as new keys** with the values in §7.1. `maxSelectionEndpoints` is **not** a key: selection endpoint count is a fixed invariant. Every existing default, ceiling and the 4 KiB response floor is preserved. |
+| Q-P2-07 | **Logically collapsed selection in the DOM.** The DOM cannot express affinity, so restoration must choose one representation. | **Both logical endpoints and both affinities are preserved.** For a logically collapsed selection, the **focus affinity** determines the equivalent DOM representation, and the inspector reports the preserved affinity rather than the chosen DOM form. |
+| Q-P2-08 | **Navigation keys in P.2.** The P.0 sketch put a navigation subset of `input.ts` in P.2, against the "no keyboard editing" exclusion. | **Deferred to P.2c:** read-only Left/Right, Shift+Left/Right and logical-container Home/End. Visual vertical navigation and PageUp/PageDown are deferred further. P.2a and P.2b register no keyboard listener. |
 
 ---
 

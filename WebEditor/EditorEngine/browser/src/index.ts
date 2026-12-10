@@ -32,6 +32,11 @@ export {
 } from './limits';
 export type { PresentationAllowances } from './limits';
 
+// P.2a: the Unicode coordinate map for one text-bearing run. It is part of the shared browser layer, not of the
+// Playground artifact, so the Playground reaches it through this module and one instance is shared (D-P01-02).
+export { buildOffsetMap } from './offsetMap';
+export type { OffsetMap, OffsetConversion, OffsetMapRefusal } from './offsetMap';
+
 export { PLAYGROUND_CODES, isPlaygroundCode, codeText } from './codes';
 export type { PlaygroundCode } from './codes';
 

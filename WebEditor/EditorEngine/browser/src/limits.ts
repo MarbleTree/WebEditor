@@ -32,6 +32,10 @@ export interface PresentationAllowances {
     readonly maxDiagnosticPayloadChars: number;
     /** R1 F06.1 - serialized bytes of one browser-to-host response, measured after JSON encoding. */
     readonly maxInteropResponseBytes: number;
+    /** P.2a Q-P2-06 - index entries one coordinate-conversion index may retain (plan §7.1). */
+    readonly maxBridgeIndexEntries: number;
+    /** P.2a Q-P2-06 - comparison work permitted for one coordinate conversion (plan §7.1). */
+    readonly maxConversionSteps: number;
 }
 
 /** The complete allowance inventory, in the order the resolver walks it. */
@@ -44,6 +48,8 @@ export const PRESENTATION_ALLOWANCE_KEYS: readonly (keyof PresentationAllowances
     'maxDiagnosticRecords',
     'maxDiagnosticPayloadChars',
     'maxInteropResponseBytes',
+    'maxBridgeIndexEntries',
+    'maxConversionSteps',
 ]);
 
 export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
@@ -64,6 +70,14 @@ export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
     // and non-ASCII characters six times over on the wire; the budget is set well inside the transport's own tolerance
     // so that no Playground response - however many diagnostic records it carries - can approach it.
     maxInteropResponseBytes: 64 * 1024,
+    // P.2a Q-P2-06: the derived-index gates. An entry is one 4-byte element of a run's surrogate-pair index (and, once
+    // the projection-wide bridge lands in P.2b, one record per text-bearing run); the default is the same order of
+    // magnitude as maxProjectedNodes, because a projection of that size cannot produce a larger index.
+    maxBridgeIndexEntries: 20_000,
+    // A conversion step is one comparison against an index during one coordinate conversion. A binary search over the
+    // ceiling-sized index needs 17 comparisons, so the default leaves an enormous margin for one click while still
+    // bounding the work a pathological projection can demand from a single interaction (plan RA-04).
+    maxConversionSteps: 4_096,
 });
 
 /**
@@ -80,6 +94,8 @@ export const PRESENTATION_CEILINGS: PresentationAllowances = Object.freeze({
     maxDiagnosticRecords: 1_000,
     maxDiagnosticPayloadChars: 2_048,
     maxInteropResponseBytes: 128 * 1024,
+    maxBridgeIndexEntries: 100_000,
+    maxConversionSteps: 65_536,
 });
 
 /**

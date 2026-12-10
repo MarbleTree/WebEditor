@@ -36,6 +36,11 @@ const ALL_KEYS = [
     'maxDiagnosticRecords',
     'maxDiagnosticPayloadChars',
     'maxInteropResponseBytes',
+    // P.2a Q-P2-06 adds these two gates. The inherited expectation above is updated because the allowance inventory
+    // test asserts the complete key list by equality: a new key has to appear, which is exactly how a forgotten key
+    // would be caught.
+    'maxBridgeIndexEntries',
+    'maxConversionSteps',
 ];
 
 describe('allowance record ownership (R1 F01)', () => {
@@ -306,6 +311,62 @@ describe('effective allowance provenance (CP0 C01)', () => {
             (external as Record<string, number>).maxLabelChars = 1;
         }).toThrow();
         expect(renderer.allowancesEnforced().maxLabelChars).toBe(DEFAULT_ALLOWANCES.maxLabelChars);
+    });
+});
+
+describe('derived-index allowances (P.2a Q-P2-06)', () => {
+    test('the approved defaults and ceilings are exactly the reviewed values', () => {
+        expect(DEFAULT_ALLOWANCES.maxBridgeIndexEntries).toBe(20_000);
+        expect(PRESENTATION_CEILINGS.maxBridgeIndexEntries).toBe(100_000);
+        expect(DEFAULT_ALLOWANCES.maxConversionSteps).toBe(4_096);
+        expect(PRESENTATION_CEILINGS.maxConversionSteps).toBe(65_536);
+    });
+
+    test('every allowance the earlier milestones approved keeps its value', () => {
+        // The P.2a directive requires the existing gates to be extended, never re-tuned. Pinned here so a later edit
+        // to this file cannot quietly move a reviewed default, ceiling or floor.
+        expect(DEFAULT_ALLOWANCES.maxImportBytes).toBe(2 * 1024 * 1024);
+        expect(DEFAULT_ALLOWANCES.maxProjectedNodes).toBe(20_000);
+        expect(DEFAULT_ALLOWANCES.maxProjectedTextCodeUnits).toBe(1_000_000);
+        expect(DEFAULT_ALLOWANCES.maxLabelChars).toBe(64);
+        expect(DEFAULT_ALLOWANCES.maxInspectorChars).toBe(64 * 1024);
+        expect(DEFAULT_ALLOWANCES.maxDiagnosticRecords).toBe(200);
+        expect(DEFAULT_ALLOWANCES.maxDiagnosticPayloadChars).toBe(512);
+        expect(DEFAULT_ALLOWANCES.maxInteropResponseBytes).toBe(64 * 1024);
+
+        expect(PRESENTATION_CEILINGS.maxImportBytes).toBe(8 * 1024 * 1024);
+        expect(PRESENTATION_CEILINGS.maxProjectedNodes).toBe(100_000);
+        expect(PRESENTATION_CEILINGS.maxProjectedTextCodeUnits).toBe(4_000_000);
+        expect(PRESENTATION_CEILINGS.maxLabelChars).toBe(256);
+        expect(PRESENTATION_CEILINGS.maxInspectorChars).toBe(256 * 1024);
+        expect(PRESENTATION_CEILINGS.maxDiagnosticRecords).toBe(1_000);
+        expect(PRESENTATION_CEILINGS.maxDiagnosticPayloadChars).toBe(2_048);
+        expect(PRESENTATION_CEILINGS.maxInteropResponseBytes).toBe(128 * 1024);
+
+        expect(MIN_INTEROP_RESPONSE_BYTES).toBe(4 * 1024);
+    });
+
+    test('the new gates join the shared record, so one resolution reaches every layer', () => {
+        const resolved = allowancesOf({ maxBridgeIndexEntries: 8, maxConversionSteps: 2 });
+        expect(resolved.faults).toEqual([]);
+        expect(resolved.allowances.maxBridgeIndexEntries).toBe(8);
+        expect(resolved.allowances.maxConversionSteps).toBe(2);
+        expect(Object.keys(resolved.allowances).sort()).toEqual([...ALL_KEYS].sort());
+
+        const session = new EditorSession(ENGINE, { maxBridgeIndexEntries: 8, maxConversionSteps: 2 });
+        const effective = session.presentationAllowances();
+        expect(effective.maxBridgeIndexEntries).toBe(8);
+        expect(effective.maxConversionSteps).toBe(2);
+        expect(new FlowRenderer(effective).allowancesEnforced()).toBe(effective);
+        expect(new DiagnosticsCollector(effective).allowancesEnforced()).toBe(effective);
+    });
+
+    test('a selection endpoint count is not an allowance', () => {
+        // Q-P2-06: a selection has exactly two endpoints. A third is a defect, not a limit, so no configuration may
+        // express it. It is refused as an unrecognised name rather than accepted as a gate.
+        const resolved = allowancesOf({ maxSelectionEndpoints: 4 } as Record<string, number>);
+        expect(resolved.faults).toEqual(['unrecognised presentation allowance maxSelectionEndpoints']);
+        expect(PRESENTATION_ALLOWANCE_KEYS).not.toContain('maxSelectionEndpoints');
     });
 });
 
