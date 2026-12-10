@@ -333,7 +333,7 @@ describe('the measurement itself (CP0 C03)', () => {
             'é',
             'clap 👏 end',
             'tab\there\nnewline',
-            'zero char',
+            'zero\u0000char',
             'lone high surrogate',
         ];
         for (const payload of payloads) {
