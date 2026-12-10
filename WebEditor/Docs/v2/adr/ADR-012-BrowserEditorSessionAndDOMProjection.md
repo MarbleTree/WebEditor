@@ -7,7 +7,8 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.3 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation status; 1.3 records the WE-M1.4-P.2-CP0 status below)
+**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status at the end of this ADR)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -269,3 +270,22 @@ three consequences of this ADR moved from "true by construction" to "true by con
 
 The ADR's own consequence list did not anticipate that the browser layer would need to be a **shared module** rather than a
 per-artifact copy; that is a packaging consequence of the same decision, and it is recorded here rather than as a new amendment.
+
+### Status after WE-M1.4-P.2a (2026-12-10)
+
+The decision, the amendments and the CP0 status above are unchanged. P.2a is the first checkpoint to implement part of
+**AD-P05 — the DOM position bridge**, and it implements only the **scale-conversion half** of it: the arithmetic that maps a
+UTF-16 code-unit offset to a Unicode code-point offset and back, with no DOM involvement at all.
+
+| Consequence of this ADR | Status after P.2a |
+|---|---|
+| Browser-local editing logic lives in TypeScript. | **Extended as planned.** The coordinate conversion the bridge needs is now a shared browser-layer module (`browser/src/offsetMap.ts`) rather than something the Playground would have to define, so the Playground and the standalone browser verification keep one definition (D-P01-02 still holds: the Playground artifact is byte-identical to CP0 while the browser artifact grows). |
+| Derived rendering indexes and transient interaction state are permitted (AD-P01). | **First such index exists, and it is bounded and owned.** A per-run sparse surrogate-pair index in a closure-private `Int32Array`, never reachable from the published object, with entries reserved before allocation. It is **not** a second document model: no text is retained, only offsets. |
+| AD-P05 must account for UTF-16 and code-point offsets, and must not silently snap invalid positions. | **Implemented for the offset scales, and verified in both directions.** Illegal offsets — non-integer, out-of-range, surrogate-interior and malformed-text — are refused with typed reasons; nothing is relocated. The **DOM half** of AD-P05 (node provenance, child-boundary offsets, empty-paragraph carets, grapheme-boundary validation) remains **proposed**, and is P.2b scope. |
+| Bounded diagnostic reporting and resource accounting (AD-P02, AD-P07). | **Extended.** Two approved presentation allowances join the effective record and travel through the C01 provenance mechanism, so the session, renderer, bridge and diagnostics collector still share one effective record. |
+| Selection restoration, mutation dispatch, clipboard, identity authorship. | **Still proposed only.** P.2a registers no listener, publishes no interaction code and touches no selection type. |
+
+One planning fact the ADR did not itself carry: the review's **Q-P2-01** decision makes illegal grapheme-interior caret placement a
+**refusal**, and P.2a is explicit that code-point conversion is **not** grapheme validation — a caret inside a ZWJ emoji sequence
+is a legal code-point boundary and is accepted here. Enforcing Q-P2-01 is therefore a P.2b bridge obligation that consumes this
+module's output, not a claim P.2a makes.
