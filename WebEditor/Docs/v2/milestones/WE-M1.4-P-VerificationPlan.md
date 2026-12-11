@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11)
+**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -456,3 +456,51 @@ they assert.
 The §10.3 row about a degenerate budget below ~186 bytes is **closed by C01/C03**: `maxInteropResponseBytes` now has a supported
 minimum of 4 KiB and a configuration below it is refused as a configuration fault, so no caller can request a budget smaller than
 the fixed part of the response it asked for.
+
+---
+
+## 12. WE-M1.4-P.2a and WE-M1.4-P.2b evidence record (appended)
+
+**Date:** 2026-12-10. **P.2a** (coordinate offset maps) and **P.2b** (bidirectional DOM position bridge) are both
+architecturally accepted. P.2a's evidence is recorded in `WE-M1.4-P.2a-Completion.md`; this section records the **new
+evidence classes P.2b added** and the inherited assertions it changed, in the same form as §11.
+
+### 12.1 New evidence classes
+
+| Class | What it proves |
+|---|---|
+| Hand-authored coordinate tables in **both** directions (`browser/tests/bridge.test.ts`) | Every expected value — logical offsets, DOM nodes, DOM offsets, refusal codes — is written from the document's own arithmetic, never produced by calling the opposite direction. Round-trip equality is asserted **in addition**, never as the source of an expectation. |
+| Engine-answer cross-check | The same fixtures are fed to the **published** engine `resolvePosition` in a scratch probe, and the hand-authored caret legality, grapheme bounds and offsets are confirmed against it before being committed, so the tests are not asserting a private invention of the bridge. |
+| Ownership and lifecycle refusal | Valid renderer-owned node; foreign node outside the projection; foreign node **injected inside** the projection; disconnected current-generation node; superseded-projection node; stale snapshot or generation handle; refused replacement preserving handles; successful same-snapshot refresh invalidating handles; successful unrelated replacement; disposal; repeated projection without retained-index accumulation. |
+| Aggregate index accounting boundary | Exact aggregate allowance **and** allowance-plus-one across **multiple individually valid runs**, plus a refusal-before-allocation case proving no oversized map is built and then measured. |
+| Aggregate conversion-work accounting | Exact `maxConversionSteps` and allowance-plus-one for one complete coordinate conversion, with the charge spanning provenance lookup, ancestor walk, container/run lookup, child-slot resolution and offset-map comparisons rather than restarting per stage. |
+| Caret legality without snapping | A code-point coordinate that exists in the canonical text but falls inside a grapheme cluster is refused with the cluster bounds reported; no test accepts a changed coordinate, and `normalizePosition` is never called by the bridge. |
+| Empty-paragraph affordance in both directions | The affordance maps to logical offset zero and offset zero maps back to it, while remaining distinguishable from authored text and authored inline items and never entering canonical serialization. |
+| Bounded probe envelope (`playground/tests/response-budget.test.ts`) | The developer probe report is measured against the test-side encoder under the same complete-envelope rule CP0 established, at the exact boundary and boundary-plus-one. |
+| Real-browser bridge verification (`e2e/playground/playground.spec.ts`) | Both directions are exercised against the **served and fingerprinted** browser and Playground artifacts on a real `dotnet run` host, using independently authored DOM child-index paths, UTF-16 offsets and canonical logical coordinates, plus the retained shared-module runtime identity probe. |
+
+### 12.2 Inherited assertions changed at P.2b
+
+Four inherited assertions changed, each because P.2b changed the behaviour being asserted:
+
+| Test | Change | Reason |
+|---|---|---|
+| `browser/tests/renderer.test.ts` empty-block shape | `children.length` 0 → 1, plus affordance attribute checks (`we-caret`, `data-we-role="caret-affordance"`, `aria-hidden="true"`, empty child, empty `textContent`) | The approved empty-paragraph caret affordance is now a real child of the empty block. |
+| `browser/tests/renderer.test.ts` node ledger | `caret-affordance` 0 → 1, with `placeholder-element` asserted still 0 | The category was reserved and measured at zero at P.2a; P.2b **populates** it. The placeholder row is pinned at zero to prove the affordance is not being counted as a placeholder. |
+| `browser/tests/session.test.ts` two fixtures | `maxProjectedNodes: 3` → `4` | The affordance is a projected node and is charged against the existing node allowance, as required by the directive. |
+| `e2e/playground/playground.spec.ts` P.1 empty-paragraph test | "has no children" → "every child is `aria-hidden` and `textContent` is empty" | The affordance is presentation-only, so the canonical statement being preserved is that the paragraph carries no authored content. |
+
+Two inherited **stubs** (not assertions) gained a `resolvePosition` member — `browser/tests/session.test.ts` and
+`browser/tests/limits.test.ts` `EngineModule` literals — because the bridge requires that member on the engine interface.
+
+### 12.3 What P.2b still does not evidence
+
+| Gap | Why |
+|---|---|
+| Native browser `Selection` ownership and restoration | P.2c |
+| `selectionchange`, pointer, keyboard and `beforeinput` handling | P.2c and P.3 |
+| Contenteditable editing behaviour and any interactive document mutation | P.3 |
+| Selection extension and affinity-driven navigation as a user-facing feature | P.2c; P.2b only accepts explicit affinity at the bridge boundary |
+| IME composition | Not implemented in this milestone; unsupported composition is refused without corrupting the document |
+| Undo/redo, inverse mapping, snapshot history, typing grouping | Explicitly out of scope for the whole of WE-M1.4-P (AD-P07) |
+| Wall-clock latency or interaction-interval performance | P.4; the conversion-work allowance bounds charged steps, not engine work or latency |

@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15)
+**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -477,3 +477,68 @@ result as `Dictionary<string, JsonElement>`, so additive fields are harmless to 
 
 **P.2 implementation remains unauthorized pending review of `WE-M1.4-P.2-ImplementationPlan.md`.** Nothing in this section
 authorizes a selection bridge, a selection controller, keyboard editing, clipboard editing or contenteditable editing behaviour.
+
+## 16. WE-M1.4-P.2b coordinate-bridge record (2026-12-10)
+
+P.2b implements the §5 bridge rules against a live projection for the **first** time. The rules B-01…B-18 and the §12
+amendments remain normative and unchanged; this section records what P.2b established, and one refinement.
+
+### 16.1 Refinement of B-04
+
+B-04 as written says that a caret landing inside a grapheme cluster "is normalized by `normalizePosition`". P.2b (plan §9,
+directive §9) established a different and stricter rule, and the architect should read B-04 as amended by this record rather
+than by the contract body:
+
+| Point | P.2b behaviour |
+|---|---|
+| Which published query answers caret legality | `resolvePosition(snapshot, { container, offset, affinity })` → `context.caret`, which reports whether **the exact coordinate supplied** is a caret boundary |
+| Is `normalizePosition` called | **Never**, in either direction. It relocates a coordinate rather than reporting whether it may be used, and adopting a relocated coordinate is silent snapping |
+| What happens to an exact code-point coordinate that exists but is not a caret | Refused as `playground.positionUnmappable` with reason `the offset is inside a grapheme cluster and is not a caret`, and the cluster's `startOffset`/`endOffset` reported as `lowerBound`/`upperBound` — visible to the caller, adopted by nothing |
+| Does the equivalence-class allowance in F03.6 still apply | Yes for **affinity-resolved equivalent boundaries inside one container** (adjacent runs, wrapper boundaries, container child boundaries). A cluster boundary is a **different logical offset**, so it is outside that equivalence class and is never substituted |
+
+### 16.2 Vocabulary after P.2b
+
+`browser/src/codes.ts` now publishes **sixteen** codes: the thirteen of §13 plus exactly the three a real P.2b path can emit
+— `playground.positionUnmappable` (a coordinate with no equivalent in the other scale: placeholder interior, atomic inline
+interior, read-only projection interior, grapheme-interior caret), `playground.outsideProjection` (a node the projection did not
+create, a node injected into the projected root, a disconnected current-generation node, a read-only or non-text-bearing
+projection) and `playground.invalidPosition` (not a coordinate at all: non-integer, negative or out-of-range offset, missing
+affinity, surrogate interior, child index beyond the projected child count). The distinctions §10 requires are preserved and
+produced by real paths: **invalid** (`invalidPosition`), **unmappable** (`positionUnmappable`), **foreign** (`outsideProjection`),
+**stale** (`staleNode`, `staleGeneration`, `snapshotStale`, `projectionStale`) and **disposed** (`sessionDisposed`). The P.2c and
+P.3 codes §10 lists — `inputTypeUnknown`, `intentUnsupported`, `markUnsupported`, `historyUnsupported`, `compositionUnsupported`,
+the two clipboard codes, `selectionUnmappable`, `selectionOutsideProjection`, `domMutationRecovered`, `reentrant`,
+`checkpointReadOnly` — remain deliberately **unemitted**, because no event handler, selection controller or editing path exists
+yet. Diagnostic **fields** grew additively again (`steps`, `delegatedCalls`, `limit`, `counted`, `lowerBound`, `upperBound`,
+`pairStart`); the Razor side still deserializes every command result as `Dictionary<string, JsonElement>`, so additive fields
+are harmless to C# and no field was removed.
+
+### 16.3 Empty-paragraph caret affordance (CC-12)
+
+An empty supported flow block projects one presentation-only caret affordance. It **represents logical offset zero**, carries
+renderer-issued provenance of kind `affordance`, is counted in the node ledger under `caret-affordance`, is distinguishable from
+authored text and authored inline items by provenance kind and `aria-hidden="true"`, never enters canonical serialization, and
+never changes the canonical snapshot. It is addressable in **both** conversion directions, which is independently verified in
+Node and in the served browser. No authored placeholder character is introduced and the canonical document is never repaired to
+make rendering easier.
+
+### 16.4 Ownership is provenance, not containment
+
+A DOM node is accepted only on a **renderer-issued provenance record** bound to actual node identity, canonical container identity,
+canonical occurrence or inline identity, snapshot identity and projection generation. Root containment proves nothing; DOM
+attributes, class names, element names and caller-supplied metadata are never read as ownership proof. A node this session once
+stamped but which belongs to a superseded projection is refused as **stale**, distinctly from a node this session never created,
+and the distinction is kept without retaining the superseded projection.
+
+### 16.5 Developer verification surface
+
+The Playground exposes one bounded **coordinate probe** control (`probe`) that invokes bridge operations explicitly and publishes
+scalars only: the resolved node's kind and DOM path, the canonical address and code-point offset, the affinity, the caret flag,
+the cluster bounds, the charged steps and delegated calls, and — for a refusal — the code, machine reason, allowance limit, counted
+entries and the two addressable boundaries. No DOM node, internal index or engine-owned handle crosses Blazor interop, and the
+report is fitted inside `maxInteropResponseBytes`. **Native selection ownership, mouse and keyboard event integration remain P.2c
+work and do not exist.**
+
+**P.2c remains unauthorized pending review of P.2b.** Nothing in this section authorizes a selection controller, native selection
+restoration, a `selectionchange` listener, pointer or keyboard handlers, `beforeinput` handling, contenteditable editing behaviour
+or interactive document mutation.

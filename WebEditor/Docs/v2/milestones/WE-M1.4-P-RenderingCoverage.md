@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14)
+**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -286,3 +286,25 @@ What CP0 changed is **where the renderer lives**:
 | Stylesheet guard | **Unchanged, and clarified as evidence.** `installStylesheet()` is guarded per **document**, not per module instance, so the presence of the renderer stylesheet proves nothing about how many copies of the browser module were loaded. Single-instance proof is the served-artifact and prototype-patch observation recorded in `WE-M1.4-P.2-CP0-Completion.md`, never a stylesheet check. |
 
 The mutation columns of §6 remain future checkpoints, and CP0 introduced no interaction that could mutate any of them.
+
+## 15. WE-M1.4-P.2b projection-ownership record (2026-12-10)
+
+P.2b changed **no coverage rule**. The block, inline and mark matrices in §2–§4, the placeholder policy in §5, the safe DOM
+construction policy in §7 and the invariants in §9 are exactly as CP0 recorded them, and **no projected kind gained or lost
+support**. What P.2b added is the presentation affordance the coverage matrix already anticipated, and the ownership metadata the
+bridge needs.
+
+| Aspect | P.2b status |
+|---|---|
+| Coverage matrix | **Unchanged.** No kind was added, removed or re-classified. Unsupported and opaque content is still preserved canonically and projected as a bounded placeholder, and a placeholder still offers no addressable interior. |
+| Empty-block projection | **Changed as approved (CC-12).** A supported empty flow block now projects one caret affordance standing for logical offset zero: `span.we-caret`, `data-we-role="caret-affordance"`, `aria-hidden="true"`, empty, and the block's `textContent` is still the empty string. No authored placeholder character is introduced and the canonical document is never repaired to make rendering easier. |
+| Node ledger | **Populated, not extended.** `caret-affordance` was already a category of the §13.3 closed ledger, reserved and measured at zero from R1 precisely because an empty paragraph is a supported caret target; P.2b is the milestone that makes that measurement non-zero. The renderer still verifies its ledger against the nodes it actually built on every projection, and the exact-boundary and boundary-plus-one tests still include documents whose structural count and DOM count differ. |
+| Node accounting | **Affordances are charged.** The affordance is reserved against `maxProjectedNodes` before allocation like every other node, which is why two inherited `maxProjectedNodes: 3` fixtures in `browser/tests/session.test.ts` became `4`: the empty document's paragraph now projects one more node. No ceiling, default or refusal semantics moved. |
+| Provenance | **New, and issued only during authorized rendering.** Every addressable node the renderer creates is stamped in a per-generation `WeakMap` with kind (`container` \| `run` \| `affordance` \| `presentation`), canonical container key and `SnapshotAddress`, canonical occurrence or inline identity, snapshot identity and projection generation. Non-addressable nodes receive a stamped non-addressable default, so "unstamped" and "stamped but not addressable" remain distinguishable. Stamping happens where nodes are created, never by inspecting DOM content afterwards. |
+| Addressable coverage | **Equals the approved matrix.** Addressable kinds are flow container elements, run text nodes and their wrappers, and the caret affordance. Placeholders, atomic inline items (line break, tab, image, formula, page break), read-only structural projections' interiors and zero-length authored runs are stamped **non-addressable** and carry their refusal reason, so the bridge can say *why* a click there has no coordinate rather than mapping it to the nearest supported point. |
+| §13.4 limitation | **Unchanged.** `inlineContentOf` still materializes an inline subtree's content before its node cost is known. P.2b neither resolved nor widened it, and introduced no private engine dependency and no new engine API. |
+| Release | **Generation-scoped.** Provenance maps, the addressable-node list and the container handles belong to one projection generation and are dropped when that generation is superseded or the session is disposed, so classifying a stale node never retains a superseded projection. |
+
+Rendering support remains **presentation only**: none of this authorizes mutation of any projected kind, and the mutation
+columns of §6 remain future checkpoints. P.2b introduced no interaction that could mutate any of them — the bridge reads
+coordinates and produces nothing.

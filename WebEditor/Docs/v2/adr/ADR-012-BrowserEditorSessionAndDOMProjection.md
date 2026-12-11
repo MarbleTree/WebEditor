@@ -7,8 +7,9 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
-status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status at the end of this ADR)
+**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
+at the end of this ADR)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -289,3 +290,23 @@ One planning fact the ADR did not itself carry: the review's **Q-P2-01** decisio
 **refusal**, and P.2a is explicit that code-point conversion is **not** grapheme validation — a caret inside a ZWJ emoji sequence
 is a legal code-point boundary and is accepted here. Enforcing Q-P2-01 is therefore a P.2b bridge obligation that consumes this
 module's output, not a claim P.2a makes.
+
+### Status after WE-M1.4-P.2b (2026-12-10)
+
+The decision, the amendments and the CP0 and P.2a statuses above are unchanged. P.2b completes the **other half** of
+**AD-P05**: the bidirectional mapping between browser DOM positions and engine logical positions, over the addressable
+projection P.2 established. **AD-P05 is now implemented rather than proposed**, within the coverage P.2 declared.
+
+| Consequence of this ADR | Status after P.2b |
+|---|---|
+| The DOM is a disposable presentation projection; the engine snapshot is the sole authority (AD-P01). | **Enforced in the coordinate path.** A DOM position is accepted only when it carries **renderer-issued provenance** naming the canonical container, occurrence, snapshot and generation that produced the node. Root containment, DOM attributes, class names and caller-supplied metadata are all explicitly **not** ownership proof, so injected or foreign nodes inside the live root are refused. Nothing in the bridge infers canonical content from DOM text, markup or geometry. |
+| Derived rendering indexes are permitted (AD-P01). | **Second index exists, generation-scoped and released.** One eager per-projection index of addressable nodes and container records, established during authorized rendering, released on projection replacement and on disposal, and never used as a fallback for a newer projection. A refused index leaves the read-only view intact but coordinate conversion explicitly unavailable. |
+| AD-P05 must account for grapheme boundaries, empty paragraphs, zero-length runs, affinity and stale nodes, and must not silently snap invalid positions. | **Implemented and verified in both directions** over the addressable coverage. Caret legality is established from the **published** engine `resolvePosition` result, not from successful coordinate construction; a code-point coordinate inside a grapheme cluster is refused with the cluster bounds reported and is never relocated. Equivalent adjacent-run boundaries resolve deterministically under explicit affinity. |
+| Do not introduce competing grapheme segmentation rules (AD-P05). | **Held.** The bridge contains no segmentation logic of its own; it consumes P.2a's offset map for scale conversion and the engine's caret facts for legality. |
+| Bounded resource accounting (AD-P02, AD-P07). | **Extended to projection-wide scope.** Index entries, run records, node associations and container records are charged against one **aggregate** allowance before allocation, and one continuous conversion-work allowance spans all stages of a single conversion rather than restarting per stage. Delegated canonical engine calls are counted separately and are **not** claimed to be bounded by that allowance. |
+| Selection restoration, mutation dispatch, clipboard, identity authorship. | **Still proposed only.** P.2b returns a DOM position representation; it does not own or restore the native browser `Selection`, registers no listener, and adds no editing behaviour. The Playground gained only a bounded, explicitly invoked **probe** control. |
+
+One governance refinement this ADR should record: the interaction contract's **B-04** allowance described a mid-grapheme caret
+as being *normalized* by `normalizePosition`. The review's **Q-P2-01** and the P.2b directive require **refusal** instead, and
+P.2b implements refusal — `normalizePosition` is never called on the coordinate path. The refinement is recorded in
+`milestones/WE-M1.4-P-InteractionContract.md` §16.1 rather than by rewriting B-04.
