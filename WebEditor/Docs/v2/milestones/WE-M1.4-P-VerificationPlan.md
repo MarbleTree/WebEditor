@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12)
+**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -504,3 +504,59 @@ Two inherited **stubs** (not assertions) gained a `resolvePosition` member — `
 | IME composition | Not implemented in this milestone; unsupported composition is refused without corrupting the document |
 | Undo/redo, inverse mapping, snapshot history, typing grouping | Explicitly out of scope for the whole of WE-M1.4-P (AD-P07) |
 | Wall-clock latency or interaction-interval performance | P.4; the conversion-work allowance bounds charged steps, not engine work or latency |
+
+## 13. WE-M1.4-P.2b-R1 evidence record (appended)
+
+R1 is an implementation-correction milestone, so its verification obligations are **method** obligations: the inherited
+baseline had to be preserved, the corrected bounds had to be proven **independently of the counters that were themselves
+suspect**, and the integrity policy had to be proven against deliberately adversarial DOM state. Every new test is additive;
+**eleven** inherited assertion sites changed, each with a recorded reason, and no resource-boundary assertion was weakened.
+
+### 13.1 Method requirements R1 adds
+
+| Requirement | How it is met |
+|---|---|
+| Bounded execution proven independently of the reported step counter | The wide-container case is run twice with different allowances: the same request refuses with `projectionStale` / `container-child-foreign` at the default allowance and with `oversizeProjection` at a narrowed allowance, so the **refusal kind** changes with the allowance. A counter that merely reported a larger number while doing all the work could not produce that difference. |
+| Work reserved before it is performed | Each stage is tested at exact allowance and allowance-plus-one, and the offset-map stage is proven to receive the **remaining** allowance: a conversion whose earlier stages consume all but a few steps refuses at the map stage rather than after completing a full search. |
+| Retained allocation bounded before it happens | Aggregate overflow is asserted to refuse **before** the child-slot table exists, and the six-kind inventory is recomputed independently in the test from the document's own structure rather than read back from the implementation. |
+| Integrity proven against adversarial state, not merely correct state | All ten directive DOM modifications are applied to a live projection and the conversion is asserted to refuse, in both directions where applicable, with the canonical snapshot re-serialized and compared byte-for-byte afterwards. |
+| Refusal bounds stated in a declared scale | Every bound assertion names its `boundScale`, and the surrogate boundaries are asserted as independently authored expected values (`s`, `s + 2`, interior `s + 1`) rather than derived from the implementation. |
+| Construction refusal preserved | A build-time refusal is induced with an unstamped child inside the paragraph, and a subsequent conversion is asserted to report the original typed refusal rather than a generic `oversizeProjection`; the no-index-yet case is asserted separately. |
+
+### 13.2 Counts actually obtained
+
+| Layer | Count |
+|---|---|
+| TypeScript unit tests | **2,521 across 108 files** (from 2,488; +33 in `browser/tests/bridge.test.ts`, 48 → 81) |
+| Playground real-browser tests | **50** (from 46; +4 R1 bridge tests against the served, fingerprinted artifacts) |
+| Engine Playwright tests | 4, unchanged |
+| Live Blazor interoperability tests | 9, unchanged |
+| .NET tests | 130, unchanged |
+| Pinned upstream fixtures | 53, provenance-verified |
+| Inherited protection suites | 64 canonical byte-stability, 68 revision-family protection, 77 multi-command R1 and closure, 24 CP0-A counting-boundary — all unchanged and green |
+| Production isolation | `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all HTTP 404; `/js/engine/index.mjs` served |
+| Canonical engine artifact | 389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, unchanged |
+| Development artifacts | browser 72 213 bytes `6e68507aab56bd221f6ef0bc42ba55b42873c7368911c97dacb841e91aba7db7`; Playground 31 338 bytes `4a297659f2c488c003d6fc95ce54f944bbd73e1856f57349cbd33e5408b27b7b`; verification harness 14 568 bytes unchanged — all gitignored and regenerated by CI |
+| Linux CI | run 91 `48927469710` **success** on the R1 implementation head |
+
+### 13.3 Inherited assertions changed by R1
+
+| Test | Change | Reason |
+|---|---|---|
+| `browser/tests/bridge.test.ts` step-count assertions (nine sites) | Retargeted to **larger** charged figures | Ancestor hops, integrity checks and the text-divergence scan are now charged, and the offset-map stage is charged against the remaining allowance. The allowance-plus-one refusals at each site are re-asserted, so the boundary moved with the accounting rather than being relaxed. |
+| `browser/tests/bridge.test.ts` entry-count assertions | Retargeted to the six-kind identity | Child-slot and cumulative-prefix entries were previously uncounted; text-run records alone could not cover non-text occurrences. |
+| `playground/tests/host.test.ts` `indexEntriesUsed` | 10 → 16 | The probe reports the corrected aggregate inventory for the same document. |
+| `playground/tests/host.test.ts` surrogate `upperBound` | 2 → 3 | The upper addressable boundary of a pair starting at UTF-16 offset 1 is `1 + 2 = 3`; the previous value was the defect F04 names. |
+
+### 13.4 What R1 still does not evidence
+
+| Gap | Why |
+|---|---|
+| Whole-projection integrity | The integrity policy verifies the **relevant path**; unrelated DOM damage may go unnoticed (L-R1-01). |
+| Cryptographic text-identity assurance | Divergence detection uses 64-bit digests — vanishing but non-zero collision probability (L-R1-02). |
+| Mutation observation / generation invalidation | Explicitly permitted as a candidate strategy by the directive and **not** implemented; no synchronous path depends on an observer that has not fired. |
+| Interaction recovery and native selection restoration | P.2c; R1 registers no listener and restores nothing. |
+| Editing, clipboard, formatting, history | P.3 and later; out of scope for the whole of WE-M1.4-P under AD-P07. |
+| Wall-clock latency and interaction-interval performance | P.4; the allowance bounds charged browser-layer steps, not delegated engine work or latency. |
+
+R1 authorizes no P.2c, P.3, P.4, WE-M1.5 or WE-M1.6 work, and records no final P.2b acceptance pending architectural review.

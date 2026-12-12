@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15)
+**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -308,3 +308,26 @@ bridge needs.
 Rendering support remains **presentation only**: none of this authorizes mutation of any projected kind, and the mutation
 columns of §6 remain future checkpoints. P.2b introduced no interaction that could mutate any of them — the bridge reads
 coordinates and produces nothing.
+
+## 16. WE-M1.4-P.2b-R1 projection-integrity record (2026-12-10)
+
+R1 changed **no coverage rule** either. The matrices in §2–§4, the placeholder policy in §5, the safe DOM construction policy
+in §7 and the invariants in §9 are exactly as §15 recorded them, and the provenance mechanism §15 describes is **accepted
+unchanged**. R1 addresses the gap that mechanism left open: a stamp proves which canonical occurrence *created* a node, not
+that the node is still **where that occurrence projected it**.
+
+| Aspect | R1 status |
+|---|---|
+| Coverage matrix | **Unchanged.** No kind gained or lost support, and no addressable kind became mutable. |
+| Provenance | **Accepted, and now supplemented rather than replaced.** The §15 `WeakMap` stamp remains the only accepted ownership proof, and DOM attributes, class names, root containment and caller-supplied metadata remain refused. What R1 adds is a **bounded integrity check** on the relevant projected path in both conversion directions, so a stamped node that has been moved, reordered, replaced, detached or emptied is no longer usable for coordinate conversion. |
+| Integrity checks | **New, bounded and charged.** Active projection generation; actual renderer-issued node identity; expected container key and `SnapshotAddress`; expected inline occurrence; expected parent and wrapper relationship; child-slot identity and ordering against the indexed table; text-node coordinate consistency against the node's **current** content; caret-affordance structure; and validity of the returned DOM offset. Each check is charged against the conversion allowance, and the text-consistency scan reserves one unit per UTF-16 code unit before reading. |
+| Divergence | **Refused as `projectionStale`.** A refused divergence never reconstructs canonical content from the DOM, never mutates the canonical snapshot, and never relocates the coordinate. Budget exhaustion detected *inside* an integrity check is reported as `oversizeProjection`, never as damage. |
+| Text divergence | **Detected without a retained duplicate model.** Each run record carries transient digests of the text it was built from (UTF-16 length plus two 32-bit rolling digests), so a shortened node, a same-length replacement and a changed surrogate-pair distribution are all caught. The node's current text is read transiently and never retained as a second authored-text model. |
+| Empty affordance | **Structure verified.** Inserting a child into the caret affordance, moving it, or re-parenting it is refused; the affordance remains presentation-only and the paragraph's authored content remains empty. |
+| Integrity scope | **Relevant path only — a recorded limitation.** Unrelated DOM damage inside the live root may go unnoticed, because scanning the whole projection on every conversion would cost more than the allowance it protects. Recorded as L-R1-01 in `WE-M1.4-P.2b-R1-Completion.md` §13, not presented as a guarantee. |
+| Asynchronous observation | **Not implemented.** A mutation-observer or generation-invalidation strategy remains a candidate for a later checkpoint; R1 does not rely on one, and no synchronous conversion path is left unprotected by an asynchronous observer that has not yet fired. |
+| Interaction recovery | **Out of scope for R1.** No automatic interaction recovery, native selection restoration or editing handler was introduced; those remain P.2c and P.3 obligations. |
+
+The rendering contract's central claim is unchanged and now better protected: the DOM is a **presentation projection** whose
+content is derived from the canonical snapshot, and nothing in the Playground is permitted to turn DOM state back into
+canonical state. R1 authorizes no P.2c, P.3, P.4, WE-M1.5 or WE-M1.6 work.

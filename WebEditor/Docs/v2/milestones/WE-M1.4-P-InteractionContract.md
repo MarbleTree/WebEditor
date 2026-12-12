@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16)
+**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -183,7 +183,7 @@ normative rules.
 | B-01 | A DOM position is `(node, utf16Offset)` bound to a projection generation. Resolution returns a `DocumentPosition` or a typed failure; it never returns a clamped approximation. |
 | B-02 | UTF-16 → code-point conversion is performed through an explicit per-text-node map built at render time. Surrogate pairs are the only reason the two differ, and the map is the single authority. |
 | B-03 | Code-point → UTF-16 conversion (the reverse direction, used when restoring a browser selection) uses the same map. Round-tripping a resolvable position must be exact. |
-| B-04 | Grapheme-safe navigation is delegated to `moveCursor`; the bridge never implements segmentation. A caret landing mid-grapheme is normalized by `normalizePosition`, not by bridge arithmetic. |
+| B-04 | Grapheme safety is delegated to the engine: the bridge asks `resolvePosition(snapshot, { container, offset, affinity })` whether **the exact coordinate supplied** is a caret boundary, and never performs segmentation itself. A coordinate that exists but is not a caret is **refused without relocation** — `normalizePosition` is never called in either direction, and the cluster's bounds are reported for the caller's use, never adopted. |
 | B-05 | An empty paragraph resolves to `{ container, offset: 0, affinity }` in both directions and must expose a caret target in the DOM. |
 | B-06 | A zero-length text run contributes logical length 0 and must not create an ambiguous offset region; it is never a distinct caret target. |
 | B-07 | Adjacent runs are resolved by cumulative logical length without merging them in the model. |
@@ -483,11 +483,11 @@ authorizes a selection bridge, a selection controller, keyboard editing, clipboa
 P.2b implements the §5 bridge rules against a live projection for the **first** time. The rules B-01…B-18 and the §12
 amendments remain normative and unchanged; this section records what P.2b established, and one refinement.
 
-### 16.1 Refinement of B-04
+### 16.1 Historical record of the B-04 refinement
 
-B-04 as written says that a caret landing inside a grapheme cluster "is normalized by `normalizePosition`". P.2b (plan §9,
-directive §9) established a different and stricter rule, and the architect should read B-04 as amended by this record rather
-than by the contract body:
+B-04 as originally written said that a caret landing inside a grapheme cluster "is normalized by `normalizePosition`". P.2b (plan §9,
+directive §9) established a different and stricter rule, and **revision 1.6 rewrites the normative B-04 in §5 to state that rule**; the
+record below is kept because the contract's revision history must show what the rule replaced and why:
 
 | Point | P.2b behaviour |
 |---|---|
@@ -542,3 +542,25 @@ work and do not exist.**
 **P.2c remains unauthorized pending review of P.2b.** Nothing in this section authorizes a selection controller, native selection
 restoration, a `selectionchange` listener, pointer or keyboard handlers, `beforeinput` handling, contenteditable editing behaviour
 or interactive document mutation.
+
+## 17. WE-M1.4-P.2b-R1 coordinate-bridge corrections (2026-12-12)
+
+R1 does not change any normative rule. It makes the implementation honour the rules §5 and §16 already stated, and it adds one
+normative clarification about refusal coordinates.
+
+| Rule | R1 clarification |
+|---|---|
+| B-01 / B-12 | A conversion is bounded by **one** allowance, `maxConversionSteps`, charged **before** the work it authorises. The allowance bounds browser-side conversion work only; canonical engine calls remain separately counted as `delegatedCalls` and are never described as bounded by it. |
+| B-02 / B-03 | The offset map receives the **remaining** allowance from the conversion that calls it, so a zero allowance costs zero comparisons. The conversion mathematics themselves are unchanged from P.2a. |
+| B-04 | Rewritten normatively in §5 (revision 1.6): exact caret validation through `resolvePosition`, refusal without relocation. |
+| Refusal coordinates | A refusal's `lowerBound`/`upperBound` are **scale-tagged** by `boundScale`: `utf16-run-relative` (DOM text-node offsets within one run), `codepoint-run-relative` (the map's output space), `codepoint-container-relative` (the engine's logical and grapheme space) or `dom-child-index`. Surrogate-interior bounds are run-relative UTF-16 coordinates; grapheme-interior bounds are container-relative code points. Neither may be described as the caller's own coordinate scale unless that is established. |
+| Surrogate boundaries | For a pair starting at UTF-16 offset `s`: `s` and `s + 2` are the addressable boundaries, `s + 1` is the invalid interior. |
+| Staleness | `projectionStale` now also covers **projection divergence**: a stamped node that no longer sits where the index recorded it, or a text node whose content no longer matches the canonical text the index recorded. Divergence is refused, never repaired, and never reconstructed from the DOM. |
+| Construction refusal | A conversion attempted before any index exists reports `positionUnmappable` with reason `coordinate-index-not-established`; once an index construction has refused, that construction's own typed refusal is preserved rather than flattened to `oversizeProjection`. |
+
+The probe's additive diagnostic fields grew again: `boundScale`, `indexSlotEntries` and `indexPrefixEntries`. Nothing crossed
+Blazor interop that did not before, and the Razor side still deserializes command results as `Dictionary<string, JsonElement>`.
+
+**P.2c remains unauthorized.** R1 adds no selection controller, no native selection ownership or restoration, no `selectionchange`
+listener, no pointer or keyboard handlers, no `beforeinput` handling, no contenteditable editing behaviour and no interactive
+document mutation.

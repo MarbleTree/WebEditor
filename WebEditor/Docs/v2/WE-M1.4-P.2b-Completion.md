@@ -1,11 +1,15 @@
 # WE-M1.4-P.2b — Completion report
 
 **Milestone:** WE-M1.4-P.2b — Bidirectional DOM position bridge
-**Revision:** 1.0
+**Revision:** 1.1
 **Date:** 2026-12-10
 **Status:** **complete** — the bidirectional coordinate bridge is implemented in the shared browser layer over renderer-issued
 node provenance and one aggregate per-generation index, both conversion directions pass independently authored expected-value
 tables, and the actual served and fingerprinted browser artifacts are verified. **Submitted for architectural review.**
+**Superseded in part:** the **WE-M1.4-P.2b-R1** review reopened **C01** and **C02** for implementation correction, so the
+C01 and C02 dispositions in §2 and the accounting descriptions in §§5 and 6 are the P.2b implementation's own claims **as
+submitted**, and are corrected by `WE-M1.4-P.2b-R1-Completion.md`. **C03** and **C04** are accepted as delivered. Revision
+1.1 adds that supersede note and corrects one factual statement about `moveCursor`; no other text in this report was altered.
 **Repository baseline:** `e03ef2b808a353373afce75205a841b2390409a3`
 **P.2a implementation:** `a53366390908e3919c596fc0368e9b6822adbb2c` — **architecturally accepted**
 **Inherited verified CI:** run 88 (`48500980076`)
@@ -42,6 +46,14 @@ cannot contain its own SHA, so it follows the implementation commit on `master`.
 | C02 | Aggregate conversion-work allowance for one complete conversion | **Closed.** One continuous `maxConversionSteps` budget spans the provenance lookup, the ancestor walk to the projected root, the container and run lookups, the child-slot resolution and the offset map's binary-search comparisons; it is not restarted per stage. Canonical engine work is counted separately as `delegatedCalls` and is **not** charged. No claim is made that the allowance bounds engine work or wall-clock latency (§6) |
 | C03 | Consume the session's owned, successfully resolved effective allowance record | **Closed.** The bridge resolves its allowances through the CP0 C01 mechanism (`limits.ts` `allowancesOf`) at construction, adopts the session's record by identity, and reports any allowance fault rather than substituting a default; each built map's `allowanceFaults()` are surfaced in `BridgeIndexSummary.faults`. A test asserts the bridge consumes the session's own fault-free record and that an externally supplied faulty record is reported, not silently repaired |
 | C04 | Four documentation corrections | **Closed**, no Unicode algorithm redesign. (a) the typed-array freezing comment in `offsetMap.ts` now states that current JavaScript **rejects** `Object.freeze` on a non-empty `Int32Array` view (`"Cannot freeze array buffer views with elements"`), so unreachability — not freezing — is the immutability mechanism; (b) the P.2a report's "100,001-entry" wording is corrected to a ceiling-sized index of **100,000** elements; (c) the effective allowance inventory is corrected from nine keys to **ten** in both the P.2a report and the P.1-R1 addendum; (d) `constructionUnits` is described as **accounted text units across the construction passes**, an accounting figure over those passes rather than a census of character-read operations |
+
+**Reopened by WE-M1.4-P.2b-R1 (2026-12-10).** The C01 and C02 dispositions above record what P.2b implemented and
+verified **as submitted**; the R1 review found both incomplete and reopened them. C01's four-kind inventory did not account
+for retained child-slot or cumulative-prefix entries and its run-record count covered text runs only, so it could not bound
+every non-text occurrence; C02's budget was reported after the work rather than reserved before it, several DOM→logical paths
+could return a successful coordinate whose charged work had already exceeded the allowance, the ancestor walk was not charged
+at all, and its hop limit was a hard-coded 4,096 rather than the remaining allowance. **C03 and C04 are accepted as delivered**
+and are not reopened. The corrected mechanisms are in `WE-M1.4-P.2b-R1-Completion.md` §§2–6.
 
 ## 3. Node provenance representation (AD-S01)
 
@@ -152,12 +164,16 @@ logical→DOM direction and **after** coordinate derivation in the DOM→logical
 `normalizePosition` is **never called** by the browser layer: it relocates a coordinate rather than reporting whether it
 may be used, and adopting a relocated coordinate would be silent snapping. A successful coordinate construction is not
 treated as caret proof — `context.caret !== true` is refused even when the coordinate exists. `moveCursor` is not used
-either, since it mutates rather than answers.
+either: it **computes** a new caret position and returns it, it does **not** mutate the canonical document, and the bridge
+does not need it because the bridge must **answer whether a supplied coordinate is a caret**, which is what `resolvePosition`
+reports and a cursor computation does not.
 
 This refines InteractionContract **B-04**, whose wording said a mid-grapheme caret "is normalized by `normalizePosition`".
 The contract text is not silently rewritten; the refinement is recorded in `milestones/WE-M1.4-P-InteractionContract.md`
 §16 and here. No engine API change was needed, so no portion of the implementation had to be stopped for architectural
-review.
+review. **WE-M1.4-P.2b-R1 §7 later resolved this the other way:** at R1 the normative text of B-04 **is** rewritten to require
+exact caret validation through `resolvePosition` with refusal without relocation (contract revision 1.6), with the original
+allowance preserved as the historical record in §16.1 and the change recorded in §17.
 
 ## 9. Independent expected-value evidence
 

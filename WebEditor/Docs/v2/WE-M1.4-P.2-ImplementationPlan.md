@@ -1,19 +1,24 @@
 # WE-M1.4-P.2 — Selection and interaction implementation plan
 
-**Status:** **revision 1.1, governing** — revision 1.0 was **approved subject to the amendments recorded in §0** by the
+**Status:** **revision 1.2, governing** — revision 1.0 was **approved subject to the amendments recorded in §0** by the
 WE-M1.4-P.2a directive, which also **authorized WE-M1.4-P.2a**. The **WE-M1.4-P.2b directive** architecturally **accepts
 WE-M1.4-P.2a** (no separate P.2a-R1 milestone), keeps **revision 1.1 as the governing plan** and **authorizes WE-M1.4-P.2b**
-subject to the amendments recorded in **§12**. **P.2c requires subsequent architectural authorization**; P.3, P.4, WE-M1.5
+subject to the amendments recorded in **§12**. The **WE-M1.4-P.2b-R1 directive** accepts the P.2b architecture, **reopens C01
+and C02** for correction and **authorizes F01–F05**, recorded as **§13**, which supersedes §12's C01 and C02 rows; **revision
+1.2 is therefore the governing plan**. **P.2c requires subsequent architectural authorization**; P.3, P.4, WE-M1.5
 and WE-M1.6 remain unauthorized. Where this plan contradicts the P.0 plan's P.2
 sketch (`milestones/WE-M1.4-P-ImplementationPlan.md` §3 "P.2 — Selection and interaction"), this document is the later
 proposal and the review decides; the sketch is not silently overwritten.
 **Date:** 2026-12-10
-**Revision:** 1.1
+**Revision:** 1.2
 **Amendments in revision 1.1:** §0 records the review's decisions (AD-S01…AD-S04 and the Q-P2-01…Q-P2-08 dispositions);
 §4.2 carries the corrected Unicode conversion mathematics; §7.1 states the approved allowance values and removes
 `maxSelectionEndpoints` as a configurable gate; §8.1 corrects the supplementary-plane and line-break expectations;
-§8.3 corrects the inherited baseline to the CP0 figures; §10 is closed. **§12 is the P.2b addendum**, which narrows §7.1's
-entry definition to a closed four-kind inventory and names the published engine query that answers caret legality.
+§8.3 corrects the inherited baseline to the CP0 figures; §10 is closed. **§12 is the P.2b addendum**, which narrowed §7.1's
+entry definition to a four-kind inventory since superseded by **§13, the WE-M1.4-P.2b-R1 addendum**, which restates that
+inventory as six kinds, makes the conversion budget pre-emptive rather than retrospective, adds the projection-integrity policy,
+the `boundScale` refusal-coordinate contract and the preserved construction-refusal vocabulary, and restates caret legality
+after InteractionContract B-04's normative rewrite.
 **Entry state:** WE-M1.4-P.1-R1 implementation `e42c07654a6ccc667120605e85d517261a43be87` plus the WE-M1.4-P.2-CP0
 corrections recorded in `WE-M1.4-P.2-CP0-Completion.md`. Repository baseline for CP0: `3d16bc82b95702efa5b6810f8f77788b83cb7e4e`.
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
@@ -460,3 +465,27 @@ mid-grapheme caret "is normalized by `normalizePosition`"; the contract text is 
 recorded in `milestones/WE-M1.4-P-InteractionContract.md` §16 and in `WE-M1.4-P.2b-Completion.md` §8.
 
 **P.2c is not authorized by this addendum and was not started.**
+
+## 13. WE-M1.4-P.2b-R1 addendum (authorized 2026-12-10 by the WE-M1.4-P.2b-R1 directive)
+
+The R1 directive keeps revision 1.2 governing and amends §12 in the respects below. **These amendments supersede the C01 and
+C02 rows of §12**, which recorded the four-kind inventory and the after-the-fact conversion budget that R1 found incomplete;
+**C03 and C04 stand unchanged**. Nothing in this addendum authorizes P.2c, P.3, P.4, WE-M1.5 or WE-M1.6.
+
+| # | Amendment | Where implemented |
+|---|---|---|
+| F01 | `maxConversionSteps` bounds **one complete coordinate conversion** with **one** budget that **reserves capacity before** each charged operation: provenance lookup, root attachment, one per ancestor hop (the hard-coded 4,096-hop limit is removed in favour of the remaining allowance), container and run lookup, each integrity check, one per UTF-16 unit of any text-divergence scan, child-slot resolution, prefix read, and the closed-form worst case `ceil(log2(pairs + 1))` of any offset-map search. The **remaining** allowance is passed **into** offset-map conversion (`OffsetMap.toCodePoint`/`toUtf16` accept an optional per-call budget; `searchLimit(budget)` clamps the published ceiling), so a zero remaining allowance is representable internally without substituting the configured default. A final defensive gate still refuses publication of any successful result whose charged work exceeds the allowance. Constant-time operations are excluded under a documented policy. Engine calls remain `delegatedCalls` and bound neither engine work nor wall-clock latency. | `bridge.ts` `ConversionWork`, `charge`/`reserve`/`overBudget`, `searchWorstCase`; `offsetMap.ts` budget parameters |
+| F02 | The retained index is accounted against a closed **six-kind** inventory under one aggregate `maxBridgeIndexEntries` allowance per projection generation: `container-record`, `node-association`, `text-run-record`, `pair-index-element`, `child-slot-entry` and `cumulative-prefix-entry`, with the identity `entriesUsed = containers + addressableNodes + slotEntries + prefixEntries + runs + pairIndexEntries`, per container `1 + addressableNodes + childNodes + (occurrences + 1)` and per run `1 + pairCount`. Capacity is reserved before each retained append, so an oversized projection is refused **before** the slot table is built; node associations stay charged even where the DOM node was already charged against `maxProjectedNodes`; **no second configurable index allowance is introduced**. A separate **temporary-construction** domain is bounded by `maxProjectedNodes` for per-container grouping and child-lookup collections released at the end of each container's construction, and the retained entry count is never presented as an exact heap-memory measurement. | `bridge.ts` header inventory, `build`, `attach`; `BridgeIndexSummary` |
+| F03 | Both conversion directions verify a **bounded integrity policy** over the relevant projected path: active projection generation, actual renderer-issued node identity, expected container key and `SnapshotAddress`, expected inline occurrence, expected parent and wrapper relationship, child-slot identity and ordering against the indexed table, text-node coordinate consistency against the node's **current** content, caret-affordance structure, and validity of the returned DOM offset. Divergence is refused as `projectionStale` with a named fault; it never reconstructs canonical content from the DOM, never mutates the canonical snapshot and never relocates the coordinate. Text divergence is detected with transient per-run digests (UTF-16 length plus two 32-bit rolling digests) and **no retained duplicate authored-text model**. Integrity scanning is charged against the same conversion budget, and budget exhaustion inside a check is reported as `oversizeProjection`, never as damage. | `bridge.ts` `verifyRun`, `verifyText`, `verifySlot`, `verifyAffordance`, `digestsOf` |
+| F04 | Every refusal bound carries a **`boundScale`** discriminator — `utf16-run-relative`, `codepoint-run-relative`, `codepoint-container-relative`, `dom-child-index` — and the surrogate upper boundary is `pairStart + 2`: for a pair at UTF-16 offset `s`, `s` and `s + 2` are addressable and `s + 1` is the invalid interior. Surrogate-interior bounds are run-relative UTF-16 coordinates; grapheme-interior bounds returned by the engine are canonical container-relative code-point coordinates, and neither is described as being in the caller's own scale unless that is established. Bounds are never silently converted or relabelled. | `bridge.ts` `BridgeBoundScale`, `toCodePoint`, `toUtf16`, `fromConversion` |
+| F05 | The original **typed construction refusal is preserved**: resource exhaustion, stale projection, invalid coordinate infrastructure and unsupported mapping remain distinguishable when a later conversion is attempted, and with **no index yet established** the refusal is `positionUnmappable` with sub-reason `coordinate-index-not-established`, otherwise `coordinate-index-unavailable:<recorded reason>`. No new interaction code is introduced; the existing codes carry the new sub-reasons. | `bridge.ts` `unavailable`, `indexSummary` |
+
+**Caret legality, restated normatively.** InteractionContract **B-04 is rewritten** (contract revision 1.6) to require exact
+caret validation through `resolvePosition` with **refusal without relocation**; the original allowance wording is preserved as
+the historical record in that contract's §16.1, with the change recorded in §17. `normalizePosition` remains uncalled on the
+coordinate path. `moveCursor` **computes** a new caret position and does not mutate the canonical document; the bridge does not
+use it because it must answer whether a supplied coordinate is a caret, which is what `resolvePosition` reports.
+
+**Grapheme-interior refusal** remains `positionUnmappable` with a distinct sub-reason, and the development **coordinate probe**
+remains available alongside the future selection inspector, per the R1 resolutions. Recorded limitations **L-R1-01 … L-R1-05**
+and open questions **Q-R1-01 … Q-R1-04** are in `WE-M1.4-P.2b-R1-Completion.md` §§13–14.
