@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16)
+**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -331,3 +331,26 @@ that the node is still **where that occurrence projected it**.
 The rendering contract's central claim is unchanged and now better protected: the DOM is a **presentation projection** whose
 content is derived from the canonical snapshot, and nothing in the Playground is permitted to turn DOM state back into
 canonical state. R1 authorizes no P.2c, P.3, P.4, WE-M1.5 or WE-M1.6 work.
+
+## 17. WE-M1.4-P.2c-CP0 integrity-mechanism record (2026-12-11)
+
+CP0 changed **no coverage rule**. The matrices in §2–§4, the placeholder policy in §5, the safe DOM construction policy in
+§7 and the invariants in §9 are exactly as §16 recorded them. CP0 replaces two of the *mechanisms* §16 described, and supersedes
+three of its rows.
+
+| §16 row | CP0 disposition |
+|---|---|
+| Text divergence (transient digests) | **Superseded.** Digests are removed. Text integrity is a deterministic comparison of the projected text node's `data` against the authoritative canonical text re-read through `Snapshot.inlineContentOf`, reserved before it is performed, with the canonical read charged as a delegated engine call. Same-length replacement, shortening, surrogate-pair redistribution **and** a change that alters the Unicode coordinate mapping are all detected, and the collision that the retired scheme missed is a regression test. |
+| Asynchronous observation (not implemented) | **Superseded.** A `MutationObserver` scoped to the projection root is attached after the index is built and is **drained synchronously** (`takeRecords()`) before coordinate-sensitive operations and before each success return. A non-empty drain sets a sticky, generation-qualified invalidation flag; the observer is stopped for the duration of an authorized replacement render, which is what distinguishes authorized rendering from unexpected DOM change without relying on callback delivery. |
+| Integrity scope (relevant path only) | **Narrowed, not removed.** The drain detects damage anywhere in the projection root, so relocation anywhere is now refused conservatively; the *per-node* structural checks remain relevant-path checks. The observer does not see changes to the projection root's own parent list, which stays covered by the accepted attachment and ownership checks. |
+| Provenance | **Unchanged, and explicitly insufficient on its own.** A renderer-issued stamp is still the only accepted ownership proof, and CP0 records that provenance is **not** proof of current structural location: a stamped node can be stamped and relocated. |
+| Coverage matrix | **Unchanged.** No kind gained or lost support; no addressable kind became mutable. |
+| Interaction recovery | **Still out of scope.** CP0 adds no selection controller, no capture or restoration, no `selectionchange` listener, no pointer or keyboard handlers. |
+
+**Planned interaction dimension (not yet normative).** `WE-M1.4-P.2c-ImplementationPlan.md` §8 proposes an interaction column
+over the existing structural matrix — capture / restore / navigate per projection kind — so that every accepted kind has an
+explicit verdict rather than an inferred one. It is recorded here as **planned**, becomes normative only with CP0 acceptance,
+and is reproduced in that plan rather than duplicated here.
+
+**Authorization.** WE-M1.4-P.2c-CP0 corrections and planning are authorized; the P.2c implementation is not. P.3, P.4, WE-M1.5
+and WE-M1.6 remain unauthorized.

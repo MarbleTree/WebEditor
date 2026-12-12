@@ -7,9 +7,9 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
 status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
-at the end of this ADR)
+at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -332,3 +332,22 @@ how completely the implementation meets the resource and integrity obligations t
 
 P.2b's **final implementation acceptance is conditional on R1 closure**, and R1's own closure is subject to architectural review:
 nothing here records P.2b or R1 as finally accepted. P.2c, P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized.
+
+### Status after WE-M1.4-P.2c-CP0 (2026-12-11)
+
+The decision, the amendments and every status above are unchanged. **CP0 is an integrity-closure checkpoint, not a new
+decision:** it removes two mechanisms this ADR's consequences relied on that were weaker than the ADR implied, and it adds one
+generation-scoped browser resource the ADR's resource discipline now has to cover.
+
+| Consequence of this ADR | Status after CP0 |
+|---|---|
+| The DOM is a disposable presentation projection; the engine snapshot is the sole authority (AD-P01). | **Text integrity is now deterministic, not probabilistic.** The projected text node's content is compared against the authoritative canonical text obtained through the already-published snapshot query surface, with the comparison's work reserved before it is performed and its engine read charged separately as a delegated call. The two rolling digests P.2b-R1 introduced are removed: they were polynomial hashes over 32-bit rings with algebraically constructible collisions, and the collision is now a regression test rather than a residual risk. No duplicate authored-text model is retained, and no new canonical engine API was introduced. |
+| Derived rendering indexes are permitted (AD-P01), generation-scoped and released. | **Structural location is now verified, not inferred from provenance.** A `MutationObserver` scoped to the projection root is attached after the index is built and **drained synchronously** before coordinate-sensitive operations and before each success return; a non-empty drain conservatively invalidates the generation. This closes the case the R1 checks left open — an owned container relocated to a different structural parent while remaining inside the projection root, and sibling reordering. The observer is a **generation-scoped resource**: it is stopped for the duration of an authorized replacement render (which is what distinguishes authorized rendering from unexpected DOM change), and released on replacement and on disposal. Mutated DOM content is never imported into the canonical snapshot. |
+| One continuous conversion-work allowance per conversion. | **Unchanged in value, clarified in reporting.** No allowance was raised and no second configurable allowance was introduced. A refusal now separates **performed** work (`steps`) from **attempted** work (`counted`), so a conservative worst-case reservation is never presented as a measured consumption. |
+| Bounded resource accounting (AD-P02, AD-P07). | **Retained-index inventory unchanged** at six kinds. The temporary-construction inventory is corrected: per-container slot and prefix staging is **retained**, not temporary, and had been listed in the wrong domain; the genuinely temporary collections are the grouping, child-lookup and occurrence-index collections, the per-conversion ancestor path, and — as of CP0 — the canonical inline-content outcome and the drained mutation-record array. |
+| Selection restoration, mutation dispatch, clipboard, identity authorship. | **Still proposed only.** CP0 registers no `selectionchange` listener, no pointer or keyboard handler, no selection ownership and no editing behaviour. `WE-M1.4-P.2c-ImplementationPlan.md` now states the proposed selection-ownership, event-ownership and navigation design for review; it is a plan, not a status. |
+
+**Governance.** The WE-M1.4-P.2c directive records P.2b acceptance as **conditional** pending CP0 review, and CP0 itself is
+submitted for architectural review. Nothing here records P.2b, R1 or CP0 as finally accepted. WE-M1.4-P.2c-CP0 corrections and
+implementation planning are authorized; the P.2c selection-controller implementation is not. P.3, P.4, WE-M1.5 and WE-M1.6
+remain unauthorized.

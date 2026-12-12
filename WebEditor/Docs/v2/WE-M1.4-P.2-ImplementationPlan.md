@@ -5,12 +5,15 @@ WE-M1.4-P.2a directive, which also **authorized WE-M1.4-P.2a**. The **WE-M1.4-P.
 WE-M1.4-P.2a** (no separate P.2a-R1 milestone), keeps **revision 1.1 as the governing plan** and **authorizes WE-M1.4-P.2b**
 subject to the amendments recorded in **§12**. The **WE-M1.4-P.2b-R1 directive** accepts the P.2b architecture, **reopens C01
 and C02** for correction and **authorizes F01–F05**, recorded as **§13**, which supersedes §12's C01 and C02 rows; **revision
-1.2 is therefore the governing plan**. **P.2c requires subsequent architectural authorization**; P.3, P.4, WE-M1.5
+1.2 remains the governing plan for P.2 itself**. The **WE-M1.4-P.2c directive** accepts the P.2b-R1 architecture, authorizes
+**WE-M1.4-P.2c-CP0 only**, and delivers its own plan in **`WE-M1.4-P.2c-ImplementationPlan.md` revision 1.0**, which is the
+authority for P.2c WP1–WP7; this document is **not** rewritten into a P.2c plan, and **P.2c selection-controller implementation
+remains gated on CP0 architectural acceptance**. P.3, P.4, WE-M1.5
 and WE-M1.6 remain unauthorized. Where this plan contradicts the P.0 plan's P.2
 sketch (`milestones/WE-M1.4-P-ImplementationPlan.md` §3 "P.2 — Selection and interaction"), this document is the later
 proposal and the review decides; the sketch is not silently overwritten.
-**Date:** 2026-12-10
-**Revision:** 1.2
+**Date:** 2026-12-11
+**Revision:** 1.3
 **Amendments in revision 1.1:** §0 records the review's decisions (AD-S01…AD-S04 and the Q-P2-01…Q-P2-08 dispositions);
 §4.2 carries the corrected Unicode conversion mathematics; §7.1 states the approved allowance values and removes
 `maxSelectionEndpoints` as a configurable gate; §8.1 corrects the supplementary-plane and line-break expectations;
@@ -18,7 +21,10 @@ proposal and the review decides; the sketch is not silently overwritten.
 entry definition to a four-kind inventory since superseded by **§13, the WE-M1.4-P.2b-R1 addendum**, which restates that
 inventory as six kinds, makes the conversion budget pre-emptive rather than retrospective, adds the projection-integrity policy,
 the `boundScale` refusal-coordinate contract and the preserved construction-refusal vocabulary, and restates caret legality
-after InteractionContract B-04's normative rewrite.
+after InteractionContract B-04's normative rewrite. **Revision 1.3 adds no plan content**: it records that the **WE-M1.4-P.2c-CP0**
+checkpoint closed the bridge prerequisites this plan depends on — deterministic text integrity in place of the retired rolling
+digests, and a generation-scoped structural drain in place of path inspection alone — and that P.2c's own plan now lives in
+`WE-M1.4-P.2c-ImplementationPlan.md` revision 1.0, submitted for architectural review. Nothing in §§0–13 below is superseded.
 **Entry state:** WE-M1.4-P.1-R1 implementation `e42c07654a6ccc667120605e85d517261a43be87` plus the WE-M1.4-P.2-CP0
 corrections recorded in `WE-M1.4-P.2-CP0-Completion.md`. Repository baseline for CP0: `3d16bc82b95702efa5b6810f8f77788b83cb7e4e`.
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile

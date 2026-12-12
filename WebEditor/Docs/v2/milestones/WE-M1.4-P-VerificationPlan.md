@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13)
+**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -560,3 +560,64 @@ suspect**, and the integrity policy had to be proven against deliberately advers
 | Wall-clock latency and interaction-interval performance | P.4; the allowance bounds charged browser-layer steps, not delegated engine work or latency. |
 
 R1 authorizes no P.2c, P.3, P.4, WE-M1.5 or WE-M1.6 work, and records no final P.2b acceptance pending architectural review.
+
+## 14. WE-M1.4-P.2c-CP0 evidence (2026-12-11)
+
+CP0 closes three integrity and accounting defects inside the accepted bridge and adds a planning deliverable. It evidences
+no interaction behaviour.
+
+### 14.1 What CP0 evidences
+
+| Obligation | Evidence |
+|---|---|
+| Deterministic text integrity (CP0-A) | Two **real collisions** of the retired digest scheme are constructed and pinned as test data: `'Aa\u0320a'` ↔ `'Ab\u027E\u103E'` (k = 1, 4 UTF-16 units and 4 code points each, both digesting to `[1579241146, 2722288224]`) and `'Aa\uE077\u0FD4'` ↔ `'An\uD83D\uDE0D'` (k = 13, 4 UTF-16 units each but **4 versus 3 code points**, both digesting to `[1581001654, 2729715032]`). Both pairs digest identically under the retired algorithm, and the replacement is asserted to refuse each differing text. The algebraic lattice δ = (0, k, −162k, 4061k) is recorded so the construction is reproducible rather than incidental. |
+| Delegated canonical read | The comparison's engine read is charged as `delegatedCalls`, not as conversion steps; the inherited `delegatedCalls` assertions are retargeted per branch rather than relaxed, and the aggregate conversion allowance is unchanged. |
+| Refusal *unproved* under a tight allowance | A run whose canonical read cannot be reserved is refused without a coordinate, and the canonical snapshot is asserted byte-identical before and after. |
+| Structural relocation (CP0-B) | Eight adversarial cases: an owned flow container moved to a different structural parent **inside** the projection root, container reordering, nested-container relocation, and boundary-adjacent variants. Two of the eight are recorded as already caught by a **narrower** pre-existing check (`outsideProjection`, `run-child-order-diverged`) — the report says so rather than claiming the drain caught them. |
+| Synchronous detection | The drain is `takeRecords()`, performed before coordinate-sensitive operations and before each success return, so the evidence does not depend on callback delivery. A path-preserving child-list change is used to isolate the drain's cost (1 record, 21 steps, `counted` 22) from an unrelated change in ancestor-walk length. |
+| Attempted versus performed work (CP0-C item 3) | HELLO at allowance 20 refuses with `steps: 16`, `counted: 21`, `limit: 20`; at 21 it succeeds. The refusal metadata therefore separates performed from attempted work. |
+| Canonical engine unchanged | 389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, absent from `git status`. |
+
+### 14.2 Counts actually obtained
+
+| Layer | Count |
+|---|---|
+| TypeScript unit tests | **2,532 across 108 files** (from 2,521; +11 in `browser/tests/bridge.test.ts`, 81 → 92 tests in that file) |
+| Playground real-browser tests | **50**, unchanged |
+| Engine Playwright tests | 4, unchanged |
+| Live Blazor interoperability tests | 9, unchanged |
+| .NET tests | 130, unchanged |
+| Pinned upstream fixtures | 53, provenance-verified |
+| Inherited protection suites | 64 canonical byte-stability, 68 revision-family protection, 77 multi-command R1 and closure, 24 CP0-A counting-boundary — all unchanged and green |
+| Production isolation | all development routes HTTP 404; `/js/engine/index.mjs` served |
+| Development artifacts | browser 73 959 bytes `548cca9540949b9c89785fe74fd9e171d88990277f42da26fb6fe337649f74af` (changed); Playground 31 338 bytes `4a297659…` (unchanged); verification harness 14 568 bytes (unchanged) |
+| Linux CI | run 95 `48936681399` **success** on head `af95552c8b818e85b018f223f4625c1f5028b109`, the P.2c directive baseline; the CP0 implementation commit is verified by its own subsequent run |
+
+### 14.3 Inherited assertions changed by CP0
+
+| Test | Change | Reason |
+|---|---|---|
+| `browser/tests/bridge.test.ts` branch-matrix `delegatedCalls` (success loop) | 1 → per-branch value | The deterministic comparison performs one canonical engine read per conversion; the branch table pins the value each branch actually produces rather than a single constant. |
+| `browser/tests/bridge.test.ts` branch-matrix `delegatedCalls` (refusal loop) | `direction === 'logical' ? 1 : 0` → per-branch value | Same reason on the refusal side; a refusal that never reaches the comparison still reports 0. |
+| `browser/tests/bridge.test.ts` four single-site `delegatedCalls` | 1 → 2 and 0 → 1 | The comparison read is charged where the comparison runs. |
+| `playground/tests/host.test.ts` `delegatedCalls` | 1 → 2 | The probe path through the Playground document performs the canonical read; the change is annotated in place with its reason. |
+
+No step-count assertion was lowered. The drain costs **0** steps when no mutation is pending, which is why the inherited
+step-count figures did not move.
+
+### 14.4 What CP0 still does not evidence
+
+| Gap | Why |
+|---|---|
+| Native selection capture, restoration, ownership | P.2c implementation, gated on CP0 acceptance. |
+| Keyboard navigation, `selectionchange` handling, the selection inspector | P.2c implementation; `WE-M1.4-P.2c-ImplementationPlan.md` §7 lists the 20 real-browser cases that will be required. |
+| Long-run interaction performance | Planned in §9 of that plan as **counts**, not wall-clock; representative measurements are a P.2c deliverable, not CP0 evidence. |
+| Whole-projection structural proof | The drain detects pending records anywhere in the root; it does not re-prove the whole tree on every conversion, and the per-node checks remain relevant-path checks. |
+| Editing, clipboard, formatting, history | P.3 and later; out of scope for the whole of WE-M1.4-P under AD-P07. |
+
+**§13.4 rows superseded by CP0:** "Cryptographic text-identity assurance" (digests are gone; integrity is deterministic) and
+"Mutation observation / generation invalidation" (implemented, with synchronous draining). "Whole-projection integrity" is
+narrowed, not closed. "Interaction recovery and native selection restoration" remains open.
+
+CP0 authorizes no P.2c implementation, no P.3, P.4, WE-M1.5 or WE-M1.6 work, and records no final P.2b acceptance: the
+WE-M1.4-P.2c directive records P.2b acceptance as **conditional** pending CP0 review.

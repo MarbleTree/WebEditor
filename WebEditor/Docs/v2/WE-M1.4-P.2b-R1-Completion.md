@@ -6,7 +6,11 @@
 **R1 implementation commit:** `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 **Date:** 2026-12-10 (the WE-M1.4-P.2b-R1 directive date; this report was written on 2026-12-12)
-**Status:** R1 implementation complete and submitted for architectural review. Final P.2b acceptance is **not** recorded here; it awaits that review.
+**Revision:** 1.1 — the WE-M1.4-P.2c directive's **CP0-C** items 1, 2, 4, 5, 6 and 7 are applied **in place** below and
+marked `[CP0-C]`. R1's F01–F05 dispositions are unchanged; two limitations and one open question are **superseded** by
+CP0-A and CP0-B and are marked as such rather than deleted, so the R1 record stays readable as what R1 actually did.
+**Status:** R1 implementation complete and submitted for architectural review. Final P.2b acceptance is **not** recorded
+here; it awaits that review. The WE-M1.4-P.2c directive records P.2b acceptance as **conditional**, pending CP0 review.
 
 ---
 
@@ -42,10 +46,20 @@ All five corrections are confined to `browser/src/bridge.ts`, `browser/src/offse
 | Container lookup | 1 |
 | Run lookup | 1 |
 | Each structural integrity check | 1 |
-| Text-divergence scan | 1 per UTF-16 code unit, reserved in full up front |
+| Text-divergence scan | **reserved** 1 per UTF-16 code unit up front; **actual** 1 step per code unit, charged only as the scan really runs |
 | Child-slot resolution | 1 per slot |
 | Cumulative-prefix read | 1 per read |
 | Offset-map comparison | worst case reserved before the search, actual charged after |
+
+**[CP0-C item 2 — actual versus reserved.]** The `Charge` column above mixes two quantities, and the distinction matters
+whenever these figures are read as a cost model. **Reserved** amounts are the conservative worst case subtracted *before*
+an operation runs (the ancestor hop, the text scan, the offset-map search); they are what the refusal decision is made
+against, and they can exceed the work ultimately performed. **Actual** amounts are the steps charged as each comparison is
+really executed (provenance, root attachment, container and run lookup, each integrity check, each child slot, each prefix
+read). A refusal therefore reports both numbers: `steps` is the work actually performed before the refusal, `counted` is
+the performed work plus the refused reservation. Under R1 the two were conflated in this table; the distinction is enforced
+in code by CP0-C item 3 (`ConversionWork.attempted`), with HELLO at allowance 20 giving `steps: 16`, `counted: 21`,
+`limit: 20` and allowance 21 succeeding.
 
 Constant-time operations (scalar comparisons, arithmetic, property reads, object allocation) are excluded under that documented policy. Canonical engine calls are never steps: they remain counted separately as `delegatedCalls`, and the allowance is **not** described as a bound on canonical engine work or wall-clock latency.
 
@@ -53,7 +67,7 @@ Constant-time operations (scalar comparisons, arithmetic, property reads, object
 
 **Defensive gate.** A final gate is still applied: no successful result is published whose charged work exceeds the allowance.
 
-**Measured cost.** The fixed overhead of a text-node conversion is now 21 steps (provenance 1, root attachment 1, three ancestor hops, container lookup 1, run lookup 1, `verifyRun` 8, `verifyText` 1, offset-map reservation 8); the DOM→logical child-slot path costs 11 steps at a container boundary and 7 at a container end; the logical→DOM path costs 22 steps for HELLO@2 and 11 for HELLO@5. A 40-occurrence wide container costs 89 steps for a container-end conversion.
+**Measured cost.** *(R1 measurements. **Unchanged by CP0** — see `WE-M1.4-P.2c-CP0-Completion.md` §4.3: `verifyText` charges the same `1 + text units` whether those units are a digest scan or a deterministic comparison against canonical text, and CP0-B's drain costs 0 steps when no mutation is pending. What CP0 changes is `delegatedCalls`, which grows by one per verified run: HELLO@2 DOM→logical is 21 steps with 2 delegated calls and logical→DOM is 22 steps with 2.)* The fixed overhead of a text-node conversion is now 21 steps (provenance 1, root attachment 1, three ancestor hops, container lookup 1, run lookup 1, `verifyRun` 8, `verifyText` 1, offset-map reservation 8); the DOM→logical child-slot path costs 11 steps at a container boundary and 7 at a container end; the logical→DOM path costs 22 steps for HELLO@2 and 11 for HELLO@5. A 40-occurrence wide container costs 89 steps for a container-end conversion.
 
 ## 4. F02 — complete aggregate index accounting
 
@@ -80,7 +94,15 @@ Measured inventories: HELLO 8, EMPTY 5, SURROGATE 9, ZWJ 10, COMBINING 8, ADJACE
 |---|---|---|
 | `groups` (one entry per projected child) | ≤ `maxProjectedNodes` | end of `build` |
 | `childOf` (one entry per projected node) | ≤ `maxProjectedNodes` | end of `build` |
-| per-container `slotEntries`/`prefixEntries` staging | ≤ that container's child/occurrence count, itself bounded by `maxProjectedNodes` | appended into the retained tables as charged |
+| `childIndexByOccurrence` (one entry per inline occurrence) | ≤ `maxBridgeIndexEntries`, charged as the `inline-occurrence-index-entry` kind | end of `build` |
+| the ancestor-walk path array of one conversion | ≤ that node's depth | end of the conversion |
+
+**[CP0-C item 7 — corrected inventory.]** Revision 1.0 of this report listed per-container `slotEntries`/`prefixEntries`
+staging as temporary construction. That was wrong: in the source, `slots` and `prefix` are **retained** `ContainerIndex`
+fields, charged as the `child-slot-entry` and `cumulative-prefix-entry` kinds of the six-kind retained inventory above. They
+are not part of the temporary domain, and listing them there double-counted them. The genuinely temporary collections are
+the four rows above; CP0 adds two more — the canonical inline-content outcome read by the deterministic text comparison,
+and the drained mutation-record array — both released at the end of the same conversion.
 
 The retained-index entry count is presented as an entry count, not as an exact heap-memory measurement.
 
@@ -103,11 +125,36 @@ The retained-index entry count is presented as an entry count, not as an exact h
 
 `verifySlot` runs only for the two children abutting a resolved boundary, so integrity scanning is explicitly bounded and accounted for. Budget exhaustion *inside* an integrity check is routed to `oversizeProjection`, never reported as damage.
 
-**Text divergence without a retained duplicate.** Two independent 32-bit rolling digests (`Math.imul(d, 31)` from seed `0x9e3779b9`, `Math.imul(d, 131)` from seed `0x85ebca6b`) are computed over the canonical text at build time and stored as scalars on the run record. At conversion the live text node's `data` is read **transiently** — length first, then both digests after reserving one step per UTF-16 code unit — and compared. This detects shortening, same-length replacement and surrogate-pair redistribution while preserving UTF-16 length, without retaining a duplicate authored-text model. A run longer than the remaining allowance is refused *unproved* (`oversizeProjection`), never reported as damage.
+**[CP0-C — superseded by CP0-A.]** Under CP0-A the `verifyText` row above reads: `verifyText` (length, then a deterministic
+content comparison against the canonical text re-read through `Snapshot.inlineContentOf`) | **1 step + 1 delegated engine
+call** | `run-text-length-diverged`, `run-text-content-diverged`, plus the new `run-canonical-content-unavailable`,
+`run-canonical-occurrence-unavailable` and `run-canonical-length-diverged`. The per-code-unit charge is gone, because the
+comparison is no longer a rolling scan over the run; the canonical read is charged as a delegated call, separately from the
+conversion allowance. CP0-B adds one further row: `verifyStructuralMutations` (drain of pending mutation records) | 1 per
+drained record, 0 when none is pending | `projection-mutation-detected`, reported as `projectionStale`.
+
+**Text divergence without a retained duplicate.** *(R1's description; the mechanism it describes was retired by CP0-A.)* Two independent 32-bit rolling digests (`Math.imul(d, 31)` from seed `0x9e3779b9`, `Math.imul(d, 131)` from seed `0x85ebca6b`) were computed over the canonical text at build time and stored as scalars on the run record. At conversion the live text node's `data` was read **transiently** — length first, then both digests after reserving one step per UTF-16 code unit — and compared. This detected shortening, same-length replacement and surrogate-pair redistribution while preserving UTF-16 length, without retaining a duplicate authored-text model. A run longer than the remaining allowance was refused *unproved* (`oversizeProjection`), never reported as damage.
+
+**[CP0-A replacement.]** The digests were not an exact-equality proof: the pair is two polynomial hashes over 32-bit
+rings, and collisions are algebraically constructible — the offset quadruple δ = (0, k, −162k, 4061k) leaves both digests
+unchanged for any k, since 961k − 31·162k + 4061k = 0 and 17161k − 131·162k + 4061k = 0. CP0-A therefore replaced the pair
+with a **deterministic comparison**: the live text node's `data` is compared, length then content, against the authoritative
+canonical text obtained through the already-published snapshot query surface `Snapshot.inlineContentOf(address)`. No duplicate
+authored-text model is retained (the canonical text is read per comparison and released), no new canonical engine API was
+introduced, the comparison work is reserved before it is performed, the aggregate conversion allowance is unchanged, the
+delegated canonical read is counted separately as `delegatedCalls`, unproved coordinates are refused when the allowance is
+insufficient, and the canonical snapshot is preserved on every refusal. The collision and its detection are regression-tested
+in both forms: a same-length text change (`'Aa\u0320a'` ↔ `'Ab\u027E\u103E'`, k = 1, 4 UTF-16 units and 4 code points each,
+both digesting to `[1579241146, 2722288224]`) and a change affecting Unicode coordinate mapping (`'Aa\uE077\u0FD4'` ↔
+`'An\uD83D\uDE0D'`, k = 13, 4 UTF-16 units each but 4 versus 3 code points, both digesting to
+`[1581001654, 2729715032]`). The second construction is possible because U+E077 is a private-use BMP scalar value, so it is a
+legal non-surrogate UTF-16 unit that the retired scheme treated as an ordinary unit.
 
 **Divergence is refused, never repaired.** All integrity failures return `projectionStale` with the fault name appended to the reason. Canonical content is never reconstructed from the DOM. No interaction recovery, native selection restoration or editing handler was added in R1. The canonical snapshot is never modified by a refused conversion (asserted by comparing the snapshot's canonical serialization before and after each adversarial test).
 
-**Limitations.** Digest equality is probabilistic: two independent 32-bit digests give a collision probability of 1 − 2⁻⁶⁴ per run check. Integrity verification is *relevant-path* verification: it proves the path a conversion depends on, not the whole projection. No mutation-observer or generation-invalidation strategy is used, so a DOM change to an unrelated subtree is not detected — and does not need to be, because no conversion path reads it. Asynchronous observation is not relied upon anywhere: the synchronous conversion path is protected by the checks above.
+**Limitations.** Integrity verification is *relevant-path* verification: it proves the path a conversion depends on, not the whole projection. Asynchronous observation is not relied upon anywhere: the synchronous conversion path is protected by the checks above.
+
+**[CP0-C item 1 — removed claim.]** Revision 1.0 asserted that "two independent 32-bit digests give a collision probability of 1 − 2⁻⁶⁴ per run check". That figure was unsupported: it assumes the two hashes behave like independent uniform random functions over the input distribution the bridge actually sees, which was never proved, and it invites a false sense of exactness. The claim is removed. The digests' real weakness is not probabilistic but algebraic — see the CP0-A paragraph above — and CP0-A removes the reliance on hashing altogether.
 
 ## 6. F04 — refusal bounds and scale
 
@@ -122,7 +169,20 @@ Every refusal now carries a `boundScale` discriminator:
 | `codepoint-container-relative` | Unicode code points from the start of one flow container (the engine's logical and grapheme space) |
 | `dom-child-index` | A child index within one projected container element |
 
-Measured matrix (SURROGATE `'A😀B'`, run-relative UTF-16): offset 2 → `invalidPosition` bounds 1/3 `utf16-run-relative`; offset 5 → bounds 0/4 with `limit = 5`; offset 1 → bounds 0/2; offsets 2 and 3 → `positionUnmappable` bounds 0/3 `codepoint-container-relative`; offset 4 → bounds 3/5. COMBINING `'e\u0300x'` at logical offset 1 → `positionUnmappable` bounds 0/2 `codepoint-container-relative`. HELLO at UTF-16 offset 9 → `invalidPosition` bounds 0/5 `utf16-run-relative`. Grapheme-interior refusals remain `positionUnmappable` with a distinct sub-reason; no coordinate is silently converted or relabelled.
+**[CP0-C item 4 — fixture-accurate matrix.]** Revision 1.0 attributed the ZWJ fixture's measurements to SURROGATE, mixing two fixtures into one row. The figures below are stated per fixture, from the branch table in `browser/tests/bridge.test.ts`; no bound value changed, only the fixture each figure belongs to.
+
+| Fixture | Probe | Result |
+|---|---|---|
+| SURROGATE `'A\u{1F60D}B'` (4 UTF-16 units, 3 code points, pair at UTF-16 offsets 1–2) | offset 1 | succeeds at logical 1 |
+| | offset 3 | succeeds at logical 2 |
+| | offset 2 (cluster interior) | `invalidPosition` bounds 1/3 `utf16-run-relative` |
+| ZWJ `'\u200d'`-wrapped double emoji (5 units, 3 code points, one cluster) | offset 1 | bounds 0/2 `utf16-run-relative` |
+| | offsets 2 and 3 | `positionUnmappable` bounds 0/3 `codepoint-container-relative` |
+| | offset 4 | bounds 3/5 `utf16-run-relative` |
+| COMBINING `'e\u0300x'` | logical offset 1 | `positionUnmappable` bounds 0/2 `codepoint-container-relative` |
+| HELLO `'Hello'` | UTF-16 offset 9 | `invalidPosition` bounds 0/5 `utf16-run-relative`, `limit = 5` |
+
+Grapheme-interior refusals remain `positionUnmappable` with a distinct sub-reason; no coordinate is silently converted or relabelled.
 
 ## 7. F05 — construction-refusal semantics
 
@@ -220,11 +280,13 @@ Shared browser-module runtime identity is preserved (the browser module remains 
 
 | Run | Head | Conclusion |
 |---|---|---|
-| 90 (`48678142834`) | `78891d67012dc4997c8c116fbdd650e8dc421941` (P.2b implementation) | success — the inherited baseline this R1 preserves |
+| 89 (`48673608674`) | `78891d67012dc4997c8c116fbdd650e8dc421941` (P.2b implementation) | **success** — the inherited baseline this R1 preserves |
+| 90 (`48678142834`) | `f01fdbdf5f29467a7fbe58c91226757b89cea8a8` (the P.2b documentation commit, i.e. this R1's repository baseline) | **success** |
 | 91 (`48927469710`) | `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3` (R1 implementation) | **success** — WE-M1 toolchain verification on Linux, attempt 1 |
 | 92 (`48933179464`) | `c7e5dad9f2463260362640c08131505538aff96d` (this report and the governance reconciliation) | **success** — documentation-only commit; the same pipeline re-verifies the engine, fixtures, unit suites, Playwright layers and production isolation from source |
 | 93 (`48933880504`) | `bba70f940dc72d94fe0cbb07b5b42227c71e46e3` (the commit transcribing run 92) | **success** |
 | 94 (`48935859022`) | `df51027420360b4d7ed3b65990e1248b4148fa16` (the commit dating the R1 records by the R1 directive date) | **success** |
+| 95 (`48936681399`) | `af95552c8b818e85b018f223f4625c1f5028b109` (the WE-M1.4-P.2c directive and the governance records preceding CP0) | **success** — WE-M1 toolchain verification on `ubuntu-24.04`, attempt 1; the verified CI head named by the P.2c directive |
 
 The documentation commit that carries this report is pushed immediately after the implementation commit, and **its own CI run
 is transcribed by a follow-up documentation commit** — the same practice used for WE-M1.4-P.1 — because a run cannot record
@@ -232,18 +294,24 @@ its own identifier before it has concluded. Run 92 is recorded here by that foll
 documentation head; runs 93 and 94 are recorded by the commits that follow them. **All four R1-era runs (91, 92, 93 and
 94) concluded success on `ubuntu-24.04`, attempt 1**, and the current repository head is the head of run 94.
 
+**[CP0-C items 5 and 6 — corrected attribution.]** Revision 1.0 attributed run 90 to the P.2b **implementation** head
+`78891d67012dc4997c8c116fbdd650e8dc421941`. That is wrong: run 90 (`48678142834`) ran on `f01fdbdf5f29467a7fbe58c91226757b89cea8a8`,
+the P.2b **documentation** commit that is this R1's repository baseline. The implementation head's run is **89**
+(`48673608674`). Both rows are corrected above. Run 95 is recorded here as the verified CI run the WE-M1.4-P.2c directive
+names; it ran on the P.2c directive's own repository baseline, not on any R1 commit.
+
 ## 13. Remaining limitations
 
 - **L-R1-01** — Integrity verification is relevant-path verification. A DOM change in a subtree no conversion depends on is not detected. No whole-projection digest is retained (that would be a duplicate authored-text model, which R1 excludes).
-- **L-R1-02** — Text-divergence detection is probabilistic at 1 − 2⁻⁶⁴ per run check (two independent 32-bit digests). A deliberately constructed collision could evade it.
+- **L-R1-02** — *(superseded by CP0-A)* Text-divergence detection was probabilistic, and a deliberately constructed collision could evade it. CP0-A replaces the digest pair with a deterministic comparison against the canonical text, so the limitation no longer applies; the collision is now a regression test rather than a residual risk.
 - **L-R1-03** — A run longer than the remaining allowance is refused *unproved* (`oversizeProjection`) rather than verified, so a damaged very long run can present as a budget refusal.
-- **L-R1-04** — No mutation observer or generation-invalidation strategy is installed; divergence is detected only at conversion time. Asynchronous observation is not relied upon, per the directive.
+- **L-R1-04** — *(superseded by CP0-B)* No mutation observer or generation-invalidation strategy was installed; divergence was detected only at conversion time. CP0-B installs a `MutationObserver` over the projection root and drains it **synchronously** (`takeRecords()`) before coordinate-sensitive operations and before each success return, with a sticky generation-qualified invalidation flag, so divergence is detected without relying on callback delivery.
 - **L-R1-05** — The bridge still performs no interaction recovery: a diverged projection requires the host to re-project. Recovery, native selection restoration and editing handlers remain out of R1 scope.
 
 ## 14. Open architectural questions
 
 - **Q-R1-01** — Should the projection generation be invalidated eagerly (observer or render-time stamp) so that divergence is reported before a conversion is attempted, or is conversion-time detection sufficient for the Playground?
-- **Q-R1-02** — Is the two-32-bit-digest policy accepted as the divergence bound, or should a stronger (for example 64-bit or FNV-plus-length-triple) digest be adopted now that the cost is charged and bounded?
+- **Q-R1-02** — *(resolved by CP0-A)* Neither branch of the question was taken: no stronger digest was adopted, because the question itself presumed that hashing was the right instrument. The digests are removed and replaced by deterministic comparison against the authoritative canonical text.
 - **Q-R1-03** — Should `maxConversionSteps` remain a single allowance shared by traversal and offset-map work, or should the offset-map reservation be a distinct sub-allowance for clearer diagnosis?
 - **Q-R1-04** — Should the future selection inspector reuse the probe's refusal vocabulary verbatim, or should it introduce an inspector-specific diagnostic envelope now that `boundScale` exists?
 
@@ -259,6 +327,11 @@ documentation head; runs 93 and 94 are recorded by the commits that follow them.
 8. Inherited and new verification passes locally and on Linux CI — yes (§9, §12).
 9. Shared runtime identity and production isolation verified — yes.
 10. Accepted canonical engine unchanged — yes.
-11. Implementation and documentation committed and pushed — implementation `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`; this report and the governance reconciliation follow in `c7e5dad9f2463260362640c08131505538aff96d`, with the CI transcription in `bba70f940dc72d94fe0cbb07b5b42227c71e46e3` and the record dating in `df51027420360b4d7ed3b65990e1248b4148fa16`, the current head.
+11. Implementation and documentation committed and pushed — implementation `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`; this report and the governance reconciliation follow in `c7e5dad9f2463260362640c08131505538aff96d`, with the CI transcription in `bba70f940dc72d94fe0cbb07b5b42227c71e46e3` and the record dating in `df51027420360b4d7ed3b65990e1248b4148fa16`.
 
 WE-M1.4-P.2b-R1 is submitted for architectural review. P.2c is **not** started.
+
+**Revision 1.1 disposition.** The WE-M1.4-P.2c directive accepts F01, F02, F04 and F05 subject to the documentation and
+diagnostic clarifications applied in this revision, and accepts **F03 conditionally**, pending deterministic text-integrity
+closure — which CP0-A then provides. **Final P.2b acceptance is still not recorded here**; it is conditional on CP0 review,
+and the CP0 corrections are recorded in `WE-M1.4-P.2c-CP0-Completion.md`.

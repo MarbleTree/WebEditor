@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7)
+**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -564,3 +564,21 @@ Blazor interop that did not before, and the Razor side still deserializes comman
 **P.2c remains unauthorized.** R1 adds no selection controller, no native selection ownership or restoration, no `selectionchange`
 listener, no pointer or keyboard handlers, no `beforeinput` handling, no contenteditable editing behaviour and no interactive
 document mutation.
+
+## 18. WE-M1.4-P.2c-CP0 bridge-integrity corrections (2026-12-11)
+
+CP0 changes two integrity mechanisms and one diagnostic contract inside the accepted bridge. It authorizes no interaction
+behaviour, and nothing described in this section exists until the P.2c implementation is authorized by the CP0 review.
+
+| Rule | CP0 statement |
+|---|---|
+| B-04 / text integrity | Exact text integrity is **deterministic**. The projected text node's `data` is compared, length then content, against the authoritative canonical text obtained through the already-published snapshot query surface (`Snapshot.inlineContentOf`). Rolling digests are not an exact-equality proof — collisions are algebraically constructible — and are not used. No duplicate authored-text model is retained: the canonical text is read per comparison and released, and no new canonical engine API is introduced. |
+| B-01 / allowance | The deterministic comparison **reserves its work before performing it** and stays inside the existing aggregate conversion allowance. The delegated canonical read is counted separately as `delegatedCalls`; the allowance is still not a bound on engine work or wall-clock latency. Coordinates are refused *unproved* when the allowance is insufficient, and the canonical snapshot is preserved on every such refusal. |
+| Staleness | `projectionStale` additionally covers **structural relocation**: an owned flow container moved to a different structural parent while remaining inside the projection root, and sibling reordering the run-to-container checks do not otherwise see. Detection is by **synchronous drain** (`takeRecords()`) of a `MutationObserver` scoped to the projection root, performed before coordinate-sensitive operations and before each success return, so it does not depend on asynchronous callback delivery. **Renderer-issued provenance alone is not proof of current structural location** — a stamped node can be stamped and still be in the wrong place. Invalidation is conservative, sticky and generation-qualified; mutated DOM content is never imported into the canonical snapshot. |
+| Refusal accounting | A refusal distinguishes **performed** work (`steps`, the work actually executed before the refusal) from **attempted** work (`counted`, performed work plus the reservation that was refused). Documentation may not present a conservative worst-case reservation as a measured consumption. |
+| Proposed B-19 (not yet normative) | A deterministic affinity policy for ambiguous native DOM boundaries is recorded in `WE-M1.4-P.2c-ImplementationPlan.md` §3.4 — interaction intent, then legality at a container edge, otherwise refusal; never relocation. It is **proposed** and becomes normative only if the CP0 review accepts it. |
+
+**Authorization.** WE-M1.4-P.2c-CP0 corrections and implementation planning are authorized. The P.2c selection-controller
+implementation — selection ownership, native capture and restoration, `selectionchange` handling, pointer and keyboard
+handlers, the selection inspector — requires CP0 architectural acceptance and is **not** started. P.3, P.4, WE-M1.5 and
+WE-M1.6 remain unauthorized.
