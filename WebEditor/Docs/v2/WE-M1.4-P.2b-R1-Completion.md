@@ -222,8 +222,12 @@ Shared browser-module runtime identity is preserved (the browser module remains 
 |---|---|---|
 | 90 (`48678142834`) | `78891d67012dc4997c8c116fbdd650e8dc421941` (P.2b implementation) | success — the inherited baseline this R1 preserves |
 | 91 (`48927469710`) | `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3` (R1 implementation) | **success** — WE-M1 toolchain verification on Linux, attempt 1 |
+| 92 (`48933179464`) | `c7e5dad9f2463260362640c08131505538aff96d` (this report and the governance reconciliation) | **success** — documentation-only commit; the same pipeline re-verifies the engine, fixtures, unit suites, Playwright layers and production isolation from source |
 
-The documentation commit that carries this report is pushed immediately after the implementation commit; its CI run is transcribed by a follow-up documentation commit, as was done for WE-M1.4-P.1.
+The documentation commit that carries this report is pushed immediately after the implementation commit, and **its own CI run
+is transcribed by a follow-up documentation commit** — the same practice used for WE-M1.4-P.1 — because a run cannot record
+its own identifier before it has concluded. Run 92 is recorded here by that follow-up commit, whose head is the R1
+documentation head.
 
 ## 13. Remaining limitations
 
