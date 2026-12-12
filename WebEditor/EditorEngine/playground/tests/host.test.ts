@@ -951,7 +951,10 @@ describe('coordinate probe (P.2b)', () => {
         // Accounting is reported so a developer can see which gate a later refusal would come from.
         expect(report.steps).toBeGreaterThan(0);
         expect(report.steps).toBeLessThanOrEqual(report.stepAllowance);
-        expect(report.delegatedCalls).toBe(1);
+        // Inherited assertion, updated (CP0-A): a probe that resolves a text run now makes
+        // two delegated calls, the canonical position query and the canonical text read that
+        // proves the run's exact text.
+        expect(report.delegatedCalls).toBe(2);
         expect(report.code).toBeNull();
         expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
     });

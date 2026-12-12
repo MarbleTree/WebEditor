@@ -25,11 +25,11 @@
 //
 // | Entry kind | What it is |
 // |---|---|
-// | `container-record` | one record per text-bearing flow container: its element, its caret affordance, its child-slot table, its cumulative-offset prefix and its two content digests |
+// | `container-record` | one record per text-bearing flow container: its element, its caret affordance, its child-slot table and its cumulative-offset prefix |
 // | `node-association` | one retained reference per addressable DOM node, i.e. exactly the renderer's `addressableNodes`. Still charged even where that node was already charged against `maxProjectedNodes`: the two allowances bound different resources |
 // | `child-slot-entry` | one slot per child node of each indexed container, including non-text children (structural inline occurrences, placeholders, line breaks, tabs, caret affordances) |
 // | `cumulative-prefix-entry` | one element per occurrence of each indexed container **plus one terminal element**, so a non-text occurrence is accounted for by its slot entry and by the prefix entries spanning it |
-// | `run-record` | one coordinate record per projected text-bearing run: its map, its logical span, its child index, its text-unit length and its two content digests |
+// | `run-record` | one coordinate record per projected text-bearing run: its map, its logical span, its child index and its text-unit length |
 // | `pair-index-element` | one 4-byte element of a run's surrogate-pair index, charged by the offset map itself |
 //
 // So the retained cost is `1 + addressableNodes + childNodes + (occurrences + 1)` per indexed container plus `1 + pairs`
@@ -50,8 +50,11 @@
 // | the per-container grouping map | one entry per addressable container, which cannot exceed the node bound | when `build()` returns |
 // | the child-lookup map and the per-container child-index array | one entry per child of one container, which cannot exceed the node bound | per container iteration |
 // | the ancestor-walk path array of one conversion | one entry per hop, and hops are charged against `maxConversionSteps` | when the conversion returns |
+// | the inline-content outcome one conversion reads for one container (CP0-A) | that container's own occurrence list, which the renderer already bounded when it projected the container | when the conversion returns |
+// | the mutation-record array one drain returns (CP0-B) | one record per DOM change recorded since the generation was published | when the conversion returns |
 //
-// The digest pass over canonical text and the digest pass over a live text node allocate nothing.
+// The canonical text a comparison reads is the snapshot's own transient record, obtained through the published query surface:
+// it is never retained on a bridge record, never published, and never used to reconstruct canonical content (RA-05).
 //
 // ## Conversion-work budget (R1 F01, superseding directive C02)
 //
@@ -66,14 +69,17 @@
 // | container lookup | 1 |
 // | run lookup | 1 |
 // | each structural integrity check (F03) | 1, charged even though constant-time, so the figure names every check performed |
-// | text-divergence scan (F03) | 1 per UTF-16 code unit, reserved in full before the scan starts |
+// | canonical text comparison (F03, CP0-A) | 1 per UTF-16 code unit of the run, reserved in full before the comparison starts |
+// | structural mutation-record drain (CP0-B) | 1 per pending mutation record, charged after the single drain call that discovers the count |
 // | child-slot resolution | 1 per slot examined |
 // | cumulative-prefix read | 1 per read |
 // | offset-map comparison | worst case reserved before the search, actual charged after |
 //
 // Excluded as constant-time under that documented policy: scalar comparisons, arithmetic, property reads and object
 // allocation. Canonical engine calls are never charged as steps; they are counted separately as `delegatedCalls`, and this
-// allowance is **not** a bound on canonical engine work or on wall-clock latency (RA-04, directive C02).
+// allowance is **not** a bound on canonical engine work or on wall-clock latency (RA-04, directive C02). The published
+// `steps` figure is the work actually consumed by the conversion; a worst-case reservation (an offset-map search, a
+// comparison) is capacity held *before* the work, and the unused part of it is returned rather than reported as spent.
 //
 // A zero remaining allowance is representable internally: every charge takes the allowance and the work already done as
 // separate values, so "nothing left" is never encoded as the configured default. A final defensive gate is nevertheless
@@ -88,17 +94,25 @@
 // returned DOM offset. Divergence is refused as `projectionStale`; nothing is reconstructed from the DOM and nothing is
 // repaired. A node the projection never stamped stays `outsideProjection` - that is a foreign node, not a diverged one.
 //
-// Text divergence is detected without a retained duplicate authored-text model. At construction the bridge computes two
-// independent 32-bit rolling digests over each run's canonical text and stores them as scalars on that run's record. At
-// conversion it compares the live text node's length - O(1), which catches shortening and growth - and then, with the full
-// cost reserved against the same conversion budget, re-reads exactly that many code units and recomputes both digests. A
-// length-preserving substitution, including one that redistributes surrogate pairs while preserving UTF-16 length, changes
-// at least one digest with probability 1 - 2^-64. That collision risk is this policy's known limitation: it is probabilistic
-// evidence of divergence, not proof of equality, and it is recorded rather than hidden.
+// **Text integrity is deterministic (CP0-A).** The two rolling digests R1 stored per run are gone: they are polynomial
+// hashes over a 32-bit ring, so a collision is algebraically constructible rather than merely unlikely, and a pair of digests
+// is not an exact-equality proof. What is retained per run is one scalar - the UTF-16 length of the canonical text the offset
+// map was built from. At conversion the bridge re-reads the authoritative canonical text for that run's occurrence through the
+// accepted published query surface (`Snapshot.inlineContentOf`, the same read the index was built from), then compares the
+// live text node's data against it code unit by code unit. The length gate is charged first and catches shortening and growth
+// in constant time; the comparison itself is reserved in full against the same conversion budget before it starts, and the
+// canonical read is a delegated engine call counted separately, never charged as a step. A run longer than the remaining
+// allowance is therefore refused unproved rather than converted on an unproved node.
 //
-// The consequence is deliberate: a run whose text is longer than the remaining conversion allowance cannot be integrity-proved
-// within budget, so the conversion is refused rather than performed unproved. A development host can raise `maxConversionSteps`
-// to its 65,536 ceiling to convert such a run.
+// **Structural location is proved for the whole relevant path (CP0-B).** The R1 checks proved the run-to-container relationship
+// only, so an owned flow container moved to a different structural parent inside the projection root - or reordered among its
+// siblings, or relocated together with a nested container - still converted at the stale address. The bridge now observes the
+// published projection root for `childList` and `characterData` changes for the lifetime of that generation and drains the
+// pending records synchronously before a coordinate is published. Records created by the authorized render are not in scope:
+// the observer starts after the index is built, and the host only ever mutates the container it puts the root in. Any record
+// the drain finds is an unexpected change, so the generation is invalidated conservatively and stays refused until the next
+// projection replaces it. This is a deterministic invalidation mechanism, not a repair, and renderer-issued provenance is
+// never treated as proof of current structural location.
 //
 // ## Refusal-bound scales (R1 F04)
 //
@@ -192,11 +206,13 @@ export interface BridgeRefusal {
     code: PlaygroundCode;
     /** A machine-readable sub-reason, never authored content. */
     reason: string;
+    /** The conversion work actually performed before the refusal (CP0-C). */
     steps: number;
     delegatedCalls: number;
     /** The allowance a budget refusal hit, or null. */
     limit: number | null;
-    /** What a budget or aggregate refusal counted, when it counted anything. */
+    /** What a budget or aggregate refusal counted, when it counted anything. For a conversion budget this is the work the
+     * conversion *attempted* - the performed steps plus the shortfall the failed reservation needed (CP0-C). */
     counted: number | null;
     /** The two addressable boundaries around an unmappable coordinate, in the scale named below. */
     lowerBound: number | null;
@@ -246,9 +262,6 @@ interface RunIndex {
     readonly endOffset: number;
     /** UTF-16 code units in the canonical text this run projects, captured at construction (R1 F03). */
     readonly textUnits: number;
-    /** Two independent rolling digests over that canonical text, stored as scalars - never the text itself (R1 F03). */
-    readonly digestA: number;
-    readonly digestB: number;
 }
 
 /** One text-bearing flow container and the presentation-order model of its children. */
@@ -302,6 +315,8 @@ interface IndexRefusal {
 interface ConversionWork {
     steps: number;
     delegated: number;
+    /** The amount the most recent failed reservation attempted, recorded by `charge` and `reserve` (CP0-C). */
+    attempted: number;
 }
 
 /** What one projection-integrity verification decided, when it found a problem (R1 F03). */
@@ -310,26 +325,6 @@ interface IntegrityFault {
     budget: boolean;
     /** What diverged, when anything did. */
     reason: string;
-}
-
-/**
- * Two independent 32-bit rolling digests over the first `units` UTF-16 code units of `text` (R1 F03).
- *
- * The digests are computed over the canonical text when the index is built and over the live text node when a coordinate
- * is converted, which is how divergence is detected without retaining a duplicate authored-text model: only two scalars are
- * kept per run. The live read is transient - it exists for the duration of one verification and is never retained, published
- * or used to reconstruct canonical content. Two mixes with different multipliers and different seeds are used so that a
- * collision has to occur in both at once.
- */
-function digestsOf(text: string, units: number): { a: number; b: number } {
-    let a = 0x9e3779b9 | 0;
-    let b = 0x85ebca6b | 0;
-    for (let index = 0; index < units; index += 1) {
-        const unit = text.charCodeAt(index);
-        a = (Math.imul(a, 31) + unit) | 0;
-        b = (Math.imul(b, 131) + unit) | 0;
-    }
-    return { a, b };
 }
 
 /**
@@ -355,6 +350,13 @@ export class CoordinateBridge {
     private index: ProjectionIndex | null = null;
     private refusal: IndexRefusal | null = null;
     private disposed = false;
+    /**
+     * CP0-B: the observer watching the published projection root for structural changes this renderer did not author, and the
+     * sticky flag recording that such a change has been seen. Both belong to one projection generation and are released when
+     * that generation is replaced or the session is disposed.
+     */
+    private projectionObserver: MutationObserver | null = null;
+    private mutationDetected = false;
 
     /**
      * Bind the bridge to the engine, the renderer that issues provenance and the session's one effective allowance record.
@@ -390,6 +392,7 @@ export class CoordinateBridge {
         this.index = null;
         this.refusal = null;
         this.disposed = false;
+        this.stopProjectionObserver();
         if (!outcome.ok) {
             // Defensive: the session does not call this for a refused projection. Reported rather than guessed at, and the
             // renderer's own typed fault code is carried through instead of being relabelled as an oversize projection (R1
@@ -409,10 +412,12 @@ export class CoordinateBridge {
             return;
         }
         this.index = built;
+        this.startProjectionObserver(outcome.root);
     }
 
     /** Release every generation-scoped resource. The session calls this on disposal. */
     detach(): void {
+        this.stopProjectionObserver();
         this.index = null;
         this.refusal = null;
         this.disposed = true;
@@ -427,7 +432,7 @@ export class CoordinateBridge {
      */
     mapDomPosition(node: Node | null, domOffset: number, affinity: string,
         projectionGeneration?: number): BridgeConversion {
-        const work: ConversionWork = { steps: 0, delegated: 0 };
+        const work: ConversionWork = { steps: 0, delegated: 0, attempted: 0 };
 
         if (this.disposed) {
             return this.refuse('sessionDisposed', 'the session has been disposed', work.steps, work.delegated);
@@ -529,7 +534,7 @@ export class CoordinateBridge {
                 return this.divergence(runFault, 'the projected run no longer sits where the index recorded it', work);
             }
             // R1 F03: a text node whose current content no longer supports its stored offset map must not be used.
-            const textFault = this.verifyText(run, work);
+            const textFault = this.verifyText(container, run, work);
             if (textFault !== null) {
                 return this.divergence(textFault, 'the projected text no longer matches the canonical text the index recorded',
                     work);
@@ -638,6 +643,12 @@ export class CoordinateBridge {
                 });
         }
 
+        // CP0-B: a coordinate is never published out of a projection that changed after this generation was published.
+        const mutationFault = this.verifyStructuralMutations(work);
+        if (mutationFault !== null) {
+            return this.divergence(mutationFault, 'the projection changed after this generation was published', work);
+        }
+
         // Defensive final gate (R1 F01). Every charged operation reserves its work before performing it, so this is
         // unreachable by construction; it exists so that no result whose charged work exceeds the allowance can be
         // published even if a charge is ever missed in a future edit.
@@ -674,7 +685,7 @@ export class CoordinateBridge {
      */
     mapLogicalPosition(snapshot: Snapshot | null, container: SnapshotAddress | null, offset: number,
         affinity: string, projectionGeneration?: number): BridgeConversion {
-        const work: ConversionWork = { steps: 0, delegated: 0 };
+        const work: ConversionWork = { steps: 0, delegated: 0, attempted: 0 };
 
         if (this.disposed) {
             return this.refuse('sessionDisposed', 'the session has been disposed', work.steps, work.delegated);
@@ -810,7 +821,7 @@ export class CoordinateBridge {
             if (runFault !== null) {
                 return this.divergence(runFault, 'the projected run no longer sits where the index recorded it', work);
             }
-            const textFault = this.verifyText(run, work);
+            const textFault = this.verifyText(record, run, work);
             if (textFault !== null) {
                 return this.divergence(textFault, 'the projected text no longer matches the canonical text the index recorded',
                     work);
@@ -826,6 +837,10 @@ export class CoordinateBridge {
             if (!walk.connected) {
                 return this.refuse('projectionStale', 'the run\'s text node is no longer part of the projection', work.steps,
                     work.delegated);
+            }
+            const mutationFault = this.verifyStructuralMutations(work);
+            if (mutationFault !== null) {
+                return this.divergence(mutationFault, 'the projection changed after this generation was published', work);
             }
             if (work.steps > this.allowances.maxConversionSteps) {
                 return this.overBudget(work, 0);
@@ -940,6 +955,12 @@ export class CoordinateBridge {
         if (!walk.connected) {
             return this.refuse('projectionStale', 'the resolved node is no longer part of the projection', work.steps,
                 work.delegated);
+        }
+
+        // CP0-B: the same drain guards the boundary coordinate this direction also publishes.
+        const mutationFault = this.verifyStructuralMutations(work);
+        if (mutationFault !== null) {
+            return this.divergence(mutationFault, 'the projection changed after this generation was published', work);
         }
 
         // Defensive final gate (R1 F01), as in the other direction.
@@ -1217,7 +1238,6 @@ export class CoordinateBridge {
                             limit: allowance };
                         return null;
                     }
-                    const digests = digestsOf(occurrence.text, occurrence.text.length);
                     runs.set(index, {
                         inlineIndex: index,
                         childIndex: childIndexByOccurrence[index] ?? -1,
@@ -1227,8 +1247,6 @@ export class CoordinateBridge {
                         startOffset: prefix[index],
                         endOffset: prefix[index] + length,
                         textUnits: occurrence.text.length,
-                        digestA: digests.a,
-                        digestB: digests.b,
                     });
                 }
                 prefix.push(prefix[index] + length);
@@ -1321,21 +1339,36 @@ export class CoordinateBridge {
      */
     private charge(work: ConversionWork, amount = 1): boolean {
         if (work.steps + amount > this.allowances.maxConversionSteps) {
+            work.attempted = amount;
             return false;
         }
         work.steps += amount;
         return true;
     }
 
-    /** True when `amount` more steps can be reserved before the work they cover. Used for multi-step reservations. */
+    /**
+     * True when `amount` more steps can be reserved before the work they cover. Used for multi-step reservations, and it
+     * records the amount it refused so the refusal can name the work that was attempted but not performed (CP0-C).
+     */
     private reserve(work: ConversionWork, amount: number): boolean {
-        return work.steps + amount <= this.allowances.maxConversionSteps;
+        if (work.steps + amount > this.allowances.maxConversionSteps) {
+            work.attempted = amount;
+            return false;
+        }
+        return true;
     }
 
-    /** The refusal a conversion gets when reserved work would exceed the allowance. */
-    private overBudget(work: ConversionWork, attempted: number): BridgeRefusal {
-        return this.refuse('oversizeProjection', 'conversionBudgetExceeded', work.steps + attempted, work.delegated,
-            this.allowances.maxConversionSteps, work.steps + attempted);
+    /** The refusal a conversion gets when reserved work would exceed the allowance (R1 F01, CP0-C).
+     *
+     * The two figures a budget refusal reports are deliberately different. `steps` is the work the conversion actually
+     * performed before it stopped; `counted` is the work it attempted - that performed work plus the amount the failed
+     * reservation needed and could not be given. `charge` and `reserve` record that amount on the conversion when they
+     * refuse, so the refusal names the shortfall without every caller having to repeat it. `extra` covers a caller that
+     * attempted further work beyond the recorded shortfall; no current caller does.
+     */
+    private overBudget(work: ConversionWork, extra: number): BridgeRefusal {
+        return this.refuse('oversizeProjection', 'conversionBudgetExceeded', work.steps, work.delegated,
+            this.allowances.maxConversionSteps, work.steps + work.attempted + extra);
     }
 
     /**
@@ -1415,13 +1448,20 @@ export class CoordinateBridge {
     }
 
     /**
-     * Prove that a run's live text node still carries the canonical text the offset map was built from (R1 F03).
+     * Prove that a run's live text node still carries the canonical text the offset map was built from (R1 F03, CP0-A).
      *
-     * The length comparison is charged first and catches shortening and growth in constant time. The digest scan is then
-     * reserved in full before it starts, so a run longer than the remaining allowance is refused rather than scanned past
-     * the allowance: the conversion is refused unproved rather than performed on a diverged node.
+     * The comparison is deterministic. The authoritative canonical text is re-read for this run's occurrence through the
+     * accepted published query surface - the same `Snapshot.inlineContentOf` read the index was built from - and the live
+     * text node's data is compared against it code unit by code unit. No digest stands in for that comparison, so no
+     * algebraically constructible hash collision can make a changed text pass, and no duplicate authored-text model is
+     * retained: the snapshot's own transient record is the only copy of the canonical text in scope.
+     *
+     * The length gate is charged first and catches shortening and growth in constant time. The canonical read is a delegated
+     * engine call: it is counted separately and never charged against the conversion allowance. The comparison is reserved in
+     * full before it starts, so a run longer than the remaining allowance is refused unproved rather than scanned past the
+     * allowance.
      */
-    private verifyText(run: RunIndex, work: ConversionWork): IntegrityFault | null {
+    private verifyText(record: ContainerIndex, run: RunIndex, work: ConversionWork): IntegrityFault | null {
         if (!this.charge(work)) {
             return { budget: true, reason: '' };
         }
@@ -1429,12 +1469,27 @@ export class CoordinateBridge {
         if (live.length !== run.textUnits) {
             return { budget: false, reason: 'run-text-length-diverged' };
         }
+        // The authoritative canonical text for this occurrence, obtained through the published query surface.
+        const content = this.index === null
+            ? null
+            : this.index.snapshot.inlineContentOf(record.address);
+        work.delegated += 1;
+        if (content === null || content.status !== 'found') {
+            return { budget: false, reason: 'run-canonical-content-unavailable' };
+        }
+        const occurrence = content.occurrences[run.inlineIndex];
+        if (occurrence === undefined || occurrence.index !== run.inlineIndex || occurrence.type !== 'text') {
+            return { budget: false, reason: 'run-canonical-occurrence-unavailable' };
+        }
+        if (occurrence.text.length !== run.textUnits) {
+            // The snapshot no longer publishes the text length the map was built from. Refused, never reconciled.
+            return { budget: false, reason: 'run-canonical-length-diverged' };
+        }
         if (!this.reserve(work, run.textUnits)) {
             return { budget: true, reason: '' };
         }
-        const digests = digestsOf(live, run.textUnits);
         work.steps += run.textUnits;
-        if (digests.a !== run.digestA || digests.b !== run.digestB) {
+        if (live !== occurrence.text) {
             return { budget: false, reason: 'run-text-content-diverged' };
         }
         return null;
@@ -1488,6 +1543,63 @@ export class CoordinateBridge {
             return { budget: false, reason: 'container-slot-order-diverged' };
         }
         return null;
+    }
+
+    /**
+     * Start watching a newly published projection root (CP0-B).
+     *
+     * The observer starts only after the index has been built, so the DOM changes the authorized render made are out of scope:
+     * every record it can produce is a change made after the generation was published. Structure and text are observed; presentation
+     * attributes are not, because an attribute cannot change which node sits where and so cannot change a coordinate.
+     */
+    private startProjectionObserver(root: Element | null): void {
+        if (root === null) {
+            return;
+        }
+        this.projectionObserver = new MutationObserver(() => {
+            this.mutationDetected = true;
+        });
+        this.projectionObserver.observe(root, { childList: true, characterData: true, subtree: true });
+    }
+
+    /** Release the generation-scoped observer and forget any mutation it recorded (CP0-B). */
+    private stopProjectionObserver(): void {
+        if (this.projectionObserver !== null) {
+            this.projectionObserver.disconnect();
+            this.projectionObserver = null;
+        }
+        this.mutationDetected = false;
+    }
+
+    /**
+     * Drain the projection observer before a coordinate is published (CP0-B).
+     *
+     * `takeRecords()` is synchronous, so discovery does not depend on the observer's callback having been delivered: a change
+     * made since the generation was published is found at the moment a coordinate is about to be converted. Any record at all
+     * is an unexpected change - the authorized render's own mutations happened before the observer started, and the host only
+     * ever mutates the container the root sits in - so the generation is invalidated conservatively and stays refused until the
+     * next projection replaces it. Nothing is repaired, and nothing mutated is imported into the canonical snapshot.
+     *
+     * The drain is charged one step per record, after the single call that discovers the count. A projection with more pending
+     * records than the remaining allowance is refused as budget exhaustion, so an unproved coordinate is never published.
+     */
+    private verifyStructuralMutations(work: ConversionWork): IntegrityFault | null {
+        if (this.projectionObserver === null) {
+            return null;
+        }
+        if (this.mutationDetected) {
+            return { budget: false, reason: 'projection-mutation-detected' };
+        }
+        const records = this.projectionObserver.takeRecords();
+        if (records.length === 0) {
+            return null;
+        }
+        this.mutationDetected = true;
+        if (!this.reserve(work, records.length)) {
+            return { budget: true, reason: '' };
+        }
+        work.steps += records.length;
+        return { budget: false, reason: 'projection-mutation-detected' };
     }
 
     /** Prove that the caret affordance a conversion is about to return is still the projected affordance (R1 F03). */
@@ -1637,7 +1749,7 @@ export class CoordinateBridge {
         map: OffsetMap, work: ConversionWork, scale: BridgeBoundScale): BridgeRefusal {
         if (converted.reason === 'conversionBudgetExceeded') {
             return this.refuse('oversizeProjection', 'conversionBudgetExceeded', work.steps, work.delegated,
-                this.allowances.maxConversionSteps, work.steps);
+                this.allowances.maxConversionSteps, work.steps + work.attempted);
         }
         if (converted.reason === 'surrogateInterior') {
             // R1 F04: for a pair whose high surrogate sits at run-relative UTF-16 offset s, the addressable boundaries are
