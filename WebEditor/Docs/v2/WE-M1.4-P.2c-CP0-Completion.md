@@ -1,16 +1,20 @@
 # WE-M1.4-P.2c-CP0 — Completion report
 
 **Milestone:** WE-M1.4-P.2c-CP0 — Mandatory bridge closure and P.2c implementation plan
-**Revision:** 1.0
+**Revision:** 1.1
 **Date:** 2026-12-11 (the WE-M1.4-P.2c directive date; this report was written on 2026-12-12)
 **Repository baseline:** `af95552c8b818e85b018f223f4625c1f5028b109`
 **R1 implementation under correction:** `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`
 **CP0 implementation commit:** `fc4252e3023b5678a4ef4dccec5d999a3e031c31`
+**CP0 documentation commit:** `df726700ce4c7c3f7b4ad00033cb6effd6814ba0`
 **Verified CI at entry:** run 95 (`48936681399`)
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
-**Status:** **complete** — CP0-A, CP0-B and CP0-C closed with permanent regression evidence, CP0-D plan
-authored, full verification pipeline green locally. **Submitted for architectural review.** The P.2c
-selection-controller implementation is **not** started.
+**Status:** **complete** — CP0-A, CP0-B and CP0-C closed with permanent regression evidence, CP0-D plan authored, full
+verification pipeline green locally. **Submitted for architectural review.** The P.2c selection-controller implementation
+is **not** started.
+
+> **Revision 1.1** records the CI follow-up correction in §9.1: the first CI run on the CP0 heads failed on an inherited
+> Playground page race, which has been closed. Revision 1.0 was the initial CP0 submission.
 
 ## 1. Disposition and entry gate
 
@@ -206,8 +210,8 @@ Every figure above is asserted by the existing branch matrix, whose `steps` valu
 `WE-M1.4-P.2c-ImplementationPlan.md` (new, revision 1.0) addresses **WP1–WP7** of the P.2c directive: the projection-integrity
 lifecycle, event ownership, selection ownership, affinity policy, navigation coverage, resource accounting, verification
 strategy, and a practical long-text-run strategy that does **not** consist of raising `maxConversionSteps`.
-`WE-M1.4-P.2-ImplementationPlan.md` is revised to **1.3** with a pointer recording that the P.2c plan supersedes its
-selection-lifecycle section for planning purposes.
+`WE-M1.4-P.2-ImplementationPlan.md` is revised to **1.3** with a header pointer recording that the P.2c plan is the authority
+for P.2c planning, and that nothing in the P.2 plan's §§0–13 is rewritten.
 
 **The plan is submitted for architectural review together with these CP0 corrections. Selection-controller implementation
 requires CP0 architectural acceptance and has not begun.**
@@ -228,6 +232,13 @@ accounting.
 comparison under the same charge model (1 + 1 per UTF-16 code unit), and CP0-B's drain costs zero when no record is pending,
 which is why the 23-row branch matrix and the six-kind inventory still pass at their inherited figures. Each changed site
 carries an inline comment naming the reason.
+
+**One inherited behaviour and one inherited test synchronisation were changed, and no inherited assertion with them.**
+The Playground page's `RunAsync` now serialises command chains behind a semaphore and captures the export and detach
+download fields inside that gate (§9.1). WE-M1.4-P.2b-R1's inherited F06 case now waits for the diagnostics envelope
+through a new `clickCommandAwaitingKind` helper instead of waiting for any report change. The 50 inherited Playground
+cases and every assertion in them are unchanged; the affected evidence is R1's F06 diagnostic-allowance case, which drives
+208 open clicks and then reads the diagnostics command, and which is now guaranteed to observe the diagnostics envelope.
 
 ## 7. Verification
 
@@ -272,7 +283,26 @@ verified from the CI build rather than from the commit.
 | 90 (`48678142834`) | `f01fdbdf5f29467a7fbe58c91226757b89cea8a8` (P.2b documentation commit = the R1 baseline) | success |
 | 91–94 | `9cbba79…`, `c7e5dad…`, `bba70f9…`, `df51027…` | success (R1 implementation, report, transcription and dating commits) |
 | 95 (`48936681399`) | `af95552c8b818e85b018f223f4625c1f5028b109` | **success**, attempt 1 — the CP0 entry gate's verified CI and the repository baseline |
-| CP0 implementation | `fc4252e3023b5678a4ef4dccec5d999a3e031c31` | pushed; **its own run is transcribed by the follow-up documentation commit**, per the established convention that a run cannot record its own identifier before it concludes |
+| CP0 implementation | `fc4252e3023b5678a4ef4dccec5d999a3e031c31` | pushed in the same push as the documentation commit, so it has **no run of its own** — run 96 verifies the combined head |
+| CP0 documentation | `df726700ce4c7c3f7b4ad00033cb6effd6814ba0` | **failure**, attempt 1 — Linux CI run 96 (`48957123908`): the `engine` job succeeded, the `host` job failed at the Playground browser integration step, and the default-production isolation step was therefore skipped (see §9.1) |
+| CP0 CI follow-up | (this revision's commit) | left unrecorded by convention — a run cannot record its own identifier before it concludes |
+
+Both CP0 commits were pushed together, so run 96 is the single run that verifies the CP0 tree end to end: the implementation commit's code and tests plus the documentation and governance reconciliation on top of it. **Run 96 did not pass**, and the cause is recorded below.
+
+### 9.1 CI follow-up correction — Playground command ordering
+
+Run 96 failed one case out of 50: WE-M1.4-P.2b-R1's inherited F06 case *"the diagnostic window fills to its record allowance with every field capped"*, at `e2e/playground/playground.spec.ts:877`, where the report kind was `outcome` where `diagnostics` was expected.
+
+The cause was a **Playground page and harness race, not a bridge defect**. Two things combine. First, `RunAsync` in `Components/PlaygroundPanel.razor` awaited the interop command call and then assigned the report, and Blazor does not serialise `@onclick` handlers, so the case's 208 rapid `openSupplied` clicks leave command chains in flight whose reports can land after a later command has reported. Second, the case polls the status strip's `diagnosticRecords` until it reaches the 200 allowance, but that count **saturates before the last nine of those clicks have published their reports**, so the `diagnostics` control is clicked while earlier chains are still landing — and the inherited `clickCommand` helper waits only for the report text to *change*, so it can return one of those queued open envelopes, whose kind is `outcome` because every `openSupplied` envelope is an outcome envelope carrying its own refusal inside it.
+
+Serialising the page alone did **not** close it: with the page gate in place the case still failed in two of three local full-suite runs, because the queued open envelopes still land *after* the diagnostics click and a wait for "any change" still observes one of them. The correction therefore has two parts.
+
+1. **Page:** `RunAsync` now holds a `SemaphoreSlim(1, 1)` gate for its whole duration, so command chains complete in click order and the report a developer sees is the report of the control they clicked last rather than whichever chain finished last. The export and detach download capture moved inside the same gate so `_lastResult` cannot belong to another command when the download fields are read.
+2. **Harness:** the F06 case now waits for the diagnostics envelope itself through a new `clickCommandAwaitingKind` helper, which polls the report's **top-level** `kind` (nested records inside an outcome envelope have their own `kind` fields, so only the top level is read). The inherited `expect(listed.kind).toBe('diagnostics')` assertion is unchanged and still runs.
+
+No inherited **assertion** was changed; one inherited test's synchronisation was corrected, with the reason above. The change is confined to the dev-tooling-only component (compiled only with `WebEditorDevTooling=true`) and the Playground spec file, so the canonical engine, the browser layer, the Playground module and the default production publication are untouched.
+
+Re-verification after the correction: the full Playground suite **50 passed on three consecutive runs** (it failed on two of three runs before the harness part of the fix), and `dotnet test WebEditor.slnx` with `WebEditorDevTooling=true` **130 passed**. The remaining layers are unaffected by a change to a Razor component and a spec file and were re-run in full anyway before the follow-up push (typecheck, 2,532 unit tests, 53 fixtures, engine build, 4 engine Playwright tests, 9 live interop tests, production isolation).
 
 ## 10. Remaining limitations
 
@@ -310,9 +340,9 @@ verified from the CI build rather than from the commit.
 | `milestones/WE-M1.4-P-RenderingCoverage.md` | 1.6 → **1.7** | New **§17**: supersession table over the §16 integrity rows and the planned interaction coverage dimension |
 | `milestones/WE-M1.4-P-VerificationPlan.md` | 1.6 → **1.7** | New **§14**: CP0 verification obligations and evidence, the current counts, every changed inherited assertion with its reason, and the remaining P.2c gaps; two §13.4 rows marked superseded |
 | `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md` | 1.5 → **1.6** | New **“Status after WE-M1.4-P.2c-CP0”** section: the accepted consequences now include generation-scoped projection validity, and the ADR remains a decision record rather than a status log |
-| `ROADMAP.md` | 1.25 → **1.26** | The P bullet records CP0 and the P.2c plan; **P.2b acceptance remains conditional** and P.2c implementation is gated on CP0 acceptance |
+| `ROADMAP.md` | 1.25 → **1.27** | The P bullet records CP0 and the P.2c plan, with **P.2b acceptance remaining conditional** and P.2c implementation gated on CP0 acceptance; 1.27 corrects the CI record for run 96's failure and the follow-up correction |
 | `migration-log-v2.md` | — | New dated **WE-M1.4-P.2c-CP0** entry with baseline, heads, dispositions, verification, changed inherited assertions, review agenda and acceptance status |
-| `WE-TECHNICAL-DEBT.md` | 1.31 → **1.32** | New revision paragraph and a **TD-67 re-verification addendum** (fifth re-verification, browser artifact 72 213 → 73 959 bytes, Playground byte-identical to R1); **no new debt item**, and R1's digest-collision caveat is now closed rather than deferred |
+| `WE-TECHNICAL-DEBT.md` | 1.31 → **1.33** | Revision 1.32 adds a revision paragraph and a **TD-67 re-verification addendum** (fifth re-verification, browser artifact 72 213 → 73 959 bytes, Playground byte-identical to R1); revision 1.33 records the CI follow-up correction. **No new debt item**, and R1's digest-collision caveat is now closed rather than deferred |
 | `WE-M1.4-P.2-ImplementationPlan.md` | 1.2 → **1.3** | Header points at `WE-M1.4-P.2c-ImplementationPlan.md` as the authority for P.2c; no plan content rewritten |
 | `WE-M1.4-P.2c-ImplementationPlan.md` | **new, 1.0** | The CP0-D deliverable: WP1–WP7, resource accounting, long-run strategy, PR-01…PR-06 proposed decisions, L-P2c/Q-P2c records |
 
@@ -327,7 +357,7 @@ verified from the CI build rather than from the commit.
 | 3 | Diagnostic and accounting documentation reconciled | **yes** — §4, all seven items |
 | 4 | P.2c implementation plan addresses WP1–WP7 | **yes** — `WE-M1.4-P.2c-ImplementationPlan.md` |
 | 5 | Long-run interaction limitation has a practical proposed resolution | **yes** — plan WP1/WP4: generation-scoped validity plus synchronous draining, so an unchanged projection pays no repeated whole-text scan; `maxConversionSteps` is **not** raised |
-| 6 | All inherited and new verification passes locally | **yes** — §7; and on Linux CI for the baseline (run 95) and for the pushed CP0 commits |
+| 6 | All inherited and new verification passes locally | **yes** — §7, re-run in full after the §9.1 correction; on Linux CI the baseline passes (run 95) and the CP0 heads' first run (96) **failed** on the inherited Playground page race, which §9.1 closes — the follow-up run is transcribed by the CI transcription commit |
 | 7 | Canonical engine unchanged | **yes** — §8 |
 | 8 | Development tooling isolated from default production publication | **yes** — §1 and §7 |
 | 9 | Implementation and documentation committed and pushed | **yes** — implementation `fc4252e3023b5678a4ef4dccec5d999a3e031c31`, documentation commit follows it on `master` |
