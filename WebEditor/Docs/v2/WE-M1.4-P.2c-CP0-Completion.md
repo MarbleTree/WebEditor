@@ -1,19 +1,21 @@
 # WE-M1.4-P.2c-CP0 — Completion report
 
 **Milestone:** WE-M1.4-P.2c-CP0 — Mandatory bridge closure and P.2c implementation plan
-**Revision:** 1.1
+**Revision:** 1.2
 **Date:** 2026-12-11 (the WE-M1.4-P.2c directive date; this report was written on 2026-12-12)
 **Repository baseline:** `af95552c8b818e85b018f223f4625c1f5028b109`
 **R1 implementation under correction:** `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`
 **CP0 implementation commit:** `fc4252e3023b5678a4ef4dccec5d999a3e031c31`
 **CP0 documentation commit:** `df726700ce4c7c3f7b4ad00033cb6effd6814ba0`
+**CP0 CI follow-up commits:** `98840f872b46d8010f5929c8654c859ad7880def` (correction), `3bbeae8e957f63cb021f6ae8b4af951324cf0323` (record)
 **Verified CI at entry:** run 95 (`48936681399`)
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 **Status:** **complete** — CP0-A, CP0-B and CP0-C closed with permanent regression evidence, CP0-D plan authored, full
-verification pipeline green locally. **Submitted for architectural review.** The P.2c selection-controller implementation
-is **not** started.
+verification pipeline green locally and on Linux CI on the CI follow-up head (run 97). **Submitted for architectural
+review.** The P.2c selection-controller implementation is **not** started.
 
-> **Revision 1.1** records the CI follow-up correction in §9.1: the first CI run on the CP0 heads failed on an inherited
+> **Revision 1.2** transcribes the CI follow-up run: run 97 (`48965473779`) on the follow-up head `3bbeae8e957f63cb021f6ae8b4af951324cf0323` concluded success, so the CP0 tree is green end to end on Linux CI.
+> **Revision 1.1** recorded the CI follow-up correction in §9.1: the first CI run on the CP0 heads failed on an inherited
 > Playground page race, which has been closed. Revision 1.0 was the initial CP0 submission.
 
 ## 1. Disposition and entry gate
@@ -285,7 +287,9 @@ verified from the CI build rather than from the commit.
 | 95 (`48936681399`) | `af95552c8b818e85b018f223f4625c1f5028b109` | **success**, attempt 1 — the CP0 entry gate's verified CI and the repository baseline |
 | CP0 implementation | `fc4252e3023b5678a4ef4dccec5d999a3e031c31` | pushed in the same push as the documentation commit, so it has **no run of its own** — run 96 verifies the combined head |
 | CP0 documentation | `df726700ce4c7c3f7b4ad00033cb6effd6814ba0` | **failure**, attempt 1 — Linux CI run 96 (`48957123908`): the `engine` job succeeded, the `host` job failed at the Playground browser integration step, and the default-production isolation step was therefore skipped (see §9.1) |
-| CP0 CI follow-up | (this revision's commit) | left unrecorded by convention — a run cannot record its own identifier before it concludes |
+| CP0 CI correction | `98840f872b46d8010f5929c8654c859ad7880def` | pushed in the same push as the record commit, so it has **no run of its own** — run 97 verifies the combined head |
+| CP0 CI record | `3bbeae8e957f63cb021f6ae8b4af951324cf0323` | **success**, attempt 1 — Linux CI run 97 (`48965473779`): the `engine` job succeeded and the `host` job succeeded including the Playground browser integration step that failed in run 96 and the default-production isolation step that run 96 skipped |
+| CP0 CI transcription | (this revision's commit) | left unrecorded by convention — a run cannot record its own identifier before it concludes |
 
 Both CP0 commits were pushed together, so run 96 is the single run that verifies the CP0 tree end to end: the implementation commit's code and tests plus the documentation and governance reconciliation on top of it. **Run 96 did not pass**, and the cause is recorded below.
 
@@ -303,6 +307,8 @@ Serialising the page alone did **not** close it: with the page gate in place the
 No inherited **assertion** was changed; one inherited test's synchronisation was corrected, with the reason above. The change is confined to the dev-tooling-only component (compiled only with `WebEditorDevTooling=true`) and the Playground spec file, so the canonical engine, the browser layer, the Playground module and the default production publication are untouched.
 
 Re-verification after the correction: the full Playground suite **50 passed on three consecutive runs** (it failed on two of three runs before the harness part of the fix), and `dotnet test WebEditor.slnx` with `WebEditorDevTooling=true` **130 passed**. The remaining layers are unaffected by a change to a Razor component and a spec file and were re-run in full anyway before the follow-up push (typecheck, 2,532 unit tests, 53 fixtures, engine build, 4 engine Playwright tests, 9 live interop tests, production isolation).
+
+Linux CI then confirmed the correction: run 97 (`48965473779`) on head `3bbeae8e957f63cb021f6ae8b4af951324cf0323` concluded **success** on `ubuntu-24.04` attempt 1, with the `engine` job green and the `host` job green through the Playground browser integration step (which had failed in run 96) and the default-production isolation step (which run 96 had skipped).
 
 ## 10. Remaining limitations
 
@@ -346,6 +352,8 @@ Re-verification after the correction: the full Playground suite **50 passed on t
 | `WE-M1.4-P.2-ImplementationPlan.md` | 1.2 → **1.3** | Header points at `WE-M1.4-P.2c-ImplementationPlan.md` as the authority for P.2c; no plan content rewritten |
 | `WE-M1.4-P.2c-ImplementationPlan.md` | **new, 1.0** | The CP0-D deliverable: WP1–WP7, resource accounting, long-run strategy, PR-01…PR-06 proposed decisions, L-P2c/Q-P2c records |
 
+The CI transcription commit (revision 1.2) records run 97 in §9, §9.1 and §13 and adds it to the migration-log CP0 entry. It bumps no governance revision number, matching the R1 precedent where the run 93/94 transcription commit amended the records in place.
+
 **The conditional P.2b acceptance is recorded accurately everywhere it appears**: the R1 review accepted the P.2b *architecture* and authorized F01–F05, and **final P.2b implementation acceptance is still pending CP0 architectural review**. No document records final P.2b acceptance.
 
 ## 13. Exit gate
@@ -357,7 +365,7 @@ Re-verification after the correction: the full Playground suite **50 passed on t
 | 3 | Diagnostic and accounting documentation reconciled | **yes** — §4, all seven items |
 | 4 | P.2c implementation plan addresses WP1–WP7 | **yes** — `WE-M1.4-P.2c-ImplementationPlan.md` |
 | 5 | Long-run interaction limitation has a practical proposed resolution | **yes** — plan WP1/WP4: generation-scoped validity plus synchronous draining, so an unchanged projection pays no repeated whole-text scan; `maxConversionSteps` is **not** raised |
-| 6 | All inherited and new verification passes locally | **yes** — §7, re-run in full after the §9.1 correction; on Linux CI the baseline passes (run 95) and the CP0 heads' first run (96) **failed** on the inherited Playground page race, which §9.1 closes — the follow-up run is transcribed by the CI transcription commit |
+| 6 | All inherited and new verification passes locally and on Linux CI | **yes** — §7, re-run in full after the §9.1 correction; on Linux CI the baseline passes (run 95), the CP0 heads' first run (96) **failed** on the inherited Playground page race, and the follow-up head is green end to end (run 97, `48965473779`) |
 | 7 | Canonical engine unchanged | **yes** — §8 |
 | 8 | Development tooling isolated from default production publication | **yes** — §1 and §7 |
 | 9 | Implementation and documentation committed and pushed | **yes** — implementation `fc4252e3023b5678a4ef4dccec5d999a3e031c31`, documentation commit follows it on `master` |
