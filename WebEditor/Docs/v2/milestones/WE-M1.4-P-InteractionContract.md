@@ -543,7 +543,7 @@ work and do not exist.**
 restoration, a `selectionchange` listener, pointer or keyboard handlers, `beforeinput` handling, contenteditable editing behaviour
 or interactive document mutation.
 
-## 17. WE-M1.4-P.2b-R1 coordinate-bridge corrections (2026-12-12)
+## 17. WE-M1.4-P.2b-R1 coordinate-bridge corrections (2026-12-10)
 
 R1 does not change any normative rule. It makes the implementation honour the rules §5 and §16 already stated, and it adds one
 normative clarification about refusal coordinates.

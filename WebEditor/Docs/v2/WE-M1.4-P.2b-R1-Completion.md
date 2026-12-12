@@ -5,7 +5,7 @@
 **P.2b implementation under correction:** `78891d67012dc4997c8c116fbdd650e8dc421941`
 **R1 implementation commit:** `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
-**Date:** 2026-12-12
+**Date:** 2026-12-10 (the WE-M1.4-P.2b-R1 directive date; this report was written on 2026-12-12)
 **Status:** R1 implementation complete and submitted for architectural review. Final P.2b acceptance is **not** recorded here; it awaits that review.
 
 ---
