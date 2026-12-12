@@ -162,6 +162,12 @@
     private string? _downloadName;
     private int _downloadBytes;
 
+    // R1 F06 follow-up: Blazor does not serialise event handlers, so two quick clicks run their command chains
+    // concurrently and the chain that finishes last owns the page's report. A control clicked earlier can therefore
+    // overwrite the result of a control clicked later. The gate makes the page publish command results in click order,
+    // which is what a developer reading the report assumes.
+    private readonly SemaphoreSlim _commandGate = new(1, 1);
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
@@ -217,18 +223,31 @@
         _report = JsonSerializer.Serialize(bound ?? new Dictionary<string, JsonElement>());
     }
 
-    private async Task RunAsync(string command, string? argument)
+    private async Task RunAsync(string command, string? argument, bool captureDownload = false)
     {
         if (_playground is null || _engineModuleUrl is null)
         {
             return;
         }
 
-        var result = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
-            "wePlaygroundCommand", _engineModuleUrl, command, argument ?? string.Empty, _attachmentToken);
-        _lastResult = result ?? new Dictionary<string, JsonElement>();
-        _report = JsonSerializer.Serialize(_lastResult);
-        await RefreshStatusAsync();
+        await _commandGate.WaitAsync();
+        try
+        {
+            var result = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+                "wePlaygroundCommand", _engineModuleUrl, command, argument ?? string.Empty, _attachmentToken);
+            _lastResult = result ?? new Dictionary<string, JsonElement>();
+            _report = JsonSerializer.Serialize(_lastResult);
+            await RefreshStatusAsync();
+            // Inside the gate, so _lastResult still belongs to this command when the download fields are captured.
+            if (captureDownload)
+            {
+                CaptureDownload();
+            }
+        }
+        finally
+        {
+            _commandGate.Release();
+        }
     }
 
     private async Task NewAsync() => await RunAsync("new", null);
@@ -240,19 +259,11 @@
     private async Task ProbeAsync() => await RunAsync("probe", null);
     private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
 
-    private async Task ExportAsync()
-    {
-        await RunAsync("export", null);
-        CaptureDownload();
-    }
+    private async Task ExportAsync() => await RunAsync("export", null, true);
 
-    private async Task DetachAsync()
-    {
-        await RunAsync("detach", null);
-        // A detach envelope is not an export envelope, so this releases the page's download link at the point the
-        // browser layer revokes the object URL behind it.
-        CaptureDownload();
-    }
+    // A detach envelope is not an export envelope, so this releases the page's download link at the point the
+    // browser layer revokes the object URL behind it.
+    private async Task DetachAsync() => await RunAsync("detach", null, true);
 
     private void CaptureDownload()
     {

@@ -62,6 +62,36 @@ async function clickCommand(
     return JSON.parse(await reportText(page)) as never;
 }
 
+/**
+ * Click a control whose envelope the page may publish only after commands clicked earlier have landed, and wait for
+ * that control's own envelope rather than for any change. The page publishes command results in click order, so the
+ * envelope waited for here is the last one the page will publish. Only the report's top-level `kind` is read: an
+ * outcome envelope can carry nested records that have their own `kind` fields.
+ */
+async function clickCommandAwaitingKind(
+    page: import('@playwright/test').Page,
+    command: string,
+    kind: string,
+    argument?: string,
+): Promise<{ kind: string; outcome?: Record<string, unknown>; summary?: Record<string, unknown> } & Record<string, unknown>> {
+    const selector = argument === undefined
+        ? `[data-role="playground-command"][data-command="${command}"]`
+        : `[data-role="playground-command"][data-command="${command}"][data-argument="${argument}"]`;
+    await page.locator(selector).first().click();
+    await expect.poll(() => {
+        const text = reportText(page);
+        return text.then((value) => {
+            try {
+                const parsed = JSON.parse(value) as { kind?: unknown };
+                return typeof parsed.kind === 'string' ? parsed.kind : '';
+            } catch {
+                return '';
+            }
+        });
+    }, { timeout: 20_000 }).toBe(kind);
+    return JSON.parse(await reportText(page)) as never;
+}
+
 /** Type canonical DJSON into the page's open control, the way a developer pastes it in. */
 async function supplyDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
     // The Playground reads this element itself, so there is no server round trip to wait for: filling it is enough.
@@ -873,7 +903,11 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         // The store stops at the allowance rather than growing with the session.
         await expect.poll(records, { timeout: 60_000 }).toBe(200);
 
-        const listed = await clickCommand(page, 'diagnostics');
+        // The record count saturates at the allowance before the last of the clicks above has published its report, so
+        // the diagnostics control is clicked while earlier command chains are still landing. Waiting for *any* report
+        // change can therefore observe one of those queued open envelopes (kind `outcome`) instead of the diagnostics
+        // envelope. The page publishes command results in click order, so this waits for the diagnostics envelope itself.
+        const listed = await clickCommandAwaitingKind(page, 'diagnostics', 'diagnostics');
         expect(listed.kind).toBe('diagnostics');
         const published = (listed.diagnostics ?? []) as Record<string, unknown>[];
         expect(Number(listed.diagnosticsTotal)).toBe(before + attempts + 1);
