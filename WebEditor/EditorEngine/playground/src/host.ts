@@ -187,6 +187,8 @@ export interface ProbeReport {
     /** The nearest addressable coordinates the bridge reported instead of snapping, and the budget figures. */
     lowerBound: number | null;
     upperBound: number | null;
+    /** The coordinate space the two bounds above are expressed in, or null when no bound was reported (R1 F04). */
+    boundScale: string | null;
     limit: number | null;
     counted: number | null;
     /** Conversion-work accounting for this one conversion (plan section 7.1, C02). */
@@ -199,6 +201,9 @@ export interface ProbeReport {
     indexRuns: number;
     indexAddressableNodes: number;
     indexPairEntries: number;
+    /** R1 F02: the two retained boundary tables, charged into the same aggregate allowance. */
+    indexSlotEntries: number;
+    indexPrefixEntries: number;
     indexEntriesUsed: number;
     indexEntryAllowance: number;
     /** R1 F06: serialized size of this report as published, including the envelope around it. */
@@ -477,6 +482,7 @@ export class PlaygroundHost {
             graphemeEndOffset: null,
             lowerBound: null,
             upperBound: null,
+            boundScale: null,
             limit: null,
             counted: null,
             steps: 0,
@@ -487,6 +493,8 @@ export class PlaygroundHost {
             indexRuns: 0,
             indexAddressableNodes: 0,
             indexPairEntries: 0,
+            indexSlotEntries: 0,
+            indexPrefixEntries: 0,
             indexEntriesUsed: 0,
             indexEntryAllowance: allowances.maxBridgeIndexEntries,
             responseBytes: 0,
@@ -501,6 +509,8 @@ export class PlaygroundHost {
             report.indexRuns = index.runs;
             report.indexAddressableNodes = index.addressableNodes;
             report.indexPairEntries = index.pairIndexEntries;
+            report.indexSlotEntries = index.slotEntries;
+            report.indexPrefixEntries = index.prefixEntries;
             report.indexEntriesUsed = index.entriesUsed;
             report.indexEntryAllowance = index.entryAllowance;
         }
@@ -535,6 +545,7 @@ export class PlaygroundHost {
                 report.counted = converted.counted;
                 report.lowerBound = converted.lowerBound;
                 report.upperBound = converted.upperBound;
+                report.boundScale = converted.boundScale === undefined ? null : converted.boundScale;
                 this.fitProbe(report);
                 return report;
             }
@@ -587,6 +598,7 @@ export class PlaygroundHost {
             report.counted = converted.counted;
             report.lowerBound = converted.lowerBound;
             report.upperBound = converted.upperBound;
+            report.boundScale = converted.boundScale === undefined ? null : converted.boundScale;
             this.fitProbe(report);
             return report;
         }

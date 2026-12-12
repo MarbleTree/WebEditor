@@ -966,9 +966,18 @@ describe('coordinate probe (P.2b)', () => {
         expect(report.indexRuns).toBe(2);
         expect(report.indexAddressableNodes).toBe(6);
         expect(report.indexPairEntries).toBe(0);
+        // R1 F02: the inventory now names the two boundary tables as well. Each paragraph retains one child-slot entry
+        // (its single run wrapper) and two cumulative-prefix entries (one occurrence plus the terminal entry), so the
+        // aggregate is 2 x (1 container + 3 nodes + 1 run + 1 slot + 2 prefix) = 16. This inherited figure was 10 because
+        // the child-slot and cumulative-prefix tables were not counted at all before R1.
+        expect(report.indexSlotEntries).toBe(2);
+        expect(report.indexPrefixEntries).toBe(4);
         // C01: the aggregate inventory is the sum over the whole projection, not a per-run figure.
-        expect(report.indexEntriesUsed).toBe(10);
+        expect(report.indexEntriesUsed).toBe(16);
         expect(report.indexEntryAllowance).toBe(HOST_ALLOWANCES.maxBridgeIndexEntries);
+        expect(report.indexEntriesUsed).toBe(
+            report.indexContainers + report.indexAddressableNodes + report.indexRuns
+            + report.indexSlotEntries + report.indexPrefixEntries + report.indexPairEntries);
     });
 
     test('canonical coordinates become browser coordinates in the other direction', () => {
@@ -1003,6 +1012,8 @@ describe('coordinate probe (P.2b)', () => {
         expect(report.reason).toBe('the offset is inside a grapheme cluster and is not a caret');
         expect(report.lowerBound).toBe(0);
         expect(report.upperBound).toBe(2);
+        // R1 F04: these bounds come from the engine, so they are canonical container-relative code points.
+        expect(report.boundScale).toBe('codepoint-container-relative');
         expect(report.logicalOffset).toBeNull();
         expect(report.domPath).toBeNull();
     });
@@ -1018,9 +1029,13 @@ describe('coordinate probe (P.2b)', () => {
         expect(report.ok).toBe(false);
         expect(report.code).toBe('playground.invalidPosition');
         expect(report.reason).toBe('the offset is inside a surrogate pair');
-        // The pair occupies UTF-16 offsets 1 and 2, so 1 and 2 are the two boundaries a caller may legitimately use.
+        // The pair occupies UTF-16 offsets 1 and 2. R1 F04: the addressable boundaries are either side of the whole pair,
+        // so the upper boundary is 3 - the offset after the high surrogate, not the offset of its last code unit. This
+        // inherited assertion said 2, which named an interior offset as if it were legal.
         expect(report.lowerBound).toBe(1);
-        expect(report.upperBound).toBe(2);
+        expect(report.upperBound).toBe(3);
+        // And the bounds are named in their own coordinate space: run-relative UTF-16, not the canonical offsets.
+        expect(report.boundScale).toBe('utf16-run-relative');
     });
 
     test('a node the projection never created is refused even when it sits inside the projection', () => {

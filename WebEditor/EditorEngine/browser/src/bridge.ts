@@ -16,34 +16,105 @@
 //     inside a placeholder is refused with its own reason, and the addressable boundaries around it are reported as
 //     separate fields so a developer can see them without the bridge adopting one (CC-01, CC-10).
 //
-// ## Aggregate index accounting (directive C01)
+// ## Aggregate index accounting (R1 F02, superseding directive C01's four-kind inventory)
 //
 // P.2a charged one run's pair entries against `maxBridgeIndexEntries`. A projection-wide index must charge the whole
-// projection against one allowance, so this module owns one aggregate budget per projection generation, with a closed
-// inventory of four retained entry kinds:
+// projection against one allowance, so this module owns one aggregate budget per projection generation. The retained
+// inventory is closed and has **six** entry kinds; the P.2b list of four under-counted the two per-occurrence tables every
+// indexed container retains, which is why R1 reopens C01:
 //
 // | Entry kind | What it is |
 // |---|---|
+// | `container-record` | one record per text-bearing flow container: its element, its caret affordance, its child-slot table, its cumulative-offset prefix and its two content digests |
+// | `node-association` | one retained reference per addressable DOM node, i.e. exactly the renderer's `addressableNodes`. Still charged even where that node was already charged against `maxProjectedNodes`: the two allowances bound different resources |
+// | `child-slot-entry` | one slot per child node of each indexed container, including non-text children (structural inline occurrences, placeholders, line breaks, tabs, caret affordances) |
+// | `cumulative-prefix-entry` | one element per occurrence of each indexed container **plus one terminal element**, so a non-text occurrence is accounted for by its slot entry and by the prefix entries spanning it |
+// | `run-record` | one coordinate record per projected text-bearing run: its map, its logical span, its child index, its text-unit length and its two content digests |
 // | `pair-index-element` | one 4-byte element of a run's surrogate-pair index, charged by the offset map itself |
-// | `run-record` | one coordinate record per projected text-bearing run, holding its map and its logical span |
-// | `node-association` | one retained reference per addressable DOM node, i.e. exactly the renderer's `addressableNodes` |
-// | `container-record` | one record per text-bearing flow container, holding its element, its affordance, its child-slot
-// | | table and its cumulative-offset prefix - one prefix element per occurrence plus one terminal element, which is
-// | | why it is charged only after that container's occurrences have been charged as run records |
 //
-// Capacity is reserved *before* each allocation: a run's pair count is discovered by the bounded counting pass in
-// `offsetMap.ts`, charged against the running remainder, and only then is that run's map built with a gate no larger
-// than what was reserved for it. An aggregate overflow is therefore discovered before the oversized allocation, not after
-// it (RA-01), and the whole index is refused atomically, leaving the read-only projection exactly as it was (RA-02).
+// So the retained cost is `1 + addressableNodes + childNodes + (occurrences + 1)` per indexed container plus `1 + pairs`
+// per text-bearing run. Capacity is reserved *before* each allocation: a container's child count and occurrence count are
+// both known before its first slot or prefix append, and a run's pair count is discovered by the bounded counting pass in
+// `offsetMap.ts`, charged against the running remainder, and only then is that run's map built with a gate no larger than
+// what was reserved for it. An aggregate overflow is therefore discovered before the oversized allocation, not after it
+// (RA-01), and the whole index is refused atomically, leaving the read-only projection exactly as it was (RA-02). These
+// are entry-count figures, not heap measurements: they bound how many things the index retains, not bytes.
 //
-// ## Conversion-work accounting (directive C02)
+// ## Temporary construction (R1 F02)
 //
-// `maxConversionSteps` bounds **one complete coordinate conversion**, not each stage of one. The bridge charges one
-// continuous budget across the provenance lookup, the ancestor walk to the projected root, the container and run lookups,
-// the child-slot resolution and the offset map's binary-search comparisons, and refuses when the total would exceed the
-// allowance. Canonical engine work is counted separately as `delegatedCalls` and is **not** charged against
-// `maxConversionSteps`: this allowance bounds the browser layer's comparison work, not all canonical engine work and
-// not wall-clock latency (RA-04, directive C02).
+// A separate bounded domain, proven against `maxProjectedNodes` rather than folded into the retained count:
+//
+// | Collection | Bound | Release |
+// |---|---|---|
+// | the renderer's `addressableRecords()` array | one entry per addressable node, so `maxProjectedNodes` | when `build()` returns |
+// | the per-container grouping map | one entry per addressable container, which cannot exceed the node bound | when `build()` returns |
+// | the child-lookup map and the per-container child-index array | one entry per child of one container, which cannot exceed the node bound | per container iteration |
+// | the ancestor-walk path array of one conversion | one entry per hop, and hops are charged against `maxConversionSteps` | when the conversion returns |
+//
+// The digest pass over canonical text and the digest pass over a live text node allocate nothing.
+//
+// ## Conversion-work budget (R1 F01, superseding directive C02)
+//
+// `maxConversionSteps` bounds **one complete coordinate conversion**, not each stage of one, and it is enforced by
+// reserving capacity *before* the work it reserves rather than by inspecting a counter afterwards. The charged inventory:
+//
+// | Charged operation | Cost |
+// |---|---|
+// | provenance lookup | 1 |
+// | projected-root attachment | 1, checked before any node beneath it is treated as live |
+// | ancestor traversal | 1 per hop, each hop reserved before it is taken |
+// | container lookup | 1 |
+// | run lookup | 1 |
+// | each structural integrity check (F03) | 1, charged even though constant-time, so the figure names every check performed |
+// | text-divergence scan (F03) | 1 per UTF-16 code unit, reserved in full before the scan starts |
+// | child-slot resolution | 1 per slot examined |
+// | cumulative-prefix read | 1 per read |
+// | offset-map comparison | worst case reserved before the search, actual charged after |
+//
+// Excluded as constant-time under that documented policy: scalar comparisons, arithmetic, property reads and object
+// allocation. Canonical engine calls are never charged as steps; they are counted separately as `delegatedCalls`, and this
+// allowance is **not** a bound on canonical engine work or on wall-clock latency (RA-04, directive C02).
+//
+// A zero remaining allowance is representable internally: every charge takes the allowance and the work already done as
+// separate values, so "nothing left" is never encoded as the configured default. A final defensive gate is nevertheless
+// applied before each success return, so no result whose charged work exceeds the allowance can be published.
+//
+// ## Projection integrity (R1 F03)
+//
+// Renderer-issued provenance proves node *ownership*; it does not prove the node still sits where the index says it sits.
+// Both directions therefore verify the relevant structure before using it: the active projection generation, the renderer-issued
+// identity of the supplied node, the expected container and inline occurrence, the expected parent and wrapper relationship,
+// child-slot identity and ordering, text-node coordinate consistency, empty-affordance structure and the validity of the
+// returned DOM offset. Divergence is refused as `projectionStale`; nothing is reconstructed from the DOM and nothing is
+// repaired. A node the projection never stamped stays `outsideProjection` - that is a foreign node, not a diverged one.
+//
+// Text divergence is detected without a retained duplicate authored-text model. At construction the bridge computes two
+// independent 32-bit rolling digests over each run's canonical text and stores them as scalars on that run's record. At
+// conversion it compares the live text node's length - O(1), which catches shortening and growth - and then, with the full
+// cost reserved against the same conversion budget, re-reads exactly that many code units and recomputes both digests. A
+// length-preserving substitution, including one that redistributes surrogate pairs while preserving UTF-16 length, changes
+// at least one digest with probability 1 - 2^-64. That collision risk is this policy's known limitation: it is probabilistic
+// evidence of divergence, not proof of equality, and it is recorded rather than hidden.
+//
+// The consequence is deliberate: a run whose text is longer than the remaining conversion allowance cannot be integrity-proved
+// within budget, so the conversion is refused rather than performed unproved. A development host can raise `maxConversionSteps`
+// to its 65,536 ceiling to convert such a run.
+//
+// ## Refusal-bound scales (R1 F04)
+//
+// Every refusal bound is reported with the scale and origin it is measured in, because the bridge's coordinate spaces and
+// the engine's contexts do not share one (see `BridgeBoundScale`). For a surrogate pair starting at run-relative UTF-16
+// offset `s`, the addressable boundaries are `s` and `s + 2` and the invalid interior is `s + 1`; P.2b reported the upper
+// boundary as `s + 1`, which is the interior itself, and R1 corrects it. Grapheme-interior bounds come from the engine's own
+// context and are container-relative code points; they are never relabelled into the caller's coordinate space.
+//
+// ## Construction-refusal vocabulary (R1 F05)
+//
+// When index construction refuses, the bridge retains that typed refusal and reports it from every later conversion, so
+// resource exhaustion (`oversizeProjection`), stale projection (`projectionStale`), invalid coordinate infrastructure
+// (`invalidPosition`) and unsupported mapping (`positionUnmappable`) stay distinguishable instead of collapsing into
+// `oversizeProjection`. Before any index has been established at all, conversion reports `positionUnmappable` with the
+// reason `coordinate-index-not-established`.
 //
 // ## Lifecycle (directive §8, Q-P2-03)
 //
@@ -94,11 +165,25 @@ export interface BridgeCoordinate {
     /** The container-relative cluster span around the caret, or -1/-1 when the engine reported none. */
     graphemeStartOffset: number;
     graphemeEndOffset: number;
-    /** Browser-layer comparison work charged by this conversion (C02). */
+    /** Browser-layer comparison work charged by this conversion (C02, enforced per R1 F01). */
     steps: number;
     /** Canonical engine calls made by this conversion, counted separately from `steps`. */
     delegatedCalls: number;
 }
+
+/**
+ * The scale and origin a refusal bound is measured in (R1 F04). A bound is never silently converted between these, and
+ * a bound is never described as being in the caller's own scale unless the row below establishes that it is.
+ */
+export type BridgeBoundScale =
+    /** UTF-16 code units counted from the start of one projected text run - the DOM text-node offset space. */
+    | 'utf16-run-relative'
+    /** Unicode code points counted from the start of one projected text run - the offset map's own output space. */
+    | 'codepoint-run-relative'
+    /** Unicode code points counted from the start of one flow container - the engine's logical and grapheme space. */
+    | 'codepoint-container-relative'
+    /** A child index within one projected container element. */
+    | 'dom-child-index';
 
 /** A refused coordinate. The nearest addressable boundaries are reported; none of them is adopted. */
 export interface BridgeRefusal {
@@ -113,9 +198,11 @@ export interface BridgeRefusal {
     limit: number | null;
     /** What a budget or aggregate refusal counted, when it counted anything. */
     counted: number | null;
-    /** The two addressable boundaries around an unmappable coordinate, in the caller's own scale. */
+    /** The two addressable boundaries around an unmappable coordinate, in the scale named below. */
     lowerBound: number | null;
     upperBound: number | null;
+    /** The scale those bounds are measured in, or null when neither is reported (R1 F04). */
+    boundScale: BridgeBoundScale | null;
 }
 
 export type BridgeConversion = BridgeCoordinate | BridgeRefusal;
@@ -130,6 +217,10 @@ export interface BridgeIndexSummary {
     runs: number;
     addressableNodes: number;
     pairIndexEntries: number;
+    /** Retained child-slot entries (R1 F02). */
+    slotEntries: number;
+    /** Retained cumulative-prefix entries, including each container's terminal element (R1 F02). */
+    prefixEntries: number;
     /** Aggregate entries retained against `maxBridgeIndexEntries`. */
     entriesUsed: number;
     entryAllowance: number;
@@ -146,11 +237,18 @@ export interface BridgeIndexSummary {
 /** One projected text-bearing run: its DOM pair, its coordinate map and the logical span it contributes. */
 interface RunIndex {
     readonly inlineIndex: number;
+    /** The wrapper's index in its container's child list, used to re-prove the wrapper's slot (R1 F03). */
+    readonly childIndex: number;
     readonly wrapper: HTMLElement;
     readonly text: Text;
     readonly map: OffsetMap;
     readonly startOffset: number;
     readonly endOffset: number;
+    /** UTF-16 code units in the canonical text this run projects, captured at construction (R1 F03). */
+    readonly textUnits: number;
+    /** Two independent rolling digests over that canonical text, stored as scalars - never the text itself (R1 F03). */
+    readonly digestA: number;
+    readonly digestB: number;
 }
 
 /** One text-bearing flow container and the presentation-order model of its children. */
@@ -167,6 +265,9 @@ interface ContainerIndex {
     readonly runs: Map<number, RunIndex>;
     readonly occurrenceCount: number;
     readonly logicalLength: number;
+    /** This container's retained slot and prefix entries, for the published inventory (R1 F02). */
+    readonly slotEntries: number;
+    readonly prefixEntries: number;
 }
 
 /** The index for one projection generation. Released wholesale when that generation is superseded. */
@@ -179,6 +280,8 @@ interface ProjectionIndex {
     readonly runRecords: number;
     readonly nodeAssociations: number;
     readonly containerRecords: number;
+    readonly slotEntries: number;
+    readonly prefixEntries: number;
     readonly faults: string[];
 }
 
@@ -188,6 +291,60 @@ interface IndexRefusal {
     readonly reason: string;
     readonly counted: number;
     readonly limit: number;
+}
+
+/**
+ * One conversion's charged work (R1 F01). `steps` is browser-layer work already reserved and performed; `delegated` counts
+ * canonical engine calls, which are reported separately and never charged against the allowance. The holder is passed by
+ * reference so a helper can charge against the same budget the caller is spending, and so a remaining allowance of zero
+ * stays representable instead of being encoded as the configured default.
+ */
+interface ConversionWork {
+    steps: number;
+    delegated: number;
+}
+
+/** What one projection-integrity verification decided, when it found a problem (R1 F03). */
+interface IntegrityFault {
+    /** True when the verification could not be completed inside the conversion allowance. */
+    budget: boolean;
+    /** What diverged, when anything did. */
+    reason: string;
+}
+
+/**
+ * Two independent 32-bit rolling digests over the first `units` UTF-16 code units of `text` (R1 F03).
+ *
+ * The digests are computed over the canonical text when the index is built and over the live text node when a coordinate
+ * is converted, which is how divergence is detected without retaining a duplicate authored-text model: only two scalars are
+ * kept per run. The live read is transient - it exists for the duration of one verification and is never retained, published
+ * or used to reconstruct canonical content. Two mixes with different multipliers and different seeds are used so that a
+ * collision has to occur in both at once.
+ */
+function digestsOf(text: string, units: number): { a: number; b: number } {
+    let a = 0x9e3779b9 | 0;
+    let b = 0x85ebca6b | 0;
+    for (let index = 0; index < units; index += 1) {
+        const unit = text.charCodeAt(index);
+        a = (Math.imul(a, 31) + unit) | 0;
+        b = (Math.imul(b, 131) + unit) | 0;
+    }
+    return { a, b };
+}
+
+/**
+ * The worst-case number of comparisons the offset map's binary search can perform for a run indexing `pairs` pairs.
+ *
+ * The search halves a range of `pairs + 1` candidates, so this is ceil(log2(pairs + 1)); an identity run costs nothing. The
+ * bridge reserves this figure before the search runs (R1 F01) and returns the unused part of it afterwards, so the map is
+ * never handed a fresh allowance and never discovered to have overrun one.
+ */
+function searchWorstCase(pairs: number): number {
+    let steps = 0;
+    for (let bound = 1; bound < pairs + 1; bound <<= 1) {
+        steps += 1;
+    }
+    return steps;
 }
 
 export class CoordinateBridge {
@@ -234,9 +391,12 @@ export class CoordinateBridge {
         this.refusal = null;
         this.disposed = false;
         if (!outcome.ok) {
-            // Defensive: the session does not call this for a refused projection. Reported rather than guessed at.
+            // Defensive: the session does not call this for a refused projection. Reported rather than guessed at, and the
+            // renderer's own typed fault code is carried through instead of being relabelled as an oversize projection (R1
+            // F05), so a caller asking for a coordinate on a projection that never rendered gets the refusal that matches
+            // why it never rendered.
             this.refusal = {
-                code: 'oversizeProjection',
+                code: outcome.faults.length === 0 ? 'oversizeProjection' : outcome.faults[0].code,
                 reason: 'projection-unavailable',
                 counted: 0,
                 limit: this.allowances.maxBridgeIndexEntries,
@@ -267,47 +427,70 @@ export class CoordinateBridge {
      */
     mapDomPosition(node: Node | null, domOffset: number, affinity: string,
         projectionGeneration?: number): BridgeConversion {
-        let steps = 0;
-        let delegated = 0;
+        const work: ConversionWork = { steps: 0, delegated: 0 };
 
         if (this.disposed) {
-            return this.refuse('sessionDisposed', 'the session has been disposed');
+            return this.refuse('sessionDisposed', 'the session has been disposed', work.steps, work.delegated);
         }
         if (projectionGeneration !== undefined && projectionGeneration !== null
             && projectionGeneration !== this.renderer.projectionId()) {
             return this.refuse('staleGeneration', 'the coordinate names projection generation '
-                + projectionGeneration + ' while generation ' + this.renderer.projectionId() + ' is in force');
+                + projectionGeneration + ' while generation ' + this.renderer.projectionId() + ' is in force',
+                work.steps, work.delegated);
         }
         if (this.index === null) {
-            return this.unavailable(steps, delegated);
+            return this.unavailable(work);
         }
         if (affinity !== BRIDGE_AFFINITY.upstream && affinity !== BRIDGE_AFFINITY.downstream) {
-            return this.refuse('invalidPosition', 'affinity is required and must be upstream or downstream');
+            return this.refuse('invalidPosition', 'affinity is required and must be upstream or downstream',
+                work.steps, work.delegated);
         }
         if (node === null) {
-            return this.refuse('invalidPosition', 'no DOM node was supplied');
+            return this.refuse('invalidPosition', 'no DOM node was supplied', work.steps, work.delegated);
+        }
+        // R1 F03: the index in force must belong to the projection in force. attach() pairs them; this gate turns a pairing
+        // that has drifted apart into a refusal instead of a conversion against a superseded index.
+        if (this.index.generation !== this.renderer.projectionId()) {
+            return this.refuse('projectionStale', 'the coordinate index is not the one for the projection in force',
+                work.steps, work.delegated);
         }
 
         // PO-01: the node itself is looked up in the current generation's provenance. Nothing else is ownership proof.
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
+        }
         const provenance = this.renderer.provenanceOf(node);
-        steps += 1;
         if (provenance === null) {
             if (this.renderer.wasEverStamped(node)) {
-                return this.refuse('staleNode', 'the node was stamped by a superseded projection', steps, delegated);
+                return this.refuse('staleNode', 'the node was stamped by a superseded projection', work.steps,
+                    work.delegated);
             }
-            return this.refuse('outsideProjection', 'the node is not one this projection created', steps, delegated);
+            return this.refuse('outsideProjection', 'the node is not one this projection created', work.steps,
+                work.delegated);
         }
 
         // PO-04: containment in the root is not enough. The node must still descend from the root actually in force.
         const outcome = this.renderer.activeOutcome();
         if (outcome === null || !outcome.ok || outcome.root === null) {
-            return this.refuse('outsideProjection', 'no projection is in force', steps, delegated);
+            return this.refuse('outsideProjection', 'no projection is in force', work.steps, work.delegated);
         }
-        const walk = this.ancestorWalk(node, outcome.root);
-        steps += walk.hops;
+        // R1 F03: the root in force must itself still be on the page. A root that has been detached makes every node beneath
+        // it a coordinate that is no longer live, and `elementOf` already refuses such a node (amendment F05), so the bridge
+        // must not resolve coordinates through it either.
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
+        }
+        if (!outcome.root.isConnected) {
+            return this.refuse('projectionStale', 'the projected root is no longer attached to the document', work.steps,
+                work.delegated);
+        }
+        const walk = this.ancestorWalk(node, outcome.root, work);
+        if (walk.budget) {
+            return this.overBudget(work, 0);
+        }
         if (!walk.connected) {
-            return this.refuse('outsideProjection', 'the node does not descend from the projected root', steps,
-                delegated);
+            return this.refuse('outsideProjection', 'the node does not descend from the projected root', work.steps,
+                work.delegated);
         }
 
         if (!provenance.addressable) {
@@ -315,31 +498,47 @@ export class CoordinateBridge {
             // outside the addressable projection (CC-11), while a placeholder, label, line break or tab interior is
             // simply unmappable (CC-08/CC-09/CC-10).
             return this.refuse(provenance.refusal === null ? 'positionUnmappable' : provenance.refusal,
-                provenance.reason === '' ? 'the node has no addressable interior' : provenance.reason, steps,
-                delegated);
+                provenance.reason === '' ? 'the node has no addressable interior' : provenance.reason, work.steps,
+                work.delegated);
         }
 
         const container = this.index.containers.get(provenance.containerKey);
-        steps += 1;
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
+        }
         if (container === undefined) {
-            return this.refuse('positionUnmappable', 'the node\'s container is not in the coordinate index', steps,
-                delegated);
+            return this.refuse('positionUnmappable', 'the node\'s container is not in the coordinate index', work.steps,
+                work.delegated);
         }
 
         let logicalOffset = 0;
 
         if (provenance.kind === PROVENANCE_KIND.run) {
             const run = container.runs.get(provenance.inlineIndex);
-            steps += 1;
+            if (!this.charge(work)) {
+                return this.overBudget(work, 0);
+            }
             if (run === undefined) {
-                return this.refuse('positionUnmappable', 'index-occurrence-mismatch', steps, delegated);
+                return this.refuse('positionUnmappable', 'index-occurrence-mismatch', work.steps, work.delegated);
+            }
+            // R1 F03: ownership is not location. The node is proved to still sit at the slot the index recorded for it
+            // before its offset is used, so a stamped node that has been moved elsewhere in the projection is refused
+            // rather than converted at the wrong coordinate.
+            const runFault = this.verifyRun(container, run, node, work);
+            if (runFault !== null) {
+                return this.divergence(runFault, 'the projected run no longer sits where the index recorded it', work);
+            }
+            // R1 F03: a text node whose current content no longer supports its stored offset map must not be used.
+            const textFault = this.verifyText(run, work);
+            if (textFault !== null) {
+                return this.divergence(textFault, 'the projected text no longer matches the canonical text the index recorded',
+                    work);
             }
             if (node.nodeType === 3) {
                 // A text-node offset is expressed in UTF-16 code units and converted by the P.2a map (B-02).
-                const converted = this.toCodePoint(run.map, domOffset, steps);
-                steps = converted.steps;
+                const converted = this.toCodePoint(run.map, domOffset, work);
                 if (!converted.ok) {
-                    return this.fromConversion(converted, run.map, steps, delegated);
+                    return this.fromConversion(converted, run.map, work, 'utf16-run-relative');
                 }
                 logicalOffset = run.startOffset + converted.offset;
             } else if (node.nodeType === 1) {
@@ -347,40 +546,70 @@ export class CoordinateBridge {
                 const boundary = this.wrapperBoundary(node as HTMLElement, domOffset);
                 if (boundary === null) {
                     return this.refuse('invalidPosition', 'the offset is outside the run wrapper\'s child count',
-                        steps, delegated, (node as HTMLElement).childNodes.length, domOffset, 0,
-                        (node as HTMLElement).childNodes.length);
+                        work.steps, work.delegated, (node as HTMLElement).childNodes.length, domOffset, {
+                            lower: 0,
+                            upper: (node as HTMLElement).childNodes.length,
+                            scale: 'dom-child-index',
+                        });
                 }
                 logicalOffset = boundary === 'start' ? run.startOffset : run.endOffset;
             } else {
-                return this.refuse('positionUnmappable', 'the node type carries no coordinate', steps, delegated);
+                return this.refuse('positionUnmappable', 'the node type carries no coordinate', work.steps,
+                    work.delegated);
             }
         } else if (provenance.kind === PROVENANCE_KIND.affordance) {
             // The empty-paragraph caret affordance stands for logical offset zero and for nothing else (CC-12).
+            const affordanceFault = this.verifyAffordance(container, node as HTMLElement, work);
+            if (affordanceFault !== null) {
+                return this.divergence(affordanceFault, 'the caret affordance no longer sits where the index recorded it',
+                    work);
+            }
             if (domOffset !== 0) {
-                return this.refuse('invalidPosition', 'the caret affordance has no children', steps, delegated, 0,
-                    domOffset, 0, 0);
+                return this.refuse('invalidPosition', 'the caret affordance has no children', work.steps, work.delegated, 0,
+                    domOffset, { lower: 0, upper: 0, scale: 'dom-child-index' });
             }
             logicalOffset = 0;
         } else if (provenance.kind === PROVENANCE_KIND.container) {
             // An element child boundary, accepted only when the child-slot table resolves it to one coordinate in this
             // container.
+            if (!this.charge(work)) {
+                return this.overBudget(work, 0);
+            }
             if (container.element.childNodes.length !== container.slots.length) {
                 return this.refuse('projectionStale', 'the projected container no longer matches its child-slot table',
-                    steps, delegated);
+                    work.steps, work.delegated);
             }
             if (!Number.isSafeInteger(domOffset) || domOffset < 0 || domOffset > container.slots.length) {
-                return this.refuse('invalidPosition', 'the offset is outside the projected child count', steps,
-                    delegated, container.slots.length, domOffset, 0, container.slots.length);
+                return this.refuse('invalidPosition', 'the offset is outside the projected child count', work.steps,
+                    work.delegated, container.slots.length, domOffset, {
+                        lower: 0,
+                        upper: container.slots.length,
+                        scale: 'dom-child-index',
+                    });
             }
             if (domOffset === container.slots.length) {
+                if (!this.charge(work)) {
+                    return this.overBudget(work, 0);
+                }
                 logicalOffset = container.logicalLength;
             } else {
+                // R1 F03: the child standing at that boundary must still be the occurrence the slot table says it is.
+                const slotFault = this.verifySlot(container, domOffset, work);
+                if (slotFault !== null) {
+                    return this.divergence(slotFault, 'the projected child at that boundary no longer matches the indexed occurrence',
+                        work);
+                }
+                if (!this.charge(work)) {
+                    return this.overBudget(work, 0);
+                }
                 const slot = container.slots[domOffset];
-                steps += 1;
+                if (!this.charge(work)) {
+                    return this.overBudget(work, 0);
+                }
                 logicalOffset = slot < 0 ? 0 : container.prefix[slot];
             }
         } else {
-            return this.refuse('positionUnmappable', 'the node kind carries no coordinate', steps, delegated);
+            return this.refuse('positionUnmappable', 'the node kind carries no coordinate', work.steps, work.delegated);
         }
 
         // Directive §9: the published engine query proves the coordinate exists and whether it is a legal caret. It
@@ -390,20 +619,30 @@ export class CoordinateBridge {
             offset: logicalOffset,
             affinity,
         });
-        delegated += 1;
-        const statusRefusal = this.mapEngineStatus(resolved, steps, delegated);
+        work.delegated += 1;
+        const statusRefusal = this.mapEngineStatus(resolved, work);
         if (statusRefusal !== null) {
             return statusRefusal;
         }
         const context = resolved.context as PositionContext;
         if (context.caret !== true) {
             // A code-point coordinate inside a grapheme cluster is a valid coordinate and not a legal caret. It is
-            // refused; the cluster's two boundaries are reported separately (CC-07, CC-10).
+            // refused; the cluster's two boundaries are reported separately (CC-07, CC-10). The bounds are the engine's
+            // own container-relative code-point coordinates (R1 F04).
             const grapheme = context.grapheme;
             return this.refuse('positionUnmappable', 'the offset is inside a grapheme cluster and is not a caret',
-                steps, delegated, null, null,
-                grapheme === null ? null : grapheme.startOffset,
-                grapheme === null ? null : grapheme.endOffset);
+                work.steps, work.delegated, null, null, {
+                    lower: grapheme === null ? null : grapheme.startOffset,
+                    upper: grapheme === null ? null : grapheme.endOffset,
+                    scale: 'codepoint-container-relative',
+                });
+        }
+
+        // Defensive final gate (R1 F01). Every charged operation reserves its work before performing it, so this is
+        // unreachable by construction; it exists so that no result whose charged work exceeds the allowance can be
+        // published even if a charge is ever missed in a future edit.
+        if (work.steps > this.allowances.maxConversionSteps) {
+            return this.overBudget(work, 0);
         }
 
         return {
@@ -420,8 +659,8 @@ export class CoordinateBridge {
             atContainerEnd: context.atContainerEnd,
             graphemeStartOffset: context.grapheme === null ? -1 : context.grapheme.startOffset,
             graphemeEndOffset: context.grapheme === null ? -1 : context.grapheme.endOffset,
-            steps,
-            delegatedCalls: delegated,
+            steps: work.steps,
+            delegatedCalls: work.delegated,
         };
     }
 
@@ -435,35 +674,43 @@ export class CoordinateBridge {
      */
     mapLogicalPosition(snapshot: Snapshot | null, container: SnapshotAddress | null, offset: number,
         affinity: string, projectionGeneration?: number): BridgeConversion {
-        let steps = 0;
-        let delegated = 0;
+        const work: ConversionWork = { steps: 0, delegated: 0 };
 
         if (this.disposed) {
-            return this.refuse('sessionDisposed', 'the session has been disposed');
+            return this.refuse('sessionDisposed', 'the session has been disposed', work.steps, work.delegated);
         }
         if (projectionGeneration !== undefined && projectionGeneration !== null
             && projectionGeneration !== this.renderer.projectionId()) {
             return this.refuse('staleGeneration', 'the coordinate names projection generation '
-                + projectionGeneration + ' while generation ' + this.renderer.projectionId() + ' is in force');
+                + projectionGeneration + ' while generation ' + this.renderer.projectionId() + ' is in force',
+                work.steps, work.delegated);
         }
         if (this.index === null) {
-            return this.unavailable(steps, delegated);
+            return this.unavailable(work);
         }
         if (snapshot === null) {
-            return this.refuse('invalidPosition', 'no snapshot was supplied');
+            return this.refuse('invalidPosition', 'no snapshot was supplied', work.steps, work.delegated);
         }
         if (snapshot.identity !== this.renderer.projectedIdentity()) {
             return this.refuse('snapshotStale', 'the snapshot supplied is not the one the projection was built from',
-                steps, delegated);
+                work.steps, work.delegated);
         }
         if (container === null || typeof container.snapshotId !== 'string' || !Array.isArray(container.path)) {
-            return this.refuse('invalidPosition', 'the container address is not a structural address');
+            return this.refuse('invalidPosition', 'the container address is not a structural address', work.steps,
+                work.delegated);
         }
         if (!Number.isSafeInteger(offset) || offset < 0) {
-            return this.refuse('invalidPosition', 'the logical offset is not a non-negative safe integer');
+            return this.refuse('invalidPosition', 'the logical offset is not a non-negative safe integer', work.steps,
+                work.delegated);
         }
         if (affinity !== BRIDGE_AFFINITY.upstream && affinity !== BRIDGE_AFFINITY.downstream) {
-            return this.refuse('invalidPosition', 'affinity is required and must be upstream or downstream');
+            return this.refuse('invalidPosition', 'affinity is required and must be upstream or downstream', work.steps,
+                work.delegated);
+        }
+        // R1 F03: the index in force must belong to the projection in force.
+        if (this.index.generation !== this.renderer.projectionId()) {
+            return this.refuse('projectionStale', 'the coordinate index is not the one for the projection in force',
+                work.steps, work.delegated);
         }
 
         // Directive §9: prove the position exists and is a legal caret using the accepted published API. This is the
@@ -473,8 +720,8 @@ export class CoordinateBridge {
             offset,
             affinity,
         });
-        delegated += 1;
-        const statusRefusal = this.mapEngineStatus(resolved, steps, delegated);
+        work.delegated += 1;
+        const statusRefusal = this.mapEngineStatus(resolved, work);
         if (statusRefusal !== null) {
             return statusRefusal;
         }
@@ -482,35 +729,58 @@ export class CoordinateBridge {
         if (context.caret !== true) {
             const grapheme = context.grapheme;
             return this.refuse('positionUnmappable', 'the offset is inside a grapheme cluster and is not a caret',
-                steps, delegated, null, null,
-                grapheme === null ? null : grapheme.startOffset,
-                grapheme === null ? null : grapheme.endOffset);
+                work.steps, work.delegated, null, null, {
+                    lower: grapheme === null ? null : grapheme.startOffset,
+                    upper: grapheme === null ? null : grapheme.endOffset,
+                    scale: 'codepoint-container-relative',
+                });
         }
 
         const key = pathKeyOf(container.path);
-        steps += 1;
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
+        }
         if (key === null) {
             return this.refuse('invalidPosition', 'the container path is outside the accepted container vocabulary',
-                steps, delegated);
+                work.steps, work.delegated);
         }
         const record = this.index.containers.get(key);
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
+        }
         if (record === undefined) {
             // The engine accepts the address but this projection does not project it as an addressable container:
             // read-only structural projections and non-flow blocks land here (CC-11).
-            return this.refuse('outsideProjection', 'the container is not an addressable projected container', steps,
-                delegated);
+            return this.refuse('outsideProjection', 'the container is not an addressable projected container', work.steps,
+                work.delegated);
         }
         if (context.container.logicalLength !== record.logicalLength) {
-            // The derived prefix and the engine's own container length disagree. Refused rather than reconciled.
-            return this.refuse('positionUnmappable', 'index-logical-length-mismatch', steps, delegated,
-                context.container.logicalLength, record.logicalLength, null, null);
+            // The derived prefix and the engine's own container length disagree. Refused rather than reconciled. Both
+            // figures are container-relative code points (R1 F04).
+            return this.refuse('positionUnmappable', 'index-logical-length-mismatch', work.steps, work.delegated,
+                context.container.logicalLength, record.logicalLength, {
+                    lower: 0,
+                    upper: context.container.logicalLength,
+                    scale: 'codepoint-container-relative',
+                });
+        }
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
         }
         if (record.element.childNodes.length !== record.slots.length) {
             return this.refuse('projectionStale', 'the projected container no longer matches its child-slot table',
-                steps, delegated);
+                work.steps, work.delegated);
         }
 
         const projectionRoot = this.renderer.activeOutcome()!.root as Node;
+        // R1 F03: as in the other direction, a detached root is not the projection in force for coordinate purposes.
+        if (!this.charge(work)) {
+            return this.overBudget(work, 0);
+        }
+        if (!projectionRoot.isConnected) {
+            return this.refuse('projectionStale', 'the projected root is no longer attached to the document', work.steps,
+                work.delegated);
+        }
         const inline = context.inline;
 
         if (inline !== null && inline.type === 'text' && inline.atomic !== true) {
@@ -519,23 +789,46 @@ export class CoordinateBridge {
             // rule here. The caret is placed in that run's text node at the UTF-16 offset the accepted map derives, which
             // covers both an interior offset and either end of the run.
             const run = record.runs.get(inline.index);
-            steps += 1;
+            if (!this.charge(work)) {
+                return this.overBudget(work, 0);
+            }
             if (run === undefined) {
-                return this.refuse('positionUnmappable', 'index-occurrence-mismatch', steps, delegated);
+                return this.refuse('positionUnmappable', 'index-occurrence-mismatch', work.steps, work.delegated);
             }
             if (context.runRelativeOffset < 0 || context.runRelativeOffset > run.map.codePointLength) {
                 // The engine's own run-relative offset disagrees with this projection's run record. Refused, not repaired.
-                return this.refuse('positionUnmappable', 'run-offset-out-of-range', steps, delegated,
-                    run.map.codePointLength, context.runRelativeOffset, 0, run.map.codePointLength);
+                return this.refuse('positionUnmappable', 'run-offset-out-of-range', work.steps, work.delegated,
+                    run.map.codePointLength, context.runRelativeOffset, {
+                        lower: 0,
+                        upper: run.map.codePointLength,
+                        scale: 'codepoint-run-relative',
+                    });
             }
-            const converted = this.toUtf16(run.map, context.runRelativeOffset, steps);
-            steps = converted.steps;
+            // R1 F03: the run must still sit where the index recorded it, and its text must still match the canonical
+            // text the map was built from, before either is used to produce a caret.
+            const runFault = this.verifyRun(record, run, run.text, work);
+            if (runFault !== null) {
+                return this.divergence(runFault, 'the projected run no longer sits where the index recorded it', work);
+            }
+            const textFault = this.verifyText(run, work);
+            if (textFault !== null) {
+                return this.divergence(textFault, 'the projected text no longer matches the canonical text the index recorded',
+                    work);
+            }
+            const converted = this.toUtf16(run.map, context.runRelativeOffset, work);
             if (!converted.ok) {
-                return this.fromConversion(converted, run.map, steps, delegated);
+                return this.fromConversion(converted, run.map, work, 'codepoint-run-relative');
             }
-            if (!this.stillOwned(run.text) || !this.ancestorWalk(run.text, projectionRoot).connected) {
-                return this.refuse('projectionStale', 'the run\'s text node is no longer part of the projection', steps,
-                    delegated);
+            const walk = this.ancestorWalk(run.text, projectionRoot, work);
+            if (walk.budget) {
+                return this.overBudget(work, 0);
+            }
+            if (!walk.connected) {
+                return this.refuse('projectionStale', 'the run\'s text node is no longer part of the projection', work.steps,
+                    work.delegated);
+            }
+            if (work.steps > this.allowances.maxConversionSteps) {
+                return this.overBudget(work, 0);
             }
             return {
                 ok: true,
@@ -549,8 +842,8 @@ export class CoordinateBridge {
                 atContainerEnd: context.atContainerEnd,
                 graphemeStartOffset: context.grapheme === null ? -1 : context.grapheme.startOffset,
                 graphemeEndOffset: context.grapheme === null ? -1 : context.grapheme.endOffset,
-                steps,
-                delegatedCalls: delegated,
+                steps: work.steps,
+                delegatedCalls: work.delegated,
             };
         }
 
@@ -561,12 +854,22 @@ export class CoordinateBridge {
         let domOffset: number;
         if (record.occurrenceCount === 0) {
             if (offset !== 0) {
-                return this.refuse('invalidPosition', 'the offset is beyond the empty container\'s length', steps,
-                    delegated, record.logicalLength, offset, 0, record.logicalLength);
+                return this.refuse('invalidPosition', 'the offset is beyond the empty container\'s length', work.steps,
+                    work.delegated, record.logicalLength, offset, {
+                        lower: 0,
+                        upper: record.logicalLength,
+                        scale: 'codepoint-container-relative',
+                    });
             }
             if (record.affordance === null) {
-                return this.refuse('positionUnmappable', 'the empty container has no caret affordance', steps,
-                    delegated);
+                return this.refuse('positionUnmappable', 'the empty container has no caret affordance', work.steps,
+                    work.delegated);
+            }
+            // R1 F03: the affordance must still be the container's own empty child.
+            const affordanceFault = this.verifyAffordance(record, record.affordance, work);
+            if (affordanceFault !== null) {
+                return this.divergence(affordanceFault, 'the caret affordance no longer sits where the index recorded it',
+                    work);
             }
             domNode = record.affordance;
             domOffset = 0;
@@ -577,10 +880,17 @@ export class CoordinateBridge {
                 // The first child whose span starts at or after the offset.
                 childIndex = record.slots.length;
                 for (let slot = 0; slot < record.slots.length; slot += 1) {
-                    steps += 1;
+                    // R1 F01: the slot read and the prefix read are each charged, and the scan stops as soon as the
+                    // allowance is exhausted instead of walking the whole container.
+                    if (!this.charge(work)) {
+                        return this.overBudget(work, 0);
+                    }
                     const occurrence = record.slots[slot];
                     if (occurrence < 0) {
                         continue;
+                    }
+                    if (!this.charge(work)) {
+                        return this.overBudget(work, 0);
                     }
                     if (record.prefix[occurrence] >= offset) {
                         childIndex = slot;
@@ -591,10 +901,15 @@ export class CoordinateBridge {
                 // The last child whose span ends at or before the offset, then one past it.
                 childIndex = 0;
                 for (let slot = 0; slot < record.slots.length; slot += 1) {
-                    steps += 1;
+                    if (!this.charge(work)) {
+                        return this.overBudget(work, 0);
+                    }
                     const occurrence = record.slots[slot];
                     if (occurrence < 0) {
                         continue;
+                    }
+                    if (!this.charge(work)) {
+                        return this.overBudget(work, 0);
                     }
                     if (record.prefix[occurrence + 1] <= offset) {
                         childIndex = slot + 1;
@@ -603,11 +918,33 @@ export class CoordinateBridge {
             }
             domNode = record.element;
             domOffset = childIndex;
+            // R1 F03: the children abutting the boundary being returned must still be the occurrences the slot table
+            // records, so a reordered or replaced child cannot produce a boundary coordinate that disagrees with the
+            // index. A boundary at either end of the child list has one abutting child, and the other is out of range.
+            for (let slot = childIndex - 1; slot <= childIndex; slot += 1) {
+                if (slot < 0 || slot >= record.slots.length) {
+                    continue;
+                }
+                const slotFault = this.verifySlot(record, slot, work);
+                if (slotFault !== null) {
+                    return this.divergence(slotFault, 'the projected child at that boundary no longer matches the indexed occurrence',
+                        work);
+                }
+            }
         }
 
-        if (!this.stillOwned(domNode) || !this.ancestorWalk(domNode, projectionRoot).connected) {
-            return this.refuse('projectionStale', 'the resolved node is no longer part of the projection', steps,
-                delegated);
+        const walk = this.ancestorWalk(domNode, projectionRoot, work);
+        if (walk.budget) {
+            return this.overBudget(work, 0);
+        }
+        if (!walk.connected) {
+            return this.refuse('projectionStale', 'the resolved node is no longer part of the projection', work.steps,
+                work.delegated);
+        }
+
+        // Defensive final gate (R1 F01), as in the other direction.
+        if (work.steps > this.allowances.maxConversionSteps) {
+            return this.overBudget(work, 0);
         }
 
         return {
@@ -622,8 +959,8 @@ export class CoordinateBridge {
             atContainerEnd: context.atContainerEnd,
             graphemeStartOffset: context.grapheme === null ? -1 : context.grapheme.startOffset,
             graphemeEndOffset: context.grapheme === null ? -1 : context.grapheme.endOffset,
-            steps,
-            delegatedCalls: delegated,
+            steps: work.steps,
+            delegatedCalls: work.delegated,
         };
     }
 
@@ -637,6 +974,8 @@ export class CoordinateBridge {
                 runs: 0,
                 addressableNodes: 0,
                 pairIndexEntries: 0,
+                slotEntries: 0,
+                prefixEntries: 0,
                 entriesUsed: 0,
                 entryAllowance: this.allowances.maxBridgeIndexEntries,
                 stepAllowance: this.allowances.maxConversionSteps,
@@ -667,6 +1006,8 @@ export class CoordinateBridge {
             runs,
             addressableNodes: this.index.nodeAssociations,
             pairIndexEntries: pairs,
+            slotEntries: this.index.slotEntries,
+            prefixEntries: this.index.prefixEntries,
             entriesUsed: this.index.entriesUsed,
             entryAllowance: this.allowances.maxBridgeIndexEntries,
             stepAllowance: this.allowances.maxConversionSteps,
@@ -680,8 +1021,8 @@ export class CoordinateBridge {
     /**
      * Build the whole index for one projection generation, or refuse it without leaving a partial index behind.
      *
-     * The four entry kinds of the closed inventory are charged per container, before that container's records are
-     * allocated, against one running aggregate. Nothing is allocated for a container whose cost does not fit.
+     * Every entry kind of the closed inventory is charged per container, before that container's records are allocated,
+     * against one running aggregate. Nothing is allocated for a container whose cost does not fit.
      */
     private build(snapshot: Snapshot, outcome: RenderOutcome): ProjectionIndex | null {
         const allowance = this.allowances.maxBridgeIndexEntries;
@@ -710,18 +1051,11 @@ export class CoordinateBridge {
         let runRecords = 0;
         let nodeAssociations = 0;
         let containerRecords = 0;
+        let slotEntries = 0;
+        let prefixEntries = 0;
         const faults: string[] = [];
 
         for (const group of groups.values()) {
-            if (reserved + group.nodes + 1 > allowance) {
-                this.refusal = { code: 'oversizeProjection', reason: 'aggregateIndexBudgetExceeded',
-                    counted: reserved + group.nodes + 1, limit: allowance };
-                return null;
-            }
-            reserved += group.nodes + 1;
-            nodeAssociations += group.nodes;
-            containerRecords += 1;
-
             const key = pathKeyOf(group.address.path);
             if (key === null) {
                 this.refusal = { code: 'invalidPosition', reason: 'container-path-unkeyable', counted: 0,
@@ -740,16 +1074,35 @@ export class CoordinateBridge {
             }
 
             const occurrences = snapshot.inlineContentOf(group.address).occurrences;
+            const children = element.childNodes;
+
+            // R1 F02: the container's whole retained cost is known at this point - its record, its share of the node
+            // associations, one child-slot entry per projected child and one cumulative-prefix entry per caret position -
+            // and is reserved before any of it is allocated, so an oversized container is refused before its slot table
+            // exists rather than after it is built.
+            const cost = group.nodes + 1 + children.length + (occurrences.length + 1);
+            if (reserved + cost > allowance) {
+                this.refusal = { code: 'oversizeProjection', reason: 'aggregateIndexBudgetExceeded',
+                    counted: reserved + cost, limit: allowance };
+                return null;
+            }
+            reserved += cost;
+            nodeAssociations += group.nodes;
+            containerRecords += 1;
+            slotEntries += children.length;
+            prefixEntries += occurrences.length + 1;
 
             // The child-slot table comes from the projection's own stamped children. Provenance is what makes a child
             // mean an occurrence; DOM order only supplies presentation order, and the sequence is cross-checked against
             // the occurrence list so a disagreement is a refusal rather than a wrong coordinate.
             const slots: number[] = [];
             let affordance: HTMLElement | null = null;
-            // Which child projects which occurrence. The run records are bound through this map rather than by child
-            // position, so a run can never be attached to a node that does not name it.
+            // Which child projects which occurrence, and which child slot each occurrence projects to. The run records are
+            // bound through the former rather than by child position, so a run can never be attached to a node that does
+            // not name it; the latter is stored on the record so the conversion can re-prove a run's slot from the record
+            // itself (R1 F03).
             const childOf = new Map<number, Node>();
-            const children = element.childNodes;
+            const childIndexByOccurrence: number[] = [];
             for (let index = 0; index < children.length; index += 1) {
                 const child = children[index];
                 const provenance = this.renderer.provenanceOf(child);
@@ -770,6 +1123,7 @@ export class CoordinateBridge {
                 }
                 slots.push(provenance.inlineIndex);
                 childOf.set(provenance.inlineIndex, child);
+                childIndexByOccurrence[provenance.inlineIndex] = index;
             }
 
             let expected = 0;
@@ -863,13 +1217,18 @@ export class CoordinateBridge {
                             limit: allowance };
                         return null;
                     }
+                    const digests = digestsOf(occurrence.text, occurrence.text.length);
                     runs.set(index, {
                         inlineIndex: index,
+                        childIndex: childIndexByOccurrence[index] ?? -1,
                         wrapper: wrapper as HTMLElement,
                         text: textNode as Text,
                         map,
                         startOffset: prefix[index],
                         endOffset: prefix[index] + length,
+                        textUnits: occurrence.text.length,
+                        digestA: digests.a,
+                        digestB: digests.b,
                     });
                 }
                 prefix.push(prefix[index] + length);
@@ -900,6 +1259,8 @@ export class CoordinateBridge {
                 runs,
                 occurrenceCount: occurrences.length,
                 logicalLength: prefix[occurrences.length],
+                slotEntries: children.length,
+                prefixEntries: occurrences.length + 1,
             });
         }
 
@@ -912,28 +1273,32 @@ export class CoordinateBridge {
             runRecords,
             nodeAssociations,
             containerRecords,
+            slotEntries,
+            prefixEntries,
             faults,
         };
     }
 
-    /** Walk to the projected root once, reporting both connectivity and the hops charged. */
-    private ancestorWalk(node: Node, root: Node): { connected: boolean; hops: number } {
-        let hops = 0;
-        let cursor: Node | null = node;
-        while (cursor !== null && cursor !== root) {
-            cursor = cursor.parentNode;
-            hops += 1;
-            if (hops > 4096) {
-                break;
+    /**
+     * Walk from a node to the projected root, reserving one step per hop *before* taking it (R1 F01).
+     *
+     * The walk is capped by the allowance that remains for the conversion in progress, which replaces the hard-coded 4,096-hop
+     * limit P.2b used: a walk can no longer run past the budget it is supposed to sit inside of, and a long detached chain
+     * costs the allowance rather than a fixed unrelated number.
+     */
+    private ancestorWalk(node: Node, root: Node, work: ConversionWork): { connected: boolean; budget: boolean } {
+        let cursor: Node = node;
+        while (cursor !== root) {
+            if (!this.charge(work)) {
+                return { connected: false, budget: true };
             }
+            const parent = cursor.parentNode;
+            if (parent === null) {
+                return { connected: false, budget: false };
+            }
+            cursor = parent;
         }
-        return { connected: cursor === root, hops };
-    }
-
-    /** A node the generation in force stamped. */
-    private stillOwned(node: Node): boolean {
-        const provenance = this.renderer.provenanceOf(node);
-        return provenance !== null && provenance.projectionGeneration === this.renderer.projectionId();
+        return { connected: true, budget: false };
     }
 
     /** Which end of a run wrapper a child boundary is, or null when it is not a boundary at all. */
@@ -947,118 +1312,352 @@ export class CoordinateBridge {
         return null;
     }
 
-    private refuse(code: PlaygroundCode, reason: string, steps = 0, delegatedCalls = 0, limit: number | null = null,
-        counted: number | null = null, lowerBound: number | null = null,
-        upperBound: number | null = null): BridgeRefusal {
-        return { ok: false, code, reason, steps, delegatedCalls, limit, counted, lowerBound, upperBound };
+    /**
+     * Reserve `amount` steps of the conversion in progress before performing them (R1 F01).
+     *
+     * False means the work would exceed the allowance, so the caller must refuse and must not perform the work. The allowance
+     * and the work already spent are separate values, which is what keeps a remaining allowance of zero representable rather
+     * than encoded as the configured default.
+     */
+    private charge(work: ConversionWork, amount = 1): boolean {
+        if (work.steps + amount > this.allowances.maxConversionSteps) {
+            return false;
+        }
+        work.steps += amount;
+        return true;
     }
 
-    /** The refusal a conversion gets when no coordinate index is in force (RA-02, directive §8). */
-    private unavailable(steps: number, delegatedCalls: number): BridgeRefusal {
-        return this.refuse('oversizeProjection', this.refusal === null
-            ? 'coordinate-index-unavailable'
-            : 'coordinate-index-unavailable:' + this.refusal.reason, steps, delegatedCalls,
-            this.refusal === null ? this.allowances.maxBridgeIndexEntries : this.refusal.limit,
-            this.refusal === null ? null : this.refusal.counted, null, null);
+    /** True when `amount` more steps can be reserved before the work they cover. Used for multi-step reservations. */
+    private reserve(work: ConversionWork, amount: number): boolean {
+        return work.steps + amount <= this.allowances.maxConversionSteps;
+    }
+
+    /** The refusal a conversion gets when reserved work would exceed the allowance. */
+    private overBudget(work: ConversionWork, attempted: number): BridgeRefusal {
+        return this.refuse('oversizeProjection', 'conversionBudgetExceeded', work.steps + attempted, work.delegated,
+            this.allowances.maxConversionSteps, work.steps + attempted);
+    }
+
+    /**
+     * The refusal a failed integrity check gets (R1 F01 and F03).
+     *
+     * An integrity check that could not be afforded is a budget exhaustion, not a divergence: the projection is not known
+     * to be damaged, it is merely unproved, and it must not be reported as damage. A check that was afforded and failed
+     * is projection divergence, and the fault's own reason is appended so a developer control can name the check that failed.
+     */
+    private divergence(fault: IntegrityFault, message: string, work: ConversionWork): BridgeRefusal {
+        return fault.budget
+            ? this.overBudget(work, 0)
+            : this.refuse('projectionStale', message + ': ' + fault.reason, work.steps, work.delegated);
+    }
+
+    /**
+     * Re-prove that a run record still describes the projection (R1 F03).
+     *
+     * Provenance says a node was created by this projection; it does not say the node is still in the place the index
+     * recorded. Every check below is charged, so the reported step count names every check performed. Divergence is reported,
+     * never repaired.
+     */
+    private verifyRun(record: ContainerIndex, run: RunIndex, node: Node,
+        work: ConversionWork): IntegrityFault | null {
+        // The supplied node must be one of the two nodes this record names. `markRun` stamps a run wrapper and its text
+        // node with the same provenance record, so provenance alone cannot tell them apart, and a stamped node moved under
+        // another container still carries its own record.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (node !== run.text && node !== run.wrapper) {
+            return { budget: false, reason: 'run-node-identity-diverged' };
+        }
+        // Expected parent relationship: the wrapper still hangs directly off the container element this record holds.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (run.wrapper.parentNode !== record.element) {
+            return { budget: false, reason: 'run-parent-diverged' };
+        }
+        // Child-slot identity: the slot this record was built from still names this occurrence.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (record.slots[run.childIndex] !== run.inlineIndex) {
+            return { budget: false, reason: 'run-slot-diverged' };
+        }
+        // Slot ordering: the child actually at that index is still this wrapper.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (record.element.childNodes[run.childIndex] !== run.wrapper) {
+            return { budget: false, reason: 'run-child-order-diverged' };
+        }
+        // Wrapper relationship: the text node is still inside the wrapper it was projected into.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (run.text.parentNode !== run.wrapper) {
+            return { budget: false, reason: 'run-text-parent-diverged' };
+        }
+        // The projected wrapper carries exactly one child, so a node inserted beside the text is divergence.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (run.wrapper.childNodes.length !== 1) {
+            return { budget: false, reason: 'run-wrapper-child-count-diverged' };
+        }
+        // And that child is the text node this record holds.
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (run.wrapper.childNodes[0] !== run.text) {
+            return { budget: false, reason: 'run-text-identity-diverged' };
+        }
+        return null;
+    }
+
+    /**
+     * Prove that a run's live text node still carries the canonical text the offset map was built from (R1 F03).
+     *
+     * The length comparison is charged first and catches shortening and growth in constant time. The digest scan is then
+     * reserved in full before it starts, so a run longer than the remaining allowance is refused rather than scanned past
+     * the allowance: the conversion is refused unproved rather than performed on a diverged node.
+     */
+    private verifyText(run: RunIndex, work: ConversionWork): IntegrityFault | null {
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        const live = run.text.data;
+        if (live.length !== run.textUnits) {
+            return { budget: false, reason: 'run-text-length-diverged' };
+        }
+        if (!this.reserve(work, run.textUnits)) {
+            return { budget: true, reason: '' };
+        }
+        const digests = digestsOf(live, run.textUnits);
+        work.steps += run.textUnits;
+        if (digests.a !== run.digestA || digests.b !== run.digestB) {
+            return { budget: false, reason: 'run-text-content-diverged' };
+        }
+        return null;
+    }
+
+    /**
+     * Prove that a child-slot boundary still represents the occurrence the index recorded (R1 F03).
+     *
+     * A foreign child substituted at the same index is divergence even when the child count is unchanged, and a stamped
+     * child that names a different occurrence is a reordering. Slot -1 is the empty container's caret affordance, whose
+     * structure is proved here too.
+     */
+    private verifySlot(record: ContainerIndex, childIndex: number,
+        work: ConversionWork): IntegrityFault | null {
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        const child = record.element.childNodes[childIndex];
+        if (child === undefined) {
+            return { budget: false, reason: 'container-child-missing' };
+        }
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        const provenance = this.renderer.provenanceOf(child);
+        if (provenance === null || provenance.containerKey !== record.key) {
+            return { budget: false, reason: 'container-child-foreign' };
+        }
+        const slot = record.slots[childIndex];
+        if (slot < 0) {
+            // The caret affordance: still the container's own affordance, still empty, and the container still has no
+            // occurrences to stand in for.
+            if (!this.charge(work)) {
+                return { budget: true, reason: '' };
+            }
+            if (child !== record.affordance || record.occurrenceCount !== 0) {
+                return { budget: false, reason: 'caret-affordance-diverged' };
+            }
+            if (!this.charge(work)) {
+                return { budget: true, reason: '' };
+            }
+            if (child.childNodes.length !== 0) {
+                return { budget: false, reason: 'caret-affordance-diverged' };
+            }
+            return null;
+        }
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (provenance.inlineIndex !== slot) {
+            return { budget: false, reason: 'container-slot-order-diverged' };
+        }
+        return null;
+    }
+
+    /** Prove that the caret affordance a conversion is about to return is still the projected affordance (R1 F03). */
+    private verifyAffordance(record: ContainerIndex, node: Node, work: ConversionWork): IntegrityFault | null {
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (node !== record.affordance || record.occurrenceCount !== 0) {
+            return { budget: false, reason: 'caret-affordance-diverged' };
+        }
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (record.affordance === null || record.affordance.parentNode !== record.element) {
+            return { budget: false, reason: 'caret-affordance-parent-diverged' };
+        }
+        if (!this.charge(work)) {
+            return { budget: true, reason: '' };
+        }
+        if (node.childNodes.length !== 0) {
+            return { budget: false, reason: 'caret-affordance-children-diverged' };
+        }
+        return null;
+    }
+
+    private refuse(code: PlaygroundCode, reason: string, steps = 0, delegatedCalls = 0, limit: number | null = null,
+        counted: number | null = null, bounds?: {
+            lower: number | null;
+            upper: number | null;
+            scale: BridgeBoundScale;
+        }): BridgeRefusal {
+        return {
+            ok: false,
+            code,
+            reason,
+            steps,
+            delegatedCalls,
+            limit,
+            counted,
+            lowerBound: bounds === undefined ? null : bounds.lower,
+            upperBound: bounds === undefined ? null : bounds.upper,
+            // R1 F04: a reported bound is always accompanied by the scale and origin it is measured in.
+            boundScale: bounds === undefined ? null : bounds.scale,
+        };
+    }
+
+    /**
+     * The refusal a conversion gets when no coordinate index is in force (RA-02, R1 F05).
+     *
+     * The typed construction refusal is preserved rather than flattened into `oversizeProjection`, so resource exhaustion,
+     * a stale projection, invalid coordinate infrastructure and an unsupported mapping stay distinguishable to a developer
+     * control. Before any index has been established at all, the refusal says so instead of implying a budget failure.
+     */
+    private unavailable(work: ConversionWork): BridgeRefusal {
+        if (this.refusal === null) {
+            return this.refuse('positionUnmappable', 'coordinate-index-not-established', work.steps, work.delegated,
+                this.allowances.maxBridgeIndexEntries, 0);
+        }
+        return this.refuse(this.refusal.code, 'coordinate-index-unavailable:' + this.refusal.reason, work.steps,
+            work.delegated, this.refusal.limit, this.refusal.counted);
     }
 
     /** Map an engine position status onto the interaction contract's refusal vocabulary. */
-    private mapEngineStatus(resolved: PositionContextResult, steps: number,
-        delegatedCalls: number): BridgeRefusal | null {
+    private mapEngineStatus(resolved: PositionContextResult, work: ConversionWork): BridgeRefusal | null {
         if (resolved.status === 'ok' && resolved.context !== null) {
             return null;
         }
         switch (resolved.status) {
             case 'snapshot-mismatch':
-                return this.refuse('snapshotStale', 'the address is not qualified by the snapshot in force', steps,
-                    delegatedCalls);
+                return this.refuse('snapshotStale', 'the address is not qualified by the snapshot in force', work.steps,
+                    work.delegated);
             case 'refused':
                 // A container the engine will not treat as text-bearing is outside the addressable projection (CC-11).
-                return this.refuse('outsideProjection', 'the container is not a text-bearing projection target', steps,
-                    delegatedCalls);
+                return this.refuse('outsideProjection', 'the container is not a text-bearing projection target', work.steps,
+                    work.delegated);
             case 'not-found':
             case 'boundary':
-                return this.refuse('invalidPosition', 'the container address does not resolve', steps, delegatedCalls);
+                return this.refuse('invalidPosition', 'the container address does not resolve', work.steps,
+                    work.delegated);
             case 'invalid':
-                return this.refuse('invalidPosition', 'the supplied coordinate is not a valid position', steps,
-                    delegatedCalls);
+                return this.refuse('invalidPosition', 'the supplied coordinate is not a valid position', work.steps,
+                    work.delegated);
             default:
-                return this.refuse('invalidPosition', 'the engine refused the position: ' + resolved.status, steps,
-                    delegatedCalls);
+                return this.refuse('invalidPosition', 'the engine refused the position: ' + resolved.status, work.steps,
+                    work.delegated);
         }
     }
 
     /**
-     * One text-node offset to a code-point offset, charged against the one conversion allowance (C02).
+     * One text-node offset to a code-point offset, inside the one conversion budget (R1 F01).
      *
-     * The map's own gate is the session's allowance; the bridge adds its own charged work to the map's reported steps
-     * and refuses if the *total* exceeds it, so the allowance is not restarted for the map stage.
+     * The search's worst-case cost is reserved before it runs and the map is handed only the allowance that remains, so the
+     * allowance is neither restarted for the map stage nor discovered after the fact to have been exceeded. The unused part
+     * of the reservation is returned to the budget, so a run that resolves in fewer comparisons is charged for what it did.
      */
-    private toCodePoint(map: OffsetMap, utf16Offset: number, steps: number): { ok: true; offset: number; steps: number }
-        | { ok: false; reason: string; steps: number; limit: number | null; pairStart: number | null } {
-        if (steps > this.allowances.maxConversionSteps) {
-            return { ok: false, reason: 'conversionBudgetExceeded', steps,
-                limit: this.allowances.maxConversionSteps, pairStart: null };
+    private toCodePoint(map: OffsetMap, utf16Offset: number,
+        work: ConversionWork): { ok: true; offset: number } | {
+            ok: false; reason: string; limit: number | null; pairStart: number | null;
+        } {
+        const worst = searchWorstCase(map.surrogatePairCount);
+        const remaining = this.allowances.maxConversionSteps - work.steps;
+        if (!this.reserve(work, worst)) {
+            return { ok: false, reason: 'conversionBudgetExceeded', limit: this.allowances.maxConversionSteps,
+                pairStart: null };
         }
-        const converted = map.toCodePoint(utf16Offset);
-        const total = steps + converted.steps;
+        work.steps += worst;
+        // The budget handed to the map is the allowance remaining *before* the reservation, which the reservation already
+        // covers; subtracting it twice would leave the search no comparisons to make at an exact allowance.
+        const converted = map.toCodePoint(utf16Offset, remaining);
+        work.steps -= worst - converted.steps;
         if (converted.ok) {
-            if (total > this.allowances.maxConversionSteps) {
-                return { ok: false, reason: 'conversionBudgetExceeded', steps: total,
-                    limit: this.allowances.maxConversionSteps, pairStart: null };
-            }
-            return { ok: true, offset: converted.offset, steps: total };
+            return { ok: true, offset: converted.offset };
         }
-        if (converted.reason === 'conversionBudgetExceeded' || total > this.allowances.maxConversionSteps) {
-            return { ok: false, reason: 'conversionBudgetExceeded', steps: total,
-                limit: this.allowances.maxConversionSteps, pairStart: null };
-        }
-        return { ok: false, reason: converted.reason, steps: total,
+        return { ok: false, reason: converted.reason,
             limit: converted.reason === 'outOfRange' ? converted.limit : null,
             pairStart: converted.reason === 'surrogateInterior' ? converted.pairStart : null };
     }
 
-    private toUtf16(map: OffsetMap, codePointOffset: number, steps: number): { ok: true; offset: number; steps: number }
-        | { ok: false; reason: string; steps: number; limit: number | null; pairStart: number | null } {
-        if (steps > this.allowances.maxConversionSteps) {
-            return { ok: false, reason: 'conversionBudgetExceeded', steps,
-                limit: this.allowances.maxConversionSteps, pairStart: null };
+    /** One code-point offset to a text-node offset, inside the one conversion budget (R1 F01). */
+    private toUtf16(map: OffsetMap, codePointOffset: number,
+        work: ConversionWork): { ok: true; offset: number } | {
+            ok: false; reason: string; limit: number | null; pairStart: number | null;
+        } {
+        const worst = searchWorstCase(map.surrogatePairCount);
+        const remaining = this.allowances.maxConversionSteps - work.steps;
+        if (!this.reserve(work, worst)) {
+            return { ok: false, reason: 'conversionBudgetExceeded', limit: this.allowances.maxConversionSteps,
+                pairStart: null };
         }
-        const converted = map.toUtf16(codePointOffset);
-        const total = steps + converted.steps;
+        work.steps += worst;
+        const converted = map.toUtf16(codePointOffset, remaining);
+        work.steps -= worst - converted.steps;
         if (converted.ok) {
-            if (total > this.allowances.maxConversionSteps) {
-                return { ok: false, reason: 'conversionBudgetExceeded', steps: total,
-                    limit: this.allowances.maxConversionSteps, pairStart: null };
-            }
-            return { ok: true, offset: converted.offset, steps: total };
+            return { ok: true, offset: converted.offset };
         }
-        if (converted.reason === 'conversionBudgetExceeded' || total > this.allowances.maxConversionSteps) {
-            return { ok: false, reason: 'conversionBudgetExceeded', steps: total,
-                limit: this.allowances.maxConversionSteps, pairStart: null };
-        }
-        return { ok: false, reason: converted.reason, steps: total,
+        return { ok: false, reason: converted.reason,
             limit: converted.reason === 'outOfRange' ? converted.limit : null, pairStart: null };
     }
 
-    /** Bind an offset-map conversion refusal to the interaction contract's codes (plan §4.2, CC-01/CC-02). */
-    private fromConversion(converted: { ok: false; reason: string; steps: number; limit: number | null;
-        pairStart: number | null }, map: OffsetMap, steps: number,
-        delegatedCalls: number): BridgeRefusal {
+    /**
+     * Bind an offset-map conversion refusal to the interaction contract's codes (plan §4.2, CC-01/CC-02).
+     *
+     * `scale` names the coordinate space the caller supplied, which is also the space every bound below is reported in
+     * (R1 F04). Nothing is converted or relabelled between scales here.
+     */
+    private fromConversion(converted: { ok: false; reason: string; limit: number | null; pairStart: number | null },
+        map: OffsetMap, work: ConversionWork, scale: BridgeBoundScale): BridgeRefusal {
         if (converted.reason === 'conversionBudgetExceeded') {
-            return this.refuse('oversizeProjection', 'conversionBudgetExceeded', converted.steps, delegatedCalls,
-                converted.limit, converted.steps, null, null);
+            return this.refuse('oversizeProjection', 'conversionBudgetExceeded', work.steps, work.delegated,
+                this.allowances.maxConversionSteps, work.steps);
         }
         if (converted.reason === 'surrogateInterior') {
-            // The two addressable boundaries around the pair, in the caller's own scale (CC-01).
-            return this.refuse('invalidPosition', 'the offset is inside a surrogate pair', converted.steps,
-                delegatedCalls, null, null, converted.pairStart,
-                converted.pairStart === null ? null : converted.pairStart + 1);
+            // R1 F04: for a pair whose high surrogate sits at run-relative UTF-16 offset s, the addressable boundaries are
+            // s and s + 2, and s + 1 is the invalid interior itself. P.2b reported s + 1 as the upper boundary, which named
+            // the interior as if it were a usable position.
+            return this.refuse('invalidPosition', 'the offset is inside a surrogate pair', work.steps, work.delegated,
+                null, null, {
+                    lower: converted.pairStart,
+                    upper: converted.pairStart === null ? null : converted.pairStart + 2,
+                    scale: 'utf16-run-relative',
+                });
         }
         if (converted.reason === 'outOfRange') {
-            return this.refuse('invalidPosition', 'the offset is outside the run\'s length', converted.steps,
-                delegatedCalls, converted.limit, null, 0, map.utf16Length);
+            return this.refuse('invalidPosition', 'the offset is outside the run\'s length', work.steps, work.delegated,
+                converted.limit, null, {
+                    lower: 0,
+                    upper: scale === 'utf16-run-relative' ? map.utf16Length : map.codePointLength,
+                    scale,
+                });
         }
-        return this.refuse('invalidPosition', 'the offset is not an integer', converted.steps, delegatedCalls);
+        return this.refuse('invalidPosition', 'the offset is not an integer', work.steps, work.delegated);
     }
 }

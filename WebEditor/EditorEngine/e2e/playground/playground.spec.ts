@@ -1401,6 +1401,8 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
         expect(interior.reason).toBe('the offset is inside a grapheme cluster and is not a caret');
         expect(interior.lowerBound).toBe(0);
         expect(interior.upperBound).toBe(2);
+        // R1 F04: the bounds are the engine's answer, so they are named in the engine's own coordinate space.
+        expect(interior.boundScale).toBe('codepoint-container-relative');
         expect(interior.logicalOffset).toBe(null);
         expect(interior.domPath).toBe(null);
 
@@ -1429,6 +1431,10 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
         expect(interior.reason).toBe('the offset is inside a surrogate pair');
         expect(interior.domOffset).toBe(null);
         expect(interior.logicalOffset).toBe(null);
+        // R1 F04: these bounds are run-relative UTF-16 coordinates, not the canonical offsets either side of them.
+        expect(interior.lowerBound).toBe(1);
+        expect(interior.upperBound).toBe(3);
+        expect(interior.boundScale).toBe('utf16-run-relative');
 
         // Either side of the pair is a coordinate, and the pair contributes one to the canonical offset.
         const before = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":1,"affinity":"downstream"}'));
@@ -1495,6 +1501,127 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
         expect(after.indexRuns).toBe(first.indexRuns);
         expect(Number(after.indexEntriesUsed)).toBeLessThanOrEqual(Number(after.indexEntryAllowance));
         expect(Number(after.indexEntryAllowance)).toBeGreaterThan(0);
+    });
+
+    // WE-M1.4-P.2b-R1 F03: the projection-integrity checks exercised against the projection the page really rendered.
+    // Each tampering is made with DOM APIs from the page itself, which is how a browser extension, a stray contenteditable
+    // or a misbehaving script would damage a projection - and none of them changes the canonical document.
+    test('an owned text node moved into another owned wrapper is refused in both directions', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+        const before = await downloadedText(page);
+
+        // The first run's text node is moved into the bold run's wrapper. Afterwards the node is still stamped by this
+        // projection, both wrappers are still owned, and the paragraph's child count is unchanged: the three facts
+        // provenance and a child count would have accepted.
+        await page.evaluate(() => {
+            const paragraph = document.querySelector('#we-playground-stage div.we-flow div.we-section p');
+            const moved = paragraph?.childNodes[0].firstChild as Text;
+            paragraph?.childNodes[2].appendChild(moved);
+        });
+        expect(await page.evaluate(() => {
+            const paragraph = document.querySelector('#we-playground-stage div.we-flow div.we-section p');
+            return { first: paragraph?.childNodes[0].childNodes.length ?? -1, bold: paragraph?.childNodes[2].childNodes.length ?? -1 };
+        })).toEqual({ first: 0, bold: 2 });
+
+        // The moved node is at a new path, and it is still owned: only its position disagrees with the index.
+        const forward = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,2,1],"offset":5,"affinity":"downstream"}'));
+        expect(forward.ok).toBe(false);
+        expect(forward.code).toBe('playground.projectionStale');
+        expect(forward.reason).toBe('the projected run no longer sits where the index recorded it: run-text-parent-diverged');
+        expect(forward.logicalOffset).toBe(null);
+
+        const back = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":0,"affinity":"downstream"}'));
+        expect(back.ok).toBe(false);
+        expect(back.code).toBe('playground.projectionStale');
+        expect(back.reason).toBe('the projected run no longer sits where the index recorded it: run-text-parent-diverged');
+        expect(back.domPath).toBe(null);
+
+        // Nothing was repaired, and nothing canonical moved.
+        expect(await page.evaluate(() => {
+            const paragraph = document.querySelector('#we-playground-stage div.we-flow div.we-section p');
+            return paragraph?.childNodes[0].childNodes.length ?? -1;
+        })).toBe(0);
+        expect(await downloadedText(page)).toBe(before);
+    });
+
+    test('a same-length text replacement inside the projection is refused, not trusted', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+        const before = await downloadedText(page);
+
+        // Every structural fact the index holds still holds: same node, same parent, same length. Only the characters
+        // differ, which is the case a length comparison cannot see.
+        const replaced = await page.evaluate(() => {
+            const text = document.querySelector('#we-playground-stage div.we-flow div.we-section p span')?.firstChild as Text;
+            const length = text.data.length;
+            text.data = 'X'.repeat(length);
+            return { length, data: text.data };
+        });
+        expect(replaced.data).toBe('X'.repeat(replaced.length));
+
+        const forward = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}'));
+        expect(forward.ok).toBe(false);
+        expect(forward.code).toBe('playground.projectionStale');
+        expect(forward.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+
+        const back = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":5,"affinity":"downstream"}'));
+        expect(back.code).toBe('playground.projectionStale');
+        expect(back.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+
+        // The page still shows the tampering - the bridge refuses to use it, it does not silently restore it - and the
+        // canonical document the page offers for download is exactly what it was before.
+        expect(await page.locator('#we-playground-stage p span').first().textContent()).toBe('X'.repeat(replaced.length));
+        expect(await downloadedText(page)).toBe(before);
+    });
+
+    test('a projected node removed from the page is refused rather than answered', async ({ page }) => {
+        await runOk(page, 'sample', 'flow-basic');
+        const before = await downloadedText(page);
+
+        await page.evaluate(() => {
+            const paragraph = document.querySelector('#we-playground-stage div.we-flow div.we-section p');
+            paragraph?.removeChild(paragraph?.childNodes[0]);
+        });
+        // The paragraph had three projected children (run, line break, bold run); the first one is now gone from the page.
+        expect(await page.evaluate(() => {
+            const paragraph = document.querySelector('#we-playground-stage div.we-flow div.we-section p');
+            return paragraph?.childNodes.length ?? -1;
+        })).toBe(2);
+
+        // The container boundary that used to sit in front of that child is now a boundary whose current DOM representation
+        // disagrees with the indexed occurrence.
+        const boundary = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0],"offset":0,"affinity":"downstream"}'));
+        expect(boundary.ok).toBe(false);
+        expect(boundary.code).toBe('playground.projectionStale');
+        expect(boundary.reason).toBe('the projected container no longer matches its child-slot table');
+
+        const back = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":0,"affinity":"downstream"}'));
+        expect(back.code).toBe('playground.projectionStale');
+        expect(back.reason).toBe('the projected container no longer matches its child-slot table');
+        expect(await downloadedText(page)).toBe(before);
+    });
+
+    test('the bounds a refusal reports carry their own scale', async ({ page }) => {
+        await supplyDocument(page, singleParagraph('A\uD83D\uDE00B'));
+        await runOk(page, 'openSupplied');
+
+        // A surrogate-interior bound is a UTF-16 coordinate inside one text run.
+        const pair = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":2,"affinity":"downstream"}'));
+        expect(pair.code).toBe('playground.invalidPosition');
+        expect(pair.lowerBound).toBe(1);
+        expect(pair.upperBound).toBe(3);
+        expect(pair.boundScale).toBe('utf16-run-relative');
+
+        await supplyDocument(page, singleParagraph('e\u0300x'));
+        await runOk(page, 'openSupplied');
+
+        // A grapheme-interior bound is a code-point coordinate inside one canonical container. The two refusals are not
+        // comparable, and the report says so.
+        const cluster = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":1,"affinity":"downstream"}'));
+        expect(cluster.code).toBe('playground.positionUnmappable');
+        expect(cluster.lowerBound).toBe(0);
+        expect(cluster.upperBound).toBe(2);
+        expect(cluster.boundScale).toBe('codepoint-container-relative');
+        expect(cluster.boundScale).not.toBe(pair.boundScale);
     });
 
     test('the served artifacts carry the bridge, and the page loaded the fingerprinted ones', async ({ page }) => {

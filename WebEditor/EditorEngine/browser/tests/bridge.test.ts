@@ -252,7 +252,8 @@ const QUOTE = flowDocument([
 ]);
 
 // Three runs each carrying one surrogate pair: the aggregate, not any single run, is what the entry allowance must
-// cover. Inventory: 7 addressable nodes + 1 container record + 3 run records + 3 pair entries = 14.
+// cover. R1 F02 inventory: 7 addressable nodes + 1 container record + 3 run records + 3 pair entries + 3 child-slot
+// entries + 4 cumulative-prefix entries = 21.
 const THREE_PAIRS = flowDocument([paragraph('p1', [
     { text: 'A\ud83d\ude0dB' },
     { text: 'C\ud83d\ude0dD' },
@@ -313,8 +314,12 @@ describe('DOM to logical conversion', () => {
             throw new Error('a surrogate interior must never be adopted as a coordinate');
         }
         expect(result.code).toBe('invalidPosition');
+        // R1 F04: 'A' + U+1F60D + 'B' puts the pair's high surrogate at run-relative UTF-16 offset 1. The addressable
+        // boundaries are 1 and 3; 2 is the interior itself. P.2b reported 2 as the upper boundary, which named the
+        // interior as if it were a usable position, so this expected value changes by R1's correction.
         expect(result.lowerBound).toBe(1);
-        expect(result.upperBound).toBe(2);
+        expect(result.upperBound).toBe(3);
+        expect(result.boundScale).toBe('utf16-run-relative');
     });
 
     test('an offset inside a combining sequence is a valid coordinate and not a caret', () => {
@@ -356,7 +361,8 @@ describe('DOM to logical conversion', () => {
         }
 
         // Offsets 1 and 4 are a different fault: each is inside a surrogate pair, in the DOM's own scale, so the pair
-        // boundary is what is reported.
+        // boundary is what is reported. R1 F04: the upper boundary is the offset *after* the pair (pairStart + 2), not
+        // pairStart + 1, which is the interior. The scale names the space these bounds live in.
         for (const [utf16Offset, pairStart] of [[1, 0], [4, 3]] as const) {
             const pair = f.bridge.mapDomPosition(text, utf16Offset, BRIDGE_AFFINITY.downstream);
             if (pair.ok) {
@@ -364,7 +370,8 @@ describe('DOM to logical conversion', () => {
             }
             expect(pair.code).toBe('invalidPosition');
             expect(pair.lowerBound).toBe(pairStart);
-            expect(pair.upperBound).toBe(pairStart + 1);
+            expect(pair.upperBound).toBe(pairStart + 2);
+            expect(pair.boundScale).toBe('utf16-run-relative');
         }
     });
 
@@ -655,12 +662,15 @@ describe('empty paragraph caret affordance', () => {
         const f = project(EMPTY);
         const summary = f.bridge.indexSummary();
         expect(summary.available).toBe(true);
-        // One container record, one addressable container element, one affordance node, no runs and no pair entries.
+        // R1 F02: one container record, one addressable container element, one affordance node, no runs and no pair
+        // entries, one retained child-slot entry (the affordance) and one cumulative-prefix entry (offset 0).
         expect(summary.containers).toBe(1);
         expect(summary.runs).toBe(0);
         expect(summary.addressableNodes).toBe(2);
         expect(summary.pairIndexEntries).toBe(0);
-        expect(summary.entriesUsed).toBe(3);
+        expect(summary.slotEntries).toBe(1);
+        expect(summary.prefixEntries).toBe(1);
+        expect(summary.entriesUsed).toBe(5);
     });
 });
 
@@ -782,7 +792,8 @@ describe('node ownership and projection lifecycle', () => {
                 summary.pairIndexEntries, summary.entriesUsed]));
         }
         expect(new Set(shapes).size).toBe(1);
-        expect(shapes[0]).toBe('[1,1,3,0,5]');
+        // R1 F02: 3 addressable nodes + 1 container record + 1 run record + 1 child-slot entry + 2 prefix entries = 8.
+        expect(shapes[0]).toBe('[1,1,3,0,8]');
     });
 
     test('disposal releases every generation-scoped resource', () => {
@@ -805,24 +816,28 @@ describe('node ownership and projection lifecycle', () => {
 
 describe('projection-wide resource accounting', () => {
     test('the closed inventory is charged against one aggregate allowance', () => {
-        const f = project(THREE_PAIRS, { maxBridgeIndexEntries: 14 });
+        const f = project(THREE_PAIRS, { maxBridgeIndexEntries: 21 });
         const summary = f.bridge.indexSummary();
         expect(summary.available).toBe(true);
         expect(summary.containers).toBe(1);
         expect(summary.runs).toBe(3);
         expect(summary.addressableNodes).toBe(7);
         expect(summary.pairIndexEntries).toBe(3);
-        expect(summary.entriesUsed).toBe(14);
-        expect(summary.entryAllowance).toBe(14);
+        expect(summary.slotEntries).toBe(3);
+        expect(summary.prefixEntries).toBe(4);
+        // R1 F02: the aggregate grew from 14 to 21 because the retained child-slot and cumulative-prefix entries are
+        // now accounted for explicitly rather than being assumed to be covered by the other four kinds.
+        expect(summary.entriesUsed).toBe(21);
+        expect(summary.entryAllowance).toBe(21);
     });
 
     test('one entry less than the aggregate inventory refuses the whole index', () => {
-        const f = project(THREE_PAIRS, { maxBridgeIndexEntries: 13 });
+        const f = project(THREE_PAIRS, { maxBridgeIndexEntries: 20 });
         const summary = f.bridge.indexSummary();
         expect(summary.available).toBe(false);
         expect(summary.code).toBe('oversizeProjection');
         expect(summary.reason).toBe('aggregateIndexBudgetExceeded');
-        expect(summary.countedEntries).toBe(14);
+        expect(summary.countedEntries).toBe(21);
         expect(codeOf(f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 1, BRIDGE_AFFINITY.downstream)))
             .toBe('oversizeProjection');
     });
@@ -833,8 +848,8 @@ describe('projection-wide resource accounting', () => {
             const alone = buildOffsetMap(run, { maxBridgeIndexEntries: 2, maxConversionSteps: 4096 });
             expect(alone.ok).toBe(true);
         }
-        // Together they need 14 entries, so an aggregate of 13 refuses the projection.
-        expect(project(THREE_PAIRS, { maxBridgeIndexEntries: 13 }).bridge.indexSummary().available).toBe(false);
+        // Together they need 21 entries, so an aggregate of 20 refuses the projection.
+        expect(project(THREE_PAIRS, { maxBridgeIndexEntries: 20 }).bridge.indexSummary().available).toBe(false);
     });
 
     test('the refusal is discovered before any oversized allocation', () => {
@@ -861,38 +876,53 @@ describe('projection-wide resource accounting', () => {
     });
 
     test('one conversion allowance covers the whole conversion, not each stage', () => {
-        // The charged inventory for a run's text node: provenance lookup 1, ancestor walk 4 (text, run wrapper, block,
-        // section), container lookup 1, run lookup 1, and the offset map's own comparisons. 'Hello' is BMP-only, so the
-        // map costs none.
-        const exact = project(HELLO, { maxConversionSteps: 7 });
+        // R1 F01 (inherited assertion, updated): the charged inventory for a run's text node now includes every structural
+        // integrity check, the text-divergence scan and the projected-root attachment check, so the exact figure for 'Hello'
+        // is higher than the P.2b figure of 7. Provenance lookup 1, root attachment 1, ancestor walk 4 (text, run wrapper,
+        // block, section), container lookup 1, run lookup 1, run integrity 7, text integrity 1 + 5 (length compare, then one
+        // step per UTF-16 code unit of 'Hello'). 'Hello' is BMP-only, so the offset map costs no comparison.
+        const exact = project(HELLO, { maxConversionSteps: 21 });
         const result = exact.bridge.mapDomPosition(at(exact.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream);
         expect(result.ok).toBe(true);
         if (result.ok) {
-            expect(result.steps).toBe(7);
+            expect(result.steps).toBe(21);
             expect(result.delegatedCalls).toBe(1);
         }
 
-        const short = project(HELLO, { maxConversionSteps: 6 });
+        // R1 F01 (inherited assertion, updated): the refusal is reported at the point the reserved work would not fit, not
+        // after the whole conversion has run. The text-integrity scan needs 5 steps and only 5 remain, so the conversion is
+        // refused at 16 spent steps with the map and the engine never reached.
+        const short = project(HELLO, { maxConversionSteps: 20 });
         const refusedConversion = short.bridge.mapDomPosition(at(short.root, [0, 0, 0, 0]), 2,
             BRIDGE_AFFINITY.downstream);
         expect(codeOf(refusedConversion)).toBe('oversizeProjection');
         expect(reasonOf(refusedConversion)).toBe('conversionBudgetExceeded');
         if (!refusedConversion.ok) {
-            expect(refusedConversion.steps).toBe(7);
-            expect(refusedConversion.limit).toBe(6);
+            expect(refusedConversion.steps).toBe(16);
+            expect(refusedConversion.limit).toBe(20);
+            expect(refusedConversion.delegatedCalls).toBe(0);
         }
     });
 
     test('the map\'s comparisons are charged into the same budget as the bridge\'s own work', () => {
-        // A run with surrogate pairs costs the map real comparisons, so the total is above the fixed overhead.
-        const f = project(SURROGATE, { maxConversionSteps: 8 });
+        // R1 F01 (inherited assertion, updated): the map is handed the allowance remaining in the same budget as the bridge's
+        // own work, and its worst-case comparison count is reserved before the search runs. 'A😀B' has one pair, so the
+        // search's worst case is one comparison: 1 + 1 + 4 + 1 + 1 + 7 + (1 + 4) + 1 = 21.
+        const f = project(SURROGATE, { maxConversionSteps: 21 });
         const result = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream);
         expect(result.ok).toBe(true);
-        expect(result.steps).toBe(8);
+        expect(result.steps).toBe(21);
 
-        const short = project(SURROGATE, { maxConversionSteps: 7 });
-        expect(reasonOf(short.bridge.mapDomPosition(at(short.root, [0, 0, 0, 0]), 3,
-            BRIDGE_AFFINITY.downstream))).toBe('conversionBudgetExceeded');
+        // The map stage is where this one runs out, which proves the budget is shared rather than restarted per stage.
+        const short = project(SURROGATE, { maxConversionSteps: 20 });
+        const refused = short.bridge.mapDomPosition(at(short.root, [0, 0, 0, 0]), 3,
+            BRIDGE_AFFINITY.downstream);
+        expect(reasonOf(refused)).toBe('conversionBudgetExceeded');
+        if (!refused.ok) {
+            expect(refused.steps).toBe(20);
+            expect(refused.limit).toBe(20);
+            expect(refused.delegatedCalls).toBe(0);
+        }
     });
 
     test('the bridge consumes the session\'s own fault-free effective allowance record', () => {
@@ -945,7 +975,13 @@ describe('the session publishes bounded coordinate conversion', () => {
 
         const summary = session.coordinateIndexSummary();
         expect(summary!.available).toBe(true);
-        expect(summary!.entriesUsed).toBe(5);
+        // R1 F02 (inherited assertion, updated): the retained inventory now counts child-slot and cumulative-prefix entries
+        // alongside container, node-association, run and pair-index entries. 'Hello' projects one container (1 record + 3
+        // retained node associations: the block element, the run wrapper and its text node + 1 child slot + 2 prefix entries)
+        // and one text run (1 record + 0 pair entries) = 8.
+        expect(summary!.entriesUsed).toBe(8);
+        expect(summary!.slotEntries).toBe(1);
+        expect(summary!.prefixEntries).toBe(2);
 
         session.dispose();
         expect(codeOf(session.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream))).toBe('sessionDisposed');
@@ -1015,5 +1051,1053 @@ describe('no document text crosses the bridge', () => {
             expect(typeof value !== 'function').toBe(true);
         }
         expect(summary.faults).toEqual([]);
+    });
+});
+
+// ============================================================================
+// WE-M1.4-P.2b-R1: coordinate bridge correctness and resource closure.
+//
+// The figures below are authored from the charged-operation inventory and the retained-index inventory formula published
+// in bridge.ts's header, not read off a run: each step count is the sum of the published per-stage charges for that
+// branch, and each entry count is the sum of the published per-kind inventory for that fixture. A refusal figure is the
+// work spent at the point the next reservation would not fit, which is what makes the bounded-execution evidence
+// independent of the counter it reports (directive section 2, verification).
+// ============================================================================
+
+// Six runs in one paragraph: the per-container tables, not any single run, are what the aggregate must cover. The marks
+// alternate so the canonical layer never merges two adjacent runs into one.
+const SIX_RUNS = flowDocument([paragraph('p1', [
+    { text: 'a', marks: ['bold'] },
+    { text: 'b' },
+    { text: 'c', marks: ['bold'] },
+    { text: 'd' },
+    { text: 'e', marks: ['bold'] },
+    { text: 'f' },
+])]);
+
+// A paragraph made only of non-text inlines: every occurrence takes a child-slot and a prefix entry while contributing
+// no run record and no addressable node of its own.
+function inlineBreaks(count: number): object {
+    const content: object[] = [];
+    for (let index = 0; index < count; index += 1) {
+        content.push(index % 2 === 0 ? { type: 'lineBreak' } : { type: 'tab' });
+    }
+    return flowDocument([paragraph('p1', content)]);
+}
+
+const MANY12 = inlineBreaks(12);
+const WIDE40 = inlineBreaks(40);
+
+// Three separately valid containers, each individually affordable.
+const THREE = flowDocument([
+    paragraph('p1', [{ text: 'Hello' }]),
+    paragraph('p2', [{ text: 'Hello' }]),
+    paragraph('p3', [{ text: 'Hello' }]),
+]);
+
+interface Branch {
+    label: string;
+    document: object;
+    direction: 'dom' | 'logical';
+    convert: (fixture: Fixture) => BridgeConversion;
+    steps: number;
+}
+
+// One row per distinct successful coordinate branch, in each direction. `steps` is that branch's whole charged cost, so
+// the rows are exercised at exactly that allowance, one above it and one below it.
+const BRANCHES: Branch[] = [
+    {
+        label: 'DOM: interior of a text node',
+        document: HELLO,
+        direction: 'dom',
+        steps: 21,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: the start boundary of a run wrapper',
+        document: HELLO,
+        direction: 'dom',
+        steps: 20,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0]), 0, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: the end boundary of a run wrapper',
+        document: HELLO,
+        direction: 'dom',
+        steps: 20,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0]), 1, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a container boundary before the first child',
+        document: HELLO,
+        direction: 'dom',
+        steps: 11,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 0, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a container boundary after the last child',
+        document: HELLO,
+        direction: 'dom',
+        steps: 7,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 1, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: the empty container\'s caret affordance',
+        document: EMPTY,
+        direction: 'dom',
+        steps: 9,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0]), 0, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a text node whose map must search past a surrogate pair',
+        document: SURROGATE,
+        direction: 'dom',
+        steps: 21,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: the second of two adjacent runs',
+        document: ADJACENT,
+        direction: 'dom',
+        steps: 18,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 1, 0]), 1, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a container boundary beside an atomic inline item',
+        document: ATOMIC,
+        direction: 'dom',
+        steps: 11,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 1, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a container boundary beside a line break',
+        document: STRUCTURAL_INLINE,
+        direction: 'dom',
+        steps: 11,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 1, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a text node inside a nested supported container',
+        document: TABLE,
+        direction: 'dom',
+        steps: 24,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 1, 0, 0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'DOM: a boundary resolved through a non-text occurrence',
+        document: MANY12,
+        direction: 'dom',
+        steps: 11,
+        convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 6, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: an interior offset of a text run',
+        document: HELLO,
+        direction: 'logical',
+        steps: 22,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: the container\'s own start offset',
+        document: HELLO,
+        direction: 'logical',
+        steps: 22,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: a container end boundary',
+        document: HELLO,
+        direction: 'logical',
+        steps: 11,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 5,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: the empty container\'s only offset',
+        document: EMPTY,
+        direction: 'logical',
+        steps: 10,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: an offset whose map conversion crosses a surrogate pair',
+        document: SURROGATE,
+        direction: 'logical',
+        steps: 22,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: an equivalent boundary between two adjacent runs',
+        document: ADJACENT,
+        direction: 'logical',
+        steps: 19,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: a boundary beside an atomic inline item',
+        document: ATOMIC,
+        direction: 'logical',
+        steps: 16,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 1,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: a boundary beside a line break',
+        document: STRUCTURAL_INLINE,
+        direction: 'logical',
+        steps: 18,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: an offset that needs a wide child-slot scan',
+        document: MANY12,
+        direction: 'logical',
+        steps: 33,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 12,
+            BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: an offset in a nested supported container',
+        document: QUOTE,
+        direction: 'logical',
+        steps: 24,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, address(f.identity, [
+            { container: 'sections', index: 0 },
+            { container: 'blocks', index: 0 },
+            { container: 'blocks', index: 0 },
+        ]), 2, BRIDGE_AFFINITY.downstream),
+    },
+    {
+        label: 'logical: an offset in a nested table cell',
+        document: TABLE,
+        direction: 'logical',
+        steps: 25,
+        convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, address(f.identity, [
+            { container: 'sections', index: 0 },
+            { container: 'blocks', index: 0 },
+            { container: 'rows', index: 0 },
+            { container: 'cells', index: 0 },
+            { container: 'blocks', index: 0 },
+        ]), 2, BRIDGE_AFFINITY.downstream),
+    },
+];
+
+describe('R1 F01: one conversion-work budget, reserved before the work it covers', () => {
+    test('every distinct successful branch is affordable at exactly its own charged cost', () => {
+        for (const branch of BRANCHES) {
+            const f = project(branch.document, { maxConversionSteps: branch.steps });
+            const result = branch.convert(f);
+            if (!result.ok) {
+                throw new Error(branch.label + ' was refused at its exact allowance: ' + result.code + ' ' + result.reason);
+            }
+            expect(result.steps).toBe(branch.steps);
+            // The allowance is a bound on browser work only: the engine is consulted exactly once either way.
+            expect(result.delegatedCalls).toBe(1);
+        }
+    });
+
+    test('one step more than a branch needs changes nothing about the coordinate it produces', () => {
+        for (const branch of BRANCHES) {
+            const f = project(branch.document, { maxConversionSteps: branch.steps + 1 });
+            const result = branch.convert(f);
+            if (!result.ok) {
+                throw new Error(branch.label + ' was refused one step above its charged cost: ' + result.code + ' '
+                    + result.reason);
+            }
+            expect(result.steps).toBe(branch.steps);
+        }
+    });
+
+    test('one step less than a branch needs refuses it, and the refusal is reached while the work is still in progress', () => {
+        for (const branch of BRANCHES) {
+            const f = project(branch.document, { maxConversionSteps: branch.steps - 1 });
+            const result = branch.convert(f);
+            if (result.ok) {
+                throw new Error(branch.label + ' produced a coordinate on one step less than its charged cost');
+            }
+            expect(result.code).toBe('oversizeProjection');
+            expect(result.reason).toBe('conversionBudgetExceeded');
+            expect(result.limit).toBe(branch.steps - 1);
+            // The reported work never exceeds the allowance, so the conversion stopped at a reservation rather than
+            // running to completion and being caught afterwards by the defensive gate alone.
+            expect(result.steps).toBeLessThanOrEqual(branch.steps - 1);
+            // A DOM-to-logical conversion consults the engine last, so a budget refusal there never reached the engine;
+            // a logical-to-DOM conversion consults it first, so the refusal still names the one call that happened.
+            expect(result.delegatedCalls).toBe(branch.direction === 'logical' ? 1 : 0);
+        }
+    });
+
+    test('the allowance does not describe canonical engine work or wall-clock latency', () => {
+        // The same coordinate at three different allowances costs the same browser steps and makes the same single engine
+        // call, so the allowance bounds neither the engine's work nor elapsed time (directive section 2).
+        for (const allowance of [21, 64, 4096]) {
+            const f = project(HELLO, { maxConversionSteps: allowance });
+            const result = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream);
+            if (!result.ok) {
+                throw new Error('a generous allowance must not change the outcome: ' + result.code + ' ' + result.reason);
+            }
+            expect(result.steps).toBe(21);
+            expect(result.delegatedCalls).toBe(1);
+        }
+    });
+
+    test('a remaining allowance of zero is representable rather than replaced by the configured default', () => {
+        // 'A😀B' spends 20 steps before the offset map is consulted, so an allowance of 20 leaves the map exactly zero
+        // comparisons. Zero has to mean zero: substituting the default of 4,096 would let this conversion succeed.
+        const zero = project(SURROGATE, { maxConversionSteps: 20 });
+        const refused = zero.bridge.mapDomPosition(at(zero.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(refused)).toBe('oversizeProjection');
+        if (!refused.ok) {
+            expect(refused.steps).toBe(20);
+            expect(refused.limit).toBe(20);
+            expect(refused.delegatedCalls).toBe(0);
+        }
+
+        // One comparison more is affordable, which is what proves the refusal above was the map's own zero allowance
+        // rather than a silently widened one.
+        const one = project(SURROGATE, { maxConversionSteps: 21 });
+        coordinate(one.bridge.mapDomPosition(at(one.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream),
+            at(one.root, [0, 0, 0, 0]), 3, blockAddress(one.identity, 0), 2);
+    });
+
+    test('a wide container is refused while its child-slot scan is still in progress', () => {
+        // The independent bounded-execution evidence for the scan. One paragraph carrying 40 line breaks and tabs: the
+        // child-slot scan is the only stage that can make this conversion expensive, and it charges two steps per slot.
+        const f = project(WIDE40, { maxConversionSteps: 64 });
+        const container = blockAddress(f.identity, 0);
+        const short = f.bridge.mapLogicalPosition(f.snapshot, container, 40, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(short)).toBe('oversizeProjection');
+        if (!short.ok) {
+            expect(short.reason).toBe('conversionBudgetExceeded');
+            expect(short.steps).toBe(64);
+            expect(short.limit).toBe(64);
+        }
+
+        // Substituting a foreign child at the last slot leaves the refusal unchanged at this allowance, because the scan
+        // stopped long before reaching it.
+        const paragraphElement = at(f.root, [0, 0]) as HTMLElement;
+        paragraphElement.replaceChild(document.createElement('div'), paragraphElement.childNodes[39]);
+        const stillShort = f.bridge.mapLogicalPosition(f.snapshot, container, 40, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(stillShort)).toBe('oversizeProjection');
+        if (!stillShort.ok) {
+            expect(stillShort.steps).toBe(64);
+        }
+
+        // With the scan allowed to run to that slot, the very same damage is reported as divergence. The refusal kind,
+        // not the steps counter, is what shows the scan actually was bounded.
+        const deep = project(WIDE40);
+        const deepParagraph = at(deep.root, [0, 0]) as HTMLElement;
+        deepParagraph.replaceChild(document.createElement('div'), deepParagraph.childNodes[39]);
+        const diverged = deep.bridge.mapLogicalPosition(deep.snapshot, blockAddress(deep.identity, 0), 40,
+            BRIDGE_AFFINITY.downstream);
+        expect(codeOf(diverged)).toBe('projectionStale');
+        expect(reasonOf(diverged)).toContain('container-child-foreign');
+    });
+
+    test('a run too long to prove is refused unproved rather than reported as damaged', () => {
+        // The text-divergence scan is reserved in full before it starts. At an allowance that cannot cover the scan of
+        // 'Hello', nothing is known about the projection's health, and it must not be reported as divergence.
+        const f = project(HELLO, { maxConversionSteps: 14 });
+        const result = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(result)).toBe('oversizeProjection');
+        if (!result.ok) {
+            expect(result.reason).toBe('conversionBudgetExceeded');
+            expect(result.steps).toBe(14);
+        }
+    });
+});
+
+interface Inventory {
+    label: string;
+    document: object;
+    containers: number;
+    runs: number;
+    addressableNodes: number;
+    pairIndexEntries: number;
+    slotEntries: number;
+    prefixEntries: number;
+    entriesUsed: number;
+}
+
+// The complete retained inventory, worked out per fixture from the published formula: one record, one node association per
+// addressable node, one child-slot entry per projected child and one cumulative-prefix entry per occurrence boundary per
+// container, plus one run record and one pair-index entry per text run.
+const INVENTORIES: Inventory[] = [
+    {
+        label: 'an empty paragraph: container element and caret affordance, no runs',
+        document: EMPTY,
+        containers: 1, runs: 0, addressableNodes: 2, pairIndexEntries: 0, slotEntries: 1, prefixEntries: 1,
+        entriesUsed: 5,
+    },
+    {
+        label: 'BMP-only text: one run, no pair entries',
+        document: HELLO,
+        containers: 1, runs: 1, addressableNodes: 3, pairIndexEntries: 0, slotEntries: 1, prefixEntries: 2,
+        entriesUsed: 8,
+    },
+    {
+        label: 'supplementary text: one run carrying one pair entry',
+        document: SURROGATE,
+        containers: 1, runs: 1, addressableNodes: 3, pairIndexEntries: 1, slotEntries: 1, prefixEntries: 2,
+        entriesUsed: 9,
+    },
+    {
+        label: 'supplementary text with a ZWJ sequence: two pair entries',
+        document: ZWJ,
+        containers: 1, runs: 1, addressableNodes: 3, pairIndexEntries: 2, slotEntries: 1, prefixEntries: 2,
+        entriesUsed: 10,
+    },
+    {
+        label: 'two adjacent text runs',
+        document: ADJACENT,
+        containers: 1, runs: 2, addressableNodes: 5, pairIndexEntries: 0, slotEntries: 2, prefixEntries: 3,
+        entriesUsed: 13,
+    },
+    {
+        label: 'a run, an atomic inline item and a run: the item takes a slot but no association',
+        document: ATOMIC,
+        containers: 1, runs: 2, addressableNodes: 5, pairIndexEntries: 0, slotEntries: 3, prefixEntries: 4,
+        entriesUsed: 15,
+    },
+    {
+        label: 'a run, a line break, a tab and a run: every occurrence takes a slot and a prefix entry',
+        document: STRUCTURAL_INLINE,
+        containers: 1, runs: 2, addressableNodes: 5, pairIndexEntries: 0, slotEntries: 4, prefixEntries: 5,
+        entriesUsed: 17,
+    },
+    {
+        label: 'six text runs',
+        document: SIX_RUNS,
+        containers: 1, runs: 6, addressableNodes: 13, pairIndexEntries: 0, slotEntries: 6, prefixEntries: 7,
+        entriesUsed: 33,
+    },
+    {
+        label: 'twelve non-text occurrences in one container',
+        document: MANY12,
+        containers: 1, runs: 0, addressableNodes: 1, pairIndexEntries: 0, slotEntries: 12, prefixEntries: 13,
+        entriesUsed: 27,
+    },
+    {
+        label: 'three containers, each individually valid',
+        document: THREE,
+        containers: 3, runs: 3, addressableNodes: 9, pairIndexEntries: 0, slotEntries: 3, prefixEntries: 6,
+        entriesUsed: 24,
+    },
+    {
+        label: 'a nested supported container',
+        document: QUOTE,
+        containers: 1, runs: 1, addressableNodes: 3, pairIndexEntries: 0, slotEntries: 1, prefixEntries: 2,
+        entriesUsed: 8,
+    },
+];
+
+describe('R1 F02: the complete retained index is bounded by one aggregate allowance', () => {
+    test('the six-kind inventory closes on the aggregate entry count for every shape', () => {
+        for (const row of INVENTORIES) {
+            const f = project(row.document, { maxBridgeIndexEntries: row.entriesUsed });
+            const summary = f.bridge.indexSummary();
+            if (!summary.available) {
+                throw new Error(row.label + ' was refused at its exact inventory: ' + summary.code + ' ' + summary.reason);
+            }
+            expect(summary.containers).toBe(row.containers);
+            expect(summary.runs).toBe(row.runs);
+            expect(summary.addressableNodes).toBe(row.addressableNodes);
+            expect(summary.pairIndexEntries).toBe(row.pairIndexEntries);
+            expect(summary.slotEntries).toBe(row.slotEntries);
+            expect(summary.prefixEntries).toBe(row.prefixEntries);
+            // The published formula, summed independently of the counter the implementation reports.
+            expect(summary.entriesUsed).toBe(row.containers + row.addressableNodes + row.slotEntries + row.prefixEntries
+                + row.runs + row.pairIndexEntries);
+            expect(summary.entriesUsed).toBe(row.entriesUsed);
+        }
+    });
+
+    test('one entry above the inventory is affordable and one entry below refuses the whole index', () => {
+        for (const row of INVENTORIES) {
+            const above = project(row.document, { maxBridgeIndexEntries: row.entriesUsed + 1 });
+            expect(above.bridge.indexSummary().available).toBe(true);
+
+            const below = project(row.document, { maxBridgeIndexEntries: row.entriesUsed - 1 });
+            const summary = below.bridge.indexSummary();
+            expect(summary.available).toBe(false);
+            expect(summary.code).toBe('oversizeProjection');
+            expect(summary.reason).toBe('aggregateIndexBudgetExceeded');
+            expect(summary.countedEntries).toBe(row.entriesUsed);
+            // The count that would have been needed is reported while nothing at all is retained, which is the refusal
+            // before the oversized allocation: the slot and prefix tables are never built for a container that does not
+            // fit.
+            expect(summary.entriesUsed).toBe(0);
+            expect(summary.slotEntries).toBe(0);
+            expect(summary.prefixEntries).toBe(0);
+            expect(codeOf(below.bridge.mapDomPosition(at(below.root, [0, 0]), 0, BRIDGE_AFFINITY.downstream)))
+                .toBe('oversizeProjection');
+        }
+    });
+
+    test('the aggregate covers several individually valid containers', () => {
+        // Each 'Hello' paragraph needs 8 entries on its own, comfortably inside the default allowance. Three of them need
+        // 24, so 23 refuses the whole projection and 24 accepts it.
+        expect(project(THREE, { maxBridgeIndexEntries: 23 }).bridge.indexSummary().available).toBe(false);
+        const accepted = project(THREE, { maxBridgeIndexEntries: 24 });
+        expect(accepted.bridge.indexSummary().available).toBe(true);
+        expect(accepted.bridge.indexSummary().containers).toBe(3);
+        expect(accepted.bridge.indexSummary().entriesUsed).toBe(24);
+    });
+
+    test('a node association is charged even though the renderer already charged that DOM node', () => {
+        // The renderer's node allowance covers DOM node creation; the bridge's aggregate covers the retained association
+        // records. Meeting the node allowance exactly (HELLO projects five DOM nodes) does not put the associations on a
+        // free pass.
+        const f = project(HELLO, { maxProjectedNodes: 5 });
+        const summary = f.bridge.indexSummary();
+        expect(summary.available).toBe(true);
+        expect(summary.addressableNodes).toBe(3);
+        expect(summary.entriesUsed).toBe(8);
+
+        // The two budgets are enforced independently: the same document at a node allowance of 4 never projects at all,
+        // which is a renderer refusal rather than a bridge one.
+        const made = snapshotOf(HELLO);
+        const renderer = new FlowRenderer(allowancesOf({ maxProjectedNodes: 4 }).allowances);
+        const outcome = renderer.render(made.snapshot);
+        expect(outcome.ok).toBe(false);
+        expect(outcome.faults[0].code).toBe('oversizeProjection');
+    });
+
+    test('an index refusal leaves the read-only document viewable', () => {
+        const f = project(THREE, { maxBridgeIndexEntries: 23 });
+        expect(f.bridge.indexSummary().available).toBe(false);
+        expect(at(f.root, [0, 0]).textContent).toBe('Hello');
+        expect(at(f.root, [0, 1]).textContent).toBe('Hello');
+        expect(at(f.root, [0, 2]).textContent).toBe('Hello');
+        expect(f.renderer.elementOf(blockAddress(f.identity, 1)) === null).toBe(false);
+        expect(codeOf(f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 1), 2,
+            BRIDGE_AFFINITY.downstream))).toBe('oversizeProjection');
+    });
+
+    test('there is one aggregate index allowance, not a second one for the retained tables', () => {
+        // Temporary construction collections are bounded by the projection's own node allowance, which is proven in
+        // bridge.ts's header; no second configurable index allowance was introduced.
+        const indexKeys = PRESENTATION_ALLOWANCE_KEYS.filter((key) => /Bridge|Index/i.test(key));
+        expect(indexKeys).toEqual(['maxBridgeIndexEntries']);
+    });
+});
+
+describe('R1 F03: projection divergence is detected and refused in both directions', () => {
+    /**
+     * The canonical text of a fixture, read before and after a DOM tampering. A refusal that leaves this changed would
+     * mean the projection was used as a source of document content (directive section 4).
+     */
+    function canonical(f: Fixture): string {
+        return f.snapshot.canonicalText().text;
+    }
+
+    test('1. an owned text node moved into another owned wrapper is refused', () => {
+        const f = project(ADJACENT);
+        const before = canonical(f);
+        const firstWrapper = at(f.root, [0, 0, 0]) as HTMLElement;
+        const secondWrapper = at(f.root, [0, 0, 1]) as HTMLElement;
+        const firstText = at(f.root, [0, 0, 0, 0]) as Text;
+        secondWrapper.appendChild(firstText);
+
+        // The node is still owned by this projection, so provenance alone would have accepted it at the wrong coordinate.
+        const forward = f.bridge.mapDomPosition(firstText, 0, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a moved text node was converted at logical offset ' + forward.logicalOffset);
+        }
+        expect(forward.code).toBe('projectionStale');
+        expect(forward.reason).toBe('the projected run no longer sits where the index recorded it: run-text-parent-diverged');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the same damage produced a caret in the other direction');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toBe('the projected run no longer sits where the index recorded it: run-text-parent-diverged');
+
+        // Nothing was repaired, and nothing canonical moved.
+        expect(firstWrapper.childNodes.length).toBe(0);
+        expect(secondWrapper.childNodes.length).toBe(2);
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('2. an owned run wrapper moved into another container is refused', () => {
+        const f = project(THREE);
+        const before = canonical(f);
+        const secondParagraph = at(f.root, [0, 1]) as HTMLElement;
+        const firstWrapper = at(f.root, [0, 0, 0]) as HTMLElement;
+        secondParagraph.appendChild(firstWrapper);
+        const movedText = at(f.root, [0, 1, 1, 0]) as Text;
+
+        const forward = f.bridge.mapDomPosition(movedText, 0, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a wrapper moved between containers was converted at offset ' + forward.logicalOffset);
+        }
+        expect(forward.code).toBe('projectionStale');
+        expect(forward.reason).toBe('the projected run no longer sits where the index recorded it: run-parent-diverged');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the original container still resolved a caret for a run that left it');
+        }
+        expect(back.code).toBe('projectionStale');
+        // In this direction the container-level gate is consulted before the run record, so the divergence is reported as
+        // the child list no longer matching the retained child-slot table.
+        expect(back.reason).toBe('the projected container no longer matches its child-slot table');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('3. owned siblings reordered without changing the child count are refused', () => {
+        const f = project(ADJACENT);
+        const before = canonical(f);
+        const container = at(f.root, [0, 0]) as HTMLElement;
+        container.insertBefore(at(f.root, [0, 0, 1]), at(f.root, [0, 0, 0]));
+        expect(container.childNodes.length).toBe(2);
+
+        // The run check: the child actually at the recorded slot is no longer this run's wrapper.
+        const runDirection = f.bridge.mapDomPosition(at(f.root, [0, 0, 1, 0]), 0, BRIDGE_AFFINITY.downstream);
+        if (runDirection.ok) {
+            throw new Error('a reordered run was converted at offset ' + runDirection.logicalOffset);
+        }
+        expect(runDirection.code).toBe('projectionStale');
+        expect(runDirection.reason).toBe('the projected run no longer sits where the index recorded it: run-child-order-diverged');
+
+        // The slot check: the stamped child at that boundary names a different occurrence.
+        const slotDirection = f.bridge.mapDomPosition(container, 0, BRIDGE_AFFINITY.downstream);
+        if (slotDirection.ok) {
+            throw new Error('a reordered child produced the boundary offset ' + slotDirection.logicalOffset);
+        }
+        expect(slotDirection.code).toBe('projectionStale');
+        expect(slotDirection.reason).toBe('the projected child at that boundary no longer matches the indexed occurrence'
+            + ': container-slot-order-diverged');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('4. a foreign child substituted for an owned one is refused with the child count unchanged', () => {
+        const f = project(HELLO);
+        const before = canonical(f);
+        const container = at(f.root, [0, 0]) as HTMLElement;
+        container.replaceChild(document.createElement('span'), at(f.root, [0, 0, 0]));
+        expect(container.childNodes.length).toBe(1);
+
+        const boundary = f.bridge.mapDomPosition(container, 0, BRIDGE_AFFINITY.downstream);
+        if (boundary.ok) {
+            throw new Error('a foreign child produced the boundary offset ' + boundary.logicalOffset);
+        }
+        expect(boundary.code).toBe('projectionStale');
+        expect(boundary.reason).toBe('the projected child at that boundary no longer matches the indexed occurrence'
+            + ': container-child-foreign');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 5, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the container end was resolved through a child the index does not record');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toContain('container-child-foreign');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('5. a shortened owned text node is refused before its offset map is used', () => {
+        const f = project(HELLO);
+        const before = canonical(f);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        text.data = 'Hell';
+
+        const forward = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a shortened text node was converted at offset ' + forward.logicalOffset);
+        }
+        expect(forward.code).toBe('projectionStale');
+        expect(forward.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-length-diverged');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the same damage produced a caret in the other direction');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-length-diverged');
+        expect(text.data).toBe('Hell');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('6. text replaced by different text of the same UTF-16 length is refused', () => {
+        const f = project(HELLO);
+        const before = canonical(f);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        text.data = 'World';
+
+        const forward = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a same-length substitution was converted at offset ' + forward.logicalOffset);
+        }
+        expect(forward.code).toBe('projectionStale');
+        expect(forward.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 4, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('a same-length substitution produced a caret in the other direction');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+        expect(text.data).toBe('World');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('7. surrogate pairs redistributed inside the same UTF-16 length are refused', () => {
+        const f = project(SURROGATE);   // 'A' + U+1F60D + 'B': the pair sits at run-relative UTF-16 offsets 1 and 2
+        const before = canonical(f);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        text.data = '\ud83d\ude0dAB';  // four units again, but the pair now sits at offsets 0 and 1
+
+        // UTF-16 offset 3 is a legal boundary in the tampered text too, so the stored map would have answered with a
+        // plausible caret at code point 2. The length comparison cannot see this; the digest scan does.
+        expect(text.data.length).toBe(4);
+        const forward = f.bridge.mapDomPosition(text, 3, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a redistributed pair was converted at offset ' + forward.logicalOffset);
+        }
+        expect(forward.code).toBe('projectionStale');
+        expect(forward.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the same damage produced a caret in the other direction');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('8. a child inserted into the empty caret affordance is refused in both directions', () => {
+        const f = project(EMPTY);
+        const before = canonical(f);
+        const affordance = at(f.root, [0, 0, 0]) as HTMLElement;
+        affordance.appendChild(document.createTextNode('x'));
+
+        const forward = f.bridge.mapDomPosition(affordance, 0, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a damaged affordance was converted at offset ' + forward.logicalOffset);
+        }
+        expect(forward.code).toBe('projectionStale');
+        expect(forward.reason).toBe('the caret affordance no longer sits where the index recorded it: caret-affordance-children-diverged');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the affordance refusal is not limited to one direction');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toBe('the caret affordance no longer sits where the index recorded it: caret-affordance-children-diverged');
+        expect(affordance.textContent).toBe('x');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('9. a detached projected node, and a detached projected root, are both refused', () => {
+        const f = project(HELLO);
+        const before = canonical(f);
+        const wrapper = at(f.root, [0, 0, 0]) as HTMLElement;
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        wrapper.remove();
+
+        // A node that no longer descends from the projected root is outside the projection, exactly as the ownership
+        // vocabulary has always reported it.
+        const detachedNode = f.bridge.mapDomPosition(text, 0, BRIDGE_AFFINITY.downstream);
+        if (detachedNode.ok) {
+            throw new Error('a detached node was converted at offset ' + detachedNode.logicalOffset);
+        }
+        expect(detachedNode.code).toBe('outsideProjection');
+
+        // The container's own child list now disagrees with the retained child-slot table, so a boundary coordinate is
+        // refused as projection divergence rather than being resolved against the table.
+        const detachedBoundary = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 5,
+            BRIDGE_AFFINITY.downstream);
+        if (detachedBoundary.ok) {
+            throw new Error('a boundary was resolved through a child list that no longer matches the slot table');
+        }
+        expect(detachedBoundary.code).toBe('projectionStale');
+        expect(detachedBoundary.reason).toBe('the projected container no longer matches its child-slot table');
+
+        // Detaching the root makes every node beneath it not live, in either direction.
+        f.root.remove();
+        const reprojected = project(HELLO);
+        reprojected.root.remove();
+        const detachedRoot = reprojected.bridge.mapDomPosition(at(reprojected.root, [0, 0, 0, 0]), 2,
+            BRIDGE_AFFINITY.downstream);
+        if (detachedRoot.ok) {
+            throw new Error('a coordinate came back through a detached root');
+        }
+        expect(detachedRoot.code).toBe('projectionStale');
+        expect(detachedRoot.reason).toBe('the projected root is no longer attached to the document');
+        const detachedRootBack = reprojected.bridge.mapLogicalPosition(reprojected.snapshot, blockAddress(reprojected.identity, 0),
+            2, BRIDGE_AFFINITY.downstream);
+        if (detachedRootBack.ok) {
+            throw new Error('the detached root gate is not limited to one direction');
+        }
+        expect(detachedRootBack.code).toBe('projectionStale');
+        expect(detachedRootBack.reason).toBe('the projected root is no longer attached to the document');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('10. a non-text child adjacent to a requested boundary is refused', () => {
+        const f = project(MANY12);
+        const before = canonical(f);
+        const container = at(f.root, [0, 0]) as HTMLElement;
+        container.replaceChild(document.createElement('div'), container.childNodes[5]);
+        expect(container.childNodes.length).toBe(12);
+
+        const boundary = f.bridge.mapDomPosition(container, 5, BRIDGE_AFFINITY.downstream);
+        if (boundary.ok) {
+            throw new Error('a boundary beside a substituted non-text child produced offset ' + boundary.logicalOffset);
+        }
+        expect(boundary.code).toBe('projectionStale');
+        expect(boundary.reason).toBe('the projected child at that boundary no longer matches the indexed occurrence'
+            + ': container-child-foreign');
+
+        const back = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 5, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('the same damage produced a DOM boundary in the other direction');
+        }
+        expect(back.code).toBe('projectionStale');
+        expect(back.reason).toContain('container-child-foreign');
+        expect(canonical(f)).toBe(before);
+    });
+
+    test('divergence is reported, never repaired, and never reconstructed from the DOM', () => {
+        const f = project(HELLO);
+        const before = canonical(f);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        text.data = 'XXXXX';
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            const result = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+            if (result.ok) {
+                throw new Error('divergence was accepted on attempt ' + attempt);
+            }
+            expect(result.code).toBe('projectionStale');
+            // The bridge wrote nothing back: the tampering is still exactly as it was left, and the canonical snapshot
+            // has not moved towards it.
+            expect(text.data).toBe('XXXXX');
+            expect(canonical(f)).toBe(before);
+        }
+        expect(f.snapshot.canonicalText().text.indexOf('XXXXX')).toBe(-1);
+    });
+});
+
+describe('R1 F04: refusal bounds carry their own scale and origin', () => {
+    test('a surrogate pair has two addressable boundaries and one invalid interior', () => {
+        const f = project(SURROGATE);   // 'A' + U+1F60D + 'B': the pair occupies UTF-16 offsets 1 and 2
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        const container = blockAddress(f.identity, 0);
+
+        coordinate(f.bridge.mapDomPosition(text, 1, BRIDGE_AFFINITY.downstream), text, 1, container, 1);
+        coordinate(f.bridge.mapDomPosition(text, 3, BRIDGE_AFFINITY.downstream), text, 3, container, 2);
+
+        // The interior offset 2 must report the pair's own ends: lower = pair start (1), upper = pair start + 2 (3).
+        // The P.2b figure of pair start + 1 pointed back at the interior offset itself, which is not addressable.
+        const interior = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        if (interior.ok) {
+            throw new Error('the interior of a surrogate pair produced a coordinate');
+        }
+        expect(interior.code).toBe('invalidPosition');
+        expect(interior.lowerBound).toBe(1);
+        expect(interior.upperBound).toBe(3);
+        expect(interior.boundScale).toBe('utf16-run-relative');
+    });
+
+    test('both bound scales appear in one fixture, and the discriminator distinguishes them', () => {
+        const f = project(ZWJ);   // U+1F60D ZWJ U+1F60D: five UTF-16 units, three code points, one grapheme cluster
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+
+        // UTF-16 offset 1 is inside the first pair. The bounds are run-relative UTF-16 offsets around that pair.
+        const pairInterior = f.bridge.mapDomPosition(text, 1, BRIDGE_AFFINITY.downstream);
+        if (pairInterior.ok) {
+            throw new Error('a surrogate interior produced a coordinate');
+        }
+        expect(pairInterior.code).toBe('invalidPosition');
+        expect(pairInterior.lowerBound).toBe(0);
+        expect(pairInterior.upperBound).toBe(2);
+        expect(pairInterior.boundScale).toBe('utf16-run-relative');
+
+        // UTF-16 offsets 2 and 3 are legal UTF-16 boundaries but sit inside a single grapheme cluster. The bounds the
+        // engine publishes are container-relative code points, and are deliberately not relabelled into the caller's
+        // UTF-16 scale.
+        const graphemeInterior = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        if (graphemeInterior.ok) {
+            throw new Error('a grapheme interior produced a coordinate');
+        }
+        expect(graphemeInterior.code).toBe('positionUnmappable');
+        expect(graphemeInterior.lowerBound).toBe(0);
+        expect(graphemeInterior.upperBound).toBe(3);
+        expect(graphemeInterior.boundScale).toBe('codepoint-container-relative');
+
+        // The second pair's ends, again in the caller's own scale.
+        const secondPairInterior = f.bridge.mapDomPosition(text, 4, BRIDGE_AFFINITY.downstream);
+        if (secondPairInterior.ok) {
+            throw new Error('a surrogate interior produced a coordinate');
+        }
+        expect(secondPairInterior.lowerBound).toBe(3);
+        expect(secondPairInterior.upperBound).toBe(5);
+        expect(secondPairInterior.boundScale).toBe('utf16-run-relative');
+
+        // A caller that reads the discriminator cannot confuse the two kinds of bound.
+        expect(pairInterior.boundScale).not.toBe(graphemeInterior.boundScale);
+    });
+
+    test('a grapheme-interior refusal keeps the engine\'s own code-point bounds', () => {
+        const f = project(COMBINING);   // 'e' + U+0300 + 'x': three code points, two grapheme clusters
+        const result = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 1,
+            BRIDGE_AFFINITY.downstream);
+        if (result.ok) {
+            throw new Error('offset 1 is inside the \'e\' + U+0300 cluster');
+        }
+        expect(result.code).toBe('positionUnmappable');
+        expect(result.lowerBound).toBe(0);
+        expect(result.upperBound).toBe(2);
+        expect(result.boundScale).toBe('codepoint-container-relative');
+    });
+
+    test('an out-of-range text offset reports the run\'s own UTF-16 extent', () => {
+        const f = project(HELLO);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        const result = f.bridge.mapDomPosition(text, 9, BRIDGE_AFFINITY.downstream);
+        if (result.ok) {
+            throw new Error('offset 9 is outside \'Hello\'');
+        }
+        expect(result.code).toBe('invalidPosition');
+        expect(result.limit).toBe(5);
+        expect(result.lowerBound).toBe(0);
+        expect(result.upperBound).toBe(5);
+        expect(result.boundScale).toBe('utf16-run-relative');
+    });
+});
+
+describe('R1 F05: a construction refusal keeps its own type', () => {
+    /** A bridge that has never been given an index, so no coordinate infrastructure exists yet. */
+    function freshBridge(): CoordinateBridge {
+        const allowances = allowancesOf(null).allowances;
+        return new CoordinateBridge(ENGINE, new FlowRenderer(allowances), allowances);
+    }
+
+    test('before any index exists the refusal says so', () => {
+        const bridge = freshBridge();
+        const forward = bridge.mapDomPosition(document.createElement('div'), 0, BRIDGE_AFFINITY.downstream);
+        if (forward.ok) {
+            throw new Error('a bridge with no index produced a coordinate');
+        }
+        expect(forward.code).toBe('positionUnmappable');
+        expect(forward.reason).toBe('coordinate-index-not-established');
+
+        const back = bridge.mapLogicalPosition(null, null, 0, BRIDGE_AFFINITY.downstream);
+        if (back.ok) {
+            throw new Error('a bridge with no index produced a coordinate');
+        }
+        expect(back.code).toBe('positionUnmappable');
+        expect(back.reason).toBe('coordinate-index-not-established');
+
+        // The summary distinguishes "nothing has been attempted" from "an attempt was refused".
+        const summary = bridge.indexSummary();
+        expect(summary.available).toBe(false);
+        expect(summary.code).toBe(null);
+        expect(summary.reason).toBe('');
+        expect(summary.countedEntries).toBe(0);
+    });
+
+    test('resource exhaustion is reported as exhaustion, with the count that would have been needed', () => {
+        const f = project(THREE, { maxBridgeIndexEntries: 23 });
+        const summary = f.bridge.indexSummary();
+        expect(summary.available).toBe(false);
+        expect(summary.code).toBe('oversizeProjection');
+        expect(summary.reason).toBe('aggregateIndexBudgetExceeded');
+        expect(summary.countedEntries).toBe(24);
+
+        const result = f.bridge.mapDomPosition(at(f.root, [0, 0]), 0, BRIDGE_AFFINITY.downstream);
+        if (result.ok) {
+            throw new Error('a conversion succeeded against a refused index');
+        }
+        expect(result.code).toBe('oversizeProjection');
+        expect(result.reason).toBe('coordinate-index-unavailable:aggregateIndexBudgetExceeded');
+    });
+
+    test('an index that could not be built over a damaged projection stays a projection refusal', () => {
+        const f = project(HELLO);
+        const outcome = f.renderer.render(f.snapshot);
+        if (!outcome.ok) {
+            throw new Error('the projection must succeed before it is damaged');
+        }
+        const root = outcome.root as HTMLElement;
+        document.body.appendChild(root);
+        attached.push(root);
+        // Damage the projection between rendering and indexing: the run wrapper is replaced by a node this renderer never
+        // stamped, so the index cannot be built at all.
+        const paragraphElement = root.childNodes[0].childNodes[0] as HTMLElement;
+        paragraphElement.replaceChild(document.createElement('b'), paragraphElement.childNodes[0]);
+
+        const bridge = new CoordinateBridge(ENGINE, f.renderer, f.allowances);
+        bridge.attach(f.snapshot, outcome);
+        const summary = bridge.indexSummary();
+        expect(summary.available).toBe(false);
+        expect(summary.code).toBe('projectionStale');
+        expect(summary.reason).toBe('unstamped-child-in-container');
+
+        const result = bridge.mapDomPosition(paragraphElement.childNodes[0] as Node, 0, BRIDGE_AFFINITY.downstream);
+        if (result.ok) {
+            throw new Error('a coordinate came back through an index that was never built');
+        }
+        expect(result.code).toBe('projectionStale');
+        expect(result.reason).toBe('coordinate-index-unavailable:unstamped-child-in-container');
+        // The P.2b behaviour this replaces: every construction failure was reported as an oversize projection.
+        expect(result.code).not.toBe('oversizeProjection');
+    });
+
+    test('a construction failure reported by the renderer keeps the renderer\'s own code', () => {
+        const f = project(HELLO);
+        const outcome = f.renderer.render(f.snapshot);
+        if (!outcome.ok) {
+            throw new Error('the projection must succeed first');
+        }
+        const bridge = new CoordinateBridge(ENGINE, f.renderer, f.allowances);
+        bridge.attach(f.snapshot, {
+            ...outcome,
+            ok: false,
+            root: null,
+            faults: [{ code: 'staleGeneration', detail: 'a construction failure reported by the renderer' }],
+        });
+
+        const summary = bridge.indexSummary();
+        expect(summary.available).toBe(false);
+        expect(summary.code).toBe('staleGeneration');
+
+        const result = bridge.mapDomPosition(document.createElement('div'), 0, BRIDGE_AFFINITY.downstream);
+        if (result.ok) {
+            throw new Error('a conversion came back for a projection that never rendered');
+        }
+        expect(result.code).toBe('staleGeneration');
+        expect(result.reason).toBe('coordinate-index-unavailable:projection-unavailable');
+    });
+
+    test('exhaustion, missing infrastructure, a foreign node and an unsupported mapping are four different refusals', () => {
+        const exhaustedFixture = project(THREE, { maxBridgeIndexEntries: 23 });
+        const exhausted = exhaustedFixture.bridge.mapDomPosition(at(exhaustedFixture.root, [0, 0]), 0,
+            BRIDGE_AFFINITY.downstream);
+        const never = freshBridge().mapDomPosition(document.createElement('div'), 0, BRIDGE_AFFINITY.downstream);
+        const damaged = project(HELLO);
+        const unsupported = project(PLACEHOLDER);
+
+        const unsupportedResult = unsupported.bridge.mapDomPosition(at(unsupported.root, [0, 0, 1]), 0,
+            BRIDGE_AFFINITY.downstream);
+        if (unsupportedResult.ok) {
+            throw new Error('a placeholder interior should not be addressable');
+        }
+
+        const codes = [codeOf(exhausted), codeOf(never), codeOf(damaged.bridge.mapDomPosition(
+            document.createElement('div'), 0, BRIDGE_AFFINITY.downstream)), codeOf(unsupportedResult)];
+        expect(codes).toEqual(['oversizeProjection', 'positionUnmappable', 'outsideProjection', 'positionUnmappable']);
+        // The two positionUnmappable refusals are still distinguishable by reason: one names missing infrastructure, the
+        // other names the node kind that carries no coordinate.
+        expect(reasonOf(never)).toBe('coordinate-index-not-established');
+        expect(reasonOf(unsupportedResult)).not.toBe('coordinate-index-not-established');
     });
 });

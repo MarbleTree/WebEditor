@@ -85,10 +85,17 @@ export interface OffsetMap {
     readonly isIdentity: boolean;
     /** Allowance configuration faults, reported rather than silently replaced by a default. */
     allowanceFaults(): string[];
-    /** DOM scale to engine scale, for one text-node offset. */
-    toCodePoint(utf16Offset: number): OffsetConversion;
-    /** Engine scale to DOM scale, for one logical offset. */
-    toUtf16(codePointOffset: number): OffsetConversion;
+    /**
+     * DOM scale to engine scale, for one text-node offset.
+     *
+     * The optional `budget` is the caller's *remaining* allowance (R1 F01): a caller that has already charged part of
+     * one conversion's work hands the remainder in, so the search is bounded by what is left rather than by a fresh
+     * allowance. A budget that is not a usable non-negative integer is ignored, and the map's own allowance - the
+     * session's `maxConversionSteps` - applies. A caller can tighten the gate this way but can never widen it.
+     */
+    toCodePoint(utf16Offset: number, budget?: number): OffsetConversion;
+    /** Engine scale to DOM scale, for one logical offset. `budget` has the same meaning as above. */
+    toUtf16(codePointOffset: number, budget?: number): OffsetConversion;
 }
 
 /**
@@ -257,6 +264,7 @@ function buildMap(
     function countBelow(
         offset: number,
         derived: (index: number) => number,
+        limit: number,
     ): { ok: true; count: number; steps: number } | { ok: false; steps: number } {
         let low = 0;
         let high = pairCount;
@@ -264,7 +272,7 @@ function buildMap(
         while (low < high) {
             const mid = (low + high) >>> 1;
             steps += 1;
-            if (steps > maxSteps) {
+            if (steps > limit) {
                 return { ok: false, steps };
             }
             if (derived(mid) < offset) {
@@ -278,6 +286,17 @@ function buildMap(
 
     const indexed = starts as Int32Array;
 
+    /**
+     * The comparison limit for one call: the map's own allowance, narrowed by a caller's remaining allowance when the
+     * caller supplies a usable one. A caller cannot widen the gate, only tighten it.
+     */
+    function searchLimit(budget: number | undefined): number {
+        if (typeof budget !== 'number' || !Number.isSafeInteger(budget) || budget < 0) {
+            return maxSteps;
+        }
+        return budget < maxSteps ? budget : maxSteps;
+    }
+
     return Object.freeze({
         utf16Length,
         codePointLength,
@@ -288,7 +307,7 @@ function buildMap(
 
         allowanceFaults: () => faults.slice(),
 
-        toCodePoint: (utf16Offset: number): OffsetConversion => {
+        toCodePoint: (utf16Offset: number, budget?: number): OffsetConversion => {
             if (typeof utf16Offset !== 'number' || !Number.isFinite(utf16Offset) || !Number.isInteger(utf16Offset)) {
                 return { ok: false, reason: 'notAnInteger', steps: 0 };
             }
@@ -300,7 +319,7 @@ function buildMap(
                 return { ok: true, offset: utf16Offset, steps: 0 };
             }
 
-            const found = countBelow(utf16Offset, (index) => indexed[index]);
+            const found = countBelow(utf16Offset, (index) => indexed[index], searchLimit(budget));
             if (!found.ok) {
                 return { ok: false, reason: 'conversionBudgetExceeded', steps: found.steps, limit: maxSteps };
             }
@@ -314,7 +333,7 @@ function buildMap(
             return { ok: true, offset: utf16Offset - found.count, steps: found.steps };
         },
 
-        toUtf16: (codePointOffset: number): OffsetConversion => {
+        toUtf16: (codePointOffset: number, budget?: number): OffsetConversion => {
             if (typeof codePointOffset !== 'number' || !Number.isFinite(codePointOffset) || !Number.isInteger(codePointOffset)) {
                 return { ok: false, reason: 'notAnInteger', steps: 0 };
             }
@@ -327,7 +346,7 @@ function buildMap(
 
             // Strict `<` against the *derived* code-point offsets. Comparing against `s[i]` here would be the error
             // plan revision 1.0 made, and it is wrong by the number of pairs already passed.
-            const found = countBelow(codePointOffset, (index) => indexed[index] - index);
+            const found = countBelow(codePointOffset, (index) => indexed[index] - index, searchLimit(budget));
             if (!found.ok) {
                 return { ok: false, reason: 'conversionBudgetExceeded', steps: found.steps, limit: maxSteps };
             }
