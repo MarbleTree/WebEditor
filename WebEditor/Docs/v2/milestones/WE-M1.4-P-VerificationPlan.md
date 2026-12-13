@@ -727,3 +727,14 @@ The isolation check was re-run rather than inherited: `/playground`, `/js/browse
 **§14.4 gaps closed by this section:** native selection capture, restoration and ownership; keyboard navigation;
 `selectionchange` handling; the selection inspector; long-run interaction performance. **Still open:** whole-projection
 structural proof (narrowed, not closed) and everything in the last row above.
+
+### 15.7 Linux CI
+
+**Run 99 (`49046460059`)** on head `9db9ed5c5bb0dd369431cbab0ca6c4037224d7f8` concluded **success** on `ubuntu-24.04`
+attempt 1, completed 2026-12-13T00:41:02Z. Both P.2c commits were pushed in one push, so run 99 is the single run that
+verifies the combined head and the implementation commit `af23a422b2f6ed87f09a6f42302ed63c535afbf6` has no run of its
+own. The `engine` job is green through the strict type check, the engine build, fixture provenance, the Vitest unit run,
+the Playwright browser smoke tests and the live Blazor host interop test; the `host` job is green through the dev-tooling
+build and publish, the .NET test run, the **Playground browser integration tests** (1 min 49 s for the 70 specs — the step
+that failed in run 96) and the **default-production isolation** step. Recorded by the CI transcription commit, since a
+commit cannot record its own run.

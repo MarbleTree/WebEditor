@@ -12,8 +12,8 @@
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 **Canonical engine artifact:** unchanged — 389 556 bytes, SHA-256
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`
-**Status:** **implementation complete and verified locally; submitted for architectural review.** Linux CI evidence
-follows in the next section once the pushed head has a run of its own. **P.3, P.4, WE-M1.5 and WE-M1.6 remain
+**Status:** **implementation complete, verified locally and green on Linux CI (run 99 `49046460059` on the pushed
+head); submitted for architectural review.** **P.3, P.4, WE-M1.5 and WE-M1.6 remain
 unauthorized**, and P.2c does not continue automatically into P.3.
 
 ---
@@ -254,7 +254,15 @@ used at WE-M1.4-P.2b-R1 and at CP0.
 |---|---|---|
 | 97 (`48965473779`) | `3bbeae8e957f63cb021f6ae8b4af951324cf0323` | **success** — the accepted CP0 baseline this checkpoint starts from |
 | 98 (`48966555630`) | `ad80cd60afcd3205633e3c744e443023b20a5c88` | **success** — the acceptance head |
-| P.2c head | recorded in the CI transcription commit once the run completes | pending at the time of writing |
+| **99 (`49046460059`)** | `9db9ed5c5bb0dd369431cbab0ca6c4037224d7f8` | **success** — attempt 1 on `ubuntu-24.04`, completed 2026-12-13T00:41:02Z |
+
+Both P.2c commits were pushed in one push, so **run 99 is the single run that verifies the combined head** and the
+implementation commit `af23a422b2f6ed87f09a6f42302ed63c535afbf6` has no run of its own — the same situation CP0 had with
+run 96. Run 99's `engine` job is green through the strict type check, the engine build, fixture provenance, the Vitest
+unit run, the Playwright browser smoke tests and the live Blazor host interop test; its `host` job is green through the
+dev-tooling build and publish, the .NET test run, the **Playground browser integration tests** (the step that failed in
+run 96, 1 min 49 s for the 70 specs) and the **default-production isolation** step. This section is written by the CI
+transcription commit that follows the pushed head, because a commit cannot record its own run.
 
 ---
 
@@ -294,7 +302,7 @@ Playground checkpoint rather than to P.2c?
 | 3 | Diagnostic and accounting documentation reconciled | **yes** — CP0, extended by the performed-versus-reserved correction in §5 |
 | 4 | P.2c implementation addresses WP1–WP7 | **yes** — §§3–7 above; WP0 in §2 |
 | 5 | Long-run interaction limitation has a practical resolution | **yes** — generation-scoped memo, measured; `maxConversionSteps` not raised; L-P2c-02 recorded honestly |
-| 6 | All inherited and new verification passes locally and on Linux CI | **locally yes** (§8); **Linux CI pending** the run on the pushed head, recorded in §9 |
+| 6 | All inherited and new verification passes locally and on Linux CI | **yes** — locally (§8) and on Linux CI **run 99 (`49046460059`)** on the pushed head `9db9ed5c5bb0dd369431cbab0ca6c4037224d7f8`, both jobs green (§9) |
 | 7 | Canonical engine unchanged | **yes** — 389 556 bytes, SHA-256 `ab2cf4e5…` |
 | 8 | Development tooling isolated from default production publication | **yes** — isolation check re-run, not inherited |
 | 9 | Implementation and documentation committed and pushed | implementation `af23a422b2f6ed87f09a6f42302ed63c535afbf6`, documentation commit follows it |
