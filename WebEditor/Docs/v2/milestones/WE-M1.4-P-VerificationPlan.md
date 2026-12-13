@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases**)
+**Revision:** 1.10 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -810,7 +810,7 @@ report surface, captured with a temporary probe and re-verified after the probe 
 
 | Measurement | Value |
 |---|---|
-| Per-operation conversion in an unchanged generation | **17 steps**, **1 delegated call** — constant regardless of run length, because the offset map holds one entry per BMP-only run |
+| Per-operation conversion in an unchanged generation | **17 steps**, **1 delegated call** — the figure does **not** grow with run length for a BMP-only run, whose offset map is the identity and needs **no** comparison; where pairs are indexed the search is binary, so its steps grow logarithmically in the **surrogate-pair count**, and the ancestor walk grows with **DOM depth**. No constant *total* complexity is claimed (acceptance finding **F-P3-04**) |
 | First conversion in a 5 000-unit generation (served page) | `steps: 34`, `delegatedCalls: 3`, `verificationPreparationRuns: 1`, `verificationPreparationTextUnits: 5 000`, `verificationPreparationStructuralChecks: 1`, `verificationProofReuses: 4`, `verificationTextComparisons: 0` |
 | After a click plus five arrow keys in the same unchanged projection | `steps: 34`, `delegatedCalls: 3`, `verificationProofReuses: 16`, `navigations: 5`, `verificationTextComparisons: 0` |
 | A 20 000-unit generation (served page) | `steps: 36`, `delegatedCalls: 4`, `verificationPreparationTextUnits: 20 000`, `verificationProofReuses: 8`, `verificationTextComparisons: 0` |
@@ -855,3 +855,19 @@ the Playwright browser smoke tests and the live Blazor host interop test, and th
 build and publish, the .NET test run, the **Playground browser integration tests** (about 1 min 50 s for the 70 specs) and
 the **default-production isolation** step. The full job detail is in `WE-M1.4-P.2c-R1-Completion.md` §12; the transcription
 head is itself green on **run 103 (`49078987331`)**.
+
+### 16.8 Acceptance (2026-12-15)
+
+The architect **formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at repository head
+**`b2e1fb942173868792f3f7bfbf372c293416eb20`**, independently confirming **run 105 (`49079847505`)** — the run on that head —
+as **success** on `ubuntu-24.04` attempt 1, started 2026-12-13T07:03:53Z and completed 2026-12-13T07:08:53Z. The intermediate
+transcription head `f9b9a99e2f13382bc1a0212379f26da9f0e93500` is green on **run 104 (`49079740209`)**, so every pushed head
+from the R1 documentation commit to the acceptance head has a successful run.
+
+All six R1 corrections are accepted and **TD-68 is resolved**; no further P.2 corrective milestone is required. The evidence
+this plan required of P.2c and R1 is therefore **closed**, and the §16.6 gaps above stand as **accepted limitations** rather
+than open review questions. Four findings are carried into **P.3 planning** — native selection ownership before event
+interception, deferred-navigation event cancellation reconciled with the interaction contract, preparation accounting wording,
+and the refusal to claim constant total navigation complexity — and are recorded in
+`milestones/WE-M1.4-P.2c-R1-Acceptance.md` and `WE-M1.4-P.2c-R1-Completion.md` §15. **P.3, P.4, WE-M1.5 and WE-M1.6 remain
+unauthorized for implementation.**

@@ -10,7 +10,10 @@ and authorized the P.2c implementation, beginning with WP0 (this section) and co
 WE-M1.4-P.2c completion checkpoint and is reported in `WE-M1.4-P.2c-Completion.md`. **Revision 1.2 records that the
 authoritative `WE-M1.4-P.2c-R1` directive supersedes the inferred A01–A06 dispositions of §14.2 with six required
 corrections R1-01…R1-06, and that §9.2's single-slot memo and §11's PR-06 row are superseded by R1-01's generation-wide
-proof.** P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized.
+proof.** **Revision 1.3 records that the architect has since formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at head
+`b2e1fb942173868792f3f7bfbf372c293416eb20` on Linux CI run 105 (`49079847505`), with all six R1 corrections accepted, TD-68
+resolved and no additional P.2 correction milestone required; **§16 records that acceptance and the four findings P.3 planning
+must carry.** P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized for implementation.
 **Date:** 2026-12-15
 **Revision:** 1.2
 **Entry state:** WE-M1.4-P.2b-R1 implementation `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3` (verified by CI run 95
@@ -679,4 +682,31 @@ conversion work; the whole-generation observer and the resulting change in which
 Playground cases 9 and 18; the positional affinity table; the collapse-only arrow semantics; and the stylesheet affordance
 rule. WE-M1.4-P.2c-R1 is submitted for architectural review; **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized** and R1
 does not continue automatically.
+
+## 16. Acceptance of P.2c and P.2c-R1, and the findings P.3 planning carries (2026-12-15)
+
+The question this plan left open at §14 — whether the review would accept the interaction architecture — is now answered. The
+architect **formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at repository head `b2e1fb942173868792f3f7bfbf372c293416eb20`,
+with Linux CI run 105 (`49079847505`) independently confirmed successful, **all six R1 corrections accepted**, **TD-68 resolved**
+and **no additional P.2 correction milestone required**. The acceptance instruction is preserved verbatim at
+`milestones/WE-M1.4-P.2c-R1-Acceptance.md`. Nothing in this plan is retroactively rewritten: §14.2's inferred A01–A06 dispositions
+stay superseded by §15, and §12's limitation identifiers stay as amended there.
+
+Every mechanism this plan proposed and R1 corrected is therefore **accepted as designed**, including the two the review agenda
+had flagged: preparation-time whole-generation verification (R1-01) and the whole-generation observer (R1-02). The declined
+amendment PA-01 remains declined, and the accepted six-kind retained-index inventory is unchanged.
+
+The acceptance carries **four findings into P.3 planning**. They are **planning inputs**, not amendments to this plan and not
+defects in the accepted implementation:
+
+| # | Finding | What a P.3 implementation has to do |
+|---|---|---|
+| **F-P3-01** | Validate **current native selection ownership** before intercepting editing or navigation events; a retained canonical selection of the current generation is not evidence of where the browser caret is now. | Make the **native** endpoint check, not the canonical selection, the interception gate once P.3 handles `beforeinput`, `Enter`, `Backspace` or `Delete`, and define the behaviour when native endpoints are unreadable at handler time (L-P2c-04). Recorded in `milestones/WE-M1.4-P-InteractionContract.md` §21. |
+| **F-P3-02** | Reconcile **deferred-navigation event cancellation** with the approved interaction contract. | State the cancellation policy **per key group**: §3.3's `Home`/`End` row describes the full P.2–P.4 contract while P.2c refuses them by name, and Left/Right call `preventDefault()` before navigating so a refused arrow still cancels the native caret move where S-17 says a refused key's default is not suppressed. Recorded in `milestones/WE-M1.4-P-InteractionContract.md` §21. |
+| **F-P3-03** | Clarify **preparation resource accounting** so the documentation matches the implementation. | Describe the charge as it is: preparation text comparison against `maxProjectedTextCodeUnits`, offset-map construction against `maxBridgeIndexEntries`, and **never** against `maxConversionSteps`. Recorded in `WE-M1.4-P.2c-R1-Completion.md` §§2 and 15. |
+| **F-P3-04** | Avoid claiming **constant total navigation complexity**. | Distinguish generation-proof reuse, offset-map search work that grows with surrogate-pair count, ancestor-walk work that grows with DOM depth, and delegated engine calls counted separately from steps. Recorded in `WE-M1.4-P.2c-R1-Completion.md` §§8, 9 and 15 and `milestones/WE-M1.4-P-VerificationPlan.md` §16.4. |
+
+**Governance.** P.3 **planning** is authorized by this acceptance; **P.3 implementation is not**, and no detailed P.3 implementation
+directive has been issued. **P.4, WE-M1.5 and WE-M1.6 remain unauthorized**, and the canonical engine artifact is unchanged at
+389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
 

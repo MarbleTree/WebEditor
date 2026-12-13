@@ -11,7 +11,9 @@ are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthoriz
 status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
 at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR; 1.7 records the WE-M1.4-P.2c
 implementation status at the end of this ADR; 1.8 records the WE-M1.4-P.2c-R1 status at the end of this ADR, which supersedes
-CP0's per-operation verification memo and P.2c's single-slot memo)
+CP0's per-operation verification memo and P.2c's single-slot memo; 1.9 records the formal architectural acceptance of P.2c
+and P.2c-R1 at the end of this ADR, which turns R1's pending-review governance note into an accepted one and records the four
+findings P.3 planning must carry)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -399,3 +401,31 @@ recorded in `WE-M1.4-P.2c-ImplementationPlan.md` §14.2 — the R1 directive is 
 at `milestones/WE-M1.4-P.2c-R1-Directive.md`. **WE-M1.4-P.2c-R1 is submitted for architectural review**; nothing here records
 it as accepted, and no further milestone is authorized: **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized** and R1 does not
 continue automatically into P.3.
+
+### Status after WE-M1.4-P.2c-R1 acceptance (2026-12-15)
+
+The architect **formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at repository head
+`b2e1fb942173868792f3f7bfbf372c293416eb20`, with Linux CI run 105 (`49079847505`) independently confirmed successful, all
+six R1 corrections accepted and TD-68 resolved. **No separate P.2 corrective milestone is required.** The decision, the
+amendments and every status above are unchanged by the acceptance: what changed is the governance line above, which no longer
+reads *pending review*. The acceptance instruction is preserved verbatim at
+`milestones/WE-M1.4-P.2c-R1-Acceptance.md`.
+
+The consequences table above therefore describes **accepted** behaviour, and the ADR's *pending verification* caveat no longer
+applies to the read-only selection, navigation, projection-integrity and isolation behaviours it describes: they are implemented
+and reviewed. It still applies to the parts of this ADR that remain unbuilt — mutation dispatch, clipboard and identity authorship.
+
+The acceptance carries **four findings into P.3 planning**. They do not amend this ADR's decision, and none of them is a defect
+in the accepted implementation:
+
+| # | Finding | Where recorded |
+|---|---|---|
+| **F-P3-01** | Validate **current native selection ownership** before intercepting editing or navigation events; a retained canonical selection of the current generation is not evidence of where the browser caret is now. | `milestones/WE-M1.4-P-InteractionContract.md` §21 |
+| **F-P3-02** | Reconcile **deferred-navigation event cancellation** with the approved interaction contract, per key group. | `milestones/WE-M1.4-P-InteractionContract.md` §21 |
+| **F-P3-03** | Describe **preparation resource accounting** as it is actually implemented: preparation text comparison is charged against the projected-text allowance and offset-map construction against the index-entry allowance, never against the per-conversion allowance. | `WE-M1.4-P.2c-R1-Completion.md` §2, §15 |
+| **F-P3-04** | Do **not** claim constant total navigation complexity. Distinguish generation-proof reuse, offset-map search work that grows with surrogate-pair count, ancestor-walk work that grows with DOM depth, and delegated engine calls that are counted separately from steps. | `WE-M1.4-P.2c-R1-Completion.md` §§8, 9, 15; `milestones/WE-M1.4-P-VerificationPlan.md` §16.4 |
+
+**Governance after acceptance.** WE-M1.4-P.2b, WE-M1.4-P.2b-R1, WE-M1.4-P.2c and WE-M1.4-P.2c-R1 are accepted, and
+WE-M1.4-P.2c-CP0 remains accepted from its own review. **P.3 planning is authorized; P.3 implementation is not**, and no
+detailed P.3 implementation directive has been issued. **P.4, WE-M1.5 and WE-M1.6 remain unauthorized.** The canonical engine
+artifact is unchanged at 389 556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.

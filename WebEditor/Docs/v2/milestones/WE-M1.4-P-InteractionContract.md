@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan**)
+**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -687,4 +687,27 @@ refusal codes stay `projectionStale` (with reason-level distinctions), `projecti
 
 Deferred to P.3 by the same directive, and therefore still not specified here: formatting-toolbar selection preservation,
 actual text mutation, clipboard operations and editing-specific selection restoration. Horizontal scrolling and visual
-wrapping remain documented limitations (L-P2c-03, L-P2c-04).
+wrapping remain documented limitations (**L-P2c-06** and **L-P2c-01** in `WE-M1.4-P.2c-ImplementationPlan.md` §12).
+
+## 21. Acceptance of P.2c and P.2c-R1, and the interaction findings P.3 planning carries (2026-12-15)
+
+The architect **formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at repository head
+`b2e1fb942173868792f3f7bfbf372c293416eb20`, with Linux CI run 105 (`49079847505`) independently confirmed successful, all
+six R1 corrections accepted and TD-68 resolved. **No rule in §19 or §20 is changed by that acceptance**: the interaction
+behaviour they specify is the behaviour that was accepted, and the acceptance instruction preserves its own text at
+`milestones/WE-M1.4-P.2c-R1-Acceptance.md`.
+
+Two of the four findings the acceptance carries into P.3 planning concern this contract. They are recorded as **planning
+inputs**, not as amendments: implementing them now would change interaction behaviour that run 105 verified as accepted,
+and P.3 is not authorized for implementation.
+
+| # | Finding | The tension a P.3 implementation has to resolve |
+|---|---|---|
+| **F-P3-01** | Validate **current native selection ownership** before intercepting editing or navigation events; an existing canonical selection alone is insufficient. | S-18 gates interception on editor ownership, and `browser/src/selection.ts` `ownsCaret()` satisfies it with **either** a canonical selection of the current snapshot and projection generation **or** a native selection wholly inside the projection. The first is retained state: it does not show where the browser's caret is **now**. For read-only P.2c that is harmless, because no key mutates the document. Once P.3 intercepts `beforeinput`, `Enter`, `Backspace` or `Delete`, a stale canonical selection could suppress native behaviour the editor does not own. P.3 must therefore require the **native** endpoint check as the interception gate, and say what happens when the native selection is unreadable at handler time (L-P2c-04). |
+| **F-P3-02** | Reconcile **deferred-navigation event cancellation** with the approved interaction contract. | Two mismatches stand as accepted. (a) §3.3 classifies `Home` / `End` as **supported** container-relative caret moves, while P.2c-R1 refuses every navigation key except Left and Right by name with `playground.navigationUnsupported` (L-P2c-01) — so the §3.3 matrix describes the full P.2–P.4 contract, not the P.2c subset. (b) `onKeyDown` calls `preventDefault()` for Left and Right **before** navigating, so a Left or Right that is then refused — an unmappable or grapheme-interior endpoint — still cancels the browser's own caret move, whereas S-17 states that a refused key's default behaviour is **not** suppressed. The implementation chose cancellation there so the native caret cannot desynchronize from the canonical selection; that is a deliberate accepted behaviour, not an oversight. P.3 must state the cancellation policy **per key group**, including the editing keys it intercepts, and either narrow S-17's wording or record the Left/Right exception normatively. |
+
+The other two findings — preparation resource accounting, and the refusal to claim constant total navigation complexity —
+concern bridge accounting rather than interaction rules, and are recorded in `WE-M1.4-P.2c-R1-Completion.md` §§2, 8, 9 and
+15 and in `milestones/WE-M1.4-P-VerificationPlan.md` §§16.4, 16.8.
+
+**P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized for implementation.** This section authorizes P.3 *planning* only.

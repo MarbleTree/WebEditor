@@ -5,7 +5,7 @@
 WE-M1.5 and WE-M1.6. The plan is the reviewed authority for module boundaries and checkpoints; where the P.1 implementation
 deviates, the deviation is recorded in §3 and in `WE-M1.4-P.1-Completion.md` rather than assumed.
 **Date:** 2026-12-08
-**Revision:** 1.4 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 implementation in §10; 1.3 records the WE-M1.4-P.1-R1 corrections in §11; 1.4 records the WE-M1.4-P.2-CP0 closure corrections and shared-module integration in §12)
+**Revision:** 1.5 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 implementation in §10; 1.3 records the WE-M1.4-P.1-R1 corrections in §11; 1.4 records the WE-M1.4-P.2-CP0 closure corrections and shared-module integration in §12; **1.5 records the formal acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 and the four findings P.3 planning must carry in §13** — the §3 checkpoint statuses and the §12 closing status are the statuses as proposed at P.0 and at CP0 respectively, and §§10–13 supersede them in order)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Contracts this plan implements: `milestones/WE-M1.4-P-Architecture.md`,
 `milestones/WE-M1.4-P-InteractionContract.md`, `milestones/WE-M1.4-P-RenderingCoverage.md`; decisions:
@@ -364,4 +364,28 @@ artifact is byte-identical (389,556 bytes, `ab2cf4e5…`).
 
 **P.2 implementation remains unauthorized pending review of `WE-M1.4-P.2-ImplementationPlan.md`**, which is where the bridge,
 selection and interaction modules of §2 are now specified in detail, including the eight unresolved questions that must be
-settled before implementation.
+settled before implementation. *(Superseded: that plan was reviewed, P.2, P.2a, P.2b, P.2b-R1, P.2c-CP0, P.2c and P.2c-R1 have
+all since been delivered and accepted, and §13 records the current status.)*
+
+## 13. P.2c and P.2c-R1 acceptance, and the P.3 planning inputs (2026-12-15)
+
+The architect **formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at repository head
+`b2e1fb942173868792f3f7bfbf372c293416eb20`, with Linux CI run 105 (`49079847505`) independently confirmed successful, all
+six R1 corrections accepted, **TD-68 resolved** and **no additional P.2 correction milestone required**. The instruction is
+preserved verbatim at `milestones/WE-M1.4-P.2c-R1-Acceptance.md`. Read against §3, that means the **P.2 checkpoint is closed**
+— its module boundaries in §2.1 (`bridge.ts`, `offsetMap.ts`, `limits.ts`, `session.ts`, `renderer.ts`, `engine.ts`) and its
+Playground inspector in §2.2 are implemented and accepted — while **P.3 and P.4 remain as proposed here for implementation**.
+
+The acceptance carries **four findings into P.3 planning**. They are planning inputs, not amendments to this plan and not defects
+in accepted code, and each maps onto the P.3 scope of §3 above:
+
+| # | Finding | Where it lands in P.3 |
+|---|---|---|
+| **F-P3-01** | Validate **current native selection ownership** before intercepting editing or navigation events; a retained canonical selection of the current generation is not evidence of where the browser caret is now. | The `intents.ts` interception gate of §3's P.3 deliverables must test the **native** endpoints, not the canonical selection, before cancelling or dispatching anything — otherwise a stale canonical selection can suppress native behaviour the editor does not own. Detail: `milestones/WE-M1.4-P-InteractionContract.md` §21. |
+| **F-P3-02** | Reconcile **deferred-navigation event cancellation** with the approved interaction contract. | P.3 must state the cancellation policy **per key group** for the keys it intercepts, including the accepted P.2c exception where Left/Right cancel before navigating, and either narrow InteractionContract S-17 or record that exception normatively. Detail: `milestones/WE-M1.4-P-InteractionContract.md` §21. |
+| **F-P3-03** | Clarify **preparation resource accounting** so documentation matches the implementation. | P.3's §7 verification evidence must report preparation charges (projected-text and index-entry allowances) separately from per-operation conversion work and delegated engine calls. Detail: `WE-M1.4-P.2c-R1-Completion.md` §§2 and 15. |
+| **F-P3-04** | Avoid claiming **constant total navigation complexity**. | P.3's caret-policy work (`postSelection.ts`) must distinguish generation-proof reuse, offset-map search work growing with surrogate-pair count, ancestor-walk work growing with DOM depth, and delegated calls counted apart from steps. Detail: `WE-M1.4-P.2c-R1-Completion.md` §§8, 9 and 15; `milestones/WE-M1.4-P-VerificationPlan.md` §16.4. |
+
+**Governance.** P.3 **planning** is authorized by this acceptance; **P.3 implementation is not**, and no detailed P.3 implementation
+directive has been issued. **P.4, WE-M1.5 and WE-M1.6 remain unauthorized**, and the canonical engine artifact is unchanged at
+389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.

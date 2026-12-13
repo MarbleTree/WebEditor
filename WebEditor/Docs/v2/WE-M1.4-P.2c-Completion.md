@@ -12,9 +12,13 @@
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
 **Canonical engine artifact:** unchanged — 389 556 bytes, SHA-256
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`
-**Status:** **implementation complete, verified locally and green on Linux CI (run 99 `49046460059` on the pushed
-head); submitted for architectural review.** **P.3, P.4, WE-M1.5 and WE-M1.6 remain
-unauthorized**, and P.2c does not continue automatically into P.3.
+**Status:** **formally accepted.** WE-M1.4-P.2c is accepted at repository head
+`b2e1fb942173868792f3f7bfbf372c293416eb20`, together with WE-M1.4-P.2c-R1, whose six corrections are all accepted and which
+supersedes parts of what this report first delivered. Linux CI run 105 (`49079847505`) on that head is independently
+confirmed successful. The wording below was written while P.2c was still *submitted for architectural review* and is kept
+as the record of that moment; **no additional P.2 correction milestone is required**, and the acceptance instruction is
+preserved at `milestones/WE-M1.4-P.2c-R1-Acceptance.md`. **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized for
+implementation**, and P.2c did not continue automatically into P.3.
 
 ---
 
@@ -292,6 +296,11 @@ should the report carry the operation it describes more explicitly? Is declining
 checkpoint revisit long-run segmentation? Is TD-68's fix a rendering change that belongs to a future authorized
 Playground checkpoint rather than to P.2c?
 
+**The review has since accepted P.2c and its R1 correction** — see `WE-M1.4-P.2c-R1-Completion.md` §15 and
+`milestones/WE-M1.4-P.2c-R1-Acceptance.md`. Two of the questions above were settled by the authoritative R1 directive rather
+than by this checkpoint: the memo question (R1-01 replaced the single-slot memo with a generation-wide proof) and TD-68
+(R1-06 resolved it inside P.2c's scope). The rest were decided as delivered.
+
 ---
 
 ## 11. Exit gate
@@ -308,5 +317,7 @@ Playground checkpoint rather than to P.2c?
 | 8 | Development tooling isolated from default production publication | **yes** — isolation check re-run, not inherited |
 | 9 | Implementation and documentation committed and pushed | implementation `af23a422b2f6ed87f09a6f42302ed63c535afbf6`, documentation commit follows it |
 
-**WE-M1.4-P.2c is submitted for architectural review.** Nothing here records it as accepted. **P.3, P.4, WE-M1.5 and
-WE-M1.6 remain unauthorized**, and the P.3 editing-integration implementation is **not** started.
+**WE-M1.4-P.2c was submitted for architectural review and has since been formally accepted**, together with WE-M1.4-P.2c-R1,
+at head `b2e1fb942173868792f3f7bfbf372c293416eb20` with Linux CI run 105 (`49079847505`) confirmed successful — see
+`WE-M1.4-P.2c-R1-Completion.md` §15. **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized**, and the P.3 editing-integration
+implementation is **not** started.

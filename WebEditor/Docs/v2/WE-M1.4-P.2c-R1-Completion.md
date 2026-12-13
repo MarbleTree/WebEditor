@@ -12,9 +12,13 @@ in the repository at `milestones/WE-M1.4-P.2c-R1-Directive.md`
 `urn:djson:schema:v2:r0.4:profile:m1-flow`
 **Canonical engine artifact:** unchanged — 389 556 bytes, SHA-256
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`
-**Status:** **implementation complete, verified locally and green on Linux CI run 102 (`49076930643`) on the pushed
-head; submitted for architectural review** — see §12. **P.3, P.4, WE-M1.5 and WE-M1.6 remain
-unauthorized**, and R1 does not continue automatically into P.3.
+**Status:** **formally accepted.** WE-M1.4-P.2c and WE-M1.4-P.2c-R1 are accepted at repository head
+`b2e1fb942173868792f3f7bfbf372c293416eb20`, Linux CI run 105 (`49079847505`) is independently confirmed successful, all
+six corrections R1-01…R1-06 are accepted and TD-68 is resolved — see §15. Sections 12-14 keep the wording written while
+the checkpoint was still *submitted for review*, because this report is the record of that moment; §15 records what the
+review then decided. **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized for implementation**, and P.3 planning carries
+the four findings recorded in §15.
+**Acceptance instruction:** preserved verbatim at `milestones/WE-M1.4-P.2c-R1-Acceptance.md`.
 
 ---
 
@@ -51,7 +55,7 @@ proof established during **candidate projection preparation**.
 | Requirement | Where it is met |
 |---|---|
 | Initial text **and** structural integrity verified during candidate preparation | `browser/src/bridge.ts` preparation pass (one text comparison per addressable run, one structural relationship per projected child slot plus the affordance) |
-| Preparation work charged against existing applicable allowances | charged against the same `maxBridgeIndexEntries` 20 000 / 100 000 and `maxConversionSteps` 4 096 / 65 536 values; nothing new is configurable |
+| Preparation work charged against existing applicable allowances | the whole-run text comparison is charged against `maxProjectedTextCodeUnits` 1 000 000 / 4 000 000 — the allowance that applies to reading authored text — and **never** against `maxConversionSteps`; offset-map construction is reserved against `maxBridgeIndexEntries` 20 000 / 100 000. Nothing new is configurable. *(Corrected by acceptance finding **F-P3-03**: the earlier wording implied the per-conversion allowance applied to preparation, which would make a run longer than 4 096 units unaddressable — the very thing R1-01 removed.)* |
 | Preparation reported separately from per-operation conversion work | the `BridgeVerification` record (`preparationRuns`, `preparationTextUnits`, `preparationStructuralChecks`, `proofReuses`, `textComparisons`, `integrityProved`, `observerAttached`, `mutationDetected`, `drainRecords`), published by the Playground as the nine `verification*` report fields |
 | Proof reused while the projection remains valid and unchanged | `proofReuses` increments per conversion that reuses the generation's proof; **zero** per-operation text comparisons while the generation is proved |
 | No duplicate authored text | the comparison reads the authoritative canonical text through the existing published snapshot query surface; no second text model is retained |
@@ -206,13 +210,21 @@ The directive's reporting split is preserved, with the verification line now des
 | Projection-integrity verification work | the nine `verification*` report fields |
 | Retained selection-controller state | one canonical selection, one bounded token slot, one diagnostic, scalar counters |
 
-**Per-operation cost is constant in run length.** A conversion in an unchanged generation charges **17 steps** with
+**Per-operation cost does not grow with run length for a BMP-only run; no constant *total* complexity is claimed.** A conversion in an unchanged generation charges **17 steps** with
 **1** delegated call for the 5-unit `HELLO` run: 1 provenance + 1 root attachment + 4 ancestor walk + 1 container lookup
 + 1 run lookup + 7 run integrity + 1 projected-root host relationship + 1 generation-proof reuse. The same **17 steps**
 apply inside a 5 000-unit run, because the offset map holds **one** entry for a BMP-only run. The surrogate-pair case
 moved 21 → **18** steps. Refusal at allowance 16 performs **0** delegated calls, and the CP0-A reservation case now
 reports steps 18 against limit 20 with 23 counted, while the CP0-B relocation case reports steps 18 against limit 21 with
 23 counted.
+
+**The kinds of work stay distinct** (acceptance finding **F-P3-04**). *Generation-proof reuse* costs **1** step and no
+canonical read while the generation is proved. *Offset-map search work* is a **binary search** over the surrogate-pair index
+— **0** steps for a BMP-only run, whose two scales coincide and need no comparison, and otherwise **one step per
+comparison**, so logarithmic in the surrogate-pair count. The ancestor walk inside the 17 steps grows with **DOM depth**,
+not with text length. *Delegated engine work* is never a step and is reported as `delegatedCalls` — **1** per conversion
+here. *Preparation verification* is a fourth line, charged against the projection allowances (§2). A total that mixes these
+is a count, not a complexity claim.
 
 **Retained verification state is bounded and generation-qualified**: one proof per generation plus the offset map the
 bridge already builds. `attach()` starts a fresh record, so a session that re-projects repeatedly cannot accumulate a
@@ -236,9 +248,12 @@ guarantee is claimed.
 | Served 20 000-unit generation | `steps: 36`, `delegatedCalls: 4`, `verificationPreparationTextUnits: 20 000`, `verificationProofReuses: 8`, response 1 332 bytes |
 | Bridge suite, two 6 000-unit runs alternating | `preparationRuns: 2`, `preparationTextUnits: 12 000`, `preparationStructuralChecks: 2`, `proofReuses: 16`, `textComparisons: 0` |
 
-The point of the table is the **second row**: caret movement inside an unchanged long paragraph costs the same as a
-short one, because the whole-run comparison happened once at preparation. Repeated full-text scanning per caret
-movement is gone, which is what WP1's long-run limitation asked for.
+The point of the table is the **second row**: caret movement inside an unchanged long paragraph performs **no** text
+comparison and **no** canonical read, because the whole-run comparison happened once at preparation. The step totals do
+differ between the two served fixtures — 34 and 36 — because the charged inventory covers the projection's actual shape and
+the operations each probe performs, **not** the length of the text being compared; the figures are reported as counts, and
+no constant total complexity is claimed (acceptance finding **F-P3-04**, expanded in §8). Repeated full-text scanning per
+caret movement is gone, which is what WP1's long-run limitation asked for.
 
 ---
 
@@ -320,6 +335,12 @@ its own run; it amends this section, `milestones/WE-M1.4-P-VerificationPlan.md` 
 transcription head **`7ee59b4259e96de73aa94aefa77a4c3c30fdede8`** is itself verified by **run 103 (`49078987331`)**, which
 concluded **success** on `ubuntu-24.04` attempt 1 completed 2026-12-13T06:58:48Z, so the pushed `master` tip is green.
 
+The acceptance checkpoint adds a third confirmation. **Run 105 (`49079847505`)** on head
+**`b2e1fb942173868792f3f7bfbf372c293416eb20`** — the transcription head that carries the P-arc CI clause in `ROADMAP.md` —
+concluded **success** on `ubuntu-24.04` attempt 1, started 2026-12-13T07:03:53Z and completed 2026-12-13T07:08:53Z, with
+the same two jobs green end to end. The architect **independently confirmed** that run, and that head is the one at which
+**WE-M1.4-P.2c and WE-M1.4-P.2c-R1 are formally accepted** (§15).
+
 ---
 
 ## 13. Limitations, decisions and unresolved questions
@@ -348,6 +369,49 @@ collapse-only arrow semantics on a noncollapsed selection matches user expectati
 requires. (6) Whether the 7 re-authored Playground cases and the re-measured bridge accounting rows are acceptable as
 stated.
 
+**The review has since answered all six in favour of what was delivered** — see §15. The list is retained as the agenda that
+was put to the review, not as an open question.
+
+---
+
+## 15. Architectural acceptance (2026-12-15)
+
+The architect **formally accepted WE-M1.4-P.2c and WE-M1.4-P.2c-R1** at repository head
+`b2e1fb942173868792f3f7bfbf372c293416eb20`, with **Linux CI run 105 (`49079847505`) independently confirmed successful**,
+**all six corrections R1-01…R1-06 accepted**, **TD-68 resolved**, and **no additional P.2 correction milestone required** —
+no `WE-M1.4-P.2c-R2` and no further CP0. The instruction is preserved verbatim at
+`milestones/WE-M1.4-P.2c-R1-Acceptance.md`.
+
+| Accepted item | Evidence in this report |
+|---|---|
+| R1-01 generation-wide projection integrity | §2 — preparation-time verification, 5 000- and 20 000-unit runs addressable inside unchanged allowances |
+| R1-02 projection observer lifecycle | §3 — whole-generation attachment, candidate observed before publication, explicit host check |
+| R1-03 canonical selection ownership | §4 — one selection, five clearing conditions, revalidation before restoration |
+| R1-04 event ownership and restoration | §5 — one content-compared token, `setBaseAndExtent`, no unconditional `removeAllRanges` |
+| R1-05 affinity and keyboard behaviour | §6 — positional affinity, collapse-only arrows, capability declaration reconciled to 8 entry points |
+| R1-06 empty paragraph usability | §7 — **TD-68 resolved**, verified by a real mouse click in the served Playground |
+| Verification baseline | §10 — 2 605 TypeScript tests across 109 files, 130 .NET tests, 53 fixtures, 4 + 9 + 70 browser tests |
+| Linux CI | §12 — runs 102, 103 and 105 all green, run 105 on the acceptance head |
+
+### 15.1 Findings carried into P.3 planning
+
+The acceptance names four findings. They do **not** reopen P.2c: findings 3 and 4 are corrections of claims made in prose,
+and are fixed in this report (§§2, 8, 9, 14) and in `milestones/WE-M1.4-P-VerificationPlan.md` §16.4; findings 1 and 2 are
+behavioural refinements **deferred to P.3**, because changing keyboard interception or event cancellation now would alter
+interaction behaviour that run 105 verified as accepted.
+
+| # | Finding | Where it is now recorded | What P.3 must do with it |
+|---|---|---|---|
+| **F-P3-01** | Validate current **native** selection ownership before intercepting editing or navigation events; an existing canonical selection alone is insufficient. | InteractionContract §21; `WE-M1.4-P.2c-ImplementationPlan.md` §16 | `ownsCaret()` currently accepts a current-generation canonical selection **or** a wholly owned native selection. P.3 must require the native check before intercepting an editing key, since a retained canonical selection does not show where the browser's caret actually is. |
+| **F-P3-02** | Reconcile deferred-navigation event cancellation with the approved interaction contract. | InteractionContract §§3.3, 21; ImplementationPlan §16 | §3.3 calls `Home` / `End` **supported** while P.2c-R1 refuses them by name (L-P2c-01); and Left / Right call `preventDefault()` **before** navigating, so a refused Left or Right still cancels the browser's own caret move although S-17 says a refused key's default behaviour is not suppressed. P.3 must state the cancellation policy per key group. |
+| **F-P3-03** | Clarify preparation resource accounting to match the implementation. | §2 above | Preparation text comparison is charged against `maxProjectedTextCodeUnits` 1 000 000 / 4 000 000 and never against `maxConversionSteps`; offset-map construction is reserved against `maxBridgeIndexEntries` 20 000 / 100 000. |
+| **F-P3-04** | Do not claim constant **total** navigation complexity; distinguish generation-proof reuse, offset-map search work and delegated engine work. | §8 and §9 above; VerificationPlan §16.4 | Proof reuse is 1 step and no canonical read; the offset-map conversion is a binary search — 0 steps for a BMP-only run, otherwise one step per comparison, logarithmic in surrogate-pair count; the ancestor walk grows with DOM depth; delegated engine calls are counted separately and are never steps. |
+
+**No source file changed as a consequence of this acceptance.** The published identities in §10 remain valid: canonical engine
+389 556 bytes, shared browser artifact 97 081 bytes, Playground artifact 38 171 bytes, verification harness 14 568 bytes.
+**P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized for implementation**, and P.3 implementation does not begin until its
+detailed directive is issued.
+
 ---
 
 ## 14. Exit gate
@@ -358,12 +422,14 @@ stated.
    check. ✔
 3. **Diagnostic and accounting documentation reconciled** — §8 and §11, with the verification line reported separately. ✔
 4. **R1-01…R1-06 addressed** — §2…§7. ✔
-5. **Long-run interaction limitation resolved practically** — §9: constant per-operation cost, whole-run comparison once
-   per generation, no allowance widened. ✔
+5. **Long-run interaction limitation resolved practically** — §9: no per-operation text comparison, whole-run comparison once
+   per generation, no allowance widened, and the work kinds distinguished per acceptance finding F-P3-04. ✔
 6. **Inherited and new verification passes locally** — §10. ✔
 7. **Canonical engine unchanged** — 389 556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. ✔
 8. **Development tooling isolated from default production publication** — §10. ✔
 9. **Implementation and documentation committed and pushed** — implementation `5647f79a1497359371d324e7d4141e4cb2d2a831`,
-   this report's commit `4601aaee5d09382e33ffd944570c4385e7618b46` follows, green on Linux CI run 102. ✔
+   this report's commit `4601aaee5d09382e33ffd944570c4385e7618b46` follows, green on Linux CI run 102, with the accepted
+   head green on run 105. ✔
 
-**WE-M1.4-P.2c-R1 is submitted for architectural review. P.3 is not started.**
+**WE-M1.4-P.2c-R1 was submitted for architectural review and has since been formally accepted** — see §15. **P.3 is not
+started.**
