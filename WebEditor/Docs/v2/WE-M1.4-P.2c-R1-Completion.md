@@ -341,6 +341,12 @@ concluded **success** on `ubuntu-24.04` attempt 1, started 2026-12-13T07:03:53Z 
 the same two jobs green end to end. The architect **independently confirmed** that run, and that head is the one at which
 **WE-M1.4-P.2c and WE-M1.4-P.2c-R1 are formally accepted** (§15).
 
+The acceptance record itself is also green. **Run 106 (`49085682212`)** on head
+**`04650e58ebdeea5d29bd60bdfb6685e3d0275ee0`** — the documentation-only acceptance commit — concluded **success** on
+`ubuntu-24.04` attempt 1, started 2026-12-13T08:11:01Z and completed 2026-12-13T08:16:13Z, with the same two jobs green end
+to end, which is the evidence that recording the acceptance changed nothing the pipeline verifies. The run for the commit that
+adds this sentence is confirmed green out-of-band rather than transcribed as a further entry.
+
 ---
 
 ## 13. Limitations, decisions and unresolved questions
