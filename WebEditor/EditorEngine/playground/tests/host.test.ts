@@ -6,12 +6,16 @@
 // page releases everything it claimed. The engine is the real one, injected exactly as the published artifact does it.
 
 import { describe, test, expect, afterEach } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition } from '../../src/index';
-import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, PROBE_INPUT_ID, fitFindingsList, fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition, createPosition,
+    normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection } from '../../src/index';
+import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, PROBE_INPUT_ID, SELECTION_INPUT_ID, fitFindingsList,
+    fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
 import { MIN_INTEROP_RESPONSE_BYTES, utf8Length } from '../../browser/src/index';
 import { projectInspectorJson } from '../src/inspectorJson';
 
-const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition };
+// The engine module the host is injected with, including the P.2c navigation and selection surface (plan §11 PR-01).
+const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
+    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',
@@ -1144,5 +1148,330 @@ describe('coordinate probe (P.2b)', () => {
         expect(report.reasonTruncated).toBe(true);
         expect(report.code).toBe('playground.invalidPosition');
         expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
+    });
+});
+
+describe('selection inspector (P.2c WP6)', () => {
+    // Hosts this block attaches are released here: the controller listens on the shared document, so a host left
+    // attached would keep observing events a later test raises.
+    const live: PlaygroundHost[] = [];
+
+    /**
+     * Open a document and put the page's selection control in the state the request needs.
+     *
+     * The request is written by hand, exactly as a developer would type it, and the browser's own selection is placed
+     * by hand at the offsets a real click or drag would leave - nothing here is computed from a mirrored conversion.
+     */
+    function selecting(documentText: string, request: string): { host: PlaygroundHost; container: HTMLElement; control: HTMLInputElement } {
+        const { host, container } = attachedHost();
+        live.push(host);
+        expect(host.openText(documentText).ok).toBe(true);
+        return { host, container, control: selectionControl(request) };
+    }
+
+    /** The page's selection control, freshly created: a stale control would silently decide which request is read. */
+    function selectionControl(value: string): HTMLInputElement {
+        const stale = document.getElementById(SELECTION_INPUT_ID);
+        if (stale !== null) {
+            stale.remove();
+        }
+        const control = document.createElement('input');
+        control.id = SELECTION_INPUT_ID;
+        document.body.appendChild(control);
+        control.value = value;
+        return control;
+    }
+
+    /**
+     * The text node of one paragraph, addressed the way the page's own probe addresses it.
+     *
+     * The path is authored from the projection's published node shapes: stage, root, section, paragraph, run wrapper,
+     * text. Paragraph two is therefore [0, 1, 0, 0] below the root, exactly as the probe tests above spell it. The last
+     * step uses child nodes rather than child elements, because the run's text is a text node.
+     */
+    function textOf(container: HTMLElement, paragraph: number): Text {
+        const root = container.children[0];
+        const run = root.children[0].children[paragraph].children[0];
+        const node = run.childNodes[0];
+        if (node === undefined || node.nodeType !== 3) {
+            throw new Error('the projection must expose the paragraph text node');
+        }
+        return node as Text;
+    }
+
+    afterEach(() => {
+        for (const host of live.splice(0)) {
+            host.detach();
+        }
+        const control = document.getElementById(SELECTION_INPUT_ID);
+        if (control !== null) {
+            control.remove();
+        }
+        document.getSelection()?.removeAllRanges();
+        document.body.replaceChildren();
+    });
+
+    test('the selection control is read from the page, not from a host field', () => {
+        const { host, container, control } = selecting(VALID_TWO, '{"action":"inspect"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+
+        const first = host.selection();
+        expect(first.action).toBe('inspect');
+        expect(first.available).toBe(false);
+
+        // The same host, a different request in the page's control, is a different answer: the host holds no selection.
+        control.value = '{"action":"capture"}';
+        const second = host.selection();
+        expect(second.action).toBe('capture');
+        expect(second.ok).toBe(true);
+        expect(second.available).toBe(true);
+    });
+
+    test('a forward drag becomes a canonical selection with authored coordinates', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+
+        const report = host.selection();
+        expect(report.ok).toBe(true);
+        expect(report.available).toBe(true);
+        expect(report.retained).toBe(true);
+        // The canonical side, spelled the way the engine spells it: paragraph one of section one.
+        expect(report.anchorContainerPath).toBe('sections/0, blocks/0');
+        expect(report.focusContainerPath).toBe('sections/0, blocks/0');
+        expect(report.anchorOffset).toBe(1);
+        expect(report.focusOffset).toBe(4);
+        // The direction and the collapsed answer are the engine's own, and a drag is not a caret.
+        expect(report.direction).toBe('forward');
+        expect(report.collapsed).toBe(false);
+        // The affinity is the boundary the browser used, not a default this layer substituted.
+        expect(report.anchorAffinity).toBe('downstream');
+        expect(report.focusAffinity).toBe('downstream');
+        // The selection belongs to the snapshot and projection in force.
+        expect(report.selectionSnapshotGeneration).toBe(report.snapshotGeneration);
+        expect(report.selectionProjectionGeneration).toBe(report.projectionGeneration);
+        expect(report.captureStatus).toBe('captured');
+        expect(report.code).toBeNull();
+        expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
+    });
+
+    test('a backward drag keeps its direction and its endpoint order', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 4, text, 1);
+
+        const report = host.selection();
+        expect(report.ok).toBe(true);
+        expect(report.direction).toBe('backward');
+        expect(report.anchorOffset).toBe(4);
+        expect(report.focusOffset).toBe(1);
+        // The anchor of a backward drag sits at the end of the drag, and B-19 gives both endpoints the affinity the
+        // browser's intent implies: neither offset is a node boundary here, so no legality clamp applies.
+        expect(report.anchorAffinity).toBe('upstream');
+        expect(report.focusAffinity).toBe('upstream');
+    });
+
+    test('a selection spanning two flow containers is captured across both', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        document.getSelection()?.setBaseAndExtent(textOf(container, 0), 2, textOf(container, 1), 3);
+
+        const report = host.selection();
+        expect(report.ok).toBe(true);
+        expect(report.anchorContainerPath).toBe('sections/0, blocks/0');
+        expect(report.focusContainerPath).toBe('sections/0, blocks/1');
+        expect(report.anchorOffset).toBe(2);
+        expect(report.focusOffset).toBe(3);
+        expect(report.direction).toBe('forward');
+    });
+
+    test('a selection outside the editor is refused rather than adopted', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        // A paragraph the projection did not create, sitting beside the stage: the browser's own selection, as it
+        // would be when the developer selects text outside the Playground.
+        const outside = document.createElement('p');
+        outside.textContent = 'elsewhere';
+        document.body.appendChild(outside);
+        document.getSelection()?.setBaseAndExtent(outside.firstChild as Text, 0, outside.firstChild as Text, 4);
+
+        const report = host.selection();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.outsideProjection');
+        expect(report.endpoint).toBe('both');
+        expect(report.operation).toBe('capture');
+        expect(report.available).toBe(false);
+        // The browser's own selection is left exactly where it was: this layer neither clears nor relocates it.
+        expect(document.getSelection()?.anchorNode).toBe(outside.firstChild);
+    });
+
+    test('a request this layer cannot parse is refused in the bridge vocabulary', () => {
+        const { host } = selecting(VALID_TWO, 'not json at all');
+        const report = host.selection();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.invalidPosition');
+        expect(report.reason).toBe('the selection request is not JSON');
+        expect(report.action).toBeNull();
+        expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
+    });
+
+    test('ArrowRight moves the caret one grapheme and collapses it', () => {
+        const { host, container, control } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+        expect(host.selection().ok).toBe(true);
+
+        control.value = '{"action":"navigate","key":"ArrowRight","shift":false}';
+        const report = host.selection();
+        expect(report.ok).toBe(true);
+        expect(report.navigations).toBe(1);
+        expect(report.navigationRefusals).toBe(0);
+        // A noncollapsed selection collapses deterministically to its ordered end (offset 4) and the cursor then moves
+        // one grapheme past it, so the caret the page is left with is the engine's answer at 5, not the collapse point.
+        expect(report.collapsed).toBe(true);
+        expect(report.direction).toBe('collapsed');
+        expect(report.anchorOffset).toBe(5);
+        expect(report.focusOffset).toBe(5);
+        expect(report.restoreStatus).toBe('restored');
+        // The caret was written back to the browser. The write may name an equivalent DOM representation of the same
+        // logical position (WP4): the end of 'first' is both offset 5 in the run's text node and the boundary after that
+        // run inside its wrapper, and the bridge accepts either, so the raw offset is not the assertion here.
+        const native = document.getSelection();
+        if (native === null) {
+            throw new Error('the projection document must expose a selection');
+        }
+        expect(native.isCollapsed).toBe(true);
+        expect(native.anchorNode).toBe(native.focusNode);
+        expect(container.contains(native.anchorNode)).toBe(true);
+
+        // Reading the browser back through the bridge is the proof that the caret written is the caret at 5.
+        control.value = '{"action":"capture"}';
+        const readBack = host.selection();
+        expect(readBack.ok).toBe(true);
+        expect(readBack.collapsed).toBe(true);
+        expect(readBack.anchorOffset).toBe(5);
+        expect(readBack.focusOffset).toBe(5);
+    });
+
+    test('Shift plus ArrowRight extends the selection instead of collapsing it', () => {
+        const { host, container, control } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+        expect(host.selection().ok).toBe(true);
+
+        control.value = '{"action":"navigate","key":"ArrowRight","shift":true}';
+        const report = host.selection();
+        expect(report.ok).toBe(true);
+        expect(report.collapsed).toBe(false);
+        expect(report.direction).toBe('forward');
+        // The anchor stays where the drag left it; only the focus moves.
+        expect(report.anchorOffset).toBe(1);
+        expect(report.focusOffset).toBe(5);
+        // The affinity is the engine's own answer for the caret its cursor returned, not this layer's boundary clamp.
+        expect(report.focusAffinity).toBe('downstream');
+    });
+
+    test('a key whose semantics this milestone has not established is refused, not approximated', () => {
+        const { host, container, control } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+        expect(host.selection().ok).toBe(true);
+
+        control.value = '{"action":"navigate","key":"ArrowUp","shift":false}';
+        const report = host.selection();
+        expect(report.ok).toBe(false);
+        expect(report.code).toBe('playground.navigationUnsupported');
+        expect(report.operation).toBe('navigate');
+        expect(report.navigationRefusals).toBe(1);
+        // The refusal is honest about what it left alone: the selection the drag made is still current.
+        expect(report.available).toBe(true);
+        expect(report.anchorOffset).toBe(1);
+        expect(report.focusOffset).toBe(4);
+    });
+
+    test('the browser firing selectionchange is captured without an explicit action', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"inspect"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 2, text, 3);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        const report = host.selection();
+        expect(report.available).toBe(true);
+        expect(report.externalEvents).toBe(1);
+        expect(report.captures).toBe(1);
+        expect(report.anchorOffset).toBe(2);
+        expect(report.focusOffset).toBe(3);
+    });
+
+    test('the projection-integrity line is reported separately from the conversion totals', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+
+        const report = host.selection();
+        expect(report.verificationObserverAttached).toBe(true);
+        // CP0-A's deterministic text check ran, and it is counted on its own line rather than folded into `steps`.
+        expect(report.verificationTextComparisons).toBeGreaterThanOrEqual(1);
+        expect(report.verificationMutationDetected).toBe(false);
+        // The two endpoints and the engine call are reported as the work this capture performed, not as a reservation:
+        // the second endpoint reuses the generation-qualified proof of the same run (CP0-A memo), so the delegated total
+        // is below the naive 2 x 2 + 1.
+        expect(report.steps).toBeGreaterThan(0);
+        expect(report.delegatedCalls).toBeGreaterThanOrEqual(3);
+        expect(report.delegatedCalls).toBeLessThanOrEqual(5);
+        // The memo is what keeps a long run affordable: the two endpoints of this capture are in one run, so one
+        // comparison was performed and the other conversion reused its proof.
+        expect(report.verificationMemoMisses).toBe(1);
+        expect(report.verificationMemoHits).toBe(1);
+        expect(report.verificationTextComparisons).toBe(1);
+        expect(report.steps).toBeLessThanOrEqual(report.stepAllowance);
+    });
+
+    test('repeated interaction retains no state beyond bounded scalars', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+
+        let report = host.selection();
+        for (let index = 0; index < 19; index += 1) {
+            report = host.selection();
+        }
+        expect(report.captures).toBe(20);
+        expect(report.captureRefusals).toBe(0);
+        // Nothing in the record is a list, a node or a history: every field is a scalar, however many interactions run.
+        for (const value of Object.values(report)) {
+            expect(value === null || typeof value !== 'object').toBe(true);
+        }
+        expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
+    });
+
+    test('the inspector carries no document text, no node and no engine handle', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"capture"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+        const report = host.selection();
+        expect(report.ok).toBe(true);
+
+        const serialized = JSON.stringify(report);
+        expect(serialized).not.toContain('first');
+        expect(serialized).not.toContain('second');
+        expect(serialized).not.toContain('snapshot:');
+    });
+
+    test('detaching the host releases the selection listeners', () => {
+        const { host, container } = selecting(VALID_TWO, '{"action":"inspect"}');
+        const text = textOf(container, 0);
+        document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
+        document.dispatchEvent(new Event('selectionchange'));
+        const observed = host.selection().eventsSeen;
+        expect(observed).toBe(1);
+
+        expect(host.detach()).toBe(true);
+        document.dispatchEvent(new Event('selectionchange'));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }));
+
+        const after = host.selection();
+        expect(after.eventsSeen).toBe(observed);
+        expect(after.navigations).toBe(0);
+        expect(after.available).toBe(false);
     });
 });

@@ -10,7 +10,8 @@
 
 // @vitest-environment jsdom
 import { describe, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition } from '../../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, createPosition, normalizePosition,
+    moveCursor, createSelection, getSelectionRange, collapseSelection } from '../../src/index';
 import { EditorSession, EngineModule } from '../src/index';
 import { FlowRenderer } from '../src/renderer';
 import { DiagnosticsCollector } from '../src/diagnostics';
@@ -25,7 +26,9 @@ import {
     capText,
 } from '../src/limits';
 
-const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition };
+// The full capability surface P.2c's engine proof requires (plan §11 PR-01).
+const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
+    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection };
 
 const ALL_KEYS = [
     'maxImportBytes',

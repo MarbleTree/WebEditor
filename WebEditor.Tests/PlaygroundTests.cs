@@ -28,8 +28,10 @@ public class PlaygroundTests
     // additional: they are generated from the sample list the module reports, so a first render has none of them.
     // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding. P.2b adds
     // probe, which asks the browser layer to convert one coordinate; it is a verification control, not an editing one.
+    // P.2c adds selection, which asks the browser layer for the bounded selection inspector report; like the probe it
+    // publishes scalars only, so no DOM node, snapshot or engine handle crosses the interop boundary.
     private static readonly string[] FixedCommandNames =
-        ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "probe", "diagnostics", "detach"];
+        ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "probe", "selection", "diagnostics", "detach"];
 
     [Fact]
     public async Task Browser_layer_is_served_from_the_Blazor_static_asset_root()
@@ -88,6 +90,9 @@ public class PlaygroundTests
         // travels through C# in either direction.
         Assert.Contains("id=\"we-playground-probe\"", html);
         Assert.Contains("data-role=\"playground-probe\"", html);
+        // P.2c: the selection inspector's request control is published the same way, for the same reason.
+        Assert.Contains("id=\"we-playground-selection\"", html);
+        Assert.Contains("data-role=\"playground-selection\"", html);
         Assert.Contains("data-role=\"playground-report\"", html);
         Assert.Contains("data-role=\"playground-status\"", html);
         Assert.Contains("data-role=\"playground-engine-root-count\"", html);
@@ -145,6 +150,10 @@ public class PlaygroundTests
         // is scalars only.
         Assert.True(rendered.Find("input[id='we-playground-probe'][type='text'][data-role='playground-probe']") is not null,
             "The page publishes a coordinate-probe request control the browser layer reads directly, with no server bind.");
+        // P.2c: the selection inspector request control is a plain text input the browser layer reads when the selection
+        // button is clicked. It is not bound, so no selection request crosses the interop boundary inbound.
+        Assert.True(rendered.Find("input[id='we-playground-selection'][type='text'][data-role='playground-selection']") is not null,
+            "The page publishes a selection-inspector request control the browser layer reads directly, with no server bind.");
         Assert.True(rendered.Find("pre[data-role='playground-report']") is not null,
             "The panel renders the browser layer's report verbatim.");
         Assert.True(rendered.Find("span[data-role='playground-engine-root-count']") is not null,

@@ -64,6 +64,12 @@
                in and no DOM node, provenance record, coordinate index or engine handle travels on the way out. *@
             <button type="button" data-role="playground-command" data-command="probe"
                     disabled="@(_playground is null)" @onclick="ProbeAsync">Probe a coordinate</button>
+            @* P.2c WP6: one selection interaction plus the bounded inspector record. As with the probe, the page only
+               clicks the button: the browser layer reads the request from this page's own control and publishes scalars,
+               so no key press, DOM node, snapshot, coordinate index or engine handle crosses the interop boundary in
+               either direction. *@
+            <button type="button" data-role="playground-command" data-command="selection"
+                    disabled="@(_playground is null)" @onclick="SelectionAsync">Inspect the selection</button>
             <button type="button" data-role="playground-command" data-command="diagnostics"
                     disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Show diagnostics</button>
             <button type="button" data-role="playground-command" data-command="detach"
@@ -86,6 +92,13 @@
            types. The request is a JSON coordinate, never a document. *@
         <label class="we-playground-probe-label" for="@ProbeInputId">Coordinate probe request (JSON)</label>
         <input type="text" id="@ProbeInputId" class="we-playground-probe" data-role="playground-probe"
+               spellcheck="false" />
+
+        @* P.2c WP6: the selection request. Owned and read by the browser layer (SELECTION_INPUT_ID), like the probe
+           control: no @bind, because a bind would put a server round trip in front of every interaction the developer
+           runs. The request names an action and, for a navigation, a key name - never a document and never a node. *@
+        <label class="we-playground-selection-label" for="@SelectionInputId">Selection request (JSON)</label>
+        <input type="text" id="@SelectionInputId" class="we-playground-selection" data-role="playground-selection"
                spellcheck="false" />
 
         <pre class="we-playground-report" data-role="playground-report">@(_report)</pre>
@@ -127,6 +140,11 @@
     // the id - but unlike the file control this page never passes it anywhere: the browser layer reads the element
     // itself, which is what keeps a coordinate from crossing the interop boundary in either direction.
     private const string ProbeInputId = "we-playground-probe";
+
+    // P.2c WP6: the selection-interaction request control, named here for the same reason as the probe control - one
+    // owner for the id - and never passed anywhere: the browser layer reads the element itself, which is what keeps a
+    // selection, a node and an engine handle from crossing the interop boundary in either direction.
+    private const string SelectionInputId = "we-playground-selection";
 
     private static readonly string[] StatusFields =
     [
@@ -257,6 +275,7 @@
     private async Task RefreshCommandAsync() => await RunAsync("refresh", null);
     private async Task InspectAsync() => await RunAsync("inspect", null);
     private async Task ProbeAsync() => await RunAsync("probe", null);
+    private async Task SelectionAsync() => await RunAsync("selection", null);
     private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
 
     private async Task ExportAsync() => await RunAsync("export", null, true);

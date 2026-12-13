@@ -65,12 +65,29 @@ export const FILE_INPUT_ID = 'we-playground-file';
 export const PROBE_INPUT_ID = 'we-playground-probe';
 
 /**
+ * P.2c WP6: the page's selection-interaction control.
+ *
+ * Read by this layer for the same reason as the probe control: the request names an action and, for a navigation, a
+ * key name, so nothing about the browser's selection or the document comes in through C#, and nothing but scalars
+ * goes back out (directive section 11, WP6).
+ */
+export const SELECTION_INPUT_ID = 'we-playground-selection';
+
+/**
  * P.2b: the longest child-index path a probe report may carry.
  *
  * A projected tree can be as deep as the node allowance, so the path is bounded on its own rather than being left to
  * the aggregate response budget alone, and the cut is reported rather than left to the reader's guess.
  */
 const PROBE_PATH_MAX_ENTRIES = 64;
+
+/**
+ * P.2c WP6: the longest key name a selection request may name.
+ *
+ * The vocabulary is the browser's, not this layer's - an unrecognised key is refused by the controller with its own
+ * code rather than being filtered out here - so the request grammar only bounds the string.
+ */
+const SELECTION_KEY_MAX_CHARS = 32;
 
 /**
  * The widest a JSON number for a safe integer can be. `fitFindings` reserves two of these because the two counters
@@ -87,6 +104,9 @@ export const OUTCOME_WRAPPER_BYTES = wrapperBytes('outcome', 'outcome');
 
 /** CP0 C03: the fixed cost of the `{ kind: 'probe', probe: ... }` envelope a coordinate report is published inside. */
 export const PROBE_WRAPPER_BYTES = wrapperBytes('probe', 'probe');
+
+/** P.2c WP6: the fixed cost of the `{ kind: 'selection', selection: ... }` envelope an inspector record is published inside. */
+export const SELECTION_WRAPPER_BYTES = wrapperBytes('selection', 'selection');
 
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
@@ -216,6 +236,89 @@ type ProbeRequest =
     | { ok: true; direction: 'domToLogical'; path: number[]; offset: number; affinity: BridgeAffinity }
     | { ok: true; direction: 'logicalToDom'; path: { container: string; index: number }[]; offset: number; affinity: BridgeAffinity };
 
+/**
+ * P.2c WP6: a bounded selection-inspector record.
+ *
+ * Every field is a scalar. The two canonical endpoints are spelled out as container paths in text, exactly as the
+ * coordinate probe does it, because a DOM node, a snapshot, a coordinate index and an engine handle must not be
+ * serialized across the interop boundary. The refusal fields reuse the bridge's vocabulary, and the two accounting
+ * lines beside them - the controller's counters and the projection-integrity verification figures - are what let a
+ * developer see that repeated interaction retains no state without the record becoming a history (WP6, plan section 10).
+ */
+export interface SelectionReport {
+    ok: boolean;
+    /** Which action ran, or null when the request never reached one. */
+    action: 'inspect' | 'capture' | 'restore' | 'navigate' | null;
+    /** A canonical selection is retained and still belongs to the snapshot and projection in force. */
+    available: boolean;
+    /** A canonical selection is retained at all, current or not. */
+    retained: boolean;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    /** The generations the retained selection was captured against, or -1 when none is retained. */
+    selectionSnapshotGeneration: number;
+    selectionProjectionGeneration: number;
+    /** The anchor endpoint: structural path spelled `container/index`, joined with `, `, plus offset and affinity. */
+    anchorContainerPath: string | null;
+    anchorContainerPathTruncated: boolean;
+    anchorOffset: number | null;
+    anchorAffinity: string | null;
+    /** The focus endpoint, in the same spelling. */
+    focusContainerPath: string | null;
+    focusContainerPathTruncated: boolean;
+    focusOffset: number | null;
+    focusAffinity: string | null;
+    /** `forward` / `backward` / `collapsed`, as the engine's own selection API answered it. */
+    direction: string | null;
+    collapsed: boolean | null;
+    /** `none` / `captured` / `refused`. */
+    captureStatus: string;
+    /** `none` / `restored` / `refused`; a successful restoration or navigation writes the native selection. */
+    restoreStatus: string;
+    /** The most recent interaction refusal, in the bridge's vocabulary, with the endpoint and operation that failed. */
+    code: string | null;
+    reason: string;
+    reasonTruncated: boolean;
+    endpoint: string | null;
+    operation: string | null;
+    /** Conversion-work accounting for that refusal (plan section 7.1, C02). */
+    steps: number;
+    delegatedCalls: number;
+    stepAllowance: number;
+    limit: number | null;
+    counted: number | null;
+    lowerBound: number | null;
+    upperBound: number | null;
+    boundScale: string | null;
+    /** The controller's counters: bounded scalars, and the only thing it retains about past interactions (WP6). */
+    eventsSeen: number;
+    selfEvents: number;
+    staleSelfEvents: number;
+    externalEvents: number;
+    captures: number;
+    captureRefusals: number;
+    restores: number;
+    restoreRefusals: number;
+    navigations: number;
+    navigationRefusals: number;
+    recoveries: number;
+    /** WP1: the projection-integrity line, reported separately from charged, reserved and delegated work. */
+    verificationDrainRecords: number;
+    verificationTextComparisons: number;
+    verificationMemoHits: number;
+    verificationMemoMisses: number;
+    verificationObserverAttached: boolean;
+    verificationMutationDetected: boolean;
+    /** R1 F06: serialized size of this report as published, including the envelope around it. */
+    responseBytes: number;
+}
+
+/** P.2c WP6: the closed shape of a parsed selection request. */
+type SelectionRequest =
+    | { ok: false; code: PlaygroundCode; reason: string }
+    | { ok: true; action: 'inspect' | 'capture' | 'restore'; }
+    | { ok: true; action: 'navigate'; key: string; shift: boolean };
+
 export class PlaygroundHost {
     private readonly engine: EngineModule;
     private readonly session: EditorSession;
@@ -268,10 +371,18 @@ export class PlaygroundHost {
         }
         this.container = container;
         this.installStylesheet();
+        // P.2c WP1: a controlled projection recovery replaces the projection, and the session never touches the page
+        // itself, so it has to ask the owner of the container to place the root it just made. Without this the recovered
+        // root stays off-page and the bridge's accepted on-page check refuses every coordinate in it.
+        this.session.setProjectionPainter((root) => this.paintRoot(root));
         this.session.initialize();
         // Claiming a root in the engine's own registry is what lets the host prove, by reading the count back through
         // its own module reference, that the host and the Playground resolved to one engine module instance.
         this.engine.registerRoot(PLAYGROUND_ROOT);
+        // P.2c WP2: the selection controller listens on the document, because `selectionchange` is only delivered there
+        // and the projection is not contenteditable, so the page's focus stays where the browser put it. The listeners
+        // belong to the session's controller, which `detach` disposes (F05).
+        this.session.attachSelection(container.ownerDocument);
         return true;
     }
 
@@ -705,6 +816,211 @@ export class PlaygroundHost {
     }
 
     /**
+     * P.2c WP6: run one selection interaction and publish a bounded scalar inspector record.
+     *
+     * The request is read from this page's own control, exactly like the coordinate probe, so no key name, node,
+     * snapshot or engine handle comes in through C# and nothing but scalars goes out. The controller owns every
+     * decision about the selection; this layer only spells the canonical container addresses out as text and bounds
+     * the record.
+     */
+    selection(): SelectionReport {
+        const control = document.getElementById(SELECTION_INPUT_ID) as HTMLInputElement | null;
+        const request = control === null ? '' : control.value;
+        return this.selectionText(request);
+    }
+
+    private selectionText(request: string): SelectionReport {
+        const allowances = this.session.presentationAllowances();
+        const report: SelectionReport = {
+            ok: false,
+            action: null,
+            available: false,
+            retained: false,
+            snapshotGeneration: 0,
+            projectionGeneration: 0,
+            selectionSnapshotGeneration: -1,
+            selectionProjectionGeneration: -1,
+            anchorContainerPath: null,
+            anchorContainerPathTruncated: false,
+            anchorOffset: null,
+            anchorAffinity: null,
+            focusContainerPath: null,
+            focusContainerPathTruncated: false,
+            focusOffset: null,
+            focusAffinity: null,
+            direction: null,
+            collapsed: null,
+            captureStatus: 'none',
+            restoreStatus: 'none',
+            code: null,
+            reason: '',
+            reasonTruncated: false,
+            endpoint: null,
+            operation: null,
+            steps: 0,
+            delegatedCalls: 0,
+            stepAllowance: allowances.maxConversionSteps,
+            limit: null,
+            counted: null,
+            lowerBound: null,
+            upperBound: null,
+            boundScale: null,
+            eventsSeen: 0,
+            selfEvents: 0,
+            staleSelfEvents: 0,
+            externalEvents: 0,
+            captures: 0,
+            captureRefusals: 0,
+            restores: 0,
+            restoreRefusals: 0,
+            navigations: 0,
+            navigationRefusals: 0,
+            recoveries: 0,
+            verificationDrainRecords: 0,
+            verificationTextComparisons: 0,
+            verificationMemoHits: 0,
+            verificationMemoMisses: 0,
+            verificationObserverAttached: false,
+            verificationMutationDetected: false,
+            responseBytes: 0,
+        };
+
+        const parsed = this.parseSelection(request);
+        if (!parsed.ok) {
+            report.code = codeText(parsed.code);
+            report.reason = parsed.reason;
+            this.fitSelection(report);
+            return report;
+        }
+        report.action = parsed.action;
+
+        // `inspect` deliberately performs nothing: it reads the state the browser's own mouse and keyboard left behind,
+        // which is what makes the real-browser verification in WP7 evidence about the page rather than about this layer.
+        if (parsed.action === 'capture') {
+            this.session.selectionCapture();
+        } else if (parsed.action === 'restore') {
+            this.session.selectionRestore();
+        } else if (parsed.action === 'navigate') {
+            this.session.selectionNavigate(parsed.key, parsed.shift);
+        }
+
+        // The record is the controller's own answer after the interaction, never a mixture of the interaction's return
+        // value and a separately read state: one read, one source.
+        const summary = this.session.selectionSummary();
+        report.available = summary.available;
+        report.retained = summary.retained;
+        report.snapshotGeneration = summary.snapshotGeneration;
+        report.projectionGeneration = summary.projectionGeneration;
+        report.selectionSnapshotGeneration = summary.selectionSnapshotGeneration;
+        report.selectionProjectionGeneration = summary.selectionProjectionGeneration;
+        if (summary.anchorContainer !== null) {
+            report.anchorContainerPath = this.containerPathOf(summary.anchorContainer.path);
+        }
+        report.anchorOffset = summary.anchorContainer === null ? null : summary.anchorOffset;
+        report.anchorAffinity = summary.anchorContainer === null ? null : summary.anchorAffinity;
+        if (summary.focusContainer !== null) {
+            report.focusContainerPath = this.containerPathOf(summary.focusContainer.path);
+        }
+        report.focusOffset = summary.focusContainer === null ? null : summary.focusOffset;
+        report.focusAffinity = summary.focusContainer === null ? null : summary.focusAffinity;
+        report.direction = summary.direction === '' ? null : summary.direction;
+        report.collapsed = summary.available ? summary.collapsed : null;
+        report.captureStatus = summary.captureStatus;
+        report.restoreStatus = summary.restoreStatus;
+        report.code = summary.code === null ? null : codeText(summary.code);
+        report.reason = summary.reason;
+        report.endpoint = summary.endpoint === '' ? null : summary.endpoint;
+        report.operation = summary.operation === '' ? null : summary.operation;
+        report.steps = summary.steps;
+        report.delegatedCalls = summary.delegatedCalls;
+        report.limit = summary.limit;
+        report.counted = summary.counted;
+        report.lowerBound = summary.lowerBound;
+        report.upperBound = summary.upperBound;
+        report.boundScale = summary.boundScale === null ? null : summary.boundScale;
+        const counters = summary.counters;
+        report.eventsSeen = counters.eventsSeen;
+        report.selfEvents = counters.selfEvents;
+        report.staleSelfEvents = counters.staleSelfEvents;
+        report.externalEvents = counters.externalEvents;
+        report.captures = counters.captures;
+        report.captureRefusals = counters.captureRefusals;
+        report.restores = counters.restores;
+        report.restoreRefusals = counters.restoreRefusals;
+        report.navigations = counters.navigations;
+        report.navigationRefusals = counters.navigationRefusals;
+        report.recoveries = counters.recoveries;
+        // WP1's verification line is reported beside the interaction rather than folded into the conversion totals,
+        // which is how a developer can see that a long run of caret movements is not re-scanning the whole text.
+        const verification = this.session.projectionVerification();
+        report.verificationDrainRecords = verification.drainRecords;
+        report.verificationTextComparisons = verification.textComparisons;
+        report.verificationMemoHits = verification.memoHits;
+        report.verificationMemoMisses = verification.memoMisses;
+        report.verificationObserverAttached = verification.observerAttached;
+        report.verificationMutationDetected = verification.mutationDetected;
+
+        // An inspection always answers; the other three actions report the interaction they performed. The refusal
+        // fields above already carry the controller's own answer for whichever of them failed.
+        report.ok = parsed.action === 'inspect'
+            || (parsed.action === 'capture' && summary.captureStatus !== 'refused')
+            || (parsed.action === 'restore' && summary.restoreStatus !== 'refused')
+            || (parsed.action === 'navigate' && summary.code === null);
+        this.fitSelection(report);
+        return report;
+    }
+
+    /**
+     * P.2c WP6: parse the selection request the page's control holds.
+     *
+     * The grammar is closed and the request is measured before it is parsed, the way an oversized import is. A key
+     * name is bounded but not filtered: an arrow this milestone has not established is refused by the controller with
+     * its own code, which keeps the vocabulary in one place instead of two.
+     */
+    private parseSelection(request: string): SelectionRequest {
+        if (request === '') {
+            return { ok: false, code: 'invalidPosition', reason: 'no selection request was entered' };
+        }
+        if (utf8Length(request) > this.responseBudget()) {
+            return { ok: false, code: 'oversizeImport',
+                reason: 'the selection request exceeds the interop response budget and was not parsed' };
+        }
+        let value: unknown;
+        try {
+            value = JSON.parse(request);
+        } catch {
+            return { ok: false, code: 'invalidPosition', reason: 'the selection request is not JSON' };
+        }
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+            return { ok: false, code: 'invalidPosition', reason: 'the selection request is not an object' };
+        }
+        const record = value as Record<string, unknown>;
+        const action = record.action;
+        if (action !== 'inspect' && action !== 'capture' && action !== 'restore' && action !== 'navigate') {
+            return { ok: false, code: 'invalidPosition',
+                reason: 'the selection request needs action inspect, capture, restore or navigate' };
+        }
+        if (action !== 'navigate') {
+            return { ok: true, action: action as 'inspect' | 'capture' | 'restore' };
+        }
+        const key = record.key;
+        if (typeof key !== 'string' || key.length === 0 || key.length > SELECTION_KEY_MAX_CHARS) {
+            return { ok: false, code: 'invalidPosition',
+                reason: 'the navigation key must be a key name of at most ' + SELECTION_KEY_MAX_CHARS + ' characters' };
+        }
+        const shift = record.shift;
+        if (typeof shift !== 'boolean') {
+            return { ok: false, code: 'invalidPosition', reason: 'the navigation shift flag must be true or false' };
+        }
+        return { ok: true, action: 'navigate', key, shift };
+    }
+
+    /** P.2c WP6: trim an inspector record to the aggregate response budget. */
+    private fitSelection(report: SelectionReport): void {
+        fitSelectionReport(report, this.responseBudget(), this.session.presentationAllowances().maxDiagnosticPayloadChars);
+    }
+
+    /**
      * P.2b: the node a child-index path names, or null when it names none.
      *
      * The walk starts at the projection in force, so a path can only ever address a node this projection created; a
@@ -968,14 +1284,25 @@ export class PlaygroundHost {
 
     /** Replace the container's children with the renderer's projection, or clear it when nothing is projected. */
     private paint(render: { root: HTMLElement | null }): void {
+        this.paintRoot(render.root);
+    }
+
+    /**
+     * P.2c WP1: the DOM insertion the session asks for during a controlled projection recovery.
+     *
+     * The same rule as every other paint this layer performs: the container is the only element this host writes into,
+     * and it writes nothing but a root the renderer produced. A detached host has no container, so recovery cannot leave
+     * a root anywhere.
+     */
+    private paintRoot(root: HTMLElement | null): void {
         if (this.container === null) {
             return;
         }
         while (this.container.firstChild !== null) {
             this.container.removeChild(this.container.firstChild);
         }
-        if (render.root !== null) {
-            this.container.appendChild(render.root);
+        if (root !== null) {
+            this.container.appendChild(root);
         }
     }
 
@@ -1250,6 +1577,42 @@ export function fitProbeReport(report: ProbeReport, budget: number, diagnosticBo
     report.domPath = null;
     report.domPathTruncated = true;
     report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + PROBE_WRAPPER_BYTES;
+}
+
+/**
+ * P.2c WP6: trim a selection-inspector record to the aggregate response budget.
+ *
+ * The three fields that can vary are the refusal reason and the two canonical container paths, all bounded by the
+ * per-record diagnostic allowance first. If the record still does not fit, those three are dropped and the measurement
+ * is taken again: the scalars that say what happened - the code, the offsets, the direction, the accounting and the
+ * counters - are never the part removed, and the removal is reported.
+ */
+export function fitSelectionReport(report: SelectionReport, budget: number, diagnosticBound: number): void {
+    const cappedReason = capText(report.reason, diagnosticBound);
+    report.reason = cappedReason.text;
+    report.reasonTruncated = cappedReason.truncated;
+    if (report.anchorContainerPath !== null) {
+        const cappedAnchor = capText(report.anchorContainerPath, diagnosticBound);
+        report.anchorContainerPath = cappedAnchor.text;
+        report.anchorContainerPathTruncated = cappedAnchor.truncated;
+    }
+    if (report.focusContainerPath !== null) {
+        const cappedFocus = capText(report.focusContainerPath, diagnosticBound);
+        report.focusContainerPath = cappedFocus.text;
+        report.focusContainerPathTruncated = cappedFocus.truncated;
+    }
+
+    if (serializedBytes(report) + 2 * COUNTER_DIGITS + SELECTION_WRAPPER_BYTES <= budget) {
+        report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + SELECTION_WRAPPER_BYTES;
+        return;
+    }
+    report.reason = '';
+    report.reasonTruncated = true;
+    report.anchorContainerPath = null;
+    report.anchorContainerPathTruncated = true;
+    report.focusContainerPath = null;
+    report.focusContainerPathTruncated = true;
+    report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + SELECTION_WRAPPER_BYTES;
 }
 
 /** The allowances the host was built with, so the page can show what it is enforcing. */

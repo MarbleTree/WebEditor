@@ -328,6 +328,26 @@ interface IntegrityFault {
 }
 
 /**
+ * P.2c WP1/§10: the projection-integrity accounting line, reported separately from charged, reserved and delegated
+ * work. Every field is a bounded scalar, and the whole record belongs to one projection generation: `attach()`
+ * starts a fresh one, so a long session that re-projects repeatedly cannot accumulate a history.
+ */
+export interface BridgeVerification {
+    /** Mutation records the drain found, summed over the generation. */
+    drainRecords: number;
+    /** Full canonical text comparisons CP0-A's deterministic check actually performed. */
+    textComparisons: number;
+    /** Conversions that reused a proof already established for this generation (plan §9.2). */
+    memoHits: number;
+    /** Conversions that had to perform the comparison themselves. */
+    memoMisses: number;
+    /** Whether an observer is attached to the projection in force. */
+    observerAttached: boolean;
+    /** The sticky, generation-qualified invalidation verdict. */
+    mutationDetected: boolean;
+}
+
+/**
  * The worst-case number of comparisons the offset map's binary search can perform for a run indexing `pairs` pairs.
  *
  * The search halves a range of `pairs + 1` candidates, so this is ceil(log2(pairs + 1)); an identity run costs nothing. The
@@ -357,6 +377,16 @@ export class CoordinateBridge {
      */
     private projectionObserver: MutationObserver | null = null;
     private mutationDetected = false;
+    /**
+     * P.2c §9.2: the run-verification memo. One slot, keyed by (projection generation, container key, occurrence index),
+     * holding the fact that CP0-A's deterministic text comparison for that run has already been completed for the
+     * generation in force. It caches a completed proof; it never skips one, and it is released by an index replacement,
+     * a non-empty drain or disposal. Bounded by construction: one entry, not one per run.
+     */
+    private memoGeneration = -1;
+    private memoKey: string | null = null;
+    /** The generation's integrity accounting (plan §10). */
+    private verification: BridgeVerification = this.freshVerification();
 
     /**
      * Bind the bridge to the engine, the renderer that issues provenance and the session's one effective allowance record.
@@ -393,6 +423,9 @@ export class CoordinateBridge {
         this.refusal = null;
         this.disposed = false;
         this.stopProjectionObserver();
+        this.memoGeneration = -1;
+        this.memoKey = null;
+        this.verification = this.freshVerification();
         if (!outcome.ok) {
             // Defensive: the session does not call this for a refused projection. Reported rather than guessed at, and the
             // renderer's own typed fault code is carried through instead of being relabelled as an oversize projection (R1
@@ -420,7 +453,23 @@ export class CoordinateBridge {
         this.stopProjectionObserver();
         this.index = null;
         this.refusal = null;
+        this.memoGeneration = -1;
+        this.memoKey = null;
         this.disposed = true;
+    }
+
+    /**
+     * Detach the projection observer for the duration of an authorized replacement render (plan §11 PR-02).
+     *
+     * This is what makes "authorized rendering" a decidable property rather than an inference: the session detaches the
+     * observer synchronously before it re-projects and re-attaches it after the replacement index is built, so no DOM
+     * write the session itself made can ever reach the observer. Anything the observer does report is therefore a change
+     * this layer did not author. The observer is re-attached by the `attach()` that follows the render; a render that is
+     * refused leaves the observer detached until the next commit, which is the state the projection is actually in: the
+     * projection in force has no live observer of its own writes because no new write happened.
+     */
+    suspendProjectionObserver(): void {
+        this.stopProjectionObserver();
     }
 
     /**
@@ -436,6 +485,14 @@ export class CoordinateBridge {
 
         if (this.disposed) {
             return this.refuse('sessionDisposed', 'the session has been disposed', work.steps, work.delegated);
+        }
+        // P.2c WP1: the mutation verdict is established at the *start* of the operation, before any coordinate work is
+        // spent on a projection that has already changed. The verdict itself is reported by the accepted structural
+        // checks, so a caller still learns which relationship diverged; the drain's own generic verdict is reported by
+        // the check before the success return (CP0-B). Only a drain that cannot be reserved inside the allowance is
+        // reported immediately, because no coordinate can be proved without the budget for it.
+        if (this.noteStructuralMutations(work)) {
+            return this.overBudget(work, 0);
         }
         if (projectionGeneration !== undefined && projectionGeneration !== null
             && projectionGeneration !== this.renderer.projectionId()) {
@@ -689,6 +746,12 @@ export class CoordinateBridge {
 
         if (this.disposed) {
             return this.refuse('sessionDisposed', 'the session has been disposed', work.steps, work.delegated);
+        }
+        // P.2c WP1: as in the other direction, the mutation verdict is established before the operation spends work on
+        // a projection that has already changed. Restoration and navigation both enter through here, so a caret is never
+        // written into a projection this layer has invalidated.
+        if (this.noteStructuralMutations(work)) {
+            return this.overBudget(work, 0);
         }
         if (projectionGeneration !== undefined && projectionGeneration !== null
             && projectionGeneration !== this.renderer.projectionId()) {
@@ -1462,9 +1525,23 @@ export class CoordinateBridge {
      * allowance.
      */
     private verifyText(record: ContainerIndex, run: RunIndex, work: ConversionWork): IntegrityFault | null {
+        // P.2c §9.2: the memo. The comparison below is O(run length), so walking a long paragraph with a caret would
+        // otherwise re-read and re-compare the whole run for every movement. A completed proof for the generation in force
+        // is one slot, keyed by container and occurrence; a generation change, an index replacement, a non-empty drain or
+        // disposal clears it. The run's structural position is still re-proved by `verifyRun` on every conversion, and any
+        // DOM text change would have produced a drain record, so a memo hit is a cached proof rather than a skipped one.
+        const key = record.key + '#' + run.inlineIndex;
+        if (this.index !== null && this.memoKey === key && this.memoGeneration === this.index.generation) {
+            if (!this.charge(work)) {
+                return { budget: true, reason: '' };
+            }
+            this.verification.memoHits += 1;
+            return null;
+        }
         if (!this.charge(work)) {
             return { budget: true, reason: '' };
         }
+        this.verification.memoMisses += 1;
         const live = run.text.data;
         if (live.length !== run.textUnits) {
             return { budget: false, reason: 'run-text-length-diverged' };
@@ -1489,9 +1566,13 @@ export class CoordinateBridge {
             return { budget: true, reason: '' };
         }
         work.steps += run.textUnits;
+        this.verification.textComparisons += 1;
         if (live !== occurrence.text) {
             return { budget: false, reason: 'run-text-content-diverged' };
         }
+        // The proof is complete: the live text node carries exactly the canonical text the offset map was built from.
+        this.memoGeneration = this.index === null ? -1 : this.index.generation;
+        this.memoKey = key;
         return null;
     }
 
@@ -1559,7 +1640,16 @@ export class CoordinateBridge {
         this.projectionObserver = new MutationObserver(() => {
             this.mutationDetected = true;
         });
-        this.projectionObserver.observe(root, { childList: true, characterData: true, subtree: true });
+        // P.2c WP1: presentation attributes are inside the observed scope as well, because the session's own authorized
+        // writes are excluded by the suspend/attach window (plan §11 PR-02) rather than by narrowing what is observed.
+        // `observe(root, …)` includes the root itself, so a change to the root's own child list is seen; a change to the
+        // root's *parent* list is not, and stays covered by the accepted ownership checks (L-P2c-03).
+        this.projectionObserver.observe(root, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+            attributes: true,
+        });
     }
 
     /** Release the generation-scoped observer and forget any mutation it recorded (CP0-B). */
@@ -1595,11 +1685,74 @@ export class CoordinateBridge {
             return null;
         }
         this.mutationDetected = true;
+        this.verification.drainRecords += records.length;
+        // A change anywhere in the projection invalidates every cached proof, not merely the one for the run touched.
+        this.memoGeneration = -1;
+        this.memoKey = null;
         if (!this.reserve(work, records.length)) {
             return { budget: true, reason: '' };
         }
         work.steps += records.length;
         return { budget: false, reason: 'projection-mutation-detected' };
+    }
+
+    /**
+     * P.2c WP1: establish the projection-mutation verdict at the start of a coordinate-sensitive operation.
+     *
+     * The pending records are drained and the generation invalidated before any coordinate work is spent, so the
+     * operation cannot publish a coordinate out of a projection that has changed. The verdict is deliberately not
+     * *reported* here: the accepted structural checks run first, so when one of them can name the divergence that is
+     * the diagnostic the caller gets, and the drain's own generic verdict is reported by the check before the success
+     * return (CP0-B). Only a drain whose records cannot be reserved inside the allowance is reported immediately, because
+     * no coordinate can be proved without the budget for it.
+     */
+    private noteStructuralMutations(work: ConversionWork): boolean {
+        if (this.projectionObserver === null || this.mutationDetected) {
+            return false;
+        }
+        const records = this.projectionObserver.takeRecords();
+        if (records.length === 0) {
+            return false;
+        }
+        this.mutationDetected = true;
+        this.verification.drainRecords += records.length;
+        // A change anywhere in the projection invalidates every cached proof, not merely the one for the run touched.
+        this.memoGeneration = -1;
+        this.memoKey = null;
+        if (!this.reserve(work, records.length)) {
+            return true;
+        }
+        work.steps += records.length;
+        return false;
+    }
+
+    /** A fresh integrity accounting record for the generation about to be published (plan §10). */
+    private freshVerification(): BridgeVerification {
+        return {
+            drainRecords: 0,
+            textComparisons: 0,
+            memoHits: 0,
+            memoMisses: 0,
+            observerAttached: false,
+            mutationDetected: false,
+        };
+    }
+
+    /**
+     * P.2c: the projection-integrity accounting line, as scalars only.
+     *
+     * Reported separately from charged, reserved and delegated work (plan §10) so a developer control can see how much
+     * verification a generation has done without being able to widen any gate with it.
+     */
+    verificationSummary(): BridgeVerification {
+        return {
+            drainRecords: this.verification.drainRecords,
+            textComparisons: this.verification.textComparisons,
+            memoHits: this.verification.memoHits,
+            memoMisses: this.verification.memoMisses,
+            observerAttached: this.projectionObserver !== null,
+            mutationDetected: this.mutationDetected,
+        };
     }
 
     /** Prove that the caret affordance a conversion is about to return is still the projected affordance (R1 F03). */

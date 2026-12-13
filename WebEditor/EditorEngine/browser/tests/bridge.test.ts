@@ -9,7 +9,8 @@
 // The engine is the real published one, so caret legality is the engine's answer and not this module's guess.
 
 import { describe, test, expect, afterEach } from 'vitest';
-import { loadDocument, createSnapshot, resolvePosition } from '../../src/index';
+import { loadDocument, createSnapshot, resolvePosition, createPosition, normalizePosition, moveCursor,
+    createSelection, getSelectionRange, collapseSelection } from '../../src/index';
 import { FlowRenderer, RenderOutcome } from '../src/renderer';
 import { EditorSession } from '../src/session';
 import { CoordinateBridge, BRIDGE_AFFINITY, BridgeConversion } from '../src/bridge';
@@ -18,13 +19,21 @@ import { buildOffsetMap } from '../src/offsetMap';
 import { SnapshotAddress } from '../../src/traversal/types';
 import { Snapshot } from '../../src/snapshot/snapshot';
 
-// The engine module the bridge is injected with. `resolvePosition` is the published caret authority.
+// The engine module the bridge is injected with. `resolvePosition` is the published caret authority; the six
+// navigation and selection entry points are the P.2c surface the capability proof now requires (plan §11 PR-01), and
+// they are the real published functions rather than stubs so a test can tell a refusal from a fault.
 const ENGINE = {
     loadDocument: loadDocument,
     createSnapshot: createSnapshot,
     registerRoot: () => true,
     disposeRoot: () => true,
     resolvePosition: resolvePosition,
+    createPosition: createPosition,
+    normalizePosition: normalizePosition,
+    moveCursor: moveCursor,
+    createSelection: createSelection,
+    getSelectionRange: getSelectionRange,
+    collapseSelection: collapseSelection,
 };
 
 function snapshotOf(documentText: object) {
@@ -2393,9 +2402,12 @@ describe('WE-M1.4-P.2c-CP0-B structural integrity', () => {
         if (conversion.ok) {
             throw new Error('the drain should not be affordable once the allowance is spent');
         }
-        // The record count is only known after the one call that discovers it, so the drain refuses rather than charging a
-        // partial amount: 21 steps were performed, and 22 were attempted.
-        expect(conversion.steps).toBe(21);
+        // Inherited assertion updated for P.2c §9.2. The drain now runs at the start of the operation, so the change is
+        // discovered and charged before the coordinate work begins; the allowance is the same aggregate, and the refusal
+        // is reported where the work is actually demanded - the reservation of the whole-run text comparison, which the
+        // drain's own record invalidated - rather than at the closing drain. 17 steps are performed, the comparison
+        // attempts 5 more, and the attempted total of 22 is exactly what it was when the drain refused it.
+        expect(conversion.steps).toBe(17);
         expect(conversion.limit).toBe(21);
         expect(conversion.counted).toBe(22);
     });
@@ -2408,5 +2420,150 @@ describe('WE-M1.4-P.2c-CP0-B structural integrity', () => {
         // stays outside the observed scope and costs nothing.
         expect(codeOf(f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream))).toBe('ok');
         outside.remove();
+    });
+});
+
+describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
+    const STALE = 'the projection changed after this generation was published: projection-mutation-detected';
+
+    /** A paragraph whose single run is 1,200 UTF-16 code units long: the long-run case of plan §9. */
+    const LONG_RUN = flowDocument([paragraph('p1', [{ text: 'x'.repeat(1200) }])]);
+
+    test('a completed text proof is reused inside the generation instead of repeated', () => {
+        const f = project(HELLO);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        const first = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        const second = f.bridge.mapDomPosition(text, 3, BRIDGE_AFFINITY.downstream);
+        if (!first.ok || !second.ok) {
+            throw new Error('both caret positions must be proved: '
+                + (first.ok ? '' : first.code + ' ' + first.reason) + ' / '
+                + (second.ok ? '' : second.code + ' ' + second.reason));
+        }
+        // 'Hello' is five code units. The first conversion pays one step for the check plus the five-unit comparison;
+        // the second re-uses that completed proof and pays one step for the lookup, and it does not repeat the canonical
+        // read. The run's structural position is still re-proved every time, so this is a cached proof, not a skipped one.
+        expect(second.steps).toBe(first.steps - 5);
+        expect(second.delegatedCalls).toBe(first.delegatedCalls - 1);
+        const verification = f.bridge.verificationSummary();
+        expect(verification.textComparisons).toBe(1);
+        expect(verification.memoMisses).toBe(1);
+        expect(verification.memoHits).toBe(1);
+    });
+
+    test('walking a long run costs the comparison once, then a constant per movement', () => {
+        const f = project(LONG_RUN);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        const first = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        if (!first.ok) {
+            throw new Error('the first caret position in a long run must be provable: ' + first.code + ' ' + first.reason);
+        }
+        // Ten further movements through the same run, which is what a caret walk through a long paragraph actually does.
+        // Each costs exactly one step less than the first per run-length unit, because the 1,200-unit comparison is not
+        // repeated. This is the directive's requirement that a valid long paragraph not be re-scanned for every caret
+        // movement, expressed as counts rather than as a timing threshold (plan §9.5).
+        for (let offset = 3; offset <= 12; offset += 1) {
+            const next = f.bridge.mapDomPosition(text, offset, BRIDGE_AFFINITY.downstream);
+            if (!next.ok) {
+                throw new Error('caret movement ' + offset + ' should stay affordable: ' + next.code + ' ' + next.reason);
+            }
+            expect(next.steps, 'caret movement ' + offset).toBe(first.steps - 1200);
+            expect(next.delegatedCalls, 'caret movement ' + offset).toBe(first.delegatedCalls - 1);
+        }
+        const verification = f.bridge.verificationSummary();
+        expect(verification.textComparisons).toBe(1);
+        expect(verification.memoMisses).toBe(1);
+        expect(verification.memoHits).toBe(10);
+    });
+
+    test('the memo is qualified by the projection generation, and the counters are too', () => {
+        const f = project(HELLO);
+        const first = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
+            BRIDGE_AFFINITY.downstream);
+        if (!first.ok) {
+            throw new Error('the first coordinate must be proved: ' + first.code + ' ' + first.reason);
+        }
+        // A new projection is a new generation: the cached proof belongs to the projection that was replaced, so the
+        // replacement pays the full comparison again. The integrity counters belong to the generation as well, so they
+        // start from zero rather than accumulating across a long session.
+        f.bridge.attach(f.snapshot, reproject(f, f.snapshot));
+        const second = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
+            BRIDGE_AFFINITY.downstream);
+        if (!second.ok) {
+            throw new Error('the replacement projection must be provable: ' + second.code + ' ' + second.reason);
+        }
+        expect(second.steps).toBe(first.steps);
+        const verification = f.bridge.verificationSummary();
+        expect(verification.memoHits).toBe(0);
+        expect(verification.memoMisses).toBe(1);
+        expect(verification.textComparisons).toBe(1);
+        expect(verification.drainRecords).toBe(0);
+    });
+
+    test('a drained mutation record releases the cached proof', () => {
+        const f = project(HELLO);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        f.bridge.mapDomPosition(text, 3, BRIDGE_AFFINITY.downstream);
+        // The change is somewhere else in the projection, not in this run. The cached proof is released anyway: the
+        // memo is invalidated by any change to the generation, which is the conservative direction.
+        (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
+        const after = f.bridge.mapDomPosition(text, 4, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(after)).toBe('projectionStale');
+        expect(reasonOf(after)).toBe(STALE);
+        const verification = f.bridge.verificationSummary();
+        expect(verification.drainRecords).toBe(1);
+        expect(verification.memoHits).toBe(1);
+        expect(verification.memoMisses).toBe(2);
+        expect(verification.textComparisons).toBe(2);
+    });
+
+    test('presentation attributes inside the projection invalidate the generation', () => {
+        const f = project(HELLO);
+        (at(f.root, [0, 0]) as HTMLElement).setAttribute('data-we-probe', 'x');
+        // An attribute cannot change which node sits where, so the accepted structural checks would not see it; the
+        // observed scope includes attributes because the session's own authorized writes are excluded by the render
+        // window below instead of by narrowing what is observed (plan §11 PR-02).
+        const result = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(result)).toBe('projectionStale');
+        expect(reasonOf(result)).toBe(STALE);
+    });
+
+    test('the observer is detached for the authorized render window and re-attached on commit', () => {
+        const f = project(HELLO);
+        expect(f.bridge.verificationSummary().observerAttached).toBe(true);
+        // The session detaches the observer immediately before it re-projects and re-attaches it as part of the commit
+        // that follows, so the only work that can happen inside the window is the session's own synchronous render. A
+        // change made inside the window is therefore not evidence of damage, which is what makes "authorized rendering"
+        // decidable rather than inferred.
+        f.bridge.suspendProjectionObserver();
+        expect(f.bridge.verificationSummary().observerAttached).toBe(false);
+        (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
+        expect(codeOf(f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2,
+            BRIDGE_AFFINITY.downstream))).toBe('ok');
+        // The commit that follows re-attaches the observer to the projection it publishes, and from there an unexpected
+        // change is reported again.
+        const replacement = reproject(f, f.snapshot);
+        f.bridge.attach(f.snapshot, replacement);
+        expect(f.bridge.verificationSummary().observerAttached).toBe(true);
+        (at(replacement.root as HTMLElement, [0]) as HTMLElement).appendChild(document.createElement('div'));
+        expect(codeOf(f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0,
+            BRIDGE_AFFINITY.downstream))).toBe('projectionStale');
+    });
+
+    test('a run longer than the allowance refuses its own coordinates and leaves the rest addressable', () => {
+        const f = project(flowDocument([
+            paragraph('p1', [{ text: 'x'.repeat(1200) }]),
+            paragraph('p2', [{ text: 'short' }]),
+        ]), { maxConversionSteps: 1000 });
+        const long = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream);
+        if (long.ok) {
+            throw new Error('a comparison longer than the allowance must be refused rather than scanned past it');
+        }
+        expect(long.code).toBe('oversizeProjection');
+        expect(long.reason).toBe('conversionBudgetExceeded');
+        // The refusal is coordinate-local: the rest of the document keeps its addressability, and the canonical snapshot
+        // is untouched by a refusal.
+        coordinate(f.bridge.mapDomPosition(at(f.root, [0, 1, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream),
+            at(f.root, [0, 1, 0, 0]), 2, blockAddress(f.identity, 1), 2);
     });
 });

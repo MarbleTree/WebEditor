@@ -17,7 +17,7 @@
 export { EditorSession, playgroundCodeText } from './session';
 export type { OpenOutcome, SessionSummary, SessionRenderFault } from './session';
 
-export { isEngineModule, PLAYGROUND_ROOT } from './engine';
+export { isEngineModule, engineCapabilityFault, PLAYGROUND_ROOT } from './engine';
 export type { EngineModule } from './engine';
 
 export { FlowRenderer, RENDERER_STYLESHEET, STYLESHEET_MARKER, pathKeyOf } from './renderer';
@@ -42,8 +42,16 @@ export type { OffsetMap, OffsetConversion, OffsetMapRefusal } from './offsetMap'
 // them, and so the shared-module rule (D-P01-02) keeps one copy in the browser artifact rather than a second in the
 // Playground artifact.
 export { CoordinateBridge, BRIDGE_AFFINITY } from './bridge';
-export type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeConversion,
-    BridgeIndexSummary } from './bridge';
+export type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeConversion, BridgeIndexSummary,
+    BridgeVerification } from './bridge';
+
+// P.2c: the canonical selection owner. As with the bridge, the session owns the instance, so a host reaches capture,
+// restoration and navigation through `EditorSession`; the controller and its record shapes are published here so a
+// developer-facing inspector can name them and the shared-module rule (D-P01-02) keeps one copy in the browser artifact
+// rather than a second in the Playground artifact.
+export { SelectionController, SELECTION_VOCABULARIES } from './selection';
+export type { SelectionContext, SelectionCounters, SelectionSummary, InteractionDiagnostic, InteractionOutcome,
+    CanonicalSelection } from './selection';
 
 export { PLAYGROUND_CODES, isPlaygroundCode, codeText } from './codes';
 export type { PlaygroundCode } from './codes';

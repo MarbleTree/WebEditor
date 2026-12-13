@@ -27,11 +27,14 @@ import type { RenderOutcome, RenderFault, ProvenanceKind } from './renderer';
 
 import { FlowRenderer } from './renderer';
 import { CoordinateBridge } from './bridge';
-import type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeIndexSummary } from './bridge';
+import type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeIndexSummary,
+    BridgeVerification } from './bridge';
 import { DiagnosticSummary, DiagnosticsCollector } from './diagnostics';
 import { PresentationAllowances, allowancesOf, capText, utf8Length } from './limits';
 import { PlaygroundCode, codeText } from './codes';
 import { EngineModule, isEngineModule } from './engine';
+import { SelectionController } from './selection';
+import type { InteractionOutcome, SelectionCounters, SelectionSummary } from './selection';
 
 /**
  * An engine finding bounded for display (R1 F06).
@@ -96,6 +99,19 @@ export class EditorSession {
      */
     private readonly bridge: CoordinateBridge;
 
+    /**
+     * P.2c WP2: the canonical selection owner. The session owns it, so there is exactly one authoritative interaction
+     * selection per browser session, qualified by the snapshot and projection generations this session is presenting.
+     */
+    private readonly selection: SelectionController;
+
+    /**
+     * The host's DOM insertion for a projection this session created. The session never touches the page itself, so a
+     * controlled projection recovery has to ask the host to place the root it just made; without that, the recovered
+     * projection is off-page and every coordinate in it is refused as outside the projected root.
+     */
+    private painter: ((root: HTMLElement | null) => void) | null = null;
+
     private snapshot: Snapshot | null = null;
     private snapshotGeneration = 0;
     private initialized = false;
@@ -121,6 +137,19 @@ export class EditorSession {
         this.diagnostics = new DiagnosticsCollector(this.allowances);
         this.renderer = new FlowRenderer(this.allowances);
         this.bridge = new CoordinateBridge(this.engine, this.renderer, this.allowances);
+        this.selection = new SelectionController(this.engine, {
+            snapshot: () => this.snapshot,
+            snapshotGeneration: () => this.snapshotGeneration,
+            projectionGeneration: () => this.renderer.projectionId(),
+            ownershipOf: (node) => this.renderer.provenanceOf(node) !== null
+                ? 'owned'
+                : this.renderer.wasEverStamped(node) ? 'stale' : 'foreign',
+            mapDomPosition: (node, domOffset, affinity) =>
+                this.domPositionForSelection(node, domOffset, affinity),
+            mapLogicalPosition: (container, offset, affinity) =>
+                this.logicalPositionForSelection(container, offset, affinity),
+            recoverProjection: () => this.recoverProjection(),
+        });
     }
 
     /**
@@ -210,6 +239,9 @@ export class EditorSession {
         // R1 F03: prepare, then commit. The candidate snapshot is projected *before* anything about the session changes,
         // so a presentation refusal cannot adopt a document it has decided not to show, and it cannot disturb the
         // projection that is already in force. There is no rollback path because nothing is adopted speculatively.
+        // P.2c WP1 (plan §11 PR-02): the projection observer is detached for the whole render window and re-attached by
+        // the `bridge.attach()` below, which is what makes an observer record a change this layer did not author.
+        this.bridge.suspendProjectionObserver();
         const render = this.renderer.render(created.snapshot);
         if (!render.ok) {
             // Nothing moved: the owned snapshot, its generation, the projection generation, the projected root and
@@ -233,6 +265,11 @@ export class EditorSession {
         // there is no interval in which the session holds a document the page is not showing. The coordinate index
         // for the new projection is built as part of the same commit; if it is refused, the projection is still
         // adopted and still readable, and only coordinate conversion reports the refusal (P.2b section 8).
+        // P.2c WP2 (plan §2.3): the selection belonging to the superseded snapshot is released *before* the new
+        // generation is published, so there is no interval in which the controller holds a selection that belongs to a
+        // document the session no longer has. A refused open never reaches here, which is what preserves the caller's
+        // current valid selection across a refused replacement.
+        this.selection.release();
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
         this.bridge.attach(created.snapshot, render);
@@ -267,7 +304,10 @@ export class EditorSession {
      * Re-project the current snapshot without re-reading any input.
      *
      * Used when the host needs a fresh projection - after the page changed around it, or when the inspector wants a
-     * new set of handles. The snapshot generation does not move; the projection generation does.
+     * new set of handles. The snapshot generation does not move; the projection generation does. This is the controlled
+     * projection-recovery primitive of P.2c WP1: it takes no input, cannot change the accepted snapshot, and replaces
+     * the projection and its coordinate index as one commit, so a caller that finds the projection invalid recovers it
+     * and then re-reads the coordinate it needs.
      */
     render(): RenderOutcome | null {
         if (this.disposed) {
@@ -276,11 +316,16 @@ export class EditorSession {
         if (this.snapshot === null) {
             return null;
         }
+        this.bridge.suspendProjectionObserver();
         const outcome = this.renderer.render(this.snapshot);
         // A successful refresh retires the previous projection's handles and coordinate index; a refused refresh
         // leaves both exactly as they were, because nothing was adopted.
         if (outcome !== null && outcome.ok) {
             this.bridge.attach(this.snapshot, outcome);
+            // P.2c WP2: the projection generation moved, so any selection captured against the previous projection is
+            // obsolete immediately. It is released rather than re-qualified, because re-qualifying it would mean
+            // inventing a coordinate the browser never supplied.
+            this.selection.releaseForProjection();
         }
         return outcome;
     }
@@ -343,6 +388,67 @@ export class EditorSession {
     /** P.2b: the scalar shape of the current coordinate index, including its aggregate accounting inventory. */
     coordinateIndexSummary(): BridgeIndexSummary | null {
         return this.bridge.indexSummary();
+    }
+
+    /**
+     * P.2c WP1: register the host's DOM insertion.
+     *
+     * The session never touches the page, so a controlled projection recovery has to ask the host to place the root it
+     * just made. Without a painter, recovery still replaces the projection and its index, but the root stays off-page
+     * and the bridge's accepted on-page check then refuses every coordinate in it.
+     */
+    setProjectionPainter(painter: (root: HTMLElement | null) => void): void {
+        this.painter = painter;
+    }
+
+    /**
+     * P.2c WP2: attach the `selectionchange` and `keydown` listeners to the projection's owner document.
+     *
+     * The document rather than the root: `selectionchange` is only delivered on the document, and the projection is not
+     * contenteditable, so a root-level key listener would never fire while the page's focus is on the body.
+     */
+    attachSelection(document: Document): boolean {
+        if (this.disposed) {
+            return false;
+        }
+        this.selection.attach(document);
+        return true;
+    }
+
+    /** P.2c WP3: capture the browser's current selection as the canonical selection. */
+    selectionCapture(): InteractionOutcome {
+        return this.selection.capture();
+    }
+
+    /** P.2c WP4: write the canonical selection back to the current projection. */
+    selectionRestore(): InteractionOutcome {
+        return this.selection.restore();
+    }
+
+    /** P.2c WP5: one keyboard caret navigation. */
+    selectionNavigate(key: string, shift: boolean): InteractionOutcome {
+        return this.selection.navigate(key, shift);
+    }
+
+    /** P.2c WP6: the bounded selection inspector record. */
+    selectionSummary(): SelectionSummary {
+        return this.selection.summary();
+    }
+
+    /** P.2c WP6: the controller's counters, so a host can show that repeated interaction retains no state. */
+    selectionCounters(): SelectionCounters {
+        return this.selection.countersSummary();
+    }
+
+    /**
+     * P.2c WP1: the projection-integrity accounting line.
+     *
+     * Section 10 of the plan reports verification work separately from charged, reserved and delegated work, so a host
+     * can show what one generation's drain and text comparisons cost without folding them into the conversion totals.
+     * The record belongs to a single projection generation and every field is a bounded scalar.
+     */
+    projectionVerification(): BridgeVerification {
+        return this.bridge.verificationSummary();
     }
 
     /**
@@ -410,11 +516,50 @@ export class EditorSession {
             return false;
         }
         this.disposed = true;
+        // P.2c WP2: the listeners and the retained selection go away with the session, so a disposed session cannot
+        // keep a document alive through a selection closure any more than it can through a snapshot reference.
+        this.selection.dispose();
         this.bridge.detach();
         this.renderer.dispose();
         this.diagnostics.clear();
         this.snapshot = null;
         this.diagnostics.record('session-dispose', null, 'session disposed', this.snapshotGeneration, this.renderer.projectionId());
+        return true;
+    }
+
+    /**
+     * P.2c WP3: the bridge seam for a selection endpoint, from the browser's side.
+     *
+     * The affinity arrives as a plain string because that is how the engine types `DocumentPosition.affinity`, and it is
+     * passed through without a default: the bridge is the single authority for the affinity vocabulary and refuses a
+     * spelling it does not define, so an unknown affinity can never be silently relocated to one the bridge does define.
+     */
+    private domPositionForSelection(node: Node, domOffset: number, affinity: string): BridgeCoordinate | BridgeRefusal {
+        return this.bridge.mapDomPosition(node, domOffset, affinity);
+    }
+
+    /** P.2c WP3: the bridge seam for a selection endpoint, from the canonical side. See `mapLogicalPosition`. */
+    private logicalPositionForSelection(container: SnapshotAddress, offset: number, affinity: string):
+        BridgeCoordinate | BridgeRefusal {
+        return this.bridge.mapLogicalPosition(this.snapshot, container, offset, affinity);
+    }
+
+    /**
+     * P.2c WP1: the controller's one controlled projection recovery.
+     *
+     * `render()` re-projects the accepted snapshot without re-reading any input, so the snapshot is preserved and mutated
+     * DOM content is never imported into it. The painter then places the new root on the page, which is what makes the
+     * recovered coordinates addressable again; without a painter the recovery still retires the old projection, and the
+     * bridge's accepted on-page check refuses coordinates in a root that is not on the page.
+     */
+    private recoverProjection(): boolean {
+        const outcome = this.render();
+        if (outcome === null || !outcome.ok) {
+            return false;
+        }
+        if (this.painter !== null) {
+            this.painter(outcome.root);
+        }
         return true;
     }
 

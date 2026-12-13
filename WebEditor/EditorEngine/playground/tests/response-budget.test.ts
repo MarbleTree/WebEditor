@@ -10,7 +10,8 @@
 // budget checked only with the helper that implements it cannot discover that the helper is wrong.
 
 import { describe, beforeEach, afterEach, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition } from '../../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition, createPosition,
+    normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection } from '../../src/index';
 import { wePlaygroundAttach, wePlaygroundCommand } from '../src/index';
 import {
     DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,
@@ -19,7 +20,9 @@ import {
 import { PlaygroundHost, fitFindingsList, fitTextResponse, fitProbeReport, OUTCOME_WRAPPER_BYTES } from '../src/host';
 
 const ENGINE_URL = '../../src/index';
-const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition };
+// The engine module the host is injected with, including the P.2c navigation and selection surface (plan §11 PR-01).
+const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
+    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection };
 const BUDGET = DEFAULT_ALLOWANCES.maxInteropResponseBytes;
 
 /** How much of the canonical text the export response may show. The downloaded file is never cut. */

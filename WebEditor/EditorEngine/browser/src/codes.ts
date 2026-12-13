@@ -55,6 +55,13 @@ export const PLAYGROUND_CODES = [
     // affinity, an offset inside a surrogate pair, or a child index beyond the projected child count (plan §4.2 CC-01,
     // CC-02, CC-14).
     'invalidPosition',
+    // P.2c: a retained canonical selection qualified by a snapshot or projection generation that is no longer current
+    // (plan §2.4). The selection is dropped and reported unavailable; no caret is fabricated in its place.
+    'selectionStale',
+    // P.2c: a navigation key whose semantics the accepted engine and browser capabilities do not establish - up, down,
+    // visual Home/End, bidirectional and platform word navigation (plan §5.3). Refused by name rather than approximated
+    // with logical offsets.
+    'navigationUnsupported',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];
