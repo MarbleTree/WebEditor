@@ -12,8 +12,8 @@ in the repository at `milestones/WE-M1.4-P.2c-R1-Directive.md`
 `urn:djson:schema:v2:r0.4:profile:m1-flow`
 **Canonical engine artifact:** unchanged — 389 556 bytes, SHA-256
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`
-**Status:** **implementation complete and verified locally; submitted for architectural review.** Linux CI is recorded
-by the CI transcription commit that follows the pushed head (§12). **P.3, P.4, WE-M1.5 and WE-M1.6 remain
+**Status:** **implementation complete, verified locally and green on Linux CI run 102 (`49076930643`) on the pushed
+head; submitted for architectural review** — see §12. **P.3, P.4, WE-M1.5 and WE-M1.6 remain
 unauthorized**, and R1 does not continue automatically into P.3.
 
 ---
@@ -305,10 +305,18 @@ assertion. No inherited refusal code, reason or bound was otherwise altered.
 
 ## 12. Linux CI
 
-The run on the pushed head cannot be recorded by the commit that is pushed, so it is recorded by the **CI transcription
-commit** that follows it, which amends this section, `milestones/WE-M1.4-P-VerificationPlan.md` §16.7 and the migration
-log entry. The pushed head is this report's commit; the pipeline is the same one that verified P.2c (Linux
-`ubuntu-24.04`, full local matrix reproduced on the runner).
+Both R1 commits were pushed in one push, so **run 102 (`49076930643`)** on head **`4601aaee5d09382e33ffd944570c4385e7618b46`**
+(this report's commit) is the single run that verifies the combined head, and the implementation commit
+`5647f79a1497359371d324e7d4141e4cb2d2a831` has no run of its own — the same situation P.2c had with run 99. The run
+concluded **success** on `ubuntu-24.04`, attempt 1, started 2026-12-13T06:29:59Z and completed 2026-12-13T06:35:00Z on
+the workflow that verified every earlier P-arc checkpoint (`.github/workflows/we-m1-toolchain.yml`, "WE-M1 toolchain
+verification"). The `engine` job is green through the strict TypeScript check, the engine build, upstream fixture
+provenance, the Vitest unit run, the Playwright browser smoke tests and the live Blazor host interop test; the `host`
+job is green through the dev-tooling build and publish, the .NET test run, the **Playground browser integration tests**
+(06:33:03 → 06:34:53, about 1 min 50 s for the 70 specs) and the **default-production isolation** step.
+
+This record is written by the **CI transcription commit** that follows the pushed head, because a commit cannot record
+its own run; it amends this section, `milestones/WE-M1.4-P-VerificationPlan.md` §16.7 and the migration log entry.
 
 ---
 
@@ -354,6 +362,6 @@ stated.
 7. **Canonical engine unchanged** — 389 556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. ✔
 8. **Development tooling isolated from default production publication** — §10. ✔
 9. **Implementation and documentation committed and pushed** — implementation `5647f79a1497359371d324e7d4141e4cb2d2a831`,
-   this report's commit follows; Linux CI recorded by the transcription commit. ✔ (pending the transcription commit)
+   this report's commit `4601aaee5d09382e33ffd944570c4385e7618b46` follows, green on Linux CI run 102. ✔
 
 **WE-M1.4-P.2c-R1 is submitted for architectural review. P.3 is not started.**

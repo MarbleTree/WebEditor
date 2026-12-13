@@ -848,5 +848,9 @@ preserved, and the isolation check confirms `/playground`, `/js/browser/index.mj
 
 ### 16.7 Linux CI
 
-Recorded after the push in a follow-up transcription commit, since a commit cannot record its own run; the run identity and
-job detail are in `WE-M1.4-P.2c-R1-Completion.md` §12.
+Recorded after the push in a follow-up transcription commit, since a commit cannot record its own run. **Run 102
+(`49076930643`)** on head **`4601aaee5d09382e33ffd944570c4385e7618b46`** concluded **success** on `ubuntu-24.04` attempt
+1, with the `engine` job green through the strict type check, the engine build, fixture provenance, the Vitest unit run,
+the Playwright browser smoke tests and the live Blazor host interop test, and the `host` job green through the dev-tooling
+build and publish, the .NET test run, the **Playground browser integration tests** (about 1 min 50 s for the 70 specs) and
+the **default-production isolation** step. The full job detail is in `WE-M1.4-P.2c-R1-Completion.md` §12.
