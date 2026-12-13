@@ -255,6 +255,7 @@ used at WE-M1.4-P.2b-R1 and at CP0.
 | 97 (`48965473779`) | `3bbeae8e957f63cb021f6ae8b4af951324cf0323` | **success** — the accepted CP0 baseline this checkpoint starts from |
 | 98 (`48966555630`) | `ad80cd60afcd3205633e3c744e443023b20a5c88` | **success** — the acceptance head |
 | **99 (`49046460059`)** | `9db9ed5c5bb0dd369431cbab0ca6c4037224d7f8` | **success** — attempt 1 on `ubuntu-24.04`, completed 2026-12-13T00:41:02Z |
+| **100 (`49049762465`)** | `075c9a7efa4365963e00d503962cba01e951be74` | **success** — the CI transcription head, completed 2026-12-13T01:17:15Z, so the pushed `master` tip is green |
 
 Both P.2c commits were pushed in one push, so **run 99 is the single run that verifies the combined head** and the
 implementation commit `af23a422b2f6ed87f09a6f42302ed63c535afbf6` has no run of its own — the same situation CP0 had with
