@@ -336,6 +336,23 @@ describe('FlowRenderer projection shape', () => {
         }
     });
 
+    test('the empty-block caret affordance is given a box a real user can aim at', () => {
+        // R1-06 (TD-68): an empty paragraph must present a caret affordance a real user can click. The affordance keeps
+        // its presentation-only shape - no authored or invented character, no children - and gains its hit area from the
+        // renderer-owned stylesheet, so neither the coordinate mapping nor the node ledger changes.
+        const rule = RENDERER_STYLESHEET.split('\n').find((line) => line.startsWith('.we-caret{')) ?? '';
+        expect(rule.includes('display:inline-block')).toBe(true);
+        expect(rule.includes('width:')).toBe(true);
+        expect(rule.includes('height:')).toBe(true);
+
+        const { renderer, root } = projected(FLOW);
+        const affordance = (root.firstElementChild as HTMLElement).children[1].children[0] as HTMLElement;
+        expect(affordance.className).toBe('we-caret');
+        expect(affordance.textContent).toBe('');
+        expect(affordance.children.length).toBe(0);
+        renderer.dispose();
+    });
+
     test('refuses projection work beyond the node allowance before building anything', () => {
         const made = snapshotOf(FLOW);
         const renderer = new FlowRenderer({ maxProjectedNodes: 2 });

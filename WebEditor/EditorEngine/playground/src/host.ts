@@ -304,9 +304,12 @@ export interface SelectionReport {
     recoveries: number;
     /** WP1: the projection-integrity line, reported separately from charged, reserved and delegated work. */
     verificationDrainRecords: number;
+    verificationPreparationRuns: number;
+    verificationPreparationTextUnits: number;
+    verificationPreparationStructuralChecks: number;
+    verificationProofReuses: number;
     verificationTextComparisons: number;
-    verificationMemoHits: number;
-    verificationMemoMisses: number;
+    verificationIntegrityProved: boolean;
     verificationObserverAttached: boolean;
     verificationMutationDetected: boolean;
     /** R1 F06: serialized size of this report as published, including the envelope around it. */
@@ -877,9 +880,12 @@ export class PlaygroundHost {
             navigationRefusals: 0,
             recoveries: 0,
             verificationDrainRecords: 0,
+            verificationPreparationRuns: 0,
+            verificationPreparationTextUnits: 0,
+            verificationPreparationStructuralChecks: 0,
+            verificationProofReuses: 0,
             verificationTextComparisons: 0,
-            verificationMemoHits: 0,
-            verificationMemoMisses: 0,
+            verificationIntegrityProved: false,
             verificationObserverAttached: false,
             verificationMutationDetected: false,
             responseBytes: 0,
@@ -954,9 +960,12 @@ export class PlaygroundHost {
         // which is how a developer can see that a long run of caret movements is not re-scanning the whole text.
         const verification = this.session.projectionVerification();
         report.verificationDrainRecords = verification.drainRecords;
+        report.verificationPreparationRuns = verification.preparationRuns;
+        report.verificationPreparationTextUnits = verification.preparationTextUnits;
+        report.verificationPreparationStructuralChecks = verification.preparationStructuralChecks;
+        report.verificationProofReuses = verification.proofReuses;
         report.verificationTextComparisons = verification.textComparisons;
-        report.verificationMemoHits = verification.memoHits;
-        report.verificationMemoMisses = verification.memoMisses;
+        report.verificationIntegrityProved = verification.integrityProved;
         report.verificationObserverAttached = verification.observerAttached;
         report.verificationMutationDetected = verification.mutationDetected;
 

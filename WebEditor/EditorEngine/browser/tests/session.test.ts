@@ -9,15 +9,16 @@
 // the actual canonical boundary rather than a stand-in.
 
 import { describe, test, expect } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, createPosition, normalizePosition,
-    moveCursor, createSelection, getSelectionRange, collapseSelection } from '../../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
+    createSelection, collapseSelection } from '../../src/index';
 import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
 
-// The full capability surface P.2c's engine proof requires (plan §11 PR-01).
+// The capability surface P.2c's engine proof requires (plan §11 PR-01, R1-05): only the entry points the browser
+// layer actually calls are claimed.
 const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
-    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection };
+    moveCursor, createSelection, collapseSelection };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',

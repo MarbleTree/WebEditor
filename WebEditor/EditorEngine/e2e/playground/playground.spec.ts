@@ -1592,14 +1592,21 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
         });
         expect(replaced.data).toBe('X'.repeat(replaced.length));
 
+        // R1-02 supersedes the reason this case used to assert. The generation's own observer is attached from the
+        // moment the projection is published, and the bridge drains its pending records before any coordinate work,
+        // so the tampering is caught as a sticky generation invalidation before a single character is compared: the
+        // refusal is the mutation itself rather than the text mismatch it would have caused. The deterministic
+        // comparison of the projected text against the canonical text is still the second line of defence, and the
+        // bridge suite is where it is proven on its own - see the same-length mutation cases there.
         const forward = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}'));
         expect(forward.ok).toBe(false);
         expect(forward.code).toBe('playground.projectionStale');
-        expect(forward.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+        expect(forward.reason).toBe('the projection changed after this generation was published: projection-mutation-detected');
 
+        // The invalidation is sticky: the generation stays refused for the rest of its life, in this direction too.
         const back = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":5,"affinity":"downstream"}'));
         expect(back.code).toBe('playground.projectionStale');
-        expect(back.reason).toBe('the projected text no longer matches the canonical text the index recorded: run-text-content-diverged');
+        expect(back.reason).toBe('the projection changed after this generation was published: projection-mutation-detected');
 
         // The page still shows the tampering - the bridge refuses to use it, it does not silently restore it - and the
         // canonical document the page offers for download is exactly what it was before.

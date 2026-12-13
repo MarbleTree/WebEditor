@@ -13,14 +13,14 @@
 // New tests are additive: nothing in this file replaces an inherited assertion.
 
 import { describe, test, expect, afterEach } from 'vitest';
-import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, createPosition,
-    normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection } from '../../src/index';
-import { EditorSession, EngineModule, BridgeAffinity } from '../src/index';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
+    createSelection, collapseSelection } from '../../src/index';
+import { EditorSession, EngineModule, BridgeAffinity, InteractionOutcome } from '../src/index';
 import { SnapshotAddress } from '../../src/traversal/types';
 
 const ENGINE: EngineModule = {
     loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
-    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection,
+    moveCursor, createSelection, collapseSelection,
 };
 
 function flowDocument(blocks: object[]): string {
@@ -180,6 +180,23 @@ function reprojectAlongside(session: EditorSession): void {
         throw new Error('the re-projection must produce a root');
     }
     container.appendChild(outcome.root);
+}
+
+/**
+ * Run one controller operation while the browser itself refuses the selection write. The own property shadows the
+ * prototype method only for the duration of the call, so the injection cannot leak into a later assertion; this is the
+ * R1-04 case where `setBaseAndExtent` throws after both endpoints were validated.
+ */
+function withRejectedWrite(operation: () => InteractionOutcome): InteractionOutcome {
+    const selection = native();
+    (selection as unknown as { setBaseAndExtent: () => never }).setBaseAndExtent = () => {
+        throw new DOMException('the browser rejected the endpoints', 'IndexSizeError');
+    };
+    try {
+        return operation();
+    } finally {
+        delete (selection as unknown as { setBaseAndExtent: unknown }).setBaseAndExtent;
+    }
 }
 
 afterEach(() => {
@@ -436,8 +453,11 @@ describe('WE-M1.4-P.2c WP3 native selection capture', () => {
         expect(interior.diagnostic!.boundScale).toBe('utf16-run-relative');
         expect(interior.diagnostic!.lowerBound).toBe(1);
         expect(interior.diagnostic!.upperBound).toBe(3);
-        // The refusal is not a partial publication: the caret at offset 2 is still the current selection.
-        expect(session.selectionSummary().anchorOffset).toBe(2);
+        // Inherited assertion, updated (R1-03): a native endpoint the bridge cannot map invalidates the active selection
+        // rather than leaving the previous caret active. The refusal published no partial selection, and no unmappable
+        // selection is retained as active state.
+        expect(session.selectionSummary().available).toBe(false);
+        expect(session.selectionSummary().anchorOffset).toBe(0);
     });
 
     test('a selection outside the editor is refused as a whole and left to the browser', () => {
@@ -494,12 +514,13 @@ describe('WE-M1.4-P.2c WP3 native selection capture', () => {
         const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
 
         // Offset 0 has no upstream meaning and offset 5 has no downstream meaning; the policy names the same boundary
-        // with the only affinity that is legal for it, and an interior boundary takes the browser's own intent.
+        // with the only affinity that is legal for it. R1-05: an interior endpoint takes the downstream default, and affinity
+        // is never derived from the selection's direction, so a backward drag's interior anchor is downstream too.
         const cases: [number, number, string, string][] = [
             [0, 0, 'downstream', 'a caret at the container start'],
             [5, 5, 'upstream', 'a caret at the container end'],
             [1, 4, 'downstream', 'a forward drag'],
-            [4, 1, 'upstream', 'a backward drag'],
+            [4, 1, 'downstream', 'a backward drag'],
         ];
         for (const [anchorOffset, focusOffset, expected, label] of cases) {
             native().setBaseAndExtent(text, anchorOffset, text, focusOffset);
@@ -635,8 +656,14 @@ describe('WE-M1.4-P.2c WP4 native selection restoration', () => {
         document.dispatchEvent(new Event('selectionchange'));
 
         const after = session.selectionCounters();
+        // Inherited assertion, updated (R1-04): the stale token is discarded, which releases the retired projection's
+        // references, and the current native selection is then evaluated. The event is still never treated as a write of
+        // this generation, so nothing restores or recovers.
         expect(after.staleSelfEvents).toBe(before.staleSelfEvents + 1);
+        // The evaluation the stale token is followed by is a capture of the browser's current selection, and the browser is
+        // still holding an endpoint in the retired projection, so that capture is refused rather than published.
         expect(after.captures).toBe(before.captures);
+        expect(after.captureRefusals).toBe(before.captureRefusals + 1);
         expect(after.externalEvents).toBe(before.externalEvents);
         expect(after.recoveries).toBe(0);
 
@@ -704,15 +731,16 @@ describe('WE-M1.4-P.2c WP5 keyboard caret navigation', () => {
         expect(session.selectionCapture().ok).toBe(true);
         const forward = session.selectionNavigate('ArrowRight', false);
         expect(forward.ok).toBe(true);
-        // The caret goes to the ordered end, then one unit forward: 4 then 5.
+        // Inherited assertion, updated (R1-05): Right collapses a noncollapsed selection onto its ordered end and stops
+        // there; it does not move an additional grapheme after collapsing.
         expect(forward.selection!.collapsed).toBe(true);
-        expect(forward.selection!.anchor.offset).toBe(5);
+        expect(forward.selection!.anchor.offset).toBe(4);
 
         native().setBaseAndExtent(text, 1, text, 4);
         expect(session.selectionCapture().ok).toBe(true);
         const backward = session.selectionNavigate('ArrowLeft', false);
         expect(backward.ok).toBe(true);
-        expect(backward.selection!.anchor.offset).toBe(0);
+        expect(backward.selection!.anchor.offset).toBe(1);
     });
 
     test('movement is grapheme-safe across supplementary characters and combining marks', () => {
@@ -861,5 +889,235 @@ describe('WE-M1.4-P.2c WP1 projection integrity through interaction', () => {
         expect(Object.keys(counters).length).toBe(11);
         // Read-only interaction: the canonical bytes never moved.
         expect(session.exportCanonical().text).toBe(before);
+    });
+});
+
+// ------------------------------------------------------------------ R1 interaction foundation corrections
+
+describe('WE-M1.4-P.2c-R1 selection ownership, event ownership and affinity corrections', () => {
+    // ------------------------------------------------------------- R1-03 ownership
+
+    test('a refused navigation clears a selection whose native representation no longer matches', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 0, text, 0);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        // The browser moved its own caret; no event is dispatched, so the controller has not re-read it and still holds
+        // the caret at offset 0.
+        native().setBaseAndExtent(text, 2, text, 2);
+
+        const refused = session.selectionNavigate('ArrowLeft', false);
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostic!.code).toBe('positionUnmappable');
+        // R1-03: the previous selection survives a refused navigation only while its native representation and generation
+        // remain valid. The browser is no longer showing it, so it is cleared rather than published as active state.
+        expect(session.selectionSummary().available).toBe(false);
+        expect(session.selectionSummary().retained).toBe(false);
+        expect(session.selectionCounters().navigations).toBe(0);
+        expect(session.selectionCounters().navigationRefusals).toBe(1);
+    });
+
+    test('a controlled recovery revalidates the selection instead of carrying it over', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        const canonical = session.exportCanonical().text;
+
+        text.nodeValue = 'Hello!';
+        const refused = session.selectionCapture();
+        expect(refused.ok).toBe(false);
+        expect(session.selectionCounters().recoveries).toBe(1);
+        // The retained selection was revalidated against the recovered projection, and the browser is no longer holding
+        // it there, so what is published is that no selection is available - not the retired projection's caret.
+        expect(session.selectionSummary().available).toBe(false);
+        expect(session.exportCanonical().text).toBe(canonical);
+
+        // The same logical coordinate is addressable again, and the selection is re-established from the browser's current
+        // state rather than from anything this layer kept.
+        const recovered = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(recovered, 2, recovered, 2);
+        const recaptured = session.selectionCapture();
+        expect(recaptured.ok).toBe(true);
+        expect(recaptured.selection!.anchor.offset).toBe(2);
+        expect(recaptured.selection!.projectionGeneration).toBe(session.summary().projectionGeneration);
+    });
+
+    // ------------------------------------------------------------- R1-04 event ownership
+
+    test('a mismatching token is cleared before the external selection is reconciled', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        expect(session.selectionRestore().ok).toBe(true);
+        const before = session.selectionCounters();
+
+        // The browser moved the caret somewhere else, so the token this controller wrote does not describe what the page
+        // now shows.
+        native().setBaseAndExtent(text, 3, text, 3);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        const after = session.selectionCounters();
+        expect(after.selfEvents).toBe(before.selfEvents);
+        expect(after.externalEvents).toBe(before.externalEvents + 1);
+        expect(after.captures).toBe(before.captures + 1);
+        expect(after.recoveries).toBe(0);
+        expect(session.selectionSummary().anchorOffset).toBe(3);
+
+        // The token was released rather than left behind: the next event is classified on its own merits.
+        document.dispatchEvent(new Event('selectionchange'));
+        expect(session.selectionCounters().externalEvents).toBe(after.externalEvents + 1);
+    });
+
+    test('a rejected restoration keeps the previous selection only while it is still valid', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        expect(session.selectionRestore().ok).toBe(true);
+        const before = session.selectionCounters();
+
+        const refused = withRejectedWrite(() => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        // The resulting native selection was verified before any canonical state was published: the write never landed,
+        // and the previous selection is still exactly what the browser is showing, so it is retained.
+        expect(refused.diagnostic!.code).toBe('positionUnmappable');
+        expect(refused.diagnostic!.reason).toContain('retained');
+        expect(session.selectionSummary().available).toBe(true);
+        expect(session.selectionSummary().anchorOffset).toBe(2);
+        expect(native().anchorOffset).toBe(2);
+        expect(session.selectionCounters().restores).toBe(before.restores);
+        expect(session.selectionCounters().restoreRefusals).toBe(before.restoreRefusals + 1);
+    });
+
+    test('a rejected restoration with nothing valid left publishes selection unavailable', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        expect(session.selectionRestore().ok).toBe(true);
+
+        // The browser has since moved the caret, so the previous selection is no longer what the page shows.
+        native().setBaseAndExtent(text, 3, text, 3);
+
+        const refused = withRejectedWrite(() => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostic!.code).toBe('selectionStale');
+        expect(refused.diagnostic!.operation).toBe('restore');
+        expect(refused.diagnostic!.reason).toContain('selection unavailable');
+        expect(session.selectionSummary().available).toBe(false);
+        expect(session.selectionSummary().retained).toBe(false);
+        // No fabricated selection was published, and the browser was left with the caret it already had.
+        expect(native().anchorOffset).toBe(3);
+    });
+
+    test('duplicated and coalesced self events stay harmless', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        expect(session.selectionRestore().ok).toBe(true);
+        const canonical = session.exportCanonical().text;
+        const before = session.selectionCounters();
+
+        // A browser may deliver one, several or none of the events its own write caused, and may deliver them late.
+        for (let index = 0; index < 5; index += 1) {
+            document.dispatchEvent(new Event('selectionchange'));
+        }
+
+        const after = session.selectionCounters();
+        expect(after.selfEvents).toBe(before.selfEvents + 1);
+        // The rest are re-read from the live DOM. Re-reading the same caret is idempotent: it cannot restore, recover
+        // or move anything, so a burst of events costs no growth in retained state.
+        expect(after.recoveries).toBe(0);
+        expect(after.restores).toBe(before.restores);
+        expect(after.captures).toBe(before.captures + 4);
+        expect(session.selectionSummary().anchorOffset).toBe(2);
+        expect(session.selectionSummary().focusOffset).toBe(2);
+        expect(native().anchorOffset).toBe(2);
+        expect(session.exportCanonical().text).toBe(canonical);
+    });
+
+    // ------------------------------------------------------------- R1-05 affinity and keyboard
+
+    test('equivalent native representations give one canonical position and affinity', () => {
+        const { session } = stage(HELLO);
+        const root = session.projectedRoot()!;
+        const paragraphElement = at(root, [0, 0]);
+        const runElement = at(root, [0, 0, 0]);
+        const text = at(root, [0, 0, 0, 0]);
+
+        // The same caret at the end of the only run, spelled three ways the browser may spell it, and the same caret at
+        // the start of the paragraph spelled two ways. R1-05: affinity comes from the boundary, never from the gesture.
+        const cases: [Node, number, Node, number, number, string][] = [
+            [text, 5, runElement, 1, 5, 'upstream'],
+            [text, 5, paragraphElement, 1, 5, 'upstream'],
+            [text, 0, paragraphElement, 0, 0, 'downstream'],
+            [text, 0, runElement, 0, 0, 'downstream'],
+        ];
+        for (const [first, firstOffset, second, secondOffset, offset, affinity] of cases) {
+            native().setBaseAndExtent(first, firstOffset, first, firstOffset);
+            const byText = session.selectionCapture();
+            if (!byText.ok) {
+                throw new Error('a text-node caret must capture: ' + byText.diagnostic!.code + ' ' + byText.diagnostic!.reason);
+            }
+            native().setBaseAndExtent(second, secondOffset, second, secondOffset);
+            const byElement = session.selectionCapture();
+            if (!byElement.ok) {
+                throw new Error('an element-boundary caret must capture: ' + byElement.diagnostic!.code + ' '
+                    + byElement.diagnostic!.reason);
+            }
+            for (const captured of [byText, byElement]) {
+                expect(captured.selection!.anchor.offset).toBe(offset);
+                expect(captured.selection!.anchor.affinity).toBe(affinity);
+            }
+        }
+    });
+
+    test('Shift plus ArrowRight moves the focus endpoint and keeps the anchor', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 1, text, 3);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const extended = session.selectionNavigate('ArrowRight', true);
+        expect(extended.ok).toBe(true);
+        expect(extended.selection!.anchor.offset).toBe(1);
+        expect(extended.selection!.focus.offset).toBe(4);
+        expect(extended.selection!.direction).toBe('forward');
+        expect(extended.selection!.collapsed).toBe(false);
+        expect(native().anchorOffset).toBe(1);
+        expect(native().focusOffset).toBe(4);
+
+        const reduced = session.selectionNavigate('ArrowLeft', true);
+        expect(reduced.ok).toBe(true);
+        expect(reduced.selection!.anchor.offset).toBe(1);
+        expect(reduced.selection!.focus.offset).toBe(3);
+        expect(native().focusOffset).toBe(3);
+    });
+
+    test('a key press is not intercepted while the caret belongs to something else', () => {
+        const { session } = stage(HELLO);
+        const outside = document.createElement('p');
+        outside.textContent = 'elsewhere on the page';
+        document.body.appendChild(outside);
+        native().setBaseAndExtent(outside.firstChild!, 0, outside.firstChild!, 0);
+        const before = session.selectionCounters();
+
+        // R1-05: editor ownership is verified before a keyboard event is intercepted. The page keeps its own behaviour,
+        // so the dispatch is not cancelled and no navigation is attempted.
+        expect(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))).toBe(true);
+        expect(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }))).toBe(true);
+
+        const after = session.selectionCounters();
+        expect(after.navigations).toBe(before.navigations);
+        expect(after.navigationRefusals).toBe(before.navigationRefusals);
+        expect(session.selectionSummary().available).toBe(false);
+        expect(native().anchorNode).toBe(outside.firstChild!);
+        outside.remove();
     });
 });

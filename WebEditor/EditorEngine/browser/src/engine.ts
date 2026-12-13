@@ -10,10 +10,10 @@
 // artifact carries no engine code and no engine import at all.
 
 import type { DocumentModel } from '../../src/model/kinds';
-import type { LoadResult, PositionOptions, NormalizeOptions, MoveOptions, CollapseOptions } from '../../src/api';
+import type { LoadResult, MoveOptions, CollapseOptions } from '../../src/api';
 import type { SnapshotResult, Snapshot } from '../../src/snapshot/snapshot';
 import type {
-    PositionContextResult, PositionResult, NormalizationResult, SelectionResult, RangeResult,
+    PositionContextResult, PositionResult, SelectionResult,
     DocumentPosition, DocumentSelection,
 } from '../../src/selection/types';
 
@@ -42,22 +42,21 @@ export interface EngineModule {
      */
     resolvePosition(snapshot: Snapshot, position: unknown): PositionContextResult;
 
-    // P.2c: the six published position, selection and navigation entry points the selection controller uses. They are
+    // P.2c: the four published position, selection and navigation entry points the selection controller calls. They are
     // already exported by the pinned engine artifact, so this is a browser-layer declaration of an existing capability
     // and not an engine change: the declarations are type-only, the shipped browser artifact still carries no engine
-    // import, and the engine bundle stays byte-identical (plan §5.5, §11 PR-01).
-    /** Take a logical position in one of this snapshot's text-bearing containers. */
-    createPosition(snapshot: Snapshot, options: PositionOptions | null): PositionResult;
-    /** Snap a logical position onto a caret boundary in an explicit direction. Opt-in; never used by capture. */
-    normalizePosition(snapshot: Snapshot, position: DocumentPosition,
-        options: NormalizeOptions | null): NormalizationResult;
+    // import, and the engine bundle stays byte-identical (plan §5.5, §11 PR-01, R1-05).
+    //
+    // R1-05 keeps this list honest in both directions. `normalizePosition` is deliberately absent: it relocates a
+    // coordinate rather than reporting whether the coordinate supplied may be used, and P.2c never uses it as a fallback
+    // (CC-16). `createPosition` and `getSelectionRange` are absent because no browser-layer call site uses them - a
+    // capability the layer does not exercise must not be claimed, or an engine missing it would be accepted and then
+    // fail somewhere unrelated.
     /** Move the caret by extended grapheme clusters, across atomic occurrences and container boundaries. */
     moveCursor(snapshot: Snapshot, position: DocumentPosition, direction: string,
         options: MoveOptions | null): PositionResult;
     /** Build a selection, keeping the anchor and focus exactly as supplied. */
     createSelection(snapshot: Snapshot, anchor: DocumentPosition, focus: DocumentPosition): SelectionResult;
-    /** The derived ordered range of a selection, with direction and collapse kept separate. */
-    getSelectionRange(snapshot: Snapshot, selection: DocumentSelection): RangeResult;
     /** Collapse a selection to one of its four documented endpoints, preserving affinity by default. */
     collapseSelection(snapshot: Snapshot, selection: DocumentSelection, target: string,
         options: CollapseOptions | null): PositionResult;
@@ -70,11 +69,8 @@ const ENGINE_CAPABILITIES = [
     'registerRoot',
     'disposeRoot',
     'resolvePosition',
-    'createPosition',
-    'normalizePosition',
     'moveCursor',
     'createSelection',
-    'getSelectionRange',
     'collapseSelection',
 ] as const;
 

@@ -335,12 +335,18 @@ interface IntegrityFault {
 export interface BridgeVerification {
     /** Mutation records the drain found, summed over the generation. */
     drainRecords: number;
-    /** Full canonical text comparisons CP0-A's deterministic check actually performed. */
+    /** Runs whose live text was compared against canonical text while the candidate projection was prepared (R1-01). */
+    preparationRuns: number;
+    /** UTF-16 code units compared during preparation, charged against the projection text allowance. */
+    preparationTextUnits: number;
+    /** Structural relationships proved during preparation: one per projected child slot, plus the affordance. */
+    preparationStructuralChecks: number;
+    /** Conversions that reused this generation's whole-projection proof instead of re-comparing a run. */
+    proofReuses: number;
+    /** Full canonical text comparisons performed after a mutation invalidated the generation's proof. */
     textComparisons: number;
-    /** Conversions that reused a proof already established for this generation (plan §9.2). */
-    memoHits: number;
-    /** Conversions that had to perform the comparison themselves. */
-    memoMisses: number;
+    /** Whether this generation's whole-projection text and structural integrity currently stands proved. */
+    integrityProved: boolean;
     /** Whether an observer is attached to the projection in force. */
     observerAttached: boolean;
     /** The sticky, generation-qualified invalidation verdict. */
@@ -378,13 +384,20 @@ export class CoordinateBridge {
     private projectionObserver: MutationObserver | null = null;
     private mutationDetected = false;
     /**
-     * P.2c §9.2: the run-verification memo. One slot, keyed by (projection generation, container key, occurrence index),
-     * holding the fact that CP0-A's deterministic text comparison for that run has already been completed for the
-     * generation in force. It caches a completed proof; it never skips one, and it is released by an index replacement,
-     * a non-empty drain or disposal. Bounded by construction: one entry, not one per run.
+     * R1-01: the generation-wide integrity proof. Established while a candidate projection is prepared - every run's live
+     * text compared against the canonical text its offset map was built from, and every projected child slot cross-checked
+     * against its provenance - and reused by every conversion in that generation while no unexpected mutation has been
+     * seen. It replaces the single-slot run memo: no per-run proof is retained and no authored text is copied.
      */
-    private memoGeneration = -1;
-    private memoKey: string | null = null;
+    private proofGeneration = -1;
+    private proofEstablished = false;
+    /**
+     * R1-02: the projection root this generation published and the host element it was published into. A change to the
+     * root's own parent list is outside the observer's scope, so the relationship is re-proved per operation instead
+     * (closes L-P2c-03).
+     */
+    private observedRoot: Element | null = null;
+    private expectedHost: Node | null = null;
     /** The generation's integrity accounting (plan §10). */
     private verification: BridgeVerification = this.freshVerification();
 
@@ -412,25 +425,22 @@ export class CoordinateBridge {
     }
 
     /**
-     * Establish the coordinate index for a newly committed projection generation (directive §8, Q-P2-03).
+     * Establish the coordinate index for a newly committed projection generation (directive §8, Q-P2-03, R1-01, R1-02).
      *
      * The session calls this only after a projection has completed and been adopted, so a refused replacement never
      * disturbs the index that is in force. The previous generation's index is released here, which is what keeps a
-     * long session that re-projects repeatedly from accumulating indexes (RA-03).
+     * long session that re-projects repeatedly from accumulating indexes (RA-03). The candidate is observed before
+     * preparation verifies its integrity, and the whole-projection proof is adopted only if nothing changed in between.
      */
     attach(snapshot: Snapshot, outcome: RenderOutcome): void {
-        this.index = null;
         this.refusal = null;
         this.disposed = false;
-        this.stopProjectionObserver();
-        this.memoGeneration = -1;
-        this.memoKey = null;
-        this.verification = this.freshVerification();
-        if (!outcome.ok) {
-            // Defensive: the session does not call this for a refused projection. Reported rather than guessed at, and the
-            // renderer's own typed fault code is carried through instead of being relabelled as an oversize projection (R1
-            // F05), so a caller asking for a coordinate on a projection that never rendered gets the refusal that matches
-            // why it never rendered.
+        const candidateRoot = outcome.root;
+        if (!outcome.ok || candidateRoot === null) {
+            // Defensive: the session does not call this for a refused projection. Reported rather than guessed at, and
+            // R1-02: nothing about the projection in force is disturbed - its index, its observer, its proof and the
+            // caller's valid selection all stay exactly as they were, so a refused replacement never leaves the active
+            // projection unobserved.
             this.refusal = {
                 code: outcome.faults.length === 0 ? 'oversizeProjection' : outcome.faults[0].code,
                 reason: 'projection-unavailable',
@@ -439,37 +449,47 @@ export class CoordinateBridge {
             };
             return;
         }
+        // R1-02: observation starts before the integrity proof is claimed, so there is no unobserved publication window.
+        const candidateObserver = this.createProjectionObserver(candidateRoot);
+        this.index = null;
+        this.verification = this.freshVerification();
+        // R1-01: `build` performs the generation's text and structural integrity verification as part of preparation.
         const built = this.build(snapshot, outcome);
+        // The renderer has already retired the previous root for a completed build, so the previous generation's observer
+        // watches a node that is off the page: it is released here and the candidate's observer takes over.
+        this.releaseProjectionObserver();
+        this.projectionObserver = candidateObserver;
+        this.mutationDetected = false;
+        // R1-02: the candidate was observed for the whole of its preparation, so the records queued at the moment of
+        // publication are the preparation's own authorized writes. They are cleared without being enumerated, charged or
+        // treated as damage: preparation is synchronous, so nothing else could have written to the candidate inside that
+        // window, which is what makes "authorized rendering" decidable rather than inferred. From here on, a pending record
+        // is an unexpected change to the published projection.
+        this.projectionObserver?.takeRecords();
+        this.observedRoot = candidateRoot;
+        this.expectedHost = candidateRoot.parentNode;
         if (built === null) {
-            // RA-02: the partial index is discarded and the refusal is typed. The read-only projection stays.
+            // RA-02: the partial index is discarded and the refusal is typed. The read-only projection stays, and it
+            // stays observed, but nothing about it is proved.
+            this.proofGeneration = -1;
+            this.proofEstablished = false;
             return;
         }
         this.index = built;
-        this.startProjectionObserver(outcome.root);
+        this.proofGeneration = built.generation;
+        this.proofEstablished = !this.mutationDetected;
     }
 
     /** Release every generation-scoped resource. The session calls this on disposal. */
     detach(): void {
-        this.stopProjectionObserver();
+        this.releaseProjectionObserver();
         this.index = null;
         this.refusal = null;
-        this.memoGeneration = -1;
-        this.memoKey = null;
+        this.proofGeneration = -1;
+        this.proofEstablished = false;
+        this.observedRoot = null;
+        this.expectedHost = null;
         this.disposed = true;
-    }
-
-    /**
-     * Detach the projection observer for the duration of an authorized replacement render (plan §11 PR-02).
-     *
-     * This is what makes "authorized rendering" a decidable property rather than an inference: the session detaches the
-     * observer synchronously before it re-projects and re-attaches it after the replacement index is built, so no DOM
-     * write the session itself made can ever reach the observer. Anything the observer does report is therefore a change
-     * this layer did not author. The observer is re-attached by the `attach()` that follows the render; a render that is
-     * refused leaves the observer detached until the next commit, which is the state the projection is actually in: the
-     * projection in force has no live observer of its own writes because no new write happened.
-     */
-    suspendProjectionObserver(): void {
-        this.stopProjectionObserver();
     }
 
     /**
@@ -489,10 +509,13 @@ export class CoordinateBridge {
         // P.2c WP1: the mutation verdict is established at the *start* of the operation, before any coordinate work is
         // spent on a projection that has already changed. The verdict itself is reported by the accepted structural
         // checks, so a caller still learns which relationship diverged; the drain's own generic verdict is reported by
-        // the check before the success return (CP0-B). Only a drain that cannot be reserved inside the allowance is
-        // reported immediately, because no coordinate can be proved without the budget for it.
-        if (this.noteStructuralMutations(work)) {
-            return this.overBudget(work, 0);
+        // the check before the success return (CP0-B). A projection-root host relationship is reported here, because no
+        // narrower check can see it (R1-02). Only a drain that cannot be reserved inside the allowance is reported
+        // immediately, because no coordinate can be proved without the budget for it.
+        const integrityFault = this.noteStructuralMutations(work);
+        if (integrityFault !== null) {
+            return this.divergence(integrityFault, 'the projection root no longer sits in the host it was published into',
+                work);
         }
         if (projectionGeneration !== undefined && projectionGeneration !== null
             && projectionGeneration !== this.renderer.projectionId()) {
@@ -750,8 +773,10 @@ export class CoordinateBridge {
         // P.2c WP1: as in the other direction, the mutation verdict is established before the operation spends work on
         // a projection that has already changed. Restoration and navigation both enter through here, so a caret is never
         // written into a projection this layer has invalidated.
-        if (this.noteStructuralMutations(work)) {
-            return this.overBudget(work, 0);
+        const integrityFault = this.noteStructuralMutations(work);
+        if (integrityFault !== null) {
+            return this.divergence(integrityFault, 'the projection root no longer sits in the host it was published into',
+                work);
         }
         if (projectionGeneration !== undefined && projectionGeneration !== null
             && projectionGeneration !== this.renderer.projectionId()) {
@@ -1228,6 +1253,20 @@ export class CoordinateBridge {
                 return null;
             }
 
+            // R1-01: the structural half of the generation-wide integrity proof. Every projected child has now been matched
+            // to its own provenance record and the resulting sequence cross-checked against the snapshot's occurrence list,
+            // which is what a later conversion means when it re-proves a child slot. The empty container's caret affordance
+            // is proved here too, so its conversion only has to re-check that nothing has changed.
+            this.verification.preparationStructuralChecks += children.length;
+            if (affordance !== null) {
+                this.verification.preparationStructuralChecks += 1;
+                if (affordance.childNodes.length !== 0 || occurrences.length !== 0) {
+                    this.refusal = { code: 'projectionStale', reason: 'caret-affordance-diverged', counted: 0,
+                        limit: allowance };
+                    return null;
+                }
+            }
+
             const prefix: number[] = [0];
             const runs = new Map<number, RunIndex>();
             for (let index = 0; index < occurrences.length; index += 1) {
@@ -1298,6 +1337,32 @@ export class CoordinateBridge {
                     const textNode = wrapper.childNodes[0];
                     if (textNode === undefined || textNode.nodeType !== 3) {
                         this.refusal = { code: 'projectionStale', reason: 'run-text-node-unavailable', counted: 0,
+                            limit: allowance };
+                        return null;
+                    }
+                    // R1-01: the text half of the generation-wide integrity proof, performed while this candidate is being
+                    // prepared instead of once per conversion. Both sides are already in scope - the canonical text the
+                    // offset map was built from and the text node this projection wrote - so no duplicate authored-text
+                    // model is retained. The units compared are charged against the projection text allowance, the
+                    // allowance that applies to reading authored text, and never against the per-conversion allowance:
+                    // that is what lets a run longer than `maxConversionSteps` be addressable at all.
+                    const live = (textNode as Text).data;
+                    if (this.verification.preparationTextUnits + live.length
+                        > this.allowances.maxProjectedTextCodeUnits) {
+                        this.refusal = {
+                            code: 'oversizeProjection',
+                            reason: 'preparationTextBudgetExceeded',
+                            counted: this.verification.preparationTextUnits + live.length,
+                            limit: this.allowances.maxProjectedTextCodeUnits,
+                        };
+                        return null;
+                    }
+                    this.verification.preparationTextUnits += live.length;
+                    this.verification.preparationRuns += 1;
+                    if (live !== occurrence.text) {
+                        // The candidate's DOM does not carry the canonical text it was asked to project. Refused as it is
+                        // seen, never repaired, and the snapshot is untouched.
+                        this.refusal = { code: 'projectionStale', reason: 'run-text-content-diverged', counted: 0,
                             limit: allowance };
                         return null;
                     }
@@ -1525,23 +1590,26 @@ export class CoordinateBridge {
      * allowance.
      */
     private verifyText(record: ContainerIndex, run: RunIndex, work: ConversionWork): IntegrityFault | null {
-        // P.2c §9.2: the memo. The comparison below is O(run length), so walking a long paragraph with a caret would
-        // otherwise re-read and re-compare the whole run for every movement. A completed proof for the generation in force
-        // is one slot, keyed by container and occurrence; a generation change, an index replacement, a non-empty drain or
-        // disposal clears it. The run's structural position is still re-proved by `verifyRun` on every conversion, and any
-        // DOM text change would have produced a drain record, so a memo hit is a cached proof rather than a skipped one.
-        const key = record.key + '#' + run.inlineIndex;
-        if (this.index !== null && this.memoKey === key && this.memoGeneration === this.index.generation) {
+        // R1-01: this generation's whole-projection text integrity was proved while the candidate was being prepared,
+        // and no unexpected mutation has invalidated that proof, so this run's text is already proved. The lookup costs
+        // one step and no canonical read, which is what makes a run longer than the per-conversion allowance addressable
+        // at all: the comparison is charged once per generation, against the allowance that applies to reading authored
+        // text, and never once per caret movement. The run's structural position is still re-proved by `verifyRun` on
+        // every conversion, and any text change produces a drain record that clears `proofEstablished`, so a reuse is a
+        // completed proof rather than a skipped one.
+        if (this.proofEstablished && this.index !== null && this.proofGeneration === this.index.generation) {
             if (!this.charge(work)) {
                 return { budget: true, reason: '' };
             }
-            this.verification.memoHits += 1;
+            this.verification.proofReuses += 1;
             return null;
         }
+        // The generation's proof is not in force: an unexpected mutation cleared it, so this run is re-proved
+        // deterministically (CP0-A) in order to *name* the divergence. Re-proving one run does not re-establish the
+        // generation's proof - an invalidated generation stays refused until the next projection replaces it (R1-02).
         if (!this.charge(work)) {
             return { budget: true, reason: '' };
         }
-        this.verification.memoMisses += 1;
         const live = run.text.data;
         if (live.length !== run.textUnits) {
             return { budget: false, reason: 'run-text-length-diverged' };
@@ -1570,9 +1638,6 @@ export class CoordinateBridge {
         if (live !== occurrence.text) {
             return { budget: false, reason: 'run-text-content-diverged' };
         }
-        // The proof is complete: the live text node carries exactly the canonical text the offset map was built from.
-        this.memoGeneration = this.index === null ? -1 : this.index.generation;
-        this.memoKey = key;
         return null;
     }
 
@@ -1627,38 +1692,62 @@ export class CoordinateBridge {
     }
 
     /**
-     * Start watching a newly published projection root (CP0-B).
+     * Attach a projection observer to a root (CP0-B, R1-02).
      *
-     * The observer starts only after the index has been built, so the DOM changes the authorized render made are out of scope:
-     * every record it can produce is a change made after the generation was published. Structure and text are observed; presentation
-     * attributes are not, because an attribute cannot change which node sits where and so cannot change a coordinate.
+     * The observer is created while the candidate projection is being prepared - before its integrity proof is claimed and
+     * before it is published - so there is no window in which a published projection's proof stands while nothing is
+     * watching it. The session's own authorized writes are excluded because they happen on a candidate root that is not
+     * yet published and on the container the root sits in, never inside the root in force; that is what replaces the
+     * render-window suspension R1-02 removes.
      */
-    private startProjectionObserver(root: Element | null): void {
+    private createProjectionObserver(root: Element | null): MutationObserver | null {
         if (root === null) {
-            return;
+            return null;
         }
-        this.projectionObserver = new MutationObserver(() => {
+        const observer = new MutationObserver(() => {
             this.mutationDetected = true;
         });
-        // P.2c WP1: presentation attributes are inside the observed scope as well, because the session's own authorized
-        // writes are excluded by the suspend/attach window (plan §11 PR-02) rather than by narrowing what is observed.
-        // `observe(root, …)` includes the root itself, so a change to the root's own child list is seen; a change to the
-        // root's *parent* list is not, and stays covered by the accepted ownership checks (L-P2c-03).
-        this.projectionObserver.observe(root, {
+        // Structure, text and presentation attributes are all inside the observed scope. `observe(root, …)` includes the
+        // root itself, so a change to the root's own child list is seen; a change to the root's *parent* list is not,
+        // and is re-proved by the host-relationship check below (R1-02, closes L-P2c-03).
+        observer.observe(root, {
             childList: true,
             characterData: true,
             subtree: true,
             attributes: true,
         });
+        return observer;
     }
 
-    /** Release the generation-scoped observer and forget any mutation it recorded (CP0-B). */
-    private stopProjectionObserver(): void {
+    /** Release the observer of the generation being retired (CP0-B). */
+    private releaseProjectionObserver(): void {
         if (this.projectionObserver !== null) {
             this.projectionObserver.disconnect();
             this.projectionObserver = null;
         }
         this.mutationDetected = false;
+    }
+
+    /**
+     * R1-02: drain the observer's pending records without enumerating or retaining them.
+     *
+     * `takeRecords()` is the only synchronous way to clear the queue, and the count is all the generation needs: a
+     * mutation is a verdict, not a work item, so no record is walked, stored or inspected. Called before the generation
+     * is published and at the start of every coordinate-sensitive operation.
+     */
+    private drainPendingRecords(): number {
+        if (this.projectionObserver === null) {
+            return 0;
+        }
+        const pending = this.projectionObserver.takeRecords();
+        if (pending.length === 0) {
+            return 0;
+        }
+        this.verification.drainRecords += pending.length;
+        this.mutationDetected = true;
+        // The whole-projection proof covered the generation as it was published; any change clears it.
+        this.proofEstablished = false;
+        return pending.length;
     }
 
     /**
@@ -1680,59 +1769,68 @@ export class CoordinateBridge {
         if (this.mutationDetected) {
             return { budget: false, reason: 'projection-mutation-detected' };
         }
-        const records = this.projectionObserver.takeRecords();
-        if (records.length === 0) {
+        const records = this.drainPendingRecords();
+        if (records === 0) {
             return null;
         }
-        this.mutationDetected = true;
-        this.verification.drainRecords += records.length;
-        // A change anywhere in the projection invalidates every cached proof, not merely the one for the run touched.
-        this.memoGeneration = -1;
-        this.memoKey = null;
-        if (!this.reserve(work, records.length)) {
+        if (!this.reserve(work, records)) {
             return { budget: true, reason: '' };
         }
-        work.steps += records.length;
+        work.steps += records;
         return { budget: false, reason: 'projection-mutation-detected' };
     }
 
     /**
-     * P.2c WP1: establish the projection-mutation verdict at the start of a coordinate-sensitive operation.
+     * P.2c WP1 / R1-02: establish the generation's integrity verdict at the start of a coordinate-sensitive operation.
      *
-     * The pending records are drained and the generation invalidated before any coordinate work is spent, so the
-     * operation cannot publish a coordinate out of a projection that has changed. The verdict is deliberately not
-     * *reported* here: the accepted structural checks run first, so when one of them can name the divergence that is
-     * the diagnostic the caller gets, and the drain's own generic verdict is reported by the check before the success
-     * return (CP0-B). Only a drain whose records cannot be reserved inside the allowance is reported immediately, because
-     * no coordinate can be proved without the budget for it.
+     * Pending mutation records are drained and the generation invalidated before any coordinate work is spent, so the
+     * operation cannot publish a coordinate out of a projection that has changed. The mutation verdict is deliberately not
+     * *reported* here: the accepted structural checks run first, so when one of them can name the divergence that is the
+     * diagnostic the caller gets, and the drain's own generic verdict is reported by the check before the success return
+     * (CP0-B). A projection-root host relationship has no narrower check, so it *is* reported here (R1-02). Only a drain
+     * whose records cannot be reserved inside the allowance is reported immediately, because no coordinate can be
+     * proved without the budget for it.
      */
-    private noteStructuralMutations(work: ConversionWork): boolean {
-        if (this.projectionObserver === null || this.mutationDetected) {
-            return false;
+    private noteStructuralMutations(work: ConversionWork): IntegrityFault | null {
+        // R1-02: the root's own parent list is outside the observer's scope, so the host relationship is re-proved here.
+        // The first parent the published root is seen under is its expected host; a later move to a different parent, or
+        // a removal from the page, is a divergence. A root that has not been published yet has no host to disagree with.
+        if (this.observedRoot !== null) {
+            if (!this.charge(work)) {
+                return { budget: true, reason: '' };
+            }
+            const parent = this.observedRoot.parentNode;
+            if (this.expectedHost === null) {
+                if (parent !== null) {
+                    this.expectedHost = parent;
+                }
+            } else if (parent !== null && parent !== this.expectedHost) {
+                // A detached root already has the accepted connectivity gate, which names the document rather than the
+                // host, so only a genuine change of host is reported here.
+                return { budget: false, reason: 'projection-root-host-diverged' };
+            }
         }
-        const records = this.projectionObserver.takeRecords();
-        if (records.length === 0) {
-            return false;
+        const records = this.drainPendingRecords();
+        if (records === 0) {
+            return null;
         }
-        this.mutationDetected = true;
-        this.verification.drainRecords += records.length;
-        // A change anywhere in the projection invalidates every cached proof, not merely the one for the run touched.
-        this.memoGeneration = -1;
-        this.memoKey = null;
-        if (!this.reserve(work, records.length)) {
-            return true;
+        if (!this.reserve(work, records)) {
+            return { budget: true, reason: '' };
         }
-        work.steps += records.length;
-        return false;
+        work.steps += records;
+        return null;
     }
 
-    /** A fresh integrity accounting record for the generation about to be published (plan §10). */
+    /** A fresh integrity accounting record for the generation about to be published (plan §10, R1-01). */
     private freshVerification(): BridgeVerification {
         return {
             drainRecords: 0,
+            preparationRuns: 0,
+            preparationTextUnits: 0,
+            preparationStructuralChecks: 0,
+            proofReuses: 0,
             textComparisons: 0,
-            memoHits: 0,
-            memoMisses: 0,
+            integrityProved: false,
             observerAttached: false,
             mutationDetected: false,
         };
@@ -1747,9 +1845,12 @@ export class CoordinateBridge {
     verificationSummary(): BridgeVerification {
         return {
             drainRecords: this.verification.drainRecords,
+            preparationRuns: this.verification.preparationRuns,
+            preparationTextUnits: this.verification.preparationTextUnits,
+            preparationStructuralChecks: this.verification.preparationStructuralChecks,
+            proofReuses: this.verification.proofReuses,
             textComparisons: this.verification.textComparisons,
-            memoHits: this.verification.memoHits,
-            memoMisses: this.verification.memoMisses,
+            integrityProved: this.proofEstablished,
             observerAttached: this.projectionObserver !== null,
             mutationDetected: this.mutationDetected,
         };

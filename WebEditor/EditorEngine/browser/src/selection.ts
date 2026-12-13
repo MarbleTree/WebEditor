@@ -168,13 +168,12 @@ export interface CanonicalSelection {
     collapsed: boolean;
 }
 
-/** The browser's own selection, read as a pair of DOM endpoints plus the direction it was made in. */
+/** The browser's own selection, read as a pair of DOM endpoints. */
 interface NativeEndpoints {
     anchorNode: Node;
     anchorOffset: number;
     focusNode: Node;
     focusOffset: number;
-    direction: string;
 }
 
 /**
@@ -267,16 +266,79 @@ export class SelectionController {
     }
 
     /**
-     * Drop the retained selection because the projection was rebuilt while the snapshot stayed current. The next capture
-     * re-reads the live DOM, so a controlled recovery re-establishes the selection rather than leaving it dangling.
+     * R1-03: revalidate the retained selection after the projection was rebuilt while the snapshot stayed current.
      *
-     * The ownership token deliberately survives this: the browser's selection is still sitting on the retired projection's
-     * nodes, and the `selectionchange` event its earlier write caused may arrive after the rebuild. Clearing the token here
-     * would classify that delayed event as browser-authored and start a capture, which is the recursion WP1 and WP4 forbid.
-     * Kept, it is instead attributed to a superseded projection and only counted.
+     * The previous logical selection is revalidated before it is restored: both endpoints are re-mapped through the bridge
+     * against the projection now in force, and only when both resolve is the same selection kept - re-qualified with the
+     * projection generation that replaced the one it was captured against. Anything else is cleared, so an obsolete-
+     * generation selection is never retained as active state.
+     *
+     * The ownership token is deliberately *not* released here. It is generation-qualified, so a `selectionchange` event
+     * delivered after the rebuild is recognised as coming from the retired projection and counted as stale rather than
+     * being mistaken for a browser-authored change - which is the evidence WP4 asks for, that a delayed self-generated
+     * event neither captures, restores nor recovers the projection recursively. The token is a single bounded slot, and
+     * its references to the retired projection are released the moment that event discards it (R1-04).
      */
-    releaseForProjection(): void {
+    requalifyForProjection(): void {
+        const previous = this.current;
         this.current = null;
+        if (previous === null) {
+            return;
+        }
+        const anchor = this.context.mapLogicalPosition(previous.anchor.container, previous.anchor.offset,
+            previous.anchor.affinity);
+        const focus = this.context.mapLogicalPosition(previous.focus.container, previous.focus.offset,
+            previous.focus.affinity);
+        if (!anchor.ok || !focus.ok) {
+            return;
+        }
+        this.current = {
+            snapshotGeneration: this.context.snapshotGeneration(),
+            projectionGeneration: this.context.projectionGeneration(),
+            anchor: previous.anchor,
+            focus: previous.focus,
+            direction: previous.direction,
+            collapsed: previous.collapsed,
+        };
+    }
+
+    /**
+     * R1-03: retire the active canonical selection.
+     *
+     * There is at most one active selection, qualified by the current snapshot and projection generation. A capture that
+     * cannot produce one - because the browser reports no selection, because it lies outside the projection, straddles its
+     * boundary, or resolves to coordinates the bridge or the engine refuses - invalidates it, and a selection that cannot
+     * be re-established from the browser's current state is not kept as active state.
+     */
+    private clearActiveSelection(): void {
+        this.current = null;
+    }
+
+    /**
+     * R1-03: keep the previous selection only while it is still the selection in force.
+     *
+     * True when the retained selection still belongs to the current snapshot and projection, still resolves to coordinates
+     * in the projection in force, and is still what the browser is natively showing at those coordinates. Otherwise the
+     * retained selection is cleared, so a refused operation can never leave an obsolete selection published as active.
+     */
+    private retainPreviousSelection(): boolean {
+        const previous = this.currentSelection();
+        if (previous === null) {
+            this.current = null;
+            return false;
+        }
+        const anchor = this.context.mapLogicalPosition(previous.anchor.container, previous.anchor.offset,
+            previous.anchor.affinity);
+        const focus = this.context.mapLogicalPosition(previous.focus.container, previous.focus.offset,
+            previous.focus.affinity);
+        const native = this.readNative();
+        if (anchor.ok && focus.ok && native !== null
+            && native.anchorNode === anchor.node && native.anchorOffset === anchor.domOffset
+            && native.focusNode === focus.node && native.focusOffset === focus.domOffset) {
+            return true;
+        }
+        this.current = null;
+        return false;
     }
 
     dispose(): void {
@@ -342,46 +404,58 @@ export class SelectionController {
         if (native === null) {
             this.captureStatus = 'refused';
             this.counters.captureRefusals += 1;
+            // R1-03: with no native selection to capture, the active selection is invalidated rather than retained.
+            this.clearActiveSelection();
             return this.fail('capture', 'both', 'selectionStale', 'the browser reports no selection endpoints');
         }
 
         // The ownership gate runs for the pair before either endpoint is converted, so a selection outside the editor is
-        // refused as a whole and the browser's own selection is left exactly as it was (WP3 §3.5).
+        // refused as a whole and the browser's own selection is left exactly as it was (WP3 §3.5). R1-03 distinguishes a
+        // selection that straddles the projection boundary from one that is wholly outside it, and retires the active
+        // selection in both cases.
         const anchorOwnership = this.context.ownershipOf(native.anchorNode);
         const focusOwnership = this.context.ownershipOf(native.focusNode);
         if (anchorOwnership === 'foreign' || focusOwnership === 'foreign') {
             this.captureStatus = 'refused';
             this.counters.captureRefusals += 1;
-            return this.fail('capture', 'both', 'outsideProjection', 'the selection is not wholly inside the editor projection');
+            this.clearActiveSelection();
+            return this.fail('capture', 'both', 'outsideProjection', anchorOwnership === focusOwnership
+                ? 'the selection is not wholly inside the editor projection'
+                : 'the selection straddles the projection boundary');
         }
         if (anchorOwnership === 'stale' || focusOwnership === 'stale') {
             // A node this layer stamped for a projection that has since been superseded. Reported, not recovered: the
             // browser's endpoints themselves are dead, so re-projecting cannot make them live.
             this.captureStatus = 'refused';
             this.counters.captureRefusals += 1;
+            this.clearActiveSelection();
             return this.fail('capture', 'both', 'staleNode', 'a selection endpoint was stamped by a superseded projection');
         }
 
         const anchor = this.context.mapDomPosition(native.anchorNode, native.anchorOffset,
-            this.affinityFor(native.anchorNode, native.anchorOffset, native.direction));
+            this.affinityFor(native.anchorNode, native.anchorOffset));
         if (!anchor.ok) {
             this.captureStatus = 'refused';
             this.counters.captureRefusals += 1;
+            this.clearActiveSelection();
             return this.failFromBridge('capture', 'anchor', anchor);
         }
         const focus = this.context.mapDomPosition(native.focusNode, native.focusOffset,
-            this.affinityFor(native.focusNode, native.focusOffset, native.direction));
+            this.affinityFor(native.focusNode, native.focusOffset));
         if (!focus.ok) {
             this.captureStatus = 'refused';
             this.counters.captureRefusals += 1;
+            this.clearActiveSelection();
             // The anchor's work is included, so the reported figure is the conversion the capture attempted as a whole.
-            return this.failFromBridge('capture', 'focus', focus, anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
+            return this.failFromBridge('capture', 'focus', focus, anchor.steps + focus.steps,
+                anchor.delegatedCalls + focus.delegatedCalls);
         }
 
         const created = this.engine.createSelection(authority.snapshot, this.positionOf(anchor), this.positionOf(focus));
         if (created.status !== 'ok' || created.selection === null) {
             this.captureStatus = 'refused';
             this.counters.captureRefusals += 1;
+            this.clearActiveSelection();
             return this.fail('capture', 'both', 'positionUnmappable',
                 'the engine refused the captured pair: ' + (created.diagnostics[0]?.code ?? created.status),
                 anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls + 1);
@@ -407,47 +481,32 @@ export class SelectionController {
     private readNative(): NativeEndpoints | null {
         const native = this.document?.defaultView?.getSelection() ?? null;
         if (native === null || native.anchorNode === null || native.focusNode === null) return null;
-        const anchorNode = native.anchorNode;
-        const focusNode = native.focusNode;
         return {
-            anchorNode,
+            anchorNode: native.anchorNode,
             anchorOffset: native.anchorOffset,
-            focusNode,
+            focusNode: native.focusNode,
             focusOffset: native.focusOffset,
-            direction: this.nativeDirection(anchorNode, native.anchorOffset, focusNode, native.focusOffset, native.direction),
         };
     }
 
     /**
-     * Which *name* of an ambiguous DOM boundary the browser used. This never computes a coordinate: it only chooses
-     * between the two affinities the bridge already defines for the same boundary. `Selection.direction` is used where
-     * the browser implements it; jsdom does not, so the offset and document-order derivations below are load-bearing in
-     * the unit environment and are not a fallback that only runs in tests.
-     */
-    private nativeDirection(anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number, direction: string | null | undefined): string {
-        if (direction === 'forward' || direction === 'backward') return direction;
-        if (anchorNode === focusNode) {
-            return anchorOffset < focusOffset ? 'forward' : 'backward';
-        }
-        // Bit 4 is DOCUMENT_POSITION_FOLLOWING: the focus comes after the anchor in document order.
-        return (anchorNode.compareDocumentPosition(focusNode) & 4) !== 0 ? 'forward' : 'backward';
-    }
-
-    /**
-     * The affinity policy (WP3 §3.4, amendment A05, InteractionContract B-19), in the order the plan fixes it:
+     * The affinity policy (R1-05, InteractionContract B-19). Native capture defaults are fixed by position:
      *
-     * 1. intent, from the browser's own anchor/focus direction;
-     * 2. a legality clamp, because an offset of 0 has no upstream meaning and an offset at the end of the node has no
-     *    downstream meaning - the clamp names the same boundary with the only affinity that is legal for it, and never
-     *    moves it;
-     * 3. otherwise refuse, which is what an out-of-range offset does: it is left for the bridge to refuse with its own
-     *    bounds, rather than being corrected here.
+     *   - an interior position, a container start and an empty container are downstream;
+     *   - the end of a nonempty container is upstream.
+     *
+     * Selection direction is deliberately not consulted. Deriving affinity from how a selection happened to be made - the
+     * superseded A05 disposition - made one caret mean different things depending on the gesture that produced it, so two
+     * equivalent native representations of the same position could not be expected to yield one canonical position and
+     * affinity. This never computes a coordinate and never moves one: it only names which of the two affinities the bridge
+     * already defines for the offset the browser supplied. An out-of-range offset is left for the bridge to refuse with
+     * its own bounds rather than being corrected here.
      */
-    private affinityFor(node: Node, offset: number, direction: string): string {
+    private affinityFor(node: Node, offset: number): string {
         const length = node.nodeType === 3 ? (node as Text).data.length : node.childNodes.length;
-        if (offset === 0) return 'downstream';
+        if (length === 0) return 'downstream';
         if (offset === length) return 'upstream';
-        return direction === 'backward' ? 'upstream' : 'downstream';
+        return 'downstream';
     }
 
     /** The logical position a bridge coordinate resolves to, on the engine's own container-relative scale. */
@@ -476,32 +535,44 @@ export class SelectionController {
         if (!anchor.ok) {
             this.restoreStatus = 'refused';
             this.counters.restoreRefusals += 1;
+            // R1-03: a retained selection the bridge can no longer resolve is not an active selection.
+            this.clearActiveSelection();
             return this.failFromBridge('restore', 'anchor', anchor);
         }
         const focus = this.context.mapLogicalPosition(selection.focus.container, selection.focus.offset, selection.focus.affinity);
         if (!focus.ok) {
             this.restoreStatus = 'refused';
             this.counters.restoreRefusals += 1;
-            return this.failFromBridge('restore', 'focus', focus, anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
+            this.clearActiveSelection();
+            return this.failFromBridge('restore', 'focus', focus, anchor.steps + focus.steps,
+                anchor.delegatedCalls + focus.delegatedCalls);
         }
         const view = this.document?.defaultView ?? null;
         const native = view?.getSelection() ?? null;
         if (native === null) {
             this.restoreStatus = 'refused';
             this.counters.restoreRefusals += 1;
+            this.clearActiveSelection();
             return this.fail('restore', 'both', 'staleNode', 'the projection document exposes no selection to restore into');
         }
         try {
-            native.removeAllRanges();
+            // R1-04: both endpoints are validated before the write, and `setBaseAndExtent` replaces the browser's selection
+            // outright, so `removeAllRanges` is not called first: a restoration the browser rejects must not leave the page
+            // with no selection at all.
             native.setBaseAndExtent(anchor.node, anchor.domOffset, focus.node, focus.domOffset);
         } catch {
-            // `removeAllRanges` has already run, so the browser's selection is now empty rather than unchanged. That is
-            // reported honestly: the canonical selection is retained, nothing is published as restored, and the caller
-            // is told the native selection was cleared.
+            // R1-04: the resulting native selection is verified before any canonical state is published. The previous
+            // selection is retained only while it is still valid; otherwise the controller publishes that no selection is
+            // available, with a typed diagnostic.
             this.restoreStatus = 'refused';
             this.counters.restoreRefusals += 1;
+            if (!this.retainPreviousSelection()) {
+                return this.fail('restore', 'both', 'selectionStale',
+                    'the browser rejected the mapped endpoints and no valid selection remains: selection unavailable',
+                    anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
+            }
             return this.fail('restore', 'both', 'positionUnmappable',
-                'the browser rejected the mapped endpoints; the native selection was cleared and the canonical selection was retained',
+                'the browser rejected the mapped endpoints; the previous selection remains valid and is retained',
                 anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
         }
         this.writeToken(anchor, focus);
@@ -555,6 +626,9 @@ export class SelectionController {
         const moved = this.moveEndpoint(selection, direction, !shift);
         if (moved === null) {
             this.counters.navigationRefusals += 1;
+            // R1-03: the previous selection survives a refused navigation only while its generation and its native
+            // representation are still valid.
+            this.retainPreviousSelection();
             return this.outcome(false);
         }
 
@@ -562,6 +636,7 @@ export class SelectionController {
         const created = this.engine.createSelection(authority.snapshot, anchor, moved);
         if (created.status !== 'ok' || created.selection === null) {
             this.counters.navigationRefusals += 1;
+            this.retainPreviousSelection();
             return this.fail('navigate', 'focus', 'positionUnmappable',
                 'the engine refused the navigated pair: ' + (created.diagnostics[0]?.code ?? created.status));
         }
@@ -578,11 +653,13 @@ export class SelectionController {
         const anchorDom = this.context.mapLogicalPosition(next.anchor.container, next.anchor.offset, next.anchor.affinity);
         if (!anchorDom.ok) {
             this.counters.navigationRefusals += 1;
+            this.retainPreviousSelection();
             return this.failFromBridge('navigate', 'anchor', anchorDom);
         }
         const focusDom = this.context.mapLogicalPosition(next.focus.container, next.focus.offset, next.focus.affinity);
         if (!focusDom.ok) {
             this.counters.navigationRefusals += 1;
+            this.retainPreviousSelection();
             return this.failFromBridge('navigate', 'focus', focusDom,
                 anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls);
         }
@@ -590,15 +667,23 @@ export class SelectionController {
         const native = view?.getSelection() ?? null;
         if (native === null) {
             this.counters.navigationRefusals += 1;
+            this.retainPreviousSelection();
             return this.fail('navigate', 'both', 'staleNode', 'the projection document exposes no selection to write the caret into');
         }
         try {
-            native.removeAllRanges();
+            // R1-04: `setBaseAndExtent` after both endpoints are validated; no unconditional `removeAllRanges`.
             native.setBaseAndExtent(anchorDom.node, anchorDom.domOffset, focusDom.node, focusDom.domOffset);
         } catch {
             this.counters.navigationRefusals += 1;
+            // R1-04: verify the native selection the browser is left with before publishing canonical state.
+            if (!this.retainPreviousSelection()) {
+                return this.fail('navigate', 'both', 'selectionStale',
+                    'the browser rejected the navigated endpoints and no valid selection remains: selection unavailable',
+                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls);
+            }
             return this.fail('navigate', 'both', 'positionUnmappable',
-                'the browser rejected the navigated endpoints; the native selection was cleared and the canonical selection was retained');
+                'the browser rejected the navigated endpoints; the previous selection remains valid and is retained',
+                anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls);
         }
         this.writeToken(anchorDom, focusDom);
         this.current = next;
@@ -627,6 +712,9 @@ export class SelectionController {
 
         let from = selection.focus;
         if (collapse && !selection.collapsed) {
+            // R1-05: an unshifted arrow on a noncollapsed selection collapses it and stops there. Left collapses to the
+            // ordered start, Right to the ordered end, and no additional grapheme is moved after the collapse - the
+            // superseded behaviour moved the caret one grapheme past the end the user had just selected.
             const target = direction === 'forward' ? 'ordered-end' : 'ordered-start';
             this.moveEngineCalls += 1;
             const collapsed = this.engine.collapseSelection(authority.snapshot,
@@ -637,16 +725,19 @@ export class SelectionController {
                     reason: 'the engine refused to collapse the selection: ' + (collapsed.diagnostics[0]?.code ?? collapsed.status),
                     endpoint: 'focus',
                     operation: 'navigate',
-                         steps: 0,
-                        delegatedCalls: 1,
-                        limit: null, counted: null, lowerBound: null, upperBound: null, boundScale: null,
-                    };
-                    this.recordWork(0, 1);
-                    return null;
+                    steps: 0,
+                    delegatedCalls: 1,
+                    limit: null, counted: null, lowerBound: null, upperBound: null, boundScale: null,
+                };
+                this.recordWork(0, 1);
+                return null;
             }
-            from = collapsed.position;
+            return collapsed.position;
         }
 
+        // Shift+Left and Shift+Right move the focus endpoint by one grapheme, which extends or reduces the selection
+        // depending on which side the focus is on. An unshifted arrow on a collapsed selection moves the caret. Either
+        // way the engine's cursor is the only segmentation.
         this.moveEngineCalls += 1;
         const moved = this.engine.moveCursor(authority.snapshot, from, direction, null);
         if (moved.status !== 'ok' || moved.position === null) {
@@ -680,9 +771,10 @@ export class SelectionController {
     /**
      * Classify a `selectionchange` event against the ownership token, then act at most once.
      *
-     * The four cases are the plan's §4.3 table. The important consequence for WP1 and WP7 is that a self-generated event
-     * never captures, restores or recovers, and an event attributed to a superseded projection is only counted: so a
-     * delayed event cannot start recursive capture, restoration or projection recovery.
+     * The four cases are the plan's §4.3 table, as amended by R1-04. The important consequence for WP1 and WP7 is that a
+     * self-generated event never captures, restores or recovers, and an event whose token belongs to a superseded projection
+     * is counted as stale and only then followed by an evaluation of the current native selection: so a delayed event cannot
+     * start recursive capture, restoration or projection recovery.
      */
     private readonly onSelectionChange = (event: Event): void => {
         void event;
@@ -697,8 +789,13 @@ export class SelectionController {
             return;
         }
         if (authority.projectionGeneration !== token.projectionGeneration) {
+            // R1-04: a token belonging to a superseded projection is discarded, which releases the DOM references it
+            // holds, and the current native selection is then evaluated. The event itself is never acted on as a write
+            // of this generation, so a delayed, duplicated or coalesced self event cannot start recursive capture,
+            // restoration or projection recovery.
             this.token = null;
             this.counters.staleSelfEvents += 1;
+            this.capture();
             return;
         }
         const native = this.readNative();
@@ -720,10 +817,15 @@ export class SelectionController {
      * The caret-navigation entry point.
      *
      * Unhandled keys return immediately, and a key is refused without being prevented when its semantics are not
-     * established (Up, Down, Home, End), so the page keeps its native behaviour for both. Left and right are prevented in
-     * both directions: on success because the controller applied the native selection itself, and on refusal because
+     * established (Up, Down, Home, End), so the page keeps its native behaviour for both. Left and right are prevented
+     * in both directions: on success because the controller applied the native selection itself, and on refusal because
      * letting the browser move its own caret would desync it from the canonical selection. Neither case dispatches a
      * document mutation command.
+     *
+     * R1-05 adds an ownership gate in front of all of it. A key is only intercepted when the editor owns the caret: a
+     * canonical selection of the current generation, or a native selection wholly inside the projection. A key pressed
+     * while the page's caret belongs to something else (another element, or no caret at all) is left completely
+     * alone, so the editor never swallows the page's own keyboard behaviour.
      */
     private readonly onKeyDown = (event: KeyboardEvent): void => {
         const key = event.key;
@@ -732,11 +834,28 @@ export class SelectionController {
             return;
         }
         if (this.authority() === null) return;
+        if (!this.ownsCaret()) return;
         if (key === 'ArrowLeft' || key === 'ArrowRight') {
             event.preventDefault();
             this.navigate(key, event.shiftKey);
         }
     };
+
+    /**
+     * Whether the caret the keyboard is acting on belongs to the editor.
+     *
+     * The controller owns it when it holds a canonical selection of the current generation, or when the browser's own
+     * selection is wholly inside the projection (a caret the user placed by clicking, which the controller has not
+     * captured yet). Anything else - no selection, a selection in another element, a selection straddling the
+     * projection - is not the editor's business.
+     */
+    private ownsCaret(): boolean {
+        if (this.currentSelection() !== null) return true;
+        const native = this.readNative();
+        if (native === null) return false;
+        return this.context.ownershipOf(native.anchorNode) === 'owned'
+            && this.context.ownershipOf(native.focusNode) === 'owned';
+    }
 
     /**
      * Keep the work an operation performed, so the inspector reports it on success as well as on refusal.

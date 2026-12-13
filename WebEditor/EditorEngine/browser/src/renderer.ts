@@ -333,6 +333,10 @@ export const RENDERER_STYLESHEET = [
     '.we-link-inert{text-decoration:underline dotted}',
     '.we-mark-deferred{outline:1px dotted #aaa}',
     '.we-title-token{font-weight:600}',
+    // R1-06 (TD-68): the empty-block caret affordance is presentation-only but must be a target a real user can aim at.
+    // It is given a box of its own — a caret bar sized to the line — without any authored or invented character entering
+    // the projection, so the coordinate mapping and the node ledger are untouched.
+    '.we-caret{display:inline-block;width:.5em;height:1.2em;border-left:1px solid #000;vertical-align:text-bottom;cursor:text}',
 ].join('\n');
 
 /**

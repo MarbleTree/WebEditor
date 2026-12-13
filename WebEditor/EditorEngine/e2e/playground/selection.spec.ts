@@ -202,6 +202,7 @@ async function inspectSelection(page: import('@playwright/test').Page): Promise<
 async function nativeSelection(page: import('@playwright/test').Page): Promise<{
     present: boolean;
     collapsed: boolean;
+    runsBackward: boolean;
     anchorPath: string | null;
     anchorOffset: number | null;
     focusPath: string | null;
@@ -212,8 +213,8 @@ async function nativeSelection(page: import('@playwright/test').Page): Promise<{
         const root = document.querySelector('#we-playground-stage div.we-flow');
         const selection = document.getSelection();
         if (selection === null || selection.anchorNode === null || selection.focusNode === null) {
-            return { present: false, collapsed: true, anchorPath: null, anchorOffset: null,
-                focusPath: null, focusOffset: null, text: '' };
+            return { present: false, collapsed: true, runsBackward: false, anchorPath: null,
+                anchorOffset: null, focusPath: null, focusOffset: null, text: '' };
         }
         const pathOf = (node: Node): string => {
             // Anything not under the projection root is described as 'outside' it, which is what the cases below
@@ -238,9 +239,22 @@ async function nativeSelection(page: import('@playwright/test').Page): Promise<{
             }
             return parts.join(',');
         };
+        let runsBackward = false;
+        if (!selection.isCollapsed) {
+            // A Range orders its own endpoints: a range started at the focus and ended at the anchor stays open only
+            // when the anchor comes later in the document, which is exactly what a backward selection means. That is the
+            // property `setBaseAndExtent` preserves and `collapse`-style APIs do not, so the cases below read it from
+            // the browser rather than inferring it from the offsets alone.
+            const range = document.createRange();
+            range.setStart(selection.focusNode, selection.focusOffset);
+            range.setEnd(selection.anchorNode, selection.anchorOffset);
+            runsBackward = range.startContainer === selection.focusNode
+                && range.startOffset === selection.focusOffset;
+        }
         return {
             present: true,
             collapsed: selection.isCollapsed,
+            runsBackward,
             anchorPath: pathOf(selection.anchorNode),
             anchorOffset: selection.anchorOffset,
             focusPath: pathOf(selection.focusNode),
@@ -306,19 +320,16 @@ async function dragCaret(page: import('@playwright/test').Page,
 }
 
 /**
- * Place a caret in the empty paragraph.
+ * Place a caret in the empty paragraph by clicking it.
  *
- * A real click is not possible here, and the reason is measured rather than assumed: in Chromium the empty paragraph's
- * own rect has height 0 and its caret-affordance rect is 0x0, so the projection offers no pixel to click. The caret
- * is therefore placed at the only boundary that paragraph has - offset 0 of the affordance element - and the rest of
- * the case is this layer's work on that boundary.
+ * R1-06 (TD-68): an empty block's projection carries a caret affordance that is given a box - `display:inline-block` with
+ * a width, a height and a visible caret edge - so a real pointer can be aimed at it. Nothing authored is introduced: the
+ * affordance stays content-free, and the click below is the evidence that the box is real rather than a claim made by a
+ * stylesheet. The caret point helper returns null for a zero-area target, so a missing box fails the case rather than
+ * quietly falling back to a synthetic selection assignment.
  */
 async function caretInEmptyParagraph(page: import('@playwright/test').Page): Promise<void> {
-    await page.evaluate(() => {
-        const affordance = document.querySelectorAll('#we-playground-stage p')[2]?.firstChild;
-        if (affordance === undefined || affordance === null) throw new Error('no caret affordance');
-        document.getSelection()?.setBaseAndExtent(affordance, 0, affordance, 0);
-    });
+    await clickCaret(page, [0, 2, 0], 0);
 }
 
 test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser', () => {
@@ -438,7 +449,20 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         await openDocument(page, flowDocument());
         expect(await page.evaluate(() => document.querySelectorAll('#we-playground-stage p').length)).toBe(3);
 
-        // The third paragraph declares no content, so its projection carries a caret affordance and one coordinate: 0.
+        // R1-06 (TD-68): the affordance an empty block is given is presentation-only and content-free, but it has a box
+        // a user can aim at. Both halves are read from the page: no text and no children, and a non-zero rect.
+        const affordance = await page.evaluate(() => {
+            const node = document.querySelectorAll('#we-playground-stage p')[2]?.firstChild;
+            if (!(node instanceof HTMLElement)) throw new Error('no caret affordance element');
+            const rect = node.getBoundingClientRect();
+            return { text: node.textContent, children: node.childNodes.length, width: rect.width, height: rect.height };
+        });
+        expect(affordance.text).toBe('');
+        expect(affordance.children).toBe(0);
+        expect(affordance.width).toBeGreaterThan(0);
+        expect(affordance.height).toBeGreaterThan(0);
+
+        // The third paragraph declares no content, so its projection carries that affordance and one coordinate: 0.
         await caretInEmptyParagraph(page);
         const value = await inspectSelection(page);
         expect(value.available).toBe(true);
@@ -554,13 +578,14 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         expect(extended.direction).toBe('forward');
         expect(extended.collapsed).toBe(false);
 
-        // A noncollapsed selection collapses to its ordered end before moving, which is the browser's convention:
-        // anchor 3 / focus 4 plus ArrowRight is a caret at 5, not at 4.
+        // R1-05: a noncollapsed selection collapses to its ordered end and no further. anchor 3 / focus 4 plus ArrowRight
+        // is a caret at 4 - the ordered end - and not a caret at 5, which would move an extra grapheme the user never
+        // asked for.
         await page.keyboard.press('ArrowRight');
         const collapsed = await inspectSelection(page);
         expect(collapsed.collapsed).toBe(true);
-        expect(collapsed.anchorOffset).toBe(5);
-        expect(collapsed.focusOffset).toBe(5);
+        expect(collapsed.anchorOffset).toBe(4);
+        expect(collapsed.focusOffset).toBe(4);
         expect(collapsed.direction).toBe('collapsed');
 
         // The engine's cursor crosses a container boundary in story order: a caret at the start of paragraph 2
@@ -595,28 +620,45 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
 
     test('restoring the canonical selection preserves anchor and focus direction', async ({ page }) => {
         await openDocument(page, flowDocument());
-        await dragCaret(page, { path: [0, 0, 0, 0], offset: 4 }, { path: [0, 0, 0, 0], offset: 1 });
+        // A backward drag inside the bold 'beta' run: canonical 8 back to canonical 5, the boundary between the two
+        // runs of paragraph 1.
+        await dragCaret(page, { path: [0, 0, 1, 0], offset: 3 }, { path: [0, 0, 1, 0], offset: 0 });
         const captured = await inspectSelection(page);
         expect(captured.direction).toBe('backward');
+        expect(captured.anchorOffset).toBe(8);
+        expect(captured.focusOffset).toBe(5);
 
-        // Move the browser's own selection somewhere else, so the restore has to put it back rather than be a no-op.
-        await page.evaluate(() => document.getSelection()?.collapse(document.body, 0));
-        expect((await nativeSelection(page)).anchorPath).toBe('outside');
+        // R1-03: the browser's selection is the controller's only evidence about the caret, and it is re-derived rather
+        // than assumed. Re-expressing the focus at another DOM name for the same boundary - the paragraph's child
+        // boundary between its two runs, instead of the second run's text-node start - is a capture the editor can
+        // answer, not a loss.
+        await page.evaluate(() => {
+            const paragraph = document.querySelectorAll('#we-playground-stage p')[0];
+            const secondRun = paragraph.childNodes.item(1);
+            const text = secondRun.firstChild;
+            if (text === null || text === undefined) throw new Error('no second projected run');
+            document.getSelection()?.setBaseAndExtent(text, 3, paragraph, 1);
+        });
+        const reexpressed = await inspectSelection(page);
+        expect(reexpressed.direction).toBe('backward');
+        expect(reexpressed.anchorOffset).toBe(8);
+        expect(reexpressed.focusOffset).toBe(5);
 
+        // Restoration writes the native selection through `setBaseAndExtent` after validating both endpoints, so the
+        // anchor stays the later endpoint: a backward selection comes back backward.
         const restored = await selectionReport(page, '{"action":"restore"}');
         expect(restored.restoreStatus).toBe('restored');
         expect(restored.available).toBe(true);
         expect(restored.direction).toBe('backward');
-        expect(restored.anchorOffset).toBe(4);
-        expect(restored.focusOffset).toBe(1);
+        expect(restored.anchorOffset).toBe(8);
+        expect(restored.focusOffset).toBe(5);
 
         // The browser's selection is backward again: the anchor is the later boundary, which is what
         // `setBaseAndExtent` preserves and `collapse`-style APIs would not.
         const native = await nativeSelection(page);
         expect(native.collapsed).toBe(false);
-        expect(native.anchorOffset).toBe(4);
-        expect(native.focusOffset).toBe(1);
-        expect(native.text).toBe('lph');
+        expect(native.runsBackward).toBe(true);
+        expect(native.text).toBe('bet');
     });
 
     // -------------------------------------------------------------------------- 10
@@ -814,18 +856,17 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
     // -------------------------------------------------------------------------- 16
 
     test('a long text run is verified once per generation, not once per caret movement', async ({ page }) => {
-        const long = 'x'.repeat(2000);
+        // R1-01: 5,000 UTF-16 units, which is longer than the 4,096-step per-conversion allowance. The run is addressable
+        // because its whole-text proof is performed while the candidate projection is prepared and charged against the
+        // projection text allowance, not against the per-conversion allowance.
+        const long = 'x'.repeat(5000);
         await openDocument(page, singleParagraph(long));
 
-        // Cold: the first coordinate-sensitive conversion in a generation has to prove the run, so it pays for the whole
-        // 2,000-unit comparison. Only the near-start offsets of a 2,000-character run are inside the served stage's
-        // viewport, so the caret enters at offset 5 and the rest of the run is reached through the engine's own cursor
-        // steps.
-        //
-        // The cold cost is read from a capture the page triggers directly rather than from the one a mouse click triggers.
-        // The report always describes the most recent controller operation, and a real click can deliver more than one
-        // `selectionchange`, in which case the operation on display is the second (warm) capture. The click is still
-        // exercised below, for the warm half of the claim.
+        // Cold: the first coordinate-sensitive conversion in the generation finds the whole-projection proof already
+        // established, so it costs one lookup rather than a 5,000-unit scan. The cost is read from a capture the page
+        // triggers directly rather than from the one a mouse click triggers: the report always describes the most recent
+        // controller operation, and a real click can deliver more than one `selectionchange`. The click is still exercised
+        // below, for the warm half of the claim.
         await page.evaluate(() => {
             const node = document.querySelector('#we-playground-stage p span.we-run')?.firstChild;
             if (node === undefined || node === null) throw new Error('no long run text node');
@@ -834,14 +875,16 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         const cold = await selectionReport(page, '{"action":"inspect"}');
         expect(cold.available).toBe(true);
         expect(cold.anchorOffset).toBe(5);
-        // The run is proven exactly once for the whole generation: one canonical comparison, one memo miss. The first
-        // conversion of a 2,000-unit run measures 2,032 charged steps, but the report always describes the most recent
-        // controller operation, and opening a document already delivers a `selectionchange` whose capture is that first
-        // conversion - so the step count on display here belongs to a later, warm capture. The once-per-generation claim
-        // is carried by the counters; the per-conversion bound is proved by the over-long case at the end of this test.
-        expect(Number(cold.verificationTextComparisons)).toBe(1);
-        expect(Number(cold.verificationMemoMisses)).toBe(1);
-        expect(Number(cold.verificationMemoHits)).toBeGreaterThanOrEqual(1);
+        // Inherited assertions, updated (R1-01): the single-slot verification memo is gone, so `verificationMemoMisses`
+        // and `verificationMemoHits` no longer exist and a per-operation `verificationTextComparisons` is no longer the
+        // evidence. The preparation line is: one run's text proved once for the generation, 5,000 units compared there,
+        // and every conversion in the generation reusing that proof.
+        expect(Number(cold.verificationPreparationRuns)).toBe(1);
+        expect(Number(cold.verificationPreparationTextUnits)).toBe(5000);
+        expect(cold.verificationIntegrityProved).toBe(true);
+        expect(cold.verificationObserverAttached).toBe(true);
+        expect(Number(cold.verificationTextComparisons)).toBe(0);
+        expect(Number(cold.verificationProofReuses)).toBeGreaterThanOrEqual(1);
 
         // Warm: a real mouse click and repeated keyboard movement in the same generation re-use the retained verification
         // state instead of re-scanning the run.
@@ -852,23 +895,27 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         const later = await selectionReport(page, '{"action":"capture"}');
         expect(later.available).toBe(true);
         expect(later.anchorOffset).toBe(10);
-        expect(Number(later.verificationTextComparisons)).toBe(1);
-        expect(Number(later.verificationMemoHits)).toBeGreaterThan(1);
+        expect(Number(later.verificationTextComparisons)).toBe(0);
+        expect(Number(later.verificationPreparationRuns)).toBe(1);
+        expect(Number(later.verificationProofReuses)).toBeGreaterThan(Number(cold.verificationProofReuses) as number);
         // The work this operation performed is a fraction of the run it sits in, which is the long-run claim.
         expect(Number(later.steps)).toBeLessThan(100);
 
-        // The allowance is per conversion, so a run longer than it is refused coordinate-locally rather than made
-        // affordable: the accepted answer is a bound, not a raised allowance.
-        const overLong = 'y'.repeat(5000);
-        await openDocument(page, singleParagraph(overLong));
+        // A run far longer than the per-conversion allowance is still addressable, and still costs one proof: 20,000 units
+        // opened, a real click near the start, and keyboard movement through the engine's own cursor.
+        const veryLong = 'y'.repeat(20000);
+        await openDocument(page, singleParagraph(veryLong));
         await clickCaret(page, [0, 0, 0, 0], 5);
-        const refused = await selectionReport(page, '{"action":"capture"}');
-        expect(refused.available).toBe(false);
-        expect(refused.code).toBe('playground.oversizeProjection');
-        expect(refused.reason).toBe('conversionBudgetExceeded');
-        expect(Number(refused.limit)).toBe(4096);
-        expect(Number(refused.counted)).toBeGreaterThan(4096);
-        expect(refused.stepAllowance).toBe(4096);
+        for (let step = 0; step < 3; step += 1) {
+            await page.keyboard.press('ArrowRight');
+        }
+        const addressed = await inspectSelection(page);
+        expect(addressed.available).toBe(true);
+        expect(addressed.anchorOffset).toBe(8);
+        expect(Number(addressed.verificationPreparationRuns)).toBe(1);
+        expect(Number(addressed.verificationPreparationTextUnits)).toBe(20000);
+        expect(Number(addressed.verificationTextComparisons)).toBe(0);
+        expect(Number(addressed.steps)).toBeLessThan(100);
     });
 
     // -------------------------------------------------------------------------- 17
@@ -886,9 +933,10 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         const after = await selectionReport(page, '{"action":"inspect"}');
         expect(Number(after.navigations)).toBe(Number(before.navigations) + 20);
         expect(after.anchorOffset).toBe(30);
-        // The retained verification state is one generation-qualified slot: twenty caret movements in one run still
-        // performed one text comparison.
-        expect(Number(after.verificationTextComparisons)).toBe(1);
+        // The retained verification state is one generation-qualified proof: twenty caret movements in one run still
+        // performed no per-operation text comparison at all (R1-01: the whole-run proof was made during preparation).
+        expect(Number(after.verificationTextComparisons)).toBe(0);
+        expect(Number(after.verificationPreparationRuns)).toBe(1);
         // Every published field is a scalar, so nothing unbounded and no DOM node, snapshot or engine handle is
         // carried in the report.
         for (const [key, value] of Object.entries(after)) {
@@ -917,12 +965,14 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         expect(refused.reason).toBe('the selection is not wholly inside the editor projection');
         expect(refused.endpoint).toBe('both');
         expect(refused.operation).toBe('capture');
-        // The refusal is for the pair as a whole: no partial selection is published, and the editor's own selection
-        // survives it untouched.
+        // R1-03: the browser's selection is the controller's only evidence about the caret. Once that evidence points
+        // outside the projection, the editor's canonical selection is cleared rather than retained as a claim about a
+        // caret the browser no longer has - retaining it would be an active selection belonging to nothing. No caret is
+        // fabricated, and the editor's own projection is untouched by the page's selection.
         const stillThere = await selectionReport(page, '{"action":"inspect"}');
-        expect(stillThere.available).toBe(true);
-        expect(stillThere.anchorOffset).toBe(1);
-        expect(stillThere.focusOffset).toBe(4);
+        expect(stillThere.available).toBe(false);
+        expect(stillThere.retained).toBe(false);
+        expect(Number(stillThere.selectionProjectionGeneration)).toBe(-1);
         // The browser's selection outside the editor is left exactly as its owner made it.
         const native = await nativeSelection(page);
         expect(native.anchorPath).toBe('outside');

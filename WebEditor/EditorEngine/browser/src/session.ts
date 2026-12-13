@@ -239,9 +239,9 @@ export class EditorSession {
         // R1 F03: prepare, then commit. The candidate snapshot is projected *before* anything about the session changes,
         // so a presentation refusal cannot adopt a document it has decided not to show, and it cannot disturb the
         // projection that is already in force. There is no rollback path because nothing is adopted speculatively.
-        // P.2c WP1 (plan §11 PR-02): the projection observer is detached for the whole render window and re-attached by
-        // the `bridge.attach()` below, which is what makes an observer record a change this layer did not author.
-        this.bridge.suspendProjectionObserver();
+        // R1-02: the observer of the projection in force stays attached for the whole preparation window. The candidate
+        // root is built off-page, so the session's own authorized writes cannot reach that observer, and a refused
+        // replacement leaves the active projection, its observer and the caller's valid selection exactly as they were.
         const render = this.renderer.render(created.snapshot);
         if (!render.ok) {
             // Nothing moved: the owned snapshot, its generation, the projection generation, the projected root and
@@ -316,16 +316,17 @@ export class EditorSession {
         if (this.snapshot === null) {
             return null;
         }
-        this.bridge.suspendProjectionObserver();
         const outcome = this.renderer.render(this.snapshot);
         // A successful refresh retires the previous projection's handles and coordinate index; a refused refresh
         // leaves both exactly as they were, because nothing was adopted.
         if (outcome !== null && outcome.ok) {
             this.bridge.attach(this.snapshot, outcome);
-            // P.2c WP2: the projection generation moved, so any selection captured against the previous projection is
-            // obsolete immediately. It is released rather than re-qualified, because re-qualifying it would mean
-            // inventing a coordinate the browser never supplied.
-            this.selection.releaseForProjection();
+            // P.2c WP2 / R1-03: the projection generation moved, so the selection captured against the previous projection
+            // is obsolete as a set of DOM coordinates. Its logical coordinates came from the accepted snapshot, so it is
+            // revalidated against the projection now in force and kept only if both endpoints still resolve there; anything
+            // else is cleared rather than retained as active state. A snapshot replacement is different, and releases the
+            // selection outright (see `open`).
+            this.selection.requalifyForProjection();
         }
         return outcome;
     }
@@ -553,13 +554,21 @@ export class EditorSession {
      * bridge's accepted on-page check refuses coordinates in a root that is not on the page.
      */
     private recoverProjection(): boolean {
-        const outcome = this.render();
+        if (this.snapshot === null) {
+            return false;
+        }
+        const outcome = this.renderer.render(this.snapshot);
         if (outcome === null || !outcome.ok) {
             return false;
         }
+        this.bridge.attach(this.snapshot, outcome);
         if (this.painter !== null) {
             this.painter(outcome.root);
         }
+        // R1-03: the retained selection is revalidated here rather than inside `render`, and after the recovered root is
+        // on the page. A revalidation that ran before the painter had placed the root could only ever be refused by the
+        // bridge's on-page check, so a recovery could never preserve a selection whose logical coordinates are still valid.
+        this.selection.requalifyForProjection();
         return true;
     }
 

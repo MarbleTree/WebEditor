@@ -85,11 +85,13 @@ interface Fixture {
 /**
  * Project one document through the real renderer and attach the coordinate index, as the session does on commit. The
  * root is put on the page first: `elementOf` refuses a node that is no longer connected, so a projection that was never
- * attached is not the projection in force (the same rule the session and renderer tests observe).
+ * attached is not the projection in force (the same rule the session and renderer tests observe). The host defaults to
+ * the document body; a test that wants to move the root between hosts passes one explicitly.
  */
 const attached: HTMLElement[] = [];
 
-function project(documentText: object, overrides?: Partial<PresentationAllowances>): Fixture {
+function project(documentText: object, overrides?: Partial<PresentationAllowances>,
+    host?: HTMLElement): Fixture {
     const made = snapshotOf(documentText);
     const allowances = allowancesOf(overrides ?? null).allowances;
     const renderer = new FlowRenderer(allowances);
@@ -100,7 +102,7 @@ function project(documentText: object, overrides?: Partial<PresentationAllowance
             + outcome.faults.map((f) => f.code + ' ' + f.detail).join('; '));
     }
     const root = outcome.root as HTMLElement;
-    document.body.appendChild(root);
+    (host ?? document.body).appendChild(root);
     attached.push(root);
     bridge.attach(made.snapshot, outcome);
     return {
@@ -890,59 +892,57 @@ describe('projection-wide resource accounting', () => {
     });
 
     test('one conversion allowance covers the whole conversion, not each stage', () => {
-        // R1 F01 (inherited assertion, updated): the charged inventory for a run's text node now includes every structural
-        // integrity check, the text-divergence scan and the projected-root attachment check, so the exact figure for 'Hello'
-        // is higher than the P.2b figure of 7. Provenance lookup 1, root attachment 1, ancestor walk 4 (text, run wrapper,
-        // block, section), container lookup 1, run lookup 1, run integrity 7, text integrity 1 + 5 (length compare, then one
-        // step per UTF-16 code unit of 'Hello'). 'Hello' is BMP-only, so the offset map costs no comparison. The text
-        // comparison re-reads the run's canonical text through the published snapshot query surface (CP0-A), which is
-        // counted as a delegated call rather than a step, so the step figure is unchanged from the digest scheme.
-        const exact = project(HELLO, { maxConversionSteps: 21 });
+        // R1-01 (inherited assertion, updated): the text-divergence scan is no longer part of the per-conversion inventory,
+        // because the whole-projection text proof is established when the projection is prepared and reused inside the
+        // generation. The charged inventory for 'Hello' is therefore provenance lookup 1, root attachment 1, ancestor walk
+        // 4 (text, run wrapper, block, section), container lookup 1, run lookup 1, run integrity 7, projected-root host
+        // relationship 1, generation proof reuse 1 = 17. 'Hello' is BMP-only, so the offset map costs no comparison.
+        const exact = project(HELLO, { maxConversionSteps: 17 });
         const result = exact.bridge.mapDomPosition(at(exact.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream);
         expect(result.ok).toBe(true);
         if (result.ok) {
-            expect(result.steps).toBe(21);
-            // Inherited assertion, updated (CP0-A): the canonical text read is the second delegated call.
-            expect(result.delegatedCalls).toBe(2);
+            expect(result.steps).toBe(17);
+            // Inherited assertion, updated (R1-01): the canonical text read is no longer a per-conversion delegated call,
+            // so only the canonical position query remains.
+            expect(result.delegatedCalls).toBe(1);
         }
 
-        // R1 F01 (inherited assertion, updated): the refusal is reported at the point the reserved work would not fit, not
-        // after the whole conversion has run. The text-integrity scan needs 5 steps and only 5 remain, so the conversion is
-        // refused at 16 spent steps with the map and the engine never reached.
-        const short = project(HELLO, { maxConversionSteps: 20 });
+        // R1-01 (inherited assertion, updated): the refusal is reported at the point the reserved work would not fit, not
+        // after the whole conversion has run. The generation proof reuse is the last step, so an allowance of 16 stops the
+        // conversion there with the map and the engine never reached.
+        const short = project(HELLO, { maxConversionSteps: 16 });
         const refusedConversion = short.bridge.mapDomPosition(at(short.root, [0, 0, 0, 0]), 2,
             BRIDGE_AFFINITY.downstream);
         expect(codeOf(refusedConversion)).toBe('oversizeProjection');
         expect(reasonOf(refusedConversion)).toBe('conversionBudgetExceeded');
         if (!refusedConversion.ok) {
             expect(refusedConversion.steps).toBe(16);
-            expect(refusedConversion.limit).toBe(20);
-            // Inherited assertion, updated (CP0-A): the canonical text read happens before the
-            // comparison is reserved, so it is already counted when the comparison is refused.
-            expect(refusedConversion.delegatedCalls).toBe(1);
+            expect(refusedConversion.limit).toBe(16);
+            // Inherited assertion, updated (R1-01): no delegated call happens before this refusal.
+            expect(refusedConversion.delegatedCalls).toBe(0);
         }
     });
 
     test('the map\'s comparisons are charged into the same budget as the bridge\'s own work', () => {
-        // R1 F01 (inherited assertion, updated): the map is handed the allowance remaining in the same budget as the bridge's
+        // R1-01 (inherited assertion, updated): the map is handed the allowance remaining in the same budget as the bridge's
         // own work, and its worst-case comparison count is reserved before the search runs. 'A😀B' has one pair, so the
-        // search's worst case is one comparison: 1 + 1 + 4 + 1 + 1 + 7 + (1 + 4) + 1 = 21.
-        const f = project(SURROGATE, { maxConversionSteps: 21 });
+        // search's worst case is one comparison: 1 + 1 + 4 + 1 + 1 + 7 + 1 + 1 + 1 = 18.
+        const f = project(SURROGATE, { maxConversionSteps: 18 });
         const result = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream);
         expect(result.ok).toBe(true);
-        expect(result.steps).toBe(21);
+        expect(result.steps).toBe(18);
 
         // The map stage is where this one runs out, which proves the budget is shared rather than restarted per stage.
-        const short = project(SURROGATE, { maxConversionSteps: 20 });
+        const short = project(SURROGATE, { maxConversionSteps: 17 });
         const refused = short.bridge.mapDomPosition(at(short.root, [0, 0, 0, 0]), 3,
             BRIDGE_AFFINITY.downstream);
         expect(reasonOf(refused)).toBe('conversionBudgetExceeded');
         if (!refused.ok) {
-            expect(refused.steps).toBe(20);
-            expect(refused.limit).toBe(20);
-            // Inherited assertion, updated (CP0-A): the canonical text read is charged before
-            // the map's comparisons are refused.
-            expect(refused.delegatedCalls).toBe(1);
+            expect(refused.steps).toBe(17);
+            expect(refused.limit).toBe(17);
+            // Inherited assertion, updated (R1-01): the map's own comparison is what the allowance runs out on, before
+            // any delegated call.
+            expect(refused.delegatedCalls).toBe(0);
         }
     });
 
@@ -1135,34 +1135,34 @@ const BRANCHES: Branch[] = [
         label: 'DOM: interior of a text node',
         document: HELLO,
         direction: 'dom',
-        steps: 21,
-        delegated: 2,
-        refusalDelegated: 1,
+        steps: 17,
+        delegated: 1,
+        refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream),
     },
     {
         label: 'DOM: the start boundary of a run wrapper',
         document: HELLO,
         direction: 'dom',
-        steps: 20,
-        delegated: 2,
-        refusalDelegated: 1,
+        steps: 16,
+        delegated: 1,
+        refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0]), 0, BRIDGE_AFFINITY.downstream),
     },
     {
         label: 'DOM: the end boundary of a run wrapper',
         document: HELLO,
         direction: 'dom',
-        steps: 20,
-        delegated: 2,
-        refusalDelegated: 1,
+        steps: 16,
+        delegated: 1,
+        refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0]), 1, BRIDGE_AFFINITY.downstream),
     },
     {
         label: 'DOM: a container boundary before the first child',
         document: HELLO,
         direction: 'dom',
-        steps: 11,
+        steps: 12,
         delegated: 1,
         refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 0, BRIDGE_AFFINITY.downstream),
@@ -1171,7 +1171,7 @@ const BRANCHES: Branch[] = [
         label: 'DOM: a container boundary after the last child',
         document: HELLO,
         direction: 'dom',
-        steps: 7,
+        steps: 8,
         delegated: 1,
         refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 1, BRIDGE_AFFINITY.downstream),
@@ -1180,7 +1180,7 @@ const BRANCHES: Branch[] = [
         label: 'DOM: the empty container\'s caret affordance',
         document: EMPTY,
         direction: 'dom',
-        steps: 9,
+        steps: 10,
         delegated: 1,
         refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0]), 0, BRIDGE_AFFINITY.downstream),
@@ -1189,25 +1189,25 @@ const BRANCHES: Branch[] = [
         label: 'DOM: a text node whose map must search past a surrogate pair',
         document: SURROGATE,
         direction: 'dom',
-        steps: 21,
-        delegated: 2,
-        refusalDelegated: 1,
+        steps: 18,
+        delegated: 1,
+        refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream),
     },
     {
         label: 'DOM: the second of two adjacent runs',
         document: ADJACENT,
         direction: 'dom',
-        steps: 18,
-        delegated: 2,
-        refusalDelegated: 1,
+        steps: 17,
+        delegated: 1,
+        refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 1, 0]), 1, BRIDGE_AFFINITY.downstream),
     },
     {
         label: 'DOM: a container boundary beside an atomic inline item',
         document: ATOMIC,
         direction: 'dom',
-        steps: 11,
+        steps: 12,
         delegated: 1,
         refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 1, BRIDGE_AFFINITY.downstream),
@@ -1216,7 +1216,7 @@ const BRANCHES: Branch[] = [
         label: 'DOM: a container boundary beside a line break',
         document: STRUCTURAL_INLINE,
         direction: 'dom',
-        steps: 11,
+        steps: 12,
         delegated: 1,
         refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 1, BRIDGE_AFFINITY.downstream),
@@ -1225,16 +1225,16 @@ const BRANCHES: Branch[] = [
         label: 'DOM: a text node inside a nested supported container',
         document: TABLE,
         direction: 'dom',
-        steps: 24,
-        delegated: 2,
-        refusalDelegated: 1,
+        steps: 21,
+        delegated: 1,
+        refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0, 1, 0, 0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream),
     },
     {
         label: 'DOM: a boundary resolved through a non-text occurrence',
         document: MANY12,
         direction: 'dom',
-        steps: 11,
+        steps: 12,
         delegated: 1,
         refusalDelegated: 0,
         convert: (f) => f.bridge.mapDomPosition(at(f.root, [0, 0]), 6, BRIDGE_AFFINITY.downstream),
@@ -1243,9 +1243,9 @@ const BRANCHES: Branch[] = [
         label: 'logical: an interior offset of a text run',
         document: HELLO,
         direction: 'logical',
-        steps: 22,
-        delegated: 2,
-        refusalDelegated: 2,
+        steps: 18,
+        delegated: 1,
+        refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
             BRIDGE_AFFINITY.downstream),
     },
@@ -1253,9 +1253,9 @@ const BRANCHES: Branch[] = [
         label: 'logical: the container\'s own start offset',
         document: HELLO,
         direction: 'logical',
-        steps: 22,
-        delegated: 2,
-        refusalDelegated: 2,
+        steps: 18,
+        delegated: 1,
+        refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0,
             BRIDGE_AFFINITY.downstream),
     },
@@ -1263,7 +1263,7 @@ const BRANCHES: Branch[] = [
         label: 'logical: a container end boundary',
         document: HELLO,
         direction: 'logical',
-        steps: 11,
+        steps: 12,
         delegated: 1,
         refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 5,
@@ -1273,7 +1273,7 @@ const BRANCHES: Branch[] = [
         label: 'logical: the empty container\'s only offset',
         document: EMPTY,
         direction: 'logical',
-        steps: 10,
+        steps: 11,
         delegated: 1,
         refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0,
@@ -1283,9 +1283,9 @@ const BRANCHES: Branch[] = [
         label: 'logical: an offset whose map conversion crosses a surrogate pair',
         document: SURROGATE,
         direction: 'logical',
-        steps: 22,
-        delegated: 2,
-        refusalDelegated: 2,
+        steps: 19,
+        delegated: 1,
+        refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
             BRIDGE_AFFINITY.downstream),
     },
@@ -1293,9 +1293,9 @@ const BRANCHES: Branch[] = [
         label: 'logical: an equivalent boundary between two adjacent runs',
         document: ADJACENT,
         direction: 'logical',
-        steps: 19,
-        delegated: 2,
-        refusalDelegated: 2,
+        steps: 18,
+        delegated: 1,
+        refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
             BRIDGE_AFFINITY.downstream),
     },
@@ -1303,7 +1303,7 @@ const BRANCHES: Branch[] = [
         label: 'logical: a boundary beside an atomic inline item',
         document: ATOMIC,
         direction: 'logical',
-        steps: 16,
+        steps: 17,
         delegated: 1,
         refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 1,
@@ -1313,7 +1313,7 @@ const BRANCHES: Branch[] = [
         label: 'logical: a boundary beside a line break',
         document: STRUCTURAL_INLINE,
         direction: 'logical',
-        steps: 18,
+        steps: 19,
         delegated: 1,
         refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
@@ -1323,7 +1323,7 @@ const BRANCHES: Branch[] = [
         label: 'logical: an offset that needs a wide child-slot scan',
         document: MANY12,
         direction: 'logical',
-        steps: 33,
+        steps: 34,
         delegated: 1,
         refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 12,
@@ -1333,9 +1333,9 @@ const BRANCHES: Branch[] = [
         label: 'logical: an offset in a nested supported container',
         document: QUOTE,
         direction: 'logical',
-        steps: 24,
-        delegated: 2,
-        refusalDelegated: 2,
+        steps: 19,
+        delegated: 1,
+        refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, address(f.identity, [
             { container: 'sections', index: 0 },
             { container: 'blocks', index: 0 },
@@ -1346,9 +1346,9 @@ const BRANCHES: Branch[] = [
         label: 'logical: an offset in a nested table cell',
         document: TABLE,
         direction: 'logical',
-        steps: 25,
-        delegated: 2,
-        refusalDelegated: 2,
+        steps: 22,
+        delegated: 1,
+        refusalDelegated: 1,
         convert: (f) => f.bridge.mapLogicalPosition(f.snapshot, address(f.identity, [
             { container: 'sections', index: 0 },
             { container: 'blocks', index: 0 },
@@ -1412,35 +1412,35 @@ describe('R1 F01: one conversion-work budget, reserved before the work it covers
 
     test('the allowance does not describe canonical engine work or wall-clock latency', () => {
         // The same coordinate at three different allowances costs the same browser steps and makes the same delegated
-        // calls, so the allowance bounds neither the engine's work nor elapsed time (directive section 2). The two
-        // delegated calls are the canonical position query and the canonical text read that proves the run's exact
-        // text (CP0-A).
-        for (const allowance of [21, 64, 4096]) {
+        // calls, so the allowance bounds neither the engine's work nor elapsed time (directive section 2). The one
+        // delegated call is the canonical position query; the whole-projection text proof (R1-01) was charged when
+        // the projection was prepared, so a conversion inside a proved generation never re-reads the canonical text.
+        for (const allowance of [17, 64, 4096]) {
             const f = project(HELLO, { maxConversionSteps: allowance });
             const result = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream);
             if (!result.ok) {
                 throw new Error('a generous allowance must not change the outcome: ' + result.code + ' ' + result.reason);
             }
-            expect(result.steps).toBe(21);
-            expect(result.delegatedCalls).toBe(2);
+            expect(result.steps).toBe(17);
+            expect(result.delegatedCalls).toBe(1);
         }
     });
 
     test('a remaining allowance of zero is representable rather than replaced by the configured default', () => {
-        // 'A😀B' spends 20 steps before the offset map is consulted, so an allowance of 20 leaves the map exactly zero
+        // 'A😀B' spends 17 steps before the offset map is consulted, so an allowance of 17 leaves the map exactly zero
         // comparisons. Zero has to mean zero: substituting the default of 4,096 would let this conversion succeed.
-        const zero = project(SURROGATE, { maxConversionSteps: 20 });
+        const zero = project(SURROGATE, { maxConversionSteps: 17 });
         const refused = zero.bridge.mapDomPosition(at(zero.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream);
         expect(codeOf(refused)).toBe('oversizeProjection');
         if (!refused.ok) {
-            expect(refused.steps).toBe(20);
-            expect(refused.limit).toBe(20);
-            expect(refused.delegatedCalls).toBe(1);
+            expect(refused.steps).toBe(17);
+            expect(refused.limit).toBe(17);
+            expect(refused.delegatedCalls).toBe(0);
         }
 
         // One comparison more is affordable, which is what proves the refusal above was the map's own zero allowance
         // rather than a silently widened one.
-        const one = project(SURROGATE, { maxConversionSteps: 21 });
+        const one = project(SURROGATE, { maxConversionSteps: 18 });
         coordinate(one.bridge.mapDomPosition(at(one.root, [0, 0, 0, 0]), 3, BRIDGE_AFFINITY.downstream),
             at(one.root, [0, 0, 0, 0]), 3, blockAddress(one.identity, 0), 2);
     });
@@ -2255,26 +2255,41 @@ describe('WE-M1.4-P.2c-CP0-A deterministic text integrity', () => {
     });
 
     test('comparison work is reserved in full before it runs, and the refusal separates performed from attempted', () => {
+        // Inherited assertion updated for R1-01. The whole-projection comparison now happens while the candidate is
+        // prepared, so an unchanged projection never pays it per conversion and the allowance that sufficed for it before
+        // is no longer the interesting case. The reservation is exercised where it still applies: on a generation whose
+        // proof a mutation invalidated, whose run must be re-proved deterministically (CP0-A).
         const f = project(HELLO, { maxConversionSteps: 20 });
-        const conversion = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream);
+        const node = at(f.root, [0, 0, 0, 0]) as Text;
+        // Same UTF-16 length, different text: the length gate passes, so only the reserved comparison can catch it.
+        node.data = 'Hellx';
+        const conversion = f.bridge.mapDomPosition(node, 2, BRIDGE_AFFINITY.downstream);
         expect(codeOf(conversion)).toBe('oversizeProjection');
         expect(reasonOf(conversion)).toBe('conversionBudgetExceeded');
         if (conversion.ok) {
             throw new Error('the comparison should not be afforded one step short');
         }
-        // 16 steps were performed on the way to the comparison. The comparison then asked for one step per UTF-16 unit
-        // of "Hello" - five more - and charged none of them, so the text was never scanned part way past the allowance.
-        // `steps` is the work actually performed; `counted` is the work the conversion attempted.
-        expect(conversion.steps).toBe(16);
+        // 18 steps were performed on the way to the comparison (17 for the walk plus one for the drained record). The comparison then asked
+        // for one step per UTF-16 unit of "Hello" - five more - and charged none of them, so the text was never scanned
+        // part way past the allowance. `steps` is the work actually performed; `counted` is the work attempted.
+        expect(conversion.steps).toBe(18);
         expect(conversion.limit).toBe(20);
-        expect(conversion.counted).toBe(21);
+        expect(conversion.counted).toBe(23);
+        // Inherited assertion, unchanged (CP0-A): the authoritative canonical text is read through the published query
+        // surface before the per-unit comparison is reserved, so that read is already counted when the comparison is refused.
+        expect(conversion.delegatedCalls).toBe(1);
         expect(f.snapshot.canonicalText().text).toBe(beforeCanonical(f));
 
         // One step more is affordable, which proves the refusal above was the comparison's own reservation rather than a
         // wider gate closing first.
-        const exact = project(HELLO, { maxConversionSteps: 21 });
-        expect(codeOf(exact.bridge.mapDomPosition(at(exact.root, [0, 0, 0, 0]), 2, BRIDGE_AFFINITY.downstream)))
-            .toBe('ok');
+        const exact = project(HELLO, { maxConversionSteps: 23 });
+        const exactNode = at(exact.root, [0, 0, 0, 0]) as Text;
+        exactNode.data = 'Hellx';
+        const proved = exact.bridge.mapDomPosition(exactNode, 2, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(proved)).toBe('projectionStale');
+        expect(reasonOf(proved))
+            .toBe('the projected text no longer matches the canonical text the index recorded:'
+                + ' run-text-content-diverged');
     });
 });
 
@@ -2402,14 +2417,13 @@ describe('WE-M1.4-P.2c-CP0-B structural integrity', () => {
         if (conversion.ok) {
             throw new Error('the drain should not be affordable once the allowance is spent');
         }
-        // Inherited assertion updated for P.2c §9.2. The drain now runs at the start of the operation, so the change is
-        // discovered and charged before the coordinate work begins; the allowance is the same aggregate, and the refusal
-        // is reported where the work is actually demanded - the reservation of the whole-run text comparison, which the
-        // drain's own record invalidated - rather than at the closing drain. 17 steps are performed, the comparison
-        // attempts 5 more, and the attempted total of 22 is exactly what it was when the drain refused it.
-        expect(conversion.steps).toBe(17);
+        // Inherited assertion updated for R1-01. The drain runs at the start of the operation, so the change is discovered
+        // and charged before the coordinate work begins; the drain's record also invalidates the generation's whole-projection
+        // proof, so the run has to be re-proved deterministically. The allowance is the same aggregate: 18 steps are
+        // performed, the re-proof attempts 5 more, and the attempted total of 23 is what the reservation refused.
+        expect(conversion.steps).toBe(18);
         expect(conversion.limit).toBe(21);
-        expect(conversion.counted).toBe(22);
+        expect(conversion.counted).toBe(23);
     });
 
     test('a change outside the projection root does not invalidate the projection', () => {
@@ -2429,7 +2443,33 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
     /** A paragraph whose single run is 1,200 UTF-16 code units long: the long-run case of plan §9. */
     const LONG_RUN = flowDocument([paragraph('p1', [{ text: 'x'.repeat(1200) }])]);
 
+    /** R1-01: runs longer than the 4,096-step conversion allowance, which must still be addressable. */
+    const UNITS_5000 = flowDocument([paragraph('p1', [{ text: 'y'.repeat(5000) }])]);
+    const UNITS_20000 = flowDocument([paragraph('p1', [{ text: 'z'.repeat(20000) }])]);
+    const TWO_LONG_RUNS = flowDocument([
+        paragraph('p1', [{ text: 'a'.repeat(6000) }]),
+        paragraph('p2', [{ text: 'b'.repeat(6000) }]),
+    ]);
+
+    test('the whole-projection proof is established while the candidate projection is prepared', () => {
+        // R1-01: verification is part of preparation, not a per-operation memo. The figures below are authored from the
+        // fixture: one text run, "Hello" is five UTF-16 units, and the container projects one child slot.
+        const f = project(HELLO);
+        const verification = f.bridge.verificationSummary();
+        expect(verification.preparationRuns).toBe(1);
+        expect(verification.preparationTextUnits).toBe(5);
+        expect(verification.preparationStructuralChecks).toBe(1);
+        expect(verification.integrityProved).toBe(true);
+        expect(verification.observerAttached).toBe(true);
+        // Nothing has been converted yet, so no conversion has had a proof to reuse and none has re-compared a run.
+        expect(verification.proofReuses).toBe(0);
+        expect(verification.textComparisons).toBe(0);
+        expect(verification.drainRecords).toBe(0);
+    });
+
     test('a completed text proof is reused inside the generation instead of repeated', () => {
+        // Inherited assertion updated for R1-01: the comparison was already paid for once, during preparation, so the
+        // first conversion of a run is no more expensive than the second. Neither performs a canonical text read.
         const f = project(HELLO);
         const text = at(f.root, [0, 0, 0, 0]) as Text;
         const first = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
@@ -2439,18 +2479,16 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
                 + (first.ok ? '' : first.code + ' ' + first.reason) + ' / '
                 + (second.ok ? '' : second.code + ' ' + second.reason));
         }
-        // 'Hello' is five code units. The first conversion pays one step for the check plus the five-unit comparison;
-        // the second re-uses that completed proof and pays one step for the lookup, and it does not repeat the canonical
-        // read. The run's structural position is still re-proved every time, so this is a cached proof, not a skipped one.
-        expect(second.steps).toBe(first.steps - 5);
-        expect(second.delegatedCalls).toBe(first.delegatedCalls - 1);
+        expect(second.steps).toBe(first.steps);
+        expect(second.delegatedCalls).toBe(first.delegatedCalls);
         const verification = f.bridge.verificationSummary();
-        expect(verification.textComparisons).toBe(1);
-        expect(verification.memoMisses).toBe(1);
-        expect(verification.memoHits).toBe(1);
+        expect(verification.textComparisons).toBe(0);
+        expect(verification.proofReuses).toBe(2);
+        // The run's structural position is still re-proved every time, so this is a completed proof, not a skipped one.
+        expect(verification.preparationRuns).toBe(1);
     });
 
-    test('walking a long run costs the comparison once, then a constant per movement', () => {
+    test('walking a long run costs a constant per movement, with no per-movement comparison', () => {
         const f = project(LONG_RUN);
         const text = at(f.root, [0, 0, 0, 0]) as Text;
         const first = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
@@ -2458,33 +2496,34 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
             throw new Error('the first caret position in a long run must be provable: ' + first.code + ' ' + first.reason);
         }
         // Ten further movements through the same run, which is what a caret walk through a long paragraph actually does.
-        // Each costs exactly one step less than the first per run-length unit, because the 1,200-unit comparison is not
-        // repeated. This is the directive's requirement that a valid long paragraph not be re-scanned for every caret
-        // movement, expressed as counts rather than as a timing threshold (plan §9.5).
+        // Inherited assertion updated for R1-01: the 1,200-unit comparison belongs to the generation, not to the first
+        // conversion, so every movement costs the same constant and none of them re-scans the run. This is the directive's
+        // requirement that a valid long paragraph not be re-scanned for every caret movement, expressed as counts rather
+        // than as a timing threshold (plan §9.5).
         for (let offset = 3; offset <= 12; offset += 1) {
             const next = f.bridge.mapDomPosition(text, offset, BRIDGE_AFFINITY.downstream);
             if (!next.ok) {
                 throw new Error('caret movement ' + offset + ' should stay affordable: ' + next.code + ' ' + next.reason);
             }
-            expect(next.steps, 'caret movement ' + offset).toBe(first.steps - 1200);
-            expect(next.delegatedCalls, 'caret movement ' + offset).toBe(first.delegatedCalls - 1);
+            expect(next.steps, 'caret movement ' + offset).toBe(first.steps);
+            expect(next.delegatedCalls, 'caret movement ' + offset).toBe(first.delegatedCalls);
         }
         const verification = f.bridge.verificationSummary();
-        expect(verification.textComparisons).toBe(1);
-        expect(verification.memoMisses).toBe(1);
-        expect(verification.memoHits).toBe(10);
+        expect(verification.preparationTextUnits).toBe(1200);
+        expect(verification.textComparisons).toBe(0);
+        expect(verification.proofReuses).toBe(11);
     });
 
-    test('the memo is qualified by the projection generation, and the counters are too', () => {
+    test('the proof is qualified by the projection generation, and the counters are too', () => {
         const f = project(HELLO);
         const first = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
             BRIDGE_AFFINITY.downstream);
         if (!first.ok) {
             throw new Error('the first coordinate must be proved: ' + first.code + ' ' + first.reason);
         }
-        // A new projection is a new generation: the cached proof belongs to the projection that was replaced, so the
-        // replacement pays the full comparison again. The integrity counters belong to the generation as well, so they
-        // start from zero rather than accumulating across a long session.
+        // A new projection is a new generation: the proof belongs to the projection that was replaced, so the replacement
+        // establishes its own. The integrity counters belong to the generation as well, so they start from zero rather
+        // than accumulating across a long session.
         f.bridge.attach(f.snapshot, reproject(f, f.snapshot));
         const second = f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 2,
             BRIDGE_AFFINITY.downstream);
@@ -2493,28 +2532,33 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
         }
         expect(second.steps).toBe(first.steps);
         const verification = f.bridge.verificationSummary();
-        expect(verification.memoHits).toBe(0);
-        expect(verification.memoMisses).toBe(1);
-        expect(verification.textComparisons).toBe(1);
+        expect(verification.proofReuses).toBe(1);
+        expect(verification.textComparisons).toBe(0);
+        expect(verification.preparationRuns).toBe(1);
+        expect(verification.preparationTextUnits).toBe(5);
         expect(verification.drainRecords).toBe(0);
+        expect(verification.integrityProved).toBe(true);
     });
 
-    test('a drained mutation record releases the cached proof', () => {
+    test('a drained mutation record releases the generation proof', () => {
         const f = project(HELLO);
         const text = at(f.root, [0, 0, 0, 0]) as Text;
         f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
         f.bridge.mapDomPosition(text, 3, BRIDGE_AFFINITY.downstream);
-        // The change is somewhere else in the projection, not in this run. The cached proof is released anyway: the
-        // memo is invalidated by any change to the generation, which is the conservative direction.
+        // The change is somewhere else in the projection, not in this run. The whole-projection proof is released anyway:
+        // it covered the generation as it was published, so any change to the generation invalidates it. That is the
+        // conservative direction.
         (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
         const after = f.bridge.mapDomPosition(text, 4, BRIDGE_AFFINITY.downstream);
         expect(codeOf(after)).toBe('projectionStale');
         expect(reasonOf(after)).toBe(STALE);
         const verification = f.bridge.verificationSummary();
         expect(verification.drainRecords).toBe(1);
-        expect(verification.memoHits).toBe(1);
-        expect(verification.memoMisses).toBe(2);
-        expect(verification.textComparisons).toBe(2);
+        expect(verification.integrityProved).toBe(false);
+        // The invalidated generation re-proves the run it was asked about, deterministically. The run's text is intact,
+        // so the comparison passes and the drain's own verdict is what refuses the coordinate.
+        expect(verification.proofReuses).toBe(2);
+        expect(verification.textComparisons).toBe(1);
     });
 
     test('presentation attributes inside the projection invalidate the generation', () => {
@@ -2528,42 +2572,145 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
         expect(reasonOf(result)).toBe(STALE);
     });
 
-    test('the observer is detached for the authorized render window and re-attached on commit', () => {
+    test('the projection stays observed across an authorized render, with no unobserved publication window', () => {
+        // Inherited assertion updated for R1-02. The earlier design suspended the active observer for the duration of a
+        // render, which left a window in which a change to the published projection could not be seen at all. The active
+        // projection is now protected throughout candidate preparation, and the candidate is observed from the moment
+        // preparation begins, so the proof published with it covers a projection that was under observation the whole time
+        // it was being written.
         const f = project(HELLO);
         expect(f.bridge.verificationSummary().observerAttached).toBe(true);
-        // The session detaches the observer immediately before it re-projects and re-attaches it as part of the commit
-        // that follows, so the only work that can happen inside the window is the session's own synchronous render. A
-        // change made inside the window is therefore not evidence of damage, which is what makes "authorized rendering"
-        // decidable rather than inferred.
-        f.bridge.suspendProjectionObserver();
-        expect(f.bridge.verificationSummary().observerAttached).toBe(false);
-        (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
-        expect(codeOf(f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2,
-            BRIDGE_AFFINITY.downstream))).toBe('ok');
-        // The commit that follows re-attaches the observer to the projection it publishes, and from there an unexpected
-        // change is reported again.
-        const replacement = reproject(f, f.snapshot);
-        f.bridge.attach(f.snapshot, replacement);
+        const outcome = reproject(f, f.snapshot);
+        // The candidate is observed from the moment preparation begins, so the proof published with it covers a projection
+        // that was under observation the whole time it was being written.
         expect(f.bridge.verificationSummary().observerAttached).toBe(true);
-        (at(replacement.root as HTMLElement, [0]) as HTMLElement).appendChild(document.createElement('div'));
-        expect(codeOf(f.bridge.mapLogicalPosition(f.snapshot, blockAddress(f.identity, 0), 0,
+        expect(f.bridge.verificationSummary().integrityProved).toBe(true);
+        f.bridge.attach(f.snapshot, outcome);
+        expect(f.bridge.verificationSummary().observerAttached).toBe(true);
+        // From the published projection, an unexpected change is reported again.
+        const published = outcome.root as HTMLElement;
+        (at(published, [0]) as HTMLElement).appendChild(document.createElement('div'));
+        expect(codeOf(f.bridge.mapDomPosition(at(published, [0, 0, 0, 0]) as Text, 2,
             BRIDGE_AFFINITY.downstream))).toBe('projectionStale');
+        expect(f.bridge.verificationSummary().drainRecords).toBe(1);
     });
 
-    test('a run longer than the allowance refuses its own coordinates and leaves the rest addressable', () => {
-        const f = project(flowDocument([
-            paragraph('p1', [{ text: 'x'.repeat(1200) }]),
-            paragraph('p2', [{ text: 'short' }]),
-        ]), { maxConversionSteps: 1000 });
-        const long = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream);
-        if (long.ok) {
-            throw new Error('a comparison longer than the allowance must be refused rather than scanned past it');
+    test('a projection root moved into a different host is refused', async () => {
+        // R1-02: renderer-issued provenance is not proof of current structural location, and an observer on the root cannot
+        // see a change to the root's own parent list. The published root's relationship to its expected host is therefore
+        // validated synchronously, and a root that has moved is a sticky generation fault.
+        const hostA = document.createElement('div');
+        const hostB = document.createElement('div');
+        document.body.appendChild(hostA);
+        document.body.appendChild(hostB);
+        try {
+            const f = project(HELLO, {}, hostA);
+            const before = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream);
+            if (!before.ok) {
+                throw new Error('the coordinate must be provable before the move: ' + before.code + ' ' + before.reason);
+            }
+            hostB.appendChild(f.root);
+            const after = f.bridge.mapDomPosition(at(f.root, [0, 0, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream);
+            expect(codeOf(after)).toBe('projectionStale');
+            expect(reasonOf(after))
+                .toBe('the projection root no longer sits in the host it was published into: projection-root-host-diverged');
+            await Promise.resolve();
+            expect(f.snapshot.canonicalText().text).toBe(beforeCanonical(f));
+        } finally {
+            hostA.remove();
+            hostB.remove();
         }
-        expect(long.code).toBe('oversizeProjection');
-        expect(long.reason).toBe('conversionBudgetExceeded');
-        // The refusal is coordinate-local: the rest of the document keeps its addressability, and the canonical snapshot
-        // is untouched by a refusal.
-        coordinate(f.bridge.mapDomPosition(at(f.root, [0, 1, 0, 0]) as Text, 2, BRIDGE_AFFINITY.downstream),
-            at(f.root, [0, 1, 0, 0]), 2, blockAddress(f.identity, 1), 2);
+    });
+
+    test('a text run longer than the conversion allowance is addressable', () => {
+        // Inherited assertion updated for R1-01: this fixture used to be refused with oversizeProjection/conversionBudgetExceeded
+        // because the whole-run comparison was charged against maxConversionSteps per conversion. The comparison now
+        // belongs to preparation and is charged against the projection allowance, so the run is addressable and each
+        // movement costs a constant.
+        const f = project(UNITS_5000);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        const first = f.bridge.mapDomPosition(text, 2, BRIDGE_AFFINITY.downstream);
+        if (!first.ok) {
+            throw new Error('a 5,000-unit run must be addressable: ' + first.code + ' ' + first.reason);
+        }
+        expect(first.steps).toBeLessThanOrEqual(4096);
+        const verification = f.bridge.verificationSummary();
+        expect(verification.preparationTextUnits).toBe(5000);
+        expect(verification.integrityProved).toBe(true);
+        expect(verification.textComparisons).toBe(0);
+    });
+
+    test('a 20,000-unit text run is addressable at every offset', () => {
+        // R1-01 requires support for addressable runs exceeding 4,096 UTF-16 units. 20,000 units is well past the
+        // conversion allowance and well inside the projection allowance. The offset-map entry allowance counts surrogate
+        // pairs, not units, so it is a different measure and is not what bounds this run.
+        const f = project(UNITS_20000);
+        const text = at(f.root, [0, 0, 0, 0]) as Text;
+        for (const offset of [0, 1, 4096, 10000, 19999]) {
+            const atOffset = f.bridge.mapDomPosition(text, offset, BRIDGE_AFFINITY.downstream);
+            if (!atOffset.ok) {
+                throw new Error('offset ' + offset + ' of a 20,000-unit run must be addressable: '
+                    + atOffset.code + ' ' + atOffset.reason);
+            }
+            expect(atOffset.steps).toBeLessThanOrEqual(4096);
+        }
+        // verificationSummary is a snapshot of the counters, so it is read after the work it describes.
+        const verification = f.bridge.verificationSummary();
+        expect(verification.preparationTextUnits).toBe(20000);
+        expect(verification.integrityProved).toBe(true);
+        expect(verification.proofReuses).toBe(5);
+        expect(verification.textComparisons).toBe(0);
+    });
+
+    test('repeated navigation in one long run, and alternating navigation between two long runs, stays constant', () => {
+        // R1-01: the proof is per generation rather than per run, so alternating between two long runs cannot thrash it
+        // into a whole-run comparison per movement.
+        const f = project(TWO_LONG_RUNS);
+        const firstRun = at(f.root, [0, 0, 0, 0]) as Text;
+        const secondRun = at(f.root, [0, 1, 0, 0]) as Text;
+        for (let i = 0; i < 8; i += 1) {
+            const a = f.bridge.mapDomPosition(firstRun, 3, BRIDGE_AFFINITY.downstream);
+            if (!a.ok) {
+                throw new Error('navigation in the first long run must stay affordable: ' + a.code + ' ' + a.reason);
+            }
+            const b = f.bridge.mapDomPosition(secondRun, 4, BRIDGE_AFFINITY.downstream);
+            if (!b.ok) {
+                throw new Error('navigation in the second long run must stay affordable: ' + b.code + ' ' + b.reason);
+            }
+            expect(a.steps).toBeLessThanOrEqual(4096);
+            expect(b.steps).toBeLessThanOrEqual(4096);
+        }
+        const verification = f.bridge.verificationSummary();
+        expect(verification.preparationTextUnits).toBe(12000);
+        expect(verification.textComparisons).toBe(0);
+        expect(verification.proofReuses).toBe(16);
+    });
+
+    test('a same-length unexpected text change and a Unicode-changing text change both release the generation proof', () => {
+        // R1-01: the generation proof is not a length check. A mutation that keeps the UTF-16 length identical, and one
+        // that changes how the text maps onto Unicode coordinates, are both discovered by the drained record and then
+        // refused by the deterministic re-comparison.
+        const sameLength = project(HELLO);
+        const sameNode = at(sameLength.root, [0, 0, 0, 0]) as Text;
+        sameNode.data = 'Hellx';
+        const sameResult = sameLength.bridge.mapDomPosition(sameNode, 2, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(sameResult)).toBe('projectionStale');
+        expect(reasonOf(sameResult))
+            .toBe('the projected text no longer matches the canonical text the index recorded:'
+                + ' run-text-content-diverged');
+        expect(sameLength.bridge.verificationSummary().integrityProved).toBe(false);
+        expect(sameLength.bridge.verificationSummary().textComparisons).toBe(1);
+
+        const unicode = project(HELLO);
+        const unicodeNode = at(unicode.root, [0, 0, 0, 0]) as Text;
+        // Same UTF-16 length as "Hello", different Unicode coordinate mapping: a combining mark replaces a base letter,
+        // so the code-point count changes while the UTF-16 unit count does not.
+        unicodeNode.data = 'He\u0300lo';
+        const unicodeResult = unicode.bridge.mapDomPosition(unicodeNode, 2, BRIDGE_AFFINITY.downstream);
+        expect(codeOf(unicodeResult)).toBe('projectionStale');
+        expect(reasonOf(unicodeResult))
+            .toBe('the projected text no longer matches the canonical text the index recorded:'
+                + ' run-text-content-diverged');
+        expect(unicode.bridge.verificationSummary().textComparisons).toBe(1);
     });
 });

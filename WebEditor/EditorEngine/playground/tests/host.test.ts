@@ -955,10 +955,10 @@ describe('coordinate probe (P.2b)', () => {
         // Accounting is reported so a developer can see which gate a later refusal would come from.
         expect(report.steps).toBeGreaterThan(0);
         expect(report.steps).toBeLessThanOrEqual(report.stepAllowance);
-        // Inherited assertion, updated (CP0-A): a probe that resolves a text run now makes
-        // two delegated calls, the canonical position query and the canonical text read that
-        // proves the run's exact text.
-        expect(report.delegatedCalls).toBe(2);
+        // Inherited assertion, updated (R1-01): the canonical text proof belongs to the projection's preparation, so a
+        // probe that resolves a text run makes one delegated call - the canonical position query - and no canonical text
+        // read of its own.
+        expect(report.delegatedCalls).toBe(1);
         expect(report.code).toBeNull();
         expect(report.responseBytes).toBeLessThanOrEqual(host.responseBudget());
     });
@@ -1266,10 +1266,10 @@ describe('selection inspector (P.2c WP6)', () => {
         expect(report.direction).toBe('backward');
         expect(report.anchorOffset).toBe(4);
         expect(report.focusOffset).toBe(1);
-        // The anchor of a backward drag sits at the end of the drag, and B-19 gives both endpoints the affinity the
-        // browser's intent implies: neither offset is a node boundary here, so no legality clamp applies.
-        expect(report.anchorAffinity).toBe('upstream');
-        expect(report.focusAffinity).toBe('upstream');
+        // Inherited assertion, updated (R1-05): affinity is positional, never derived from the selection's direction. Neither
+        // offset is a node boundary here, so both take the interior default of downstream even though this is a backward drag.
+        expect(report.anchorAffinity).toBe('downstream');
+        expect(report.focusAffinity).toBe('downstream');
     });
 
     test('a selection spanning two flow containers is captured across both', () => {
@@ -1325,12 +1325,12 @@ describe('selection inspector (P.2c WP6)', () => {
         expect(report.ok).toBe(true);
         expect(report.navigations).toBe(1);
         expect(report.navigationRefusals).toBe(0);
-        // A noncollapsed selection collapses deterministically to its ordered end (offset 4) and the cursor then moves
-        // one grapheme past it, so the caret the page is left with is the engine's answer at 5, not the collapse point.
+        // Inherited assertion, updated (R1-05): a noncollapsed selection collapses deterministically onto its ordered end
+        // (offset 4) and the arrow stops there; it does not move an additional grapheme after collapsing.
         expect(report.collapsed).toBe(true);
         expect(report.direction).toBe('collapsed');
-        expect(report.anchorOffset).toBe(5);
-        expect(report.focusOffset).toBe(5);
+        expect(report.anchorOffset).toBe(4);
+        expect(report.focusOffset).toBe(4);
         expect(report.restoreStatus).toBe('restored');
         // The caret was written back to the browser. The write may name an equivalent DOM representation of the same
         // logical position (WP4): the end of 'first' is both offset 5 in the run's text node and the boundary after that
@@ -1348,8 +1348,10 @@ describe('selection inspector (P.2c WP6)', () => {
         const readBack = host.selection();
         expect(readBack.ok).toBe(true);
         expect(readBack.collapsed).toBe(true);
-        expect(readBack.anchorOffset).toBe(5);
-        expect(readBack.focusOffset).toBe(5);
+        // Inherited assertion, updated (R1-05): the arrow collapsed the selection onto its ordered end and stopped there,
+        // so the caret the page is left with is the collapse point itself.
+        expect(readBack.anchorOffset).toBe(4);
+        expect(readBack.focusOffset).toBe(4);
     });
 
     test('Shift plus ArrowRight extends the selection instead of collapsing it', () => {
@@ -1409,20 +1411,24 @@ describe('selection inspector (P.2c WP6)', () => {
 
         const report = host.selection();
         expect(report.verificationObserverAttached).toBe(true);
-        // CP0-A's deterministic text check ran, and it is counted on its own line rather than folded into `steps`.
-        expect(report.verificationTextComparisons).toBeGreaterThanOrEqual(1);
+        // R1-01: the text and structural integrity verification belongs to the generation's preparation, so it is reported
+        // on its own line rather than folded into `steps`. The count is the number of text runs proved, which for this
+        // two-paragraph document is two.
+        expect(report.verificationPreparationRuns).toBe(2);
+        expect(report.verificationPreparationTextUnits).toBeGreaterThanOrEqual(1);
+        expect(report.verificationIntegrityProved).toBe(true);
         expect(report.verificationMutationDetected).toBe(false);
         // The two endpoints and the engine call are reported as the work this capture performed, not as a reservation:
-        // the second endpoint reuses the generation-qualified proof of the same run (CP0-A memo), so the delegated total
-        // is below the naive 2 x 2 + 1.
+        // the second endpoint reuses the generation's proof of the same run, so the delegated total is below the naive
+        // 2 x 2 + 1.
         expect(report.steps).toBeGreaterThan(0);
         expect(report.delegatedCalls).toBeGreaterThanOrEqual(3);
         expect(report.delegatedCalls).toBeLessThanOrEqual(5);
-        // The memo is what keeps a long run affordable: the two endpoints of this capture are in one run, so one
-        // comparison was performed and the other conversion reused its proof.
-        expect(report.verificationMemoMisses).toBe(1);
-        expect(report.verificationMemoHits).toBe(1);
-        expect(report.verificationTextComparisons).toBe(1);
+        // Inherited assertion updated for R1-01: the single-slot memo is replaced by a generation-wide proof, so a capture
+        // against an unchanged projection performs no canonical text read at all and reuses the preparation proof once per
+        // endpoint.
+        expect(report.verificationTextComparisons).toBe(0);
+        expect(report.verificationProofReuses).toBe(2);
         expect(report.steps).toBeLessThanOrEqual(report.stepAllowance);
     });
 
