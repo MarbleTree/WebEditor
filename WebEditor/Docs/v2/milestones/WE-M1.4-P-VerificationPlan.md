@@ -853,4 +853,5 @@ Recorded after the push in a follow-up transcription commit, since a commit cann
 1, with the `engine` job green through the strict type check, the engine build, fixture provenance, the Vitest unit run,
 the Playwright browser smoke tests and the live Blazor host interop test, and the `host` job green through the dev-tooling
 build and publish, the .NET test run, the **Playground browser integration tests** (about 1 min 50 s for the 70 specs) and
-the **default-production isolation** step. The full job detail is in `WE-M1.4-P.2c-R1-Completion.md` §12.
+the **default-production isolation** step. The full job detail is in `WE-M1.4-P.2c-R1-Completion.md` §12; the transcription
+head is itself green on **run 103 (`49078987331`)**.

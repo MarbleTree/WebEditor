@@ -316,7 +316,9 @@ job is green through the dev-tooling build and publish, the .NET test run, the *
 (06:33:03 → 06:34:53, about 1 min 50 s for the 70 specs) and the **default-production isolation** step.
 
 This record is written by the **CI transcription commit** that follows the pushed head, because a commit cannot record
-its own run; it amends this section, `milestones/WE-M1.4-P-VerificationPlan.md` §16.7 and the migration log entry.
+its own run; it amends this section, `milestones/WE-M1.4-P-VerificationPlan.md` §16.7 and the migration log entry. That
+transcription head **`7ee59b4259e96de73aa94aefa77a4c3c30fdede8`** is itself verified by **run 103 (`49078987331`)**, which
+concluded **success** on `ubuntu-24.04` attempt 1 completed 2026-12-13T06:58:48Z, so the pushed `master` tip is green.
 
 ---
 
