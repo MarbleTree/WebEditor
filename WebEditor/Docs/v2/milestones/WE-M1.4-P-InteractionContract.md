@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.8 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; **1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative**)
+**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -661,3 +661,30 @@ No editing activation or mutation dispatch of any kind (§19 preamble). No visua
 platform word navigation (L-P2c-01 in the implementation plan). No selection or event history. No serialization of DOM
 nodes, snapshots, internal indexes or engine handles through Blazor interop — the selection inspector carries scalars only.
 **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized**, and P.2c is submitted for review rather than continued automatically.
+
+## 20. WE-M1.4-P.2c-R1 interaction foundation corrections (2026-12-15)
+
+The `WE-M1.4-P.2c-R1` directive is authoritative and supersedes the inferred A01–A06 dispositions that the implementation
+plan had recorded from the pre-review reading of the P.2c directive. It preserves the working selection and navigation
+functionality and corrects six discrepancies. The rules it amends are restated here in their **current normative form**;
+§19 remains the record of what was first proposed.
+
+| Rule | Amended by | Current form |
+|---|---|---|
+| B-19 | R1-05 | Affinity at an ambiguous native boundary is resolved **positionally and only positionally**: an interior position, a container start (offset 0) and an empty container resolve `downstream`; the end of a **nonempty** container resolves `upstream`. Selection direction never contributes to the decision, and engine-produced and restored affinities are preserved rather than re-derived. Equivalent native representations of one logical position must resolve to the same coordinate **and** the same affinity. `normalizePosition` is never used as a fallback and an invalid position is never silently relocated (B-12 unchanged). |
+| B-05 | R1-06 | The caret target an empty paragraph must expose is a **presentation-only affordance with a non-zero box** that a real mouse click can hit. It carries no authored text, no coordinate mapping of its own, and no additional charged conversion work. |
+| S-04 | R1-03 | A canonical selection is **cleared**, not merely reported, when the native selection is absent, outside the projection, straddles the projection boundary, becomes unmappable, or is invalidated. A refused navigation or document replacement may preserve the previous selection **only** while its native representation and generation remain valid. An obsolete-generation selection is never retained as active state. |
+| S-05 | R1-03 | Same-snapshot refresh means: **revalidate** the previous logical selection against the current projection first; restore it only if that revalidation succeeds, otherwise clear it. |
+| S-13 | R1-04 | One bounded, **content-compared** expected-selection token. A matching current-generation token may suppress redundant reconciliation; a stale token is discarded and the current native selection is then evaluated; a mismatching token is cleared before external reconciliation. Delayed, duplicated and coalesced events remain harmless. `setBaseAndExtent` is still used after both endpoints validate, and `removeAllRanges` is **not** called unconditionally. If restoration fails or throws, the resulting native selection is verified before any canonical state is published: the previous selection is retained only if it is still valid, otherwise the layer publishes selection-unavailable with a typed diagnostic. |
+| S-14 | R1-05 | The engine surface the layer actually calls is `moveCursor`, `createSelection` and `collapseSelection` for navigation, with `resolvePosition` for endpoint mapping. The browser capability declaration must list only entry points that are genuinely used — `createPosition`, `normalizePosition` and `getSelectionRange` are not called and are no longer declared. |
+| S-15 | R1-05 | Collapse-only semantics: with a noncollapsed selection, an unmodified **Left** collapses to the ordered start and an unmodified **Right** collapses to the ordered end, and **no additional grapheme is moved**. Shift-modified arrows then extend or reduce the focus endpoint through canonical engine navigation (S-16 unchanged). |
+| S-18 | R1-05 | **New.** Keyboard interception is gated on editor ownership: the layer establishes that the session owns the caret target before intercepting a key, so a key pressed outside the editor keeps its native behaviour and is never reported as an editor navigation refusal. |
+
+The projection-integrity corrections R1-01 and R1-02 are bridge and ADR-012 matters rather than interaction rules; they are
+recorded in ADR-012 (revision 1.7) and in `WE-M1.4-P.2c-R1-Completion.md` §2, and they change no interaction vocabulary: the
+refusal codes stay `projectionStale` (with reason-level distinctions), `projection-mutation-detected`, `run-text-content-diverged`,
+`run-text-budget-exhausted` and `playground.navigationUnsupported`.
+
+Deferred to P.3 by the same directive, and therefore still not specified here: formatting-toolbar selection preservation,
+actual text mutation, clipboard operations and editing-specific selection restoration. Horizontal scrolling and visual
+wrapping remain documented limitations (L-P2c-03, L-P2c-04).

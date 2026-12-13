@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.8 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17; **1.8 records the WE-M1.4-P.2c interaction-coverage record in §18, which makes §17's planned interaction column actual**)
+**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17; 1.8 records the WE-M1.4-P.2c interaction-coverage record in §18, which makes §17's planned interaction column actual; **1.9 records the WE-M1.4-P.2c-R1 rendering record in §19, which resolves L-P2c-05 and amends §17's observation row**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -403,6 +403,24 @@ through call sites into the browser layer (`attachSelection`, `selectionCapture`
 |---|---|---|
 | L-P2c-05 | The empty paragraph's caret affordance exists in the projection but **paints no box** (the paragraph's own box has height 0), so a real user click cannot place a caret in an empty paragraph. Capture and restoration of that caret are correct once the native selection exists there. | Playground WP7 case 5 establishes the native selection through the Selection API and says so in place; recorded in `WE-M1.4-P.2c-ImplementationPlan.md` §12 |
 | L-P2c-06 | The Playground stage **scrolls horizontally**, so an offset far into a very long run is outside the viewport and cannot be clicked. Long-run interaction is therefore exercised near the start of the run and continued by keyboard. | Playground WP7 case 16; offsets measured in the served page |
+
+---
+
+## 19. WE-M1.4-P.2c-R1 rendering record (2026-12-15)
+
+R1 changes **no coverage rule, no projection shape and no ledger category**. The matrices in §2–§4, the placeholder policy in
+§5, the safe DOM construction policy in §7, the invariants in §9 and the closed node ledger of §13.3 are exactly as §18 recorded
+them, and renderer segmentation of long runs (PA-01) **remains declined**. Two things change.
+
+| Area | R1 disposition |
+|---|---|
+| Empty-block caret affordance | **Corrected (R1-06, resolves L-P2c-05).** The `span.we-caret` affordance §18 describes is unchanged in identity — `data-we-role="caret-affordance"`, `aria-hidden="true"`, empty, still the block's only caret target, still charged as one projected node — and the renderer stylesheet gains one presentation rule giving it a non-zero inline box. No authored placeholder character is introduced, the paragraph's `textContent` is still the empty string, and the canonical document is never repaired. A real browser mouse click now places the caret (Playground WP7 case 5 asserts the affordance's measured box is non-zero and then clicks it). |
+| Projection observation | **Amended against §17's row.** The observer is no longer stopped for the duration of an authorized replacement render. It is attached for the whole projection generation — the active projection stays protected while a candidate is prepared, and the candidate is observed before it is published, so there is **no unobserved integrity-proof window**. Authorized rendering is distinguished from unexpected DOM change by draining and clearing pending records at publication and before coordinate-sensitive operations, not by suspending observation. Child-list, character-data and attribute changes are all observed, and records are never enumerated or retained merely to establish that mutation occurred. |
+| Integrity proof scope | **Widened from per-operation to per-generation.** Text and structural integrity are verified once during candidate preparation and the proof is reused for every coordinate operation while the generation is unchanged; a mutation makes the generation invalidation sticky. This is a bridge mechanism, not a coverage change, and it is what allows addressable runs longer than 4 096 UTF-16 units (see `WE-M1.4-P.2c-R1-Completion.md` §2 and §4). |
+| §18.4 limits | **L-P2c-05 resolved; L-P2c-06 unchanged.** Horizontal scrolling of the Playground stage remains a documented limit; the long-run verification case clicks near the start of the run and continues by keyboard, which is why no minimal stage change was made. |
+
+**Authorization at §19.** WE-M1.4-P.2c-R1 is authorized and implemented; it authorizes no further work. P.3, P.4, WE-M1.5 and
+WE-M1.6 remain unauthorized, and R1 is submitted for architectural review rather than continued automatically.
 
 **Authorization.** WE-M1.4-P.2c is implemented and submitted for architectural review. **P.3, P.4, WE-M1.5 and WE-M1.6
 remain unauthorized**, and P.2c does not continue automatically into P.3.

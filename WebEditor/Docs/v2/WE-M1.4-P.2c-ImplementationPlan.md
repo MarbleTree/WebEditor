@@ -1,16 +1,18 @@
 # WE-M1.4-P.2c — Native selection and caret navigation: implementation plan
 
-**Status:** **revision 1.1 — architecturally accepted, with mandatory amendments A01–A06, and implemented.** Revision
+**Status:** **revision 1.2 — architecturally accepted with mandatory amendments, implemented, and corrected by WE-M1.4-P.2c-R1.** Revision
 1.0 was the CP0-D planning deliverable: it was submitted for architectural review together with
 `WE-M1.4-P.2c-CP0-Completion.md` and implemented nothing, because the CP0 directive is explicit that P.2c
 implementation does not begin automatically. That review has since completed: the architect **formally accepted
 WE-M1.4-P.2b, WE-M1.4-P.2b-R1 and WE-M1.4-P.2c-CP0** at repository head `ad80cd60afcd3205633e3c744e443023b20a5c88`
 and authorized the P.2c implementation, beginning with WP0 (this section) and continuing directly with WP1–WP7.
 **§14 records that acceptance and reconciles this plan with A01–A06**; the implementation itself is delivered on the
-WE-M1.4-P.2c completion checkpoint and is reported in `WE-M1.4-P.2c-Completion.md`. P.3, P.4, WE-M1.5 and WE-M1.6
-remain unauthorized.
-**Date:** 2026-12-12
-**Revision:** 1.1
+WE-M1.4-P.2c completion checkpoint and is reported in `WE-M1.4-P.2c-Completion.md`. **Revision 1.2 records that the
+authoritative `WE-M1.4-P.2c-R1` directive supersedes the inferred A01–A06 dispositions of §14.2 with six required
+corrections R1-01…R1-06, and that §9.2's single-slot memo and §11's PR-06 row are superseded by R1-01's generation-wide
+proof.** P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized.
+**Date:** 2026-12-15
+**Revision:** 1.2
 **Entry state:** WE-M1.4-P.2b-R1 implementation `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3` (verified by CI run 95
 `48936681399`, head `af95552c8b818e85b018f223f4625c1f5028b109`) plus the CP0-A/CP0-B/CP0-C corrections committed as
 `fc4252e3023b5678a4ef4dccec5d999a3e031c31`. Repository baseline for this plan: that CP0 commit. **Acceptance head:**
@@ -92,6 +94,12 @@ Exactly two pieces of verification state are retained, both bounded and generati
 The run-verification memo of §9 is the only additional retained state, and it is a single slot keyed by
 (generation, run key). No history, no per-node table, no per-run table.
 
+> **Superseded by R1-01.** The single-slot memo is removed. Retained verification state is now **one integrity proof per
+> projection generation** — established during candidate projection preparation, qualified by that generation, and made
+> sticky-invalid by any unexpected mutation — plus the offset map the bridge already builds. It is still bounded and
+> generation-qualified, and still no duplicate authored text is retained; a single slot could thrash when caret traffic
+> alternated between two long runs, which is the case R1-01 requires to be tested.
+
 ### 1.4 The long-run limitation, stated honestly
 
 CP0-A's deterministic text comparison costs **O(length of the run being mapped)**, not O(binary-search steps). A
@@ -99,6 +107,11 @@ projection may legally contain a single run of up to `maxProjectedTextCodeUnits`
 4,000,000). Naively, every caret movement inside such a paragraph would re-read and re-compare a million characters.
 That is the cost §9 addresses; it is **not** a conversion-step cost, and raising `maxConversionSteps` would not touch
 it.
+
+> **Resolved in direction by R1-01.** Verifying the whole run **once at candidate preparation** and reusing the proof
+> makes the per-movement cost independent of run length, so addressable runs exceeding 4 096 UTF-16 units work **within
+> the existing projection allowances** — measured at 5 000 and 20 000 units in `browser/tests/bridge.test.ts` and in the
+> served Playground. PA-01 (renderer segmentation, §9.4) remains declined.
 
 ---
 
@@ -450,6 +463,12 @@ The directive forbids using it as a concealment device, and this plan does not t
 
 ### 9.2 The mechanism: generation-scoped verification, single-slot memo
 
+> **Superseded by R1-01.** The delivered mechanism is **generation-wide**, not single-slot: text and structural integrity
+> are verified for every addressable run during candidate projection preparation, charged against the existing projection
+> allowances and reported separately from per-operation conversion work, and the resulting proof is reused for every
+> coordinate operation while the generation is unchanged. `maxConversionSteps` is unchanged and no second configurable
+> allowance exists. The table below is kept as the plan that was reviewed.
+
 | Step | Cost |
 |---|---|
 | Detect projection change | one `takeRecords()` — **O(pending records)**, which is O(1) when nothing changed |
@@ -522,23 +541,23 @@ against.
 | PR-03 | `selectionchange` ownership uses a content-compared single-slot token, not a boolean guard. | Delayed self-events and interleaved external events are both classified correctly; no history is retained. |
 | PR-04 | Restoration uses `setBaseAndExtent` after full validation of both endpoints. | Backward selections survive; a failed restoration changes nothing. |
 | PR-05 | The affinity policy of §3.4 (intent, then legality, else refuse) is normative and becomes InteractionContract B-19. | Ambiguous native boundaries resolve deterministically; nothing is relocated. |
-| PR-06 | The single-slot, generation-qualified run-verification memo of §9.2 is the accepted long-run mechanism. | Repeated caret movement in an unchanged projection is O(1); the proof is cached, never skipped. |
+| PR-06 | The single-slot, generation-qualified run-verification memo of §9.2 is the accepted long-run mechanism. | Repeated caret movement in an unchanged projection is O(1); the proof is cached, never skipped. *(Superseded by R1-01: the proof is per generation, established at candidate preparation, not per run.)* |
 
 ## 12. Limitations and open questions
 
 | # | Item |
 |---|---|
 | L-P2c-01 | Navigation is logical (story order). Up/Down, visual Home/End, bidi and platform word navigation are refused, so a caret may move to a visually unexpected place at a line break. |
-| L-P2c-02 | A run longer than the per-run allowance refuses its own coordinates; the rest of the document stays addressable. PA-01 (§9.4) is the only proposed structural remedy and is not yet accepted. |
-| L-P2c-03 | The observer does not see changes to the projection root's own parent list; that case stays covered by the accepted ownership checks, not by the drain. |
+| L-P2c-02 | A run longer than the per-run allowance refuses its own coordinates; the rest of the document stays addressable. PA-01 (§9.4) is the only proposed structural remedy and is not yet accepted. *(Resolved by R1-01 without PA-01: integrity is proven at candidate preparation, so runs of 5 000 and 20 000 units are addressable within the existing allowances.)* |
+| L-P2c-03 | The observer does not see changes to the projection root's own parent list; that case stays covered by the accepted ownership checks, not by the drain. *(R1-02 adds an explicit projection-root host-relationship check, charged as one step per conversion; the observer still cannot see the root's own parent list, so the ownership checks remain the primary defence.)* |
 | L-P2c-04 | `selectionchange` is a document-level event; classification depends on the native endpoints being readable at handler time. A browser that reports an empty selection at handler time classifies the event `external` with no endpoints, which publishes nothing. |
-| L-P2c-05 | *Found during implementation.* The empty paragraph's caret affordance exists in the projection but paints no box in the served Playground (the paragraph's own box has height 0), so a real user click cannot place a caret there. Capture and restoration of that caret are correct once the native selection exists there, which is how Playground case 5 exercises it. |
+| L-P2c-05 | *Found during implementation.* The empty paragraph's caret affordance exists in the projection but paints no box in the served Playground (the paragraph's own box has height 0), so a real user click cannot place a caret there. Capture and restoration of that caret are correct once the native selection exists there, which is how Playground case 5 exercises it. *(Resolved by R1-06 / TD-68: a presentation-only stylesheet rule gives the affordance a non-zero box, and Playground case 5 now clicks it with a real mouse.)* |
 | L-P2c-06 | *Found during implementation.* The Playground stage scrolls horizontally, so an offset far into a very long run lies outside the viewport and cannot be clicked; long-run interaction is exercised near the start of a run and continued by keyboard. |
 | Q-P2c-01 | Should `projectionStale` be split into `projectionStale` (mutation detected) and `projectionStaleUnobserved` (generation mismatch without records)? |
-| Q-P2c-02 | Is the run-verification memo's single slot sufficient for realistic caret traffic, or should it be a two-slot LRU? (Two slots is still bounded; the review decides.) |
+| Q-P2c-02 | Is the run-verification memo's single slot sufficient for realistic caret traffic, or should it be a two-slot LRU? (Two slots is still bounded; the review decides.) *(Answered by R1-01: neither — the proof is per generation, so alternating traffic between two long runs costs no repeated comparison.)* |
 | Q-P2c-03 | Should the drain's per-record charge become its own accounting line (CP0-C item 3's `counted` currently folds it into the conversion total)? |
 | Q-P2c-04 | Does PA-01 (renderer segmentation of long runs) belong in P.2c, or is it a rendering-coverage milestone of its own? |
-| Q-P2c-05 | Should deferred navigation keys be refused with a distinct `navigationUnsupported` code, or reuse `coordinateUnmappable` with a reason? |
+| Q-P2c-05 | Should deferred navigation keys be refused with a distinct `navigationUnsupported` code, or reuse `coordinateUnmappable` with a reason? *(Answered by the R1 directive's decisions: a separate `playground.navigationUnsupported` diagnostic is accepted.)* |
 
 ## 13. Exit gate for this plan
 
@@ -584,7 +603,7 @@ substance rather than the transcription.
 | **A03** ← PR-03 | `selectionchange` ownership is a content-compared single-slot token, not a boolean guard. | `selection.ts` writes a token naming both native endpoints and compares it by node and offset; a generation mismatch classifies the event `staleSelfEvents` and clears the token. `releaseForProjection()` deliberately **keeps** the token so a delayed self-event after a rebuild cannot be mistaken for an external capture. | `browser/src/selection.ts` (`writeToken`, `onSelectionChange`, `releaseForProjection`); selection unit tests; Playground WP7 case 15 |
 | **A04** ← PR-04 | Restoration uses `setBaseAndExtent` after full validation of both endpoints. | `restore()` maps and validates the anchor and the focus, and only then writes the native selection, so a failure changes nothing and backward selections survive. | `browser/src/selection.ts` (`restore`); Playground WP7 cases 9 and 10 |
 | **A05** ← PR-05 | The §3.4 affinity policy (intent, then legality, else refuse) is normative and becomes InteractionContract **B-19**. | `affinityFor()` implements it: container-edge offsets resolve to the edge's own direction, otherwise the native direction supplies intent, and an unsupported endpoint is refused rather than relocated. Promoted from *candidate* to **normative B-19** in InteractionContract revision 1.8. | `browser/src/selection.ts` (`affinityFor`, `nativeDirection`); InteractionContract §19 |
-| **A06** ← PR-06 | The single-slot, generation-qualified run-verification memo is the accepted long-run mechanism. | `verifyText` keeps one memo keyed by run identity plus inline index, qualified by the projection generation, invalidated by a non-empty drain, an index replacement or disposal. A hit costs one charged step and no delegated call; a miss costs the O(run) comparison plus one delegated canonical read. | `browser/src/bridge.ts` (`verifyText`, `freshVerification`, `verificationSummary`); WP1 unit tests; Playground WP7 case 16 |
+| **A06** ← PR-06 | The single-slot, generation-qualified run-verification memo is the accepted long-run mechanism. | `verifyText` keeps one memo keyed by run identity plus inline index, qualified by the projection generation, invalidated by a non-empty drain, an index replacement or disposal. A hit costs one charged step and no delegated call; a miss costs the O(run) comparison plus one delegated canonical read. *(**Superseded by R1-01**: the memo is removed; integrity is verified for every addressable run during candidate projection preparation and the generation proof is reused. See §15.)* | `browser/src/bridge.ts` (`verifyText`, `freshVerification`, `verificationSummary`); WP1 unit tests; Playground WP7 case 16 |
 
 ### 14.3 Open questions resolved by the implementation
 
@@ -628,4 +647,36 @@ The new refusal codes (`playground.selectionStale`, `playground.navigationUnsupp
 policy, the Playground selection-inspector surface and its scalars-only interop shape, the two changed inherited assertions
 (the bridge step count, and the .NET panel's fixed-command inventory growing from nine to ten buttons), limitations
 L-P2c-01…L-P2c-04 as they now stand, and the deferred navigation set.
+
+---
+
+## 15. WE-M1.4-P.2c-R1 reconciliation (2026-12-15)
+
+The `WE-M1.4-P.2c-R1` directive is **authoritative and supersedes the inferred A01–A06 dispositions of §14.2**. Its verbatim
+text is preserved in the repository at `milestones/WE-M1.4-P.2c-R1-Directive.md`, so a subsequent implementation agent can
+read the requirement rather than a transcription of it. No additional CP0 and no P.2b-R2 milestone is required.
+
+| R1 item | Directive requirement | What the corrected implementation does | Where |
+|---|---|---|---|
+| **R1-01** | Replace the single-slot text-verification memo with generation-wide deterministic integrity verification. | Text and structural integrity are verified for every addressable run **during candidate projection preparation**, charged against the existing projection allowances, reported on their own accounting line (`verificationPreparationRuns`, `verificationPreparationTextUnits`, `verificationPreparationStructuralChecks`), and the proof is reused per operation (`verificationProofReuses`) with **zero** per-operation text comparisons while the generation is unchanged. `maxConversionSteps` is untouched; no second allowance exists; no duplicate authored text is retained. 5 000- and 20 000-unit runs, repeated navigation in one long run, alternating navigation between two, same-length mutation and Unicode-changing mutation are all tested. | `browser/src/bridge.ts`; `browser/tests/bridge.test.ts`; Playground cases 16 and 17 |
+| **R1-02** | Keep the active projection protected through preparation; establish candidate observation without an unobserved publication window. | The observer is attached for the whole generation and re-established for the candidate **before publication**; authorized rendering is distinguished by draining and clearing pending records at publication and before coordinate-sensitive operations rather than by suspending observation. Child-list, character-data and attribute changes are observed; records are never enumerated or retained to prove mutation; invalidation is sticky and generation-qualified; the projection root's ownership of its expected host is validated explicitly; recovery renders from the accepted canonical snapshot. | `browser/src/bridge.ts`, `browser/src/session.ts`; WP1 unit tests |
+| **R1-03** | At most one active canonical selection, cleared when native selection is absent, outside, straddling, unmappable or invalidated. | `clearActiveSelection()` is the single path for all five conditions; a refused navigation preserves the previous selection only when its native representation and generation remain valid; same-snapshot recovery **revalidates** through `requalifyForProjection()` and clears on failure. | `browser/src/selection.ts`, `browser/src/session.ts`; `browser/tests/selection.test.ts`; Playground cases 11 and 18 |
+| **R1-04** | One bounded content-compared token with match / stale / mismatch semantics; no unconditional `removeAllRanges`. | A matching current-generation token may suppress redundant reconciliation; a stale token is discarded and the current native selection evaluated; a mismatching token is cleared before external reconciliation. `setBaseAndExtent` is still used after both endpoints validate, and a failed or throwing restoration verifies the resulting native selection before publishing anything. | `browser/src/selection.ts`; `browser/tests/selection.test.ts`; Playground case 15 |
+| **R1-05** | Positional affinity defaults; collapse-only arrow semantics; capability declaration reconciled. | `affinityFor()` resolves interior / container start / empty container **downstream** and a nonempty container end **upstream**, never from direction; engine-produced and restored affinities are preserved; `normalizePosition` is not used; the declared engine surface is the **8** entry points actually called. | `browser/src/selection.ts`, `browser/src/engine.ts`; `browser/tests/selection.test.ts`, `limits.test.ts`, `session.test.ts`; Playground case 8 |
+| **R1-06** | Resolve TD-68 with a clickable presentation-only caret affordance. | One renderer-stylesheet rule gives `span.we-caret` a non-zero inline box; no authored placeholder text, no canonical change, no accounting change. Verified by a **real mouse click** in the served Playground. | `browser/src/renderer.ts`; `browser/tests/renderer.test.ts`; Playground case 5 |
+
+**Decisions the directive accepts and the implementation follows:** a separate `playground.navigationUnsupported` diagnostic;
+the existing `projectionStale` code with reason-level distinctions rather than a new code; the bounded scalar selection
+inspector; retention of the low-level coordinate probe; deferral of renderer segmentation (PA-01); the existing browser-local
+interaction architecture. **Deferred to P.3:** formatting-toolbar selection preservation, actual text mutation, clipboard
+operations, editing-specific selection restoration. **L-P2c-02 and L-P2c-05 are resolved; L-P2c-01, L-P2c-03 and L-P2c-06
+stand as amended above.** Horizontal scrolling and visual wrapping remain documented rather than corrected, because no minimal
+correction was necessary for the required verification.
+
+**What the R1 review still has to judge:** the preparation-time verification charge and its separation from per-operation
+conversion work; the whole-generation observer and the resulting change in which refusal code a live tamper reports
+(`projection-mutation-detected` rather than `run-text-content-diverged`); the clearing semantics of R1-03 and their effect on
+Playground cases 9 and 18; the positional affinity table; the collapse-only arrow semantics; and the stylesheet affordance
+rule. WE-M1.4-P.2c-R1 is submitted for architectural review; **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized** and R1
+does not continue automatically.
 
