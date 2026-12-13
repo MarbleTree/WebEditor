@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17)
+**Revision:** 1.8 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17; **1.8 records the WE-M1.4-P.2c interaction-coverage record in §18, which makes §17's planned interaction column actual**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -347,10 +347,62 @@ three of its rows.
 | Coverage matrix | **Unchanged.** No kind gained or lost support; no addressable kind became mutable. |
 | Interaction recovery | **Still out of scope.** CP0 adds no selection controller, no capture or restoration, no `selectionchange` listener, no pointer or keyboard handlers. |
 
-**Planned interaction dimension (not yet normative).** `WE-M1.4-P.2c-ImplementationPlan.md` §8 proposes an interaction column
+**Planned interaction dimension (not yet normative at §17).** `WE-M1.4-P.2c-ImplementationPlan.md` §8 proposes an interaction column
 over the existing structural matrix — capture / restore / navigate per projection kind — so that every accepted kind has an
-explicit verdict rather than an inferred one. It is recorded here as **planned**, becomes normative only with CP0 acceptance,
-and is reproduced in that plan rather than duplicated here.
+explicit verdict rather than an inferred one. It is recorded there as **planned**; **§18 makes it actual**, and the plan's
+proposed column is superseded by the measured verdicts below.
 
-**Authorization.** WE-M1.4-P.2c-CP0 corrections and planning are authorized; the P.2c implementation is not. P.3, P.4, WE-M1.5
-and WE-M1.6 remain unauthorized.
+**Authorization at §17.** WE-M1.4-P.2c-CP0 corrections and planning are authorized; the P.2c implementation is not. P.3, P.4,
+WE-M1.5 and WE-M1.6 remain unauthorized. *(Superseded by §18.)*
+
+---
+
+## 18. WE-M1.4-P.2c interaction-coverage record (2026-12-12)
+
+P.2c changes **no coverage rule and no projection shape**. The matrices in §2–§4, the placeholder policy in §5, the safe
+DOM construction policy in §7 and the invariants in §9 are exactly as §16 recorded them, and **PA-01 — §17's proposed renderer
+segmentation of long runs — is declined**: no paragraph is split into several text-bearing runs, so the run-index inventory
+and the coverage matrix are untouched. What P.2c adds is the **interaction column** §17 planned, now with measured verdicts.
+
+### 18.1 Interaction column over the §2 block matrix
+
+The engine accepts a `DocumentPosition` only for `paragraph`, `heading` and `code`, so those three are the only blocks with
+their own interaction verdicts; structural blocks inherit from their projected children, and non-text-bearing blocks have no
+addressable position at all.
+
+| Block kind | Capture | Restore | Navigate | Basis |
+|---|---|---|---|---|
+| `paragraph` | **yes** | **yes** | **yes** — including across its own container boundary in story order | engine position surface; Playground WP7 cases 1–5, 8, 9 |
+| `heading`, `code` | **yes** | **yes** | **yes** where the engine authorizes the boundary | same surface; the engine, not the browser layer, decides boundary legality |
+| `blockquote`, `group`, `list`, `table` | **inherited from children** | **inherited** | **inherited** — a caret may move between two paragraphs sitting under different structural parents | drain-scoped ownership plus the engine's container-boundary movement |
+| `image`, `horizontalRule`, `pageBreak`, `opaque`, `ext:*` | **no addressable position** | **no** | **no** | §2's caret-target column is unchanged; the controller reports unavailability rather than fabricating a caret (InteractionContract S-03) |
+
+**Mutation authorization is unchanged for every row.** P.2c dispatches no document mutation command, so no block gained a
+**yes** in §2's mutation column, and contenteditable remains inactive.
+
+### 18.2 Interaction column over the §3 inline matrix
+
+| Inline kind | Capture | Restore | Navigate |
+|---|---|---|---|
+| `text` (non-empty) | **yes**, one caret per code point plus boundaries, Unicode-safe — supplementary characters, combining marks and emoji ZWJ sequences resolve at grapheme boundaries and interior offsets are refused | **yes** | **yes** — one grapheme per key, by the engine's own `Intl.Segmenter` |
+| `text` (zero-length) | **no distinct target**, unchanged | n/a | n/a |
+| `lineBreak`, `tab`, `image`, `field`, `bookmark`, `symbol`, `math`, `contentControl`, `noteRef`, `opaque`, `ext:*` | **yes**, exactly one boundary caret each | **yes** at that boundary | **stepped over as one unit** — the engine's cursor crosses an atomic occurrence in a single step, so no key lands inside it |
+
+### 18.3 What the served projection looks like after P.2c
+
+The projection the Playground serves is the P.2b-R1 projection unchanged: same elements, same `data-we-role` and `data-we-id`
+attributes, same run spans, same empty-paragraph caret affordance. The only page-level addition is the development Playground's
+own selection control and its report fields, which live **outside** the projected root and are therefore never candidates for
+ownership. The shared browser module and the accepted engine artifact keep their identity, and the Playground artifact grows only
+through call sites into the browser layer (`attachSelection`, `selectionCapture`, `selectionRestore`, `selectionNavigate`,
+`selectionSummary`, `projectionVerification`) — it still imports the browser layer rather than embedding it.
+
+### 18.4 Two interaction limits found in the served page
+
+| # | Limit | Evidence |
+|---|---|---|
+| L-P2c-05 | The empty paragraph's caret affordance exists in the projection but **paints no box** (the paragraph's own box has height 0), so a real user click cannot place a caret in an empty paragraph. Capture and restoration of that caret are correct once the native selection exists there. | Playground WP7 case 5 establishes the native selection through the Selection API and says so in place; recorded in `WE-M1.4-P.2c-ImplementationPlan.md` §12 |
+| L-P2c-06 | The Playground stage **scrolls horizontally**, so an offset far into a very long run is outside the viewport and cannot be clicked. Long-run interaction is therefore exercised near the start of the run and continued by keyboard. | Playground WP7 case 16; offsets measured in the served page |
+
+**Authorization.** WE-M1.4-P.2c is implemented and submitted for architectural review. **P.3, P.4, WE-M1.5 and WE-M1.6
+remain unauthorized**, and P.2c does not continue automatically into P.3.

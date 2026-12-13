@@ -1,15 +1,21 @@
 # WE-M1.4-P.2c — Native selection and caret navigation: implementation plan
 
-**Status:** **revision 1.0, planning only.** This plan is the CP0-D deliverable of the WE-M1.4-P.2c directive. It is
-**submitted for architectural review together with `WE-M1.4-P.2c-CP0-Completion.md`**, and **no part of it is
-implemented** on this checkpoint. Selection-controller implementation requires CP0 architectural acceptance first;
-the directive is explicit that P.2c implementation does not begin automatically. P.3, P.4, WE-M1.5 and WE-M1.6
+**Status:** **revision 1.1 — architecturally accepted, with mandatory amendments A01–A06, and implemented.** Revision
+1.0 was the CP0-D planning deliverable: it was submitted for architectural review together with
+`WE-M1.4-P.2c-CP0-Completion.md` and implemented nothing, because the CP0 directive is explicit that P.2c
+implementation does not begin automatically. That review has since completed: the architect **formally accepted
+WE-M1.4-P.2b, WE-M1.4-P.2b-R1 and WE-M1.4-P.2c-CP0** at repository head `ad80cd60afcd3205633e3c744e443023b20a5c88`
+and authorized the P.2c implementation, beginning with WP0 (this section) and continuing directly with WP1–WP7.
+**§14 records that acceptance and reconciles this plan with A01–A06**; the implementation itself is delivered on the
+WE-M1.4-P.2c completion checkpoint and is reported in `WE-M1.4-P.2c-Completion.md`. P.3, P.4, WE-M1.5 and WE-M1.6
 remain unauthorized.
-**Date:** 2026-12-11
-**Revision:** 1.0
+**Date:** 2026-12-12
+**Revision:** 1.1
 **Entry state:** WE-M1.4-P.2b-R1 implementation `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3` (verified by CI run 95
 `48936681399`, head `af95552c8b818e85b018f223f4625c1f5028b109`) plus the CP0-A/CP0-B/CP0-C corrections committed as
-`fc4252e3023b5678a4ef4dccec5d999a3e031c31`. Repository baseline for this plan: that CP0 commit.
+`fc4252e3023b5678a4ef4dccec5d999a3e031c31`. Repository baseline for this plan: that CP0 commit. **Acceptance head:**
+`ad80cd60afcd3205633e3c744e443023b20a5c88`, the CP0 CI transcription commit at which P.2b, P.2b-R1 and P.2c-CP0 were
+accepted and this implementation was authorized.
 **Pinned upstream:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow
 profile `urn:djson:schema:v2:r0.4:profile:m1-flow`.
 **Reviewed authorities this plan implements:** `milestones/WE-M1.4-P-InteractionContract.md` §5 bridge rules B-01…B-18,
@@ -505,6 +511,10 @@ plus the drain's record count.
 
 ## 11. Proposed decisions for review (PR-01…PR-06)
 
+These were proposals at revision 1.0. The CP0 review accepted them, and the P.2c authorization carries them as **mandatory
+amendments A01–A06**, mapped one-to-one in §14. The rows below are kept unchanged as the review agenda they were judged
+against.
+
 | # | Decision | Consequence |
 |---|---|---|
 | PR-01 | `EngineModule`/`isEngineModule` gain the five navigation/selection capability proofs (§5.5). | Browser artifact changes; engine artifact unchanged; the capability-refusal diagnostic names the missing entry point. |
@@ -522,6 +532,8 @@ plus the drain's record count.
 | L-P2c-02 | A run longer than the per-run allowance refuses its own coordinates; the rest of the document stays addressable. PA-01 (§9.4) is the only proposed structural remedy and is not yet accepted. |
 | L-P2c-03 | The observer does not see changes to the projection root's own parent list; that case stays covered by the accepted ownership checks, not by the drain. |
 | L-P2c-04 | `selectionchange` is a document-level event; classification depends on the native endpoints being readable at handler time. A browser that reports an empty selection at handler time classifies the event `external` with no endpoints, which publishes nothing. |
+| L-P2c-05 | *Found during implementation.* The empty paragraph's caret affordance exists in the projection but paints no box in the served Playground (the paragraph's own box has height 0), so a real user click cannot place a caret there. Capture and restoration of that caret are correct once the native selection exists there, which is how Playground case 5 exercises it. |
+| L-P2c-06 | *Found during implementation.* The Playground stage scrolls horizontally, so an offset far into a very long run lies outside the viewport and cannot be clicked; long-run interaction is exercised near the start of a run and continued by keyboard. |
 | Q-P2c-01 | Should `projectionStale` be split into `projectionStale` (mutation detected) and `projectionStaleUnobserved` (generation mismatch without records)? |
 | Q-P2c-02 | Is the run-verification memo's single slot sufficient for realistic caret traffic, or should it be a two-slot LRU? (Two slots is still bounded; the review decides.) |
 | Q-P2c-03 | Should the drain's per-record charge become its own accounting line (CP0-C item 3's `counted` currently folds it into the conversion total)? |
@@ -534,4 +546,86 @@ This plan is complete when it addresses WP1–WP7, states the projection-integri
 ownership, affinity policy, navigation coverage, resource accounting and verification strategy, and gives a practical
 long-run answer that does not raise `maxConversionSteps`. It is then **submitted for architectural review with
 `WE-M1.4-P.2c-CP0-Completion.md`**. Implementation of the selection controller begins only after that review accepts
-CP0 and this plan.
+CP0 and this plan. **That gate closed at the acceptance head `ad80cd60afcd3205633e3c744e443023b20a5c88`; §14 records the
+acceptance, and the authorized implementation follows it.**
+
+---
+
+## 14. WP0 — Architectural acceptance and reconciliation with amendments A01–A06
+
+### 14.1 What the review accepted
+
+| Accepted item | Disposition |
+|---|---|
+| `WE-M1.4-P.2b` bidirectional DOM position bridge | **formally accepted** |
+| `WE-M1.4-P.2b-R1` coordinate-bridge correctness and resource closure | **formally accepted**, so the acceptance that was **conditional pending the CP0 review** is now closed |
+| `WE-M1.4-P.2c-CP0` deterministic text integrity, structural integrity review, diagnostic and accounting reconciliation, and this plan | **formally accepted** |
+| The Playground command-ordering correction (component-side command gate plus the harness case waiting on its own envelope kind) and the Linux CI verification on runs 97 and 98 | **accepted** |
+| Further corrective milestones | **none required** — no additional CP0 and no P.2b-R2 |
+| WE-M1.4-P.2c implementation (WP0, then WP1–WP7) | **authorized**, dated 2026-12-12 |
+| P.3, P.4, WE-M1.5, WE-M1.6 | **still unauthorized**; P.2c is to be submitted for review, not continued automatically |
+
+Because the CP0 review has now happened, recording final P.2b acceptance is no longer premature: the earlier rule was
+*do not record final P.2b acceptance **before** CP0 review*, and every document that carried the conditional wording is
+updated to the accepted state in this checkpoint's documentation commit.
+
+### 14.2 Provenance of A01–A06
+
+The architect's review text is **not stored in this repository**, so the amendments' verbatim wording is not available
+here. §11 proposed exactly six decisions and the acceptance names exactly six mandatory amendments, so the mapping below
+is **inferred from that one-to-one correspondence and from the implementation the acceptance authorized**. It is recorded
+as inferred, not quoted, and each row states what the implementation actually did so the P.2c review can judge the
+substance rather than the transcription.
+
+| A0n | Inferred content (the §11 row it disposes) | What the implementation does | Evidence |
+|---|---|---|---|
+| **A01** ← PR-01 | `EngineModule` and `isEngineModule()` prove the navigation and selection entry points they consume. | `browser/src/engine.ts` declares **eleven** published entry points and `isEngineModule()` proves all eleven; `missingEngineCapability()` and `engineCapabilityFault()` name the missing one in a typed refusal. The engine artifact is byte-identical, so this is a browser-layer boundary proof only. | `browser/src/engine.ts`; `browser/tests/selection.test.ts` capability-refusal cases; artifact hash unchanged |
+| **A02** ← PR-02 | The observer is detached for the whole authorized-render window and re-attached after the replacement index. | `session` calls `bridge.suspendProjectionObserver()` at both render sites and the bridge re-attaches after the replacement index is built, so "authorized rendering" is defined by the session's own synchronous action rather than by provenance or timing. One refinement beyond the plan: the observer is widened to `attributes: true` (§14.4). | `browser/src/session.ts`, `browser/src/bridge.ts` (`startProjectionObserver`, `stopProjectionObserver`, `suspendProjectionObserver`); WP1 unit tests |
+| **A03** ← PR-03 | `selectionchange` ownership is a content-compared single-slot token, not a boolean guard. | `selection.ts` writes a token naming both native endpoints and compares it by node and offset; a generation mismatch classifies the event `staleSelfEvents` and clears the token. `releaseForProjection()` deliberately **keeps** the token so a delayed self-event after a rebuild cannot be mistaken for an external capture. | `browser/src/selection.ts` (`writeToken`, `onSelectionChange`, `releaseForProjection`); selection unit tests; Playground WP7 case 15 |
+| **A04** ← PR-04 | Restoration uses `setBaseAndExtent` after full validation of both endpoints. | `restore()` maps and validates the anchor and the focus, and only then writes the native selection, so a failure changes nothing and backward selections survive. | `browser/src/selection.ts` (`restore`); Playground WP7 cases 9 and 10 |
+| **A05** ← PR-05 | The §3.4 affinity policy (intent, then legality, else refuse) is normative and becomes InteractionContract **B-19**. | `affinityFor()` implements it: container-edge offsets resolve to the edge's own direction, otherwise the native direction supplies intent, and an unsupported endpoint is refused rather than relocated. Promoted from *candidate* to **normative B-19** in InteractionContract revision 1.8. | `browser/src/selection.ts` (`affinityFor`, `nativeDirection`); InteractionContract §19 |
+| **A06** ← PR-06 | The single-slot, generation-qualified run-verification memo is the accepted long-run mechanism. | `verifyText` keeps one memo keyed by run identity plus inline index, qualified by the projection generation, invalidated by a non-empty drain, an index replacement or disposal. A hit costs one charged step and no delegated call; a miss costs the O(run) comparison plus one delegated canonical read. | `browser/src/bridge.ts` (`verifyText`, `freshVerification`, `verificationSummary`); WP1 unit tests; Playground WP7 case 16 |
+
+### 14.3 Open questions resolved by the implementation
+
+These were left to the review at revision 1.0. The implementation makes each one concrete inside the authorized design;
+all are submitted again for the P.2c review as decisions rather than questions.
+
+| # | Resolution | Effect |
+|---|---|---|
+| Q-P2c-01 | **Declined** — one `projectionStale` code is kept. | The distinction is carried at the *reason* level (`run-text-content-diverged`, `run-text-parent-diverged`, the child-slot-table reason, and the drain's own reason), so the accepted refusal vocabulary is unchanged and no new code is added to it. |
+| Q-P2c-02 | **Single slot**, as proposed. | Bounded by construction; Playground WP7 case 16 measures one text comparison and one memo miss for a whole caret walk of a 2 000-unit run, which is the evidence that one slot is sufficient for realistic caret traffic. |
+| Q-P2c-03 | **Both** — the drain charge stays folded into the conversion total, *and* verification gets its own reported line. | Charged steps remain one comparable total (CP0-C item 3's distinction is preserved), while `BridgeVerification` separately reports drain records, text comparisons performed, memo hits and misses, observer attachment and the sticky mutation flag. |
+| Q-P2c-04 | **PA-01 is declined for P.2c.** | No renderer change, no projection-shape change, no change to the accepted rendering-coverage matrix or the six-kind retained-index inventory. L-P2c-02 stands as recorded. |
+| Q-P2c-05 | **A distinct `playground.navigationUnsupported` code.** | Deferred navigation is a different condition from an unmappable coordinate, and a distinct code lets the inspector and the tests state which keys P.2c refuses without overloading the bridge vocabulary. |
+
+### 14.4 Reconciliation of WP1 with what implementation found
+
+The plan described synchronous draining at the start of a coordinate-sensitive operation. Implemented literally, that
+**preempted** the narrower inherited structural diagnostics: 17 accepted bridge cases changed their code or reason because
+the drain reported the verdict first. The accepted behaviour is:
+
+* The start-of-operation drain **notes** rather than reports. It charges one step per pending record, sets the sticky
+  generation-qualified mutation flag, and clears the verification memo. It returns a refusal only when the drain itself
+  cannot be reserved, in which case the operation is refused as budget exhaustion before any comparison is performed.
+* The accepted **end-of-operation** `verifyStructuralMutations` still reports the verdict, with the specific integrity
+  reason it identified. This preserves every inherited code and reason.
+* One inherited step-count assertion changed as a direct consequence: a case that charged `steps: 21` at `limit: 21`
+  now charges `steps: 17` with `counted: 22` unchanged, because the drain's records are charged once instead of being
+  re-walked. The refusal and its bound are identical. Recorded in `browser/tests/bridge.test.ts` at the assertion.
+* The observer is widened to `attributes: true`. The inherited structural checks already cover attribute-level divergence
+  through the child-slot table, but the drain must *see* an attribute-only mutation for the sticky flag to be sound; the
+  widening costs nothing because records are charged, not retained.
+* The bridge exposes `verificationSummary()` so the Playground inspector can report verification work without serializing
+  any internal index.
+* The selection controller reports the work an operation **performed**, not the work it reserved, for successful
+  operations. The WP6 unit tests caught this: a successful capture had previously reported its reservation, which would
+  have made the inspector's accounting line unreadable.
+
+### 14.5 What the P.2c review still has to judge
+
+The new refusal codes (`playground.selectionStale`, `playground.navigationUnsupported`), the normative B-19 affinity
+policy, the Playground selection-inspector surface and its scalars-only interop shape, the two changed inherited assertions
+(the bridge step count, and the .NET panel's fixed-command inventory growing from nine to ten buttons), limitations
+L-P2c-01…L-P2c-04 as they now stand, and the deferred navigation set.
+

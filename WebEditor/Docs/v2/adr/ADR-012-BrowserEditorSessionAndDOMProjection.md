@@ -7,9 +7,10 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.6 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
 status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
-at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR)
+at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR; 1.7 records the WE-M1.4-P.2c
+implementation status at the end of this ADR)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -347,7 +348,30 @@ generation-scoped browser resource the ADR's resource discipline now has to cove
 | Bounded resource accounting (AD-P02, AD-P07). | **Retained-index inventory unchanged** at six kinds. The temporary-construction inventory is corrected: per-container slot and prefix staging is **retained**, not temporary, and had been listed in the wrong domain; the genuinely temporary collections are the grouping, child-lookup and occurrence-index collections, the per-conversion ancestor path, and — as of CP0 — the canonical inline-content outcome and the drained mutation-record array. |
 | Selection restoration, mutation dispatch, clipboard, identity authorship. | **Still proposed only.** CP0 registers no `selectionchange` listener, no pointer or keyboard handler, no selection ownership and no editing behaviour. `WE-M1.4-P.2c-ImplementationPlan.md` now states the proposed selection-ownership, event-ownership and navigation design for review; it is a plan, not a status. |
 
-**Governance.** The WE-M1.4-P.2c directive records P.2b acceptance as **conditional** pending CP0 review, and CP0 itself is
+**Governance at CP0.** The WE-M1.4-P.2c directive records P.2b acceptance as **conditional** pending CP0 review, and CP0 itself is
 submitted for architectural review. Nothing here records P.2b, R1 or CP0 as finally accepted. WE-M1.4-P.2c-CP0 corrections and
 implementation planning are authorized; the P.2c selection-controller implementation is not. P.3, P.4, WE-M1.5 and WE-M1.6
-remain unauthorized.
+remain unauthorized. *(Superseded by the section below: the review completed at `ad80cd60afcd3205633e3c744e443023b20a5c88`.)*
+
+### Status after WE-M1.4-P.2c (2026-12-12)
+
+The decision, the amendments and every status above are unchanged. **P.2c is the first checkpoint that makes this ADR's
+proposed interaction behaviour actual**, and it does so without changing any decision: the browser session remains the single
+interaction authority (AD-P02), the engine snapshot remains the sole canonical authority (AD-P01), and Blazor remains the host
+rather than the editor (AD-P03).
+
+| Consequence of this ADR | Status after P.2c |
+|---|---|
+| AD-P02 — a browser-local session is the single interaction authority. | **Now true for selection as well as for commands.** One session-owned controller holds the authoritative interaction selection as a canonical logical selection qualified by the owned snapshot and projection generation. There is no competing document or selection-coordinate model, and no selection is retained across a snapshot or projection generation it does not belong to. |
+| AD-P04 — controlled input, with refusal as a first-class outcome. | **Now exercised for real browser input.** Mouse and keyboard paths produce typed refusals — `playground.outsideProjection`, `playground.staleNode`, `playground.selectionStale`, `playground.positionUnmappable`, `playground.navigationUnsupported` — and a refusal never relocates, clamps or fabricates a caret. P.2c still dispatches **no** document mutation command, so AD-P04's editing half remains P.3's. |
+| AD-P05 — a bidirectional bridge with explicit failure. | **Now driven by actual browser selection endpoints**, in both directions, with both endpoints validated before anything is published and restoration performed through `setBaseAndExtent` so direction survives. Equivalent DOM representations of one logical position are accepted; node identity is not. |
+| AD-P07 — no history, and bounded retention. | **Held.** The selection controller's retained inventory is fixed: one canonical selection value, one content-compared ownership token, one generation-qualified run-verification memo, one observer, one sticky mutation flag, one `selectionchange` listener and one `keydown` listener. There is no selection history and no event history; counters accumulate, state does not. The accepted **six-kind retained-index inventory is unchanged** — the controller's inventory is additional to it and is itself bounded. |
+| AD-P08 — development isolation enforced at the artifact and route level. | **Re-verified, not inherited.** The Playground artifact grows to 37 837 bytes and the shared browser artifact to 93 188 bytes, still with exactly one import of the browser layer and no embedded browser payload; the accepted engine artifact stays byte-identical at 389 556 bytes; `/playground` and the three development modules remain HTTP 404 in a default publication. |
+| Selection restoration, `selectionchange` handling, keyboard navigation. | **Implemented and verified** — 37 unit tests, 14 inspector unit tests and 20 real-browser cases in the served Playground. |
+| Mutation dispatch, clipboard, identity authorship, history. | **Still proposed only.** No contenteditable activation, no `insertText`/`deleteSelection`/`replaceSelection`, no paragraph split or merge, no formatting command, no clipboard mutation, no IME editing, no undo/redo. |
+
+**Governance.** WE-M1.4-P.2b, WE-M1.4-P.2b-R1 and WE-M1.4-P.2c-CP0 are **formally accepted** at
+`ad80cd60afcd3205633e3c744e443023b20a5c88`, which closed the conditional P.2b acceptance and authorized the P.2c
+implementation with mandatory amendments A01–A06. **WE-M1.4-P.2c itself is now implemented and submitted for architectural
+review**; nothing here records it as accepted. **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized**, and P.2c does not
+continue automatically into P.3.

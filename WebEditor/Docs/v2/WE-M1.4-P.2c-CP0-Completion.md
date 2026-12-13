@@ -1,8 +1,11 @@
 # WE-M1.4-P.2c-CP0 — Completion report
 
 **Milestone:** WE-M1.4-P.2c-CP0 — Mandatory bridge closure and P.2c implementation plan
-**Revision:** 1.2
-**Date:** 2026-12-11 (the WE-M1.4-P.2c directive date; this report was written on 2026-12-12)
+**Revision:** 1.3
+**Date:** 2026-12-11 (the WE-M1.4-P.2c directive date; this report was written on 2026-12-12, and revision 1.3 records the
+architectural acceptance that followed it)
+**Acceptance head:** `ad80cd60afcd3205633e3c744e443023b20a5c88` — the head at which the architect formally accepted
+WE-M1.4-P.2b, WE-M1.4-P.2b-R1 and this CP0 checkpoint (§14)
 **Repository baseline:** `af95552c8b818e85b018f223f4625c1f5028b109`
 **R1 implementation under correction:** `9cbba79cfab106bc8d04c5fbe0d56fe9658ff0b3`
 **CP0 implementation commit:** `fc4252e3023b5678a4ef4dccec5d999a3e031c31`
@@ -10,9 +13,10 @@
 **CP0 CI follow-up commits:** `98840f872b46d8010f5929c8654c859ad7880def` (correction), `3bbeae8e957f63cb021f6ae8b4af951324cf0323` (record)
 **Verified CI at entry:** run 95 (`48936681399`)
 **Pinned upstream:** `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`
-**Status:** **complete** — CP0-A, CP0-B and CP0-C closed with permanent regression evidence, CP0-D plan authored, full
-verification pipeline green locally and on Linux CI on the CI follow-up head (run 97). **Submitted for architectural
-review.** The P.2c selection-controller implementation is **not** started.
+**Status:** **complete and architecturally accepted** — CP0-A, CP0-B and CP0-C closed with permanent regression evidence,
+CP0-D plan authored, full verification pipeline green locally and on Linux CI on the CI follow-up head (run 97). It was
+submitted for architectural review and **accepted at `ad80cd60afcd3205633e3c744e443023b20a5c88` (§14)**, which is the
+gate that authorizes the P.2c selection-controller implementation. The implementation is **not** part of this checkpoint.
 
 > **Revision 1.2** transcribes the CI follow-up run: run 97 (`48965473779`) on the follow-up head `3bbeae8e957f63cb021f6ae8b4af951324cf0323` concluded success, so the CP0 tree is green end to end on Linux CI.
 > **Revision 1.1** recorded the CI follow-up correction in §9.1: the first CI run on the CP0 heads failed on an inherited
@@ -370,6 +374,28 @@ The CI transcription commit (revision 1.2) records run 97 in §9, §9.1 and §13
 | 8 | Development tooling isolated from default production publication | **yes** — §1 and §7 |
 | 9 | Implementation and documentation committed and pushed | **yes** — implementation `fc4252e3023b5678a4ef4dccec5d999a3e031c31`, documentation commit follows it on `master` |
 
-**WE-M1.4-P.2c-CP0 is submitted for architectural review.** Final P.2b acceptance is **not** recorded. The P.2c
-selection-controller implementation is **not** started and requires CP0 acceptance first. P.3, P.4, WE-M1.5 and WE-M1.6
-remain unauthorized.
+**WE-M1.4-P.2c-CP0 is submitted for architectural review.** Final P.2b acceptance is **not** recorded **at this
+checkpoint**. The P.2c selection-controller implementation is **not** started and requires CP0 acceptance first. P.3, P.4,
+WE-M1.5 and WE-M1.6 remain unauthorized.
+
+*(The statements above are the CP0 checkpoint's own exit state. §14 records what changed afterwards when the review
+completed.)*
+
+---
+
+## 14. Architectural acceptance (revision 1.3)
+
+The CP0 architectural review completed. The architect **formally accepted WE-M1.4-P.2b, WE-M1.4-P.2b-R1 and
+WE-M1.4-P.2c-CP0** at repository head `ad80cd60afcd3205633e3c744e443023b20a5c88`, together with the Playground
+command-ordering correction and the Linux CI verification on runs 97 (`48965473779`) and 98 (`48966555630`).
+
+| Consequence | Record |
+|---|---|
+| The acceptance that was **conditional pending the CP0 review** is closed: P.2b and P.2b-R1 are finally accepted, so the conditional wording is retired everywhere it appeared. | `migration-log-v2.md`, `ROADMAP.md` |
+| No further corrective milestone is required — no additional CP0, no P.2b-R2. | `WE-M1.4-P.2c-ImplementationPlan.md` §14.1 |
+| The P.2c implementation (WP0, then WP1–WP7) is authorized, dated 2026-12-12, with mandatory amendments **A01–A06**. | `WE-M1.4-P.2c-ImplementationPlan.md` §14 |
+| The CP0 mechanisms accepted here — deterministic text integrity, the synchronous mutation drain, the generation-scoped verification memo and the attempted-versus-performed accounting — are the mechanisms P.2c is built on, unchanged. | `WE-M1.4-P.2c-Completion.md` |
+| P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized. | unchanged |
+
+Nothing in this report is retracted by the acceptance. The exit gate above was satisfied as written, and the review that
+followed is what §14 records.

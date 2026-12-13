@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18)
+**Revision:** 1.8 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; **1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -576,9 +576,88 @@ behaviour, and nothing described in this section exists until the P.2c implement
 | B-01 / allowance | The deterministic comparison **reserves its work before performing it** and stays inside the existing aggregate conversion allowance. The delegated canonical read is counted separately as `delegatedCalls`; the allowance is still not a bound on engine work or wall-clock latency. Coordinates are refused *unproved* when the allowance is insufficient, and the canonical snapshot is preserved on every such refusal. |
 | Staleness | `projectionStale` additionally covers **structural relocation**: an owned flow container moved to a different structural parent while remaining inside the projection root, and sibling reordering the run-to-container checks do not otherwise see. Detection is by **synchronous drain** (`takeRecords()`) of a `MutationObserver` scoped to the projection root, performed before coordinate-sensitive operations and before each success return, so it does not depend on asynchronous callback delivery. **Renderer-issued provenance alone is not proof of current structural location** — a stamped node can be stamped and still be in the wrong place. Invalidation is conservative, sticky and generation-qualified; mutated DOM content is never imported into the canonical snapshot. |
 | Refusal accounting | A refusal distinguishes **performed** work (`steps`, the work actually executed before the refusal) from **attempted** work (`counted`, performed work plus the reservation that was refused). Documentation may not present a conservative worst-case reservation as a measured consumption. |
-| Proposed B-19 (not yet normative) | A deterministic affinity policy for ambiguous native DOM boundaries is recorded in `WE-M1.4-P.2c-ImplementationPlan.md` §3.4 — interaction intent, then legality at a container edge, otherwise refusal; never relocation. It is **proposed** and becomes normative only if the CP0 review accepts it. |
+| Proposed B-19 (not yet normative) | A deterministic affinity policy for ambiguous native DOM boundaries is recorded in `WE-M1.4-P.2c-ImplementationPlan.md` §3.4 — interaction intent, then legality at a container edge, otherwise refusal; never relocation. It is **proposed** and becomes normative only if the CP0 review accepts it. **Superseded at §19: the CP0 review accepted it, so B-19 is normative as of revision 1.8.** |
 
-**Authorization.** WE-M1.4-P.2c-CP0 corrections and implementation planning are authorized. The P.2c selection-controller
+**Authorization at revision 1.7.** WE-M1.4-P.2c-CP0 corrections and implementation planning are authorized. The P.2c selection-controller
 implementation — selection ownership, native capture and restoration, `selectionchange` handling, pointer and keyboard
 handlers, the selection inspector — requires CP0 architectural acceptance and is **not** started. P.3, P.4, WE-M1.5 and
 WE-M1.6 remain unauthorized.
+
+*(Superseded by §19: the CP0 review completed at `ad80cd60afcd3205633e3c744e443023b20a5c88`, and the implementation
+section below records the contract that implementation satisfies.)*
+
+---
+
+## 19. WE-M1.4-P.2c selection and caret-navigation contract (2026-12-12)
+
+P.2c is authorized and implemented. This section is the normative record of the interaction behaviour that now exists
+in the development Playground. It promotes **B-19** into §5's bridge rules and adds a selection rule set **S-01…S-17**.
+Everything here is read-only with respect to the document: **no contenteditable editing activation, no `insertText`,
+`deleteSelection` or `replaceSelection` dispatch, no paragraph split or merge, no formatting command, no clipboard
+mutation, no IME editing, and no history operation exists.** This section is submitted for the P.2c architectural review.
+
+### 19.1 B-19 — affinity at an ambiguous native boundary (normative)
+
+| B-19 | Where a native DOM boundary admits more than one logical coordinate, affinity is resolved in this order and no other way: **(1)** interaction intent — the direction the browser's own selection reports, or the engine's own endpoint affinity when the endpoint came from an engine operation; **(2)** legality at a container edge — offset 0 in a container resolves `downstream`, an offset equal to that container's own text length or child count resolves `upstream`; **(3)** otherwise the endpoint is refused with a typed diagnostic. The bridge never relocates, clamps or normalizes an endpoint, and never infers affinity from geometry (B-12 still holds: geometry may locate a caret, it may not decide affinity). |
+
+### 19.2 Canonical selection ownership (S-01…S-06)
+
+| # | Rule |
+|---|---|
+| S-01 | The authoritative interaction selection is a **canonical logical selection** — engine `DocumentPosition` anchor and focus — qualified by the session's owned snapshot generation and the current projection generation. No competing document model and no competing selection-coordinate model exists. |
+| S-02 | The controller preserves anchor, focus, selection direction, logical collapsed state, endpoint affinity, snapshot ownership and projection generation. It retains **one** selection value plus one ownership token; there is no selection history. |
+| S-03 | A selection may be unavailable. When the projection has no supported addressable position, or the browser reports no selection endpoints, the controller reports unavailability. It never fabricates a caret. |
+| S-04 | A selection belonging to a superseded snapshot or projection generation is dropped and reported with `playground.selectionStale`. An active selection is never retained across a snapshot or projection generation it no longer belongs to. |
+| S-05 | Lifecycle: **initialization** — no selection, and no authority at all until a projection generation exists; **successful replacement** — the obsolete selection is released and the new generations are recorded; **refused replacement** — the current valid selection is preserved unchanged; **same-snapshot refresh** — the selection is re-qualified against the current projection generation; **disposal** — listeners removed and all retained state cleared. |
+| S-06 | The controller belongs to the browser session, not to a DOM node. Its listeners are `selectionchange` and `keydown` on the document, and disposal removes them; a disposed session handles no event. |
+
+### 19.3 Native selection capture (S-07…S-10)
+
+| # | Rule |
+|---|---|
+| S-07 | Both endpoints are validated through the coordinate bridge before a canonical selection is published. A partial selection is never published. |
+| S-08 | An endpoint the bridge cannot resolve produces a typed interaction diagnostic naming the **endpoint** and the **operation**. It is never clamped, normalized or relocated, and the retained selection is left unchanged. |
+| S-09 | A browser selection that is not wholly inside the editor projection is refused as `playground.outsideProjection`. Native browser selection behaviour outside the editor is left untouched — the layer neither suppresses nor repairs it. |
+| S-10 | A selection anchored on a superseded node of the current generation is refused as `playground.staleNode` **without** projection recovery. Recovery is attempted only for a mutation-detected staleness, at most once per capture, and it rebuilds the projection from the accepted canonical document — never from the mutated DOM. |
+
+### 19.4 Native selection restoration (S-11…S-13)
+
+| # | Rule |
+|---|---|
+| S-11 | The complete target selection is validated before the native selection is changed. If restoration fails, a typed interaction diagnostic is reported and no fabricated selection is published. |
+| S-12 | Equivalent DOM representations of the same logical position are acceptable. DOM node identity round-trip equality is **not** required, and no test may assert it. |
+| S-13 | Restoration uses `setBaseAndExtent` so backward selections survive. Asynchronous `selectionchange` events generated by restoration are owned through a **content-compared single-slot token** naming both native endpoints; a synchronous boolean guard is explicitly insufficient. A token whose generation no longer matches classifies the event `staleSelfEvents` and clears the token, so a delayed self-generated event cannot cause recursive capture, restoration or projection recovery. |
+
+### 19.5 Keyboard caret navigation (S-14…S-17)
+
+| # | Rule |
+|---|---|
+| S-14 | Navigation uses the **published engine cursor and selection surface** — `moveCursor`, `createPosition`, `createSelection`, `collapseSelection`, `getSelectionRange`, `normalizePosition` — whose semantics are grapheme-safe through the engine's own `Intl.Segmenter`, cross supported container boundaries in story order, step over an atomic occurrence as one unit, and refuse an interior grapheme offset. No second Unicode segmentation algorithm exists in the browser layer. |
+| S-15 | A noncollapsed selection collapses deterministically to its **ordered end** (forward) or **ordered start** (backward) before a non-Shift arrow moves, so the caret lands one grapheme beyond the end the user was looking at. |
+| S-16 | A Shift-modified arrow moves only the focus and keeps the anchor, extending or shrinking the selection without collapsing it. |
+| S-17 | A key whose movement semantics the accepted engine and browser capabilities do not establish is refused by name with `playground.navigationUnsupported` and is **not** approximated with logical document offsets. Its default browser behaviour is not suppressed. No document mutation command is dispatched by any key. |
+
+**Navigation support matrix as implemented.** Left and right arrows: supported, including across adjacent runs and across
+supported flow-container boundaries the engine authorizes. Shift+Left / Shift+Right: supported, extending the focus. Any
+other navigation key (`Up`, `Down`, Home, End, and every word or bidi path): **refused** with `playground.navigationUnsupported`
+and a reason naming the key and the missing engine capability. Only Left and Right call `preventDefault`.
+
+### 19.6 Vocabulary added by P.2c
+
+| Code | Meaning | Source |
+|---|---|---|
+| `playground.selectionStale` | A retained canonical selection qualified by a snapshot or projection generation that is no longer current. The selection is dropped and reported unavailable; no caret is fabricated. | §19 S-04 |
+| `playground.navigationUnsupported` | A navigation key whose semantics the accepted engine and browser capabilities do not establish. Refused by name rather than approximated. | §19 S-17 |
+
+Codes already in §10 that P.2c now emits are reused unchanged: `outsideProjection`, `staleNode`, `projectionStale`,
+`positionUnmappable`, `invalidPosition`, `oversizeProjection`. Engine selection-layer codes are surfaced with their own
+names — `selection.cursorNotCaret` maps to `playground.positionUnmappable` with the grapheme-interior reason, and a
+surrogate-interior offset stays `playground.invalidPosition` — so a developer can still tell which layer declined the
+operation.
+
+### 19.7 What P.2c still does not do
+
+No editing activation or mutation dispatch of any kind (§19 preamble). No visual-line, vertical, bidirectional-visual or
+platform word navigation (L-P2c-01 in the implementation plan). No selection or event history. No serialization of DOM
+nodes, snapshots, internal indexes or engine handles through Blazor interop — the selection inspector carries scalars only.
+**P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized**, and P.2c is submitted for review rather than continued automatically.

@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.7 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14)
+**Revision:** 1.8 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; **1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -617,7 +617,113 @@ step-count figures did not move.
 
 **§13.4 rows superseded by CP0:** "Cryptographic text-identity assurance" (digests are gone; integrity is deterministic) and
 "Mutation observation / generation invalidation" (implemented, with synchronous draining). "Whole-projection integrity" is
-narrowed, not closed. "Interaction recovery and native selection restoration" remains open.
+narrowed, not closed. "Interaction recovery and native selection restoration" remains open **at CP0 — §15 closes it**.
 
 CP0 authorizes no P.2c implementation, no P.3, P.4, WE-M1.5 or WE-M1.6 work, and records no final P.2b acceptance: the
-WE-M1.4-P.2c directive records P.2b acceptance as **conditional** pending CP0 review.
+WE-M1.4-P.2c directive records P.2b acceptance as **conditional** pending CP0 review. *(That condition closed at
+`ad80cd60afcd3205633e3c744e443023b20a5c88`; §15 records the implementation evidence that followed.)*
+
+---
+
+## 15. WE-M1.4-P.2c implementation evidence (2026-12-12)
+
+### 15.1 Counts, as actually obtained
+
+| Suite | Count | Change from the CP0 head |
+|---|---|---|
+| TypeScript unit tests | **2 590 across 109 files**, all passing | +37 (`browser/tests/selection.test.ts`, new file) +14 (`playground/tests/host.test.ts` selection-inspector cases) |
+| .NET tests | **130**, all passing | unchanged in count; one inherited assertion reconciled (§15.3) |
+| Pinned upstream fixtures | **53** — 19 accept, 34 refuse, provenance verified | unchanged |
+| Engine Playwright | **4** | unchanged |
+| Live Blazor interop Playwright | **9** | unchanged |
+| Playground Playwright | **70** — 50 inherited + 20 new | +20 (`e2e/playground/selection.spec.ts`, new file) |
+| Production-isolation check | passes — browser, Playground and engine-interop verification modules are not published by a default build | unchanged |
+
+Every new test is additive. The inherited 50 Playground specs were not modified; the new 20 live in a separate spec file
+discovered by the same Playwright configuration, which is what keeps the inherited count auditable.
+
+### 15.2 The 20 required real-browser cases
+
+All 20 run against the **served, fingerprinted** Playground with real mouse and keyboard input, and all 20 pass. Expected
+canonical coordinates are independently authored in the spec rather than read back from the implementation; round-trip
+agreement is used only as supplementary evidence.
+
+| # | Case | What it actually proves |
+|---|---|---|
+| 1 | Mouse click and caret placement | A real click yields a captured collapsed canonical selection at the authored coordinate. |
+| 2 | Forward and backward drag | Both directions survive capture: anchor, focus and `direction: backward` are preserved, with the authored text extent. |
+| 3 | Selection across formatted runs | Endpoints in a plain run and a bold run of the same paragraph resolve to different containers. |
+| 4 | Supported cross-container selection | Endpoints in two paragraphs resolve across containers. |
+| 5 | Empty-paragraph caret | The caret at the empty paragraph's affordance captures at the authored coordinate (established through the Selection API — see L-P2c-05). |
+| 6 | Supplementary characters, combining marks, emoji ZWJ sequences | Authored UTF-16 offsets 1 / 9 / 10 in a 10-unit, 7-code-point run resolve to logical 1 / 6 / 7. |
+| 7 | Invalid grapheme-interior coordinates | Refused with `playground.positionUnmappable` and the cluster's bounds reported; nothing relocated. |
+| 8 | Left/right navigation and Shift extension | Engine cursor movement, grapheme-safe, with deterministic collapse of a noncollapsed selection before a non-Shift arrow. |
+| 9 | Restoration preserving direction | A backward canonical selection is restored backward through `setBaseAndExtent`. |
+| 10 | Equivalent DOM boundary representations | The caret may land at a container boundary rather than a text-node offset; the position is proved by read-back, not by node identity. |
+| 11 | Stale snapshot and projection-generation refusal | A selection qualified by superseded generations is refused and reported unavailable. |
+| 12 | Refused replacement preserving the current selection | A rejected replacement leaves the valid selection intact. |
+| 13 | Successful replacement releasing obsolete state | After a replacement the old selection's generations are gone and the new ones are recorded. |
+| 14 | Unexpected DOM mutation and controlled recovery | A DOM tamper is drained, refused, and recovered from the accepted canonical document; the tampered text is gone and generations advanced. |
+| 15 | Delayed self-generated `selectionchange` | Self-events are classified by the ownership token; the event-class totals show no recursive capture, restoration or recovery. |
+| 16 | Long text-run behaviour | Cumulative counters prove one text comparison and one memo miss for a whole caret walk of a 2 000-unit run, and the 5 000-unit run is refused at the allowance. |
+| 17 | Repeated interaction without retained-state accumulation | Repeated captures leave the retained inventory fixed; counters grow, state does not. |
+| 18 | Selection outside the editor | A selection in a page control is refused as `playground.outsideProjection` and the browser's own behaviour is left alone. |
+| 19 | Disposal and listener cleanup | After detach the session is disposed, the engine root count is 0, a further command is refused `playground.notAttached`, and a later `selectionchange` changes nothing. |
+| 20 | Canonical byte stability | The exported canonical bytes are unchanged across the whole read-only interaction. |
+
+### 15.3 Inherited assertions changed by P.2c
+
+| Test | Change | Reason |
+|---|---|---|
+| `browser/tests/bridge.test.ts` — one budget-refusal step count | `steps: 21` → `steps: 17` at `limit: 21`, `counted: 22` unchanged | WP1 charges the drain's pending records once at the start of the operation instead of re-walking them, so the performed-work figure falls. The refusal, its code, its reason and its bound are identical. Annotated in place. |
+| `WebEditor.Tests/PlaygroundTests.cs` — `FixedCommandNames` | 9 → **10** names, with the button-count assertion following | WP6 adds the Playground selection-inspector button, so the panel's fixed-command inventory grows. The count assertion is `FixedCommandNames.Length`, so it moves with the list. Additive assertions pin the new control's `id`, `type` and `data-role`. |
+
+No other inherited assertion changed. In particular every inherited refusal code, reason string and bound value in the
+bridge suite still passes unchanged, which is the check that WP1's drain **notes** rather than reports.
+
+### 15.4 Long-run measurements, reported as counts
+
+No timing threshold is used as a correctness assertion anywhere in P.2c. The figures below are charged counts read back
+from the published report surface.
+
+| Measurement | Value |
+|---|---|
+| First coordinate conversion in a generation, 2 000-unit run | `steps: 2 032`, `delegatedCalls: 4`, `verificationTextComparisons: 1`, `verificationMemoMisses: 1`, `verificationMemoHits: 1` |
+| A warm conversion in the same generation | `steps: 32`, `delegatedCalls: 3` |
+| After five further arrow keys in the same unchanged projection | still exactly **1** text comparison and **1** memo miss, `verificationMemoHits` above 3, and the per-operation `steps` below 100 |
+| A 5 000-unit run | refused at the allowance: `limit: 4 096`, `counted` above 4 096, coordinate-local — the rest of the document stays addressable |
+
+**Attribution limit worth recording.** The inspector report describes the **most recent** controller operation, and opening a
+document already delivers a `selectionchange` whose capture is the first (cold) conversion. The cold whole-run cost is therefore
+not reliably observable from a single report read, and `steps: 32` is ambiguous on its own — it can be a small-document capture
+with one miss or a long-run capture with only hits. Case 16 asserts the once-per-generation claim through the **cumulative**
+counters for exactly this reason.
+
+### 15.5 Artifact and isolation evidence
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** — unchanged | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` |
+| `wwwroot/js/browser/index.mjs` | 93 188 (from 73 959 at CP0) | `6147786c5767febb0b8ec63d569dd3ea901eb947242bfaf0d4b5d7f3239bca98` |
+| `wwwroot/js/playground/index.mjs` | 37 837 (from 31 338 at R1/CP0) | `62125cab6bb7f186c075d47818f1d19f579ccfc55cfc4fc6c079eb3e6fc08ba4` |
+
+The Playground artifact contains **exactly one** `from "../browser/index.mjs"` import and no browser-layer payload marker, so
+the browser layer is imported and not embedded; the new identifiers inside it are the session call sites
+`attachSelection`, `selectionCapture`, `selectionRestore`, `selectionNavigate`, `selectionSummary` and `projectionVerification`.
+The isolation check was re-run rather than inherited: `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and
+`/js/engine-interop/verification.mjs` are HTTP 404 in a default publication while `/js/engine/index.mjs` is served.
+
+### 15.6 What P.2c still does not evidence
+
+| Gap | Why |
+|---|---|
+| Up/down, visual Home/End, bidirectional-visual and platform word navigation | Refused by name with `playground.navigationUnsupported`; the engine publishes no visual navigation, and P.2c does not approximate it. |
+| A real user click placing a caret in an empty paragraph | L-P2c-05 — the affordance paints no box in the served page. |
+| Clicking far into a very long run | L-P2c-06 — the stage scrolls horizontally; long-run cases click near the start and navigate by keyboard. |
+| Wall-clock or frame-rate guarantees | Not claimed. All figures are charged counts. |
+| Whole-projection structural proof on every conversion | Unchanged from CP0: the drain sees pending records, the per-node checks remain relevant-path checks. |
+| Editing, clipboard, formatting, history, IME | P.3 and later; out of scope for the whole of WE-M1.4-P under AD-P07. |
+
+**§14.4 gaps closed by this section:** native selection capture, restoration and ownership; keyboard navigation;
+`selectionchange` handling; the selection inspector; long-run interaction performance. **Still open:** whole-projection
+structural proof (narrowed, not closed) and everything in the last row above.
