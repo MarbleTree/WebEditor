@@ -15,6 +15,7 @@ import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePositio
 import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
+import type { InsertTextCommand } from '../../src/transactions/types';
 
 // The capability surface P.2c's engine proof requires (plan §11 PR-01, R1-05): only the entry points the browser
 // layer actually calls are claimed. P.3 extends the proof with the transaction, mapping, selection-content and
@@ -577,10 +578,11 @@ function caretIn(identity: string, offset: number) {
 }
 
 /** The session's own generation-qualified selection record, collapsed when both endpoints share an offset. */
-function ownedSelection(identity: string, generation: number, offset: number) {
+function ownedSelection(identity: string, snapshotGeneration: number, projectionGeneration: number,
+    offset: number) {
     return {
-        snapshotGeneration: generation,
-        projectionGeneration: generation,
+        snapshotGeneration,
+        projectionGeneration,
         anchor: caretIn(identity, offset),
         focus: caretIn(identity, offset),
         direction: 'collapsed',
@@ -588,23 +590,77 @@ function ownedSelection(identity: string, generation: number, offset: number) {
     };
 }
 
+/** The same record over a range, which is what a formatting command needs. */
+function ownedRange(identity: string, snapshotGeneration: number, projectionGeneration: number,
+    anchorOffset: number, focusOffset: number) {
+    return {
+        snapshotGeneration,
+        projectionGeneration,
+        anchor: caretIn(identity, anchorOffset),
+        focus: caretIn(identity, focusOffset),
+        direction: 'forward',
+        collapsed: false,
+    };
+}
+
+/** One mark command over a range, in the shape the engine accepts. */
+function markCommands(identity: string, kind: 'setMarks' | 'clearMarks', anchorOffset: number,
+    focusOffset: number, markType: string = 'bold') {
+    return [{
+        kind,
+        selection: { anchor: caretIn(identity, anchorOffset), focus: caretIn(identity, focusOffset) },
+        marks: [{ type: markType, style: '', double: false, href: '', title: '', target: '',
+            value: null, styleId: null, description: '' }],
+    }];
+}
+
+/** One text insertion at a caret, in the shape the engine accepts. */
+function insertCommands(identity: string, text: string): InsertTextCommand[] {
+    return [{ kind: 'insertText', container: { snapshotId: identity, path: BLOCK0 }, offset: 0,
+        affinity: 'downstream', text }];
+}
+
+/**
+ * The real engine with a counter on the one call F-P3-08 keeps behind the validation boundary.
+ *
+ * "A rejected request did not execute a canonical transaction" is only evidence if the call itself is counted, so every
+ * case in this block reads the counter rather than inferring the absence of a transaction from an unchanged document.
+ */
+function countedSession(overrides: Partial<PresentationAllowances> | null = null): {
+    readonly session: EditorSession;
+    readonly invocations: () => number;
+} {
+    let invocations = 0;
+    const counted: EngineModule = {
+        ...ENGINE,
+        applyTransaction: (snapshot, commands, options) => {
+            invocations += 1;
+            return applyTransaction(snapshot, commands, options);
+        },
+    };
+    return { session: new EditorSession(counted, overrides), invocations: () => invocations };
+}
+
 describe('central transaction validation (F-P3-08)', () => {
     test('a mark command over a collapsed selection is refused before the engine is reached', () => {
-        const s = session();
+        const fixture = countedSession();
+        const s = fixture.session;
         s.initialize();
+        s.setEditing(true);
         const opened = s.open(VALID_TWO_PARAGRAPHS);
         expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
         const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
         const before = s.summary();
         const beforeDiagnostics = s.diagnosticsSummary().total;
 
-        const refused = s.transact([{
-            kind: 'setMarks',
-            selection: { anchor: caretIn(identity, 0), focus: caretIn(identity, 1) },
-            marks: [{ type: 'bold', style: '', double: false, href: '', title: '', target: '',
-                value: null, styleId: null, description: '' }],
-        }], 'format-mark', ownedSelection(identity, generation, 0));
+        const refused = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 1),
+            gesture: 'format-mark',
+            selection: ownedSelection(identity, generation, projection, 0),
+            origin: 'intent',
+        });
 
         expect(refused.ok).toBe(false);
         expect(refused.status).toBe('not-dispatched');
@@ -614,6 +670,8 @@ describe('central transaction validation (F-P3-08)', () => {
         expect(refused.mappingSteps).toBe(0);
         expect(refused.selectionStatus).toBe('preserved');
         expect(refused.canonicalAdvanced).toBe(false);
+        // The direct evidence: the engine's transaction entry point was never reached at all.
+        expect(fixture.invocations()).toBe(0);
 
         // Nothing about the document moved, and the refusal is one bounded diagnostic.
         expect(s.summary()).toEqual(before);
@@ -621,20 +679,22 @@ describe('central transaction validation (F-P3-08)', () => {
     });
 
     test('the backstop is command-scoped: a caret insertion at a collapsed selection still dispatches', () => {
-        const s = session();
+        const fixture = countedSession();
+        const s = fixture.session;
         s.initialize();
+        s.setEditing(true);
         const opened = s.open(VALID_TWO_PARAGRAPHS);
         expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
         const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
 
-        const applied = s.transact([{
-            kind: 'insertText',
-            container: { snapshotId: identity, path: BLOCK0 },
-            offset: 0,
-            affinity: 'downstream',
-            text: 'x',
-        }], 'type', ownedSelection(identity, generation, 0));
+        const applied = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: ownedSelection(identity, generation, projection, 0),
+            origin: 'intent',
+        });
 
         expect(applied.ok).toBe(true);
         expect(applied.status).toBe('applied');
@@ -645,52 +705,54 @@ describe('central transaction validation (F-P3-08)', () => {
         // under test is that the command reached the engine at all, which the backstop would have prevented.
         expect(applied.code).toBe('selectionUnmappable');
         expect(applied.detail).not.toBe('a formatting command requires a noncollapsed selection');
+        expect(fixture.invocations()).toBe(1);
     });
 
     test('a noncollapsed selection is not refused by the backstop', () => {
-        const s = session();
+        const fixture = countedSession();
+        const s = fixture.session;
         s.initialize();
+        s.setEditing(true);
         const opened = s.open(VALID_TWO_PARAGRAPHS);
         expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
         const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
 
-        const applied = s.transact([{
-            kind: 'setMarks',
-            selection: { anchor: caretIn(identity, 0), focus: caretIn(identity, 2) },
-            marks: [{ type: 'bold', style: '', double: false, href: '', title: '', target: '',
-                value: null, styleId: null, description: '' }],
-        }], 'format-mark', {
-            snapshotGeneration: generation,
-            projectionGeneration: generation,
-            anchor: caretIn(identity, 0),
-            focus: caretIn(identity, 2),
-            direction: 'forward',
-            collapsed: false,
+        const applied = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 2),
+            gesture: 'format-mark',
+            selection: ownedRange(identity, generation, projection, 0, 2),
+            origin: 'intent',
         });
 
         expect(applied.ok).toBe(true);
         expect(applied.status).toBe('applied');
         expect(applied.canonicalAdvanced).toBe(true);
+        expect(fixture.invocations()).toBe(1);
     });
 
     test('a clear-formatting command over a collapsed selection is refused too', () => {
-        const s = session();
+        const fixture = countedSession();
+        const s = fixture.session;
         s.initialize();
+        s.setEditing(true);
         const opened = s.open(VALID_TWO_PARAGRAPHS);
         expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
         const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
 
-        const refused = s.transact([{
-            kind: 'clearMarks',
-            selection: { anchor: caretIn(identity, 0), focus: caretIn(identity, 1) },
-            marks: [{ type: 'bold', style: '', double: false, href: '', title: '', target: '',
-                value: null, styleId: null, description: '' }],
-        }], 'format-clear', ownedSelection(identity, generation, 0));
+        const refused = s.transact({
+            commands: markCommands(identity, 'clearMarks', 0, 1),
+            gesture: 'format-clear',
+            selection: ownedSelection(identity, generation, projection, 0),
+            origin: 'intent',
+        });
 
         expect(refused.ok).toBe(false);
         expect(refused.code).toBe('intentUnsupported');
         expect(refused.commandsApplied).toBe(0);
+        expect(fixture.invocations()).toBe(0);
     });
 });

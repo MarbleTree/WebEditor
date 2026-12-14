@@ -11,9 +11,9 @@
 // `domMutationRecovered`, `reentrant`, `checkpointReadOnly`) were deliberately absent rather than pre-declared,
 // because an unused code in a published vocabulary implies behaviour that does not exist. P.3 declares exactly the
 // subset its editing, formatting and clipboard paths emit; `checkpointReadOnly` stays absent because no read-only
-// checkpoint is reachable through the Playground projection, and `reentrant` stays absent because P.3 replaces the
-// contract's boolean reentrancy guard with generation-qualified intent authority (F-P3-02) rather than suppressing
-// events by classification.
+// checkpoint is reachable through the Playground projection, while `reentrant` is declared because P.3 keeps the code
+// and re-qualifies it: the generation-qualified intent slot (F-P3-02) decides that a secondary event duplicates an
+// intent already dispatched, rather than a boolean guard suppressing events by classification.
 //
 // P.2a adds no code of its own: the offset map reports its own typed refusal reasons, because binding them to
 // `playground.invalidPosition` is the P.2b bridge's job rather than this module's (plan §4.2, §13). P.2b then adds
@@ -99,6 +99,10 @@ export const PLAYGROUND_CODES = [
     // is explicitly distinguished from it; editing enters the safe non-editable state until a projection recovers
     // (directive §3.3, §9.3). Nothing is silently rolled back to reach that state.
     'projectionFailed',
+    // P.3-R1 (F-P3-08): the session's editing authorization is off, so the central transaction dispatcher refuses before
+    // the engine is reached. Distinct from `projectionFailed`, which is the suspended state a projection failure puts
+    // the session in (directive §3.2, contract §22.6).
+    'editingDisabled',
     // P.3: a secondary event for an intent the session already dispatched, identified by the generation-qualified
     // intent slot rather than by a boolean guard (contract §2, §3.2; directive §9.4). `checkpointReadOnly` stays
     // absent: no read-only checkpoint is reachable through the Playground projection, so no path emits it.

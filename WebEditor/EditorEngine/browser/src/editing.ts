@@ -28,7 +28,7 @@ import {
 import type { EngineModule } from './engine';
 import type { PlaygroundCode } from './codes';
 import type { CaretOwnership, CanonicalSelection } from './selection';
-import type { TransactionOutcome } from './session';
+import type { TransactionOutcome, TransactionRequest } from './session';
 import type { PositionContext } from '../../src/selection/types';
 import type { TransactionCommand } from '../../src/transactions/types';
 import type { Snapshot } from '../../src/snapshot/snapshot';
@@ -90,11 +90,7 @@ export interface EditingContext {
     nodeOwnership(node: EventTarget | null): 'owned' | 'foreign';
     establishCaret(event: Event): CaretOwnership;
     currentSelection(): CanonicalSelection | null;
-    transact(
-        commands: TransactionCommand[],
-        gesture: string,
-        pre: CanonicalSelection | null,
-    ): TransactionOutcome;
+    transact(request: TransactionRequest): TransactionOutcome;
     recoverProjection(): boolean;
     suspendEditing(reason: string): void;
     authorNewId(): string | null;
@@ -252,13 +248,30 @@ export class EditingHost {
         }
         if (intent.owner === INTENT_OWNER.clipboard) {
             // Directive §2.2 makes the clipboard events the primary authority for copy, cut and paste, so this event is
-            // secondary for an intent the clipboard handler owns. It is still cancelled - letting it run would mutate
-            // the projection a second time behind the command already dispatched - but nothing is dispatched here. The
-            // shared intent slot, not this handler, is what keeps the follow-on `input` from being read as a mutation.
-            this.counters.duplicatesSuppressed += 1;
+            // secondary for an intent the clipboard handler owns. F-P3-06: ownership is established before the event
+            // is cancelled and before the shared slot is consulted, so a late clipboard-classified event from outside
+            // this editor cannot suppress another control's work or re-project this one.
+            const ownership = this.context.establishCaret(event);
+            if (ownership.targetOwnership === 'foreign' || ownership.focusOwnership === 'outside') {
+                this.counters.ownershipRefusals += 1;
+                return;
+            }
+            if (this.isDuplicateIntent(intent.gesture)) {
+                // The clipboard layer dispatched this very intent at this generation pair, so the event is the follow-on
+                // it expects: cancelled, and nothing else.
+                this.counters.duplicatesSuppressed += 1;
+                if (event.cancelable) {
+                    event.preventDefault();
+                }
+                return;
+            }
+            // No slot record for this gesture at this generation, so no canonical command stands behind this native
+            // clipboard mutation. It is cancelled and the projection is recovered from the accepted snapshot rather
+            // than allowed to stand (directive §9.3).
             if (event.cancelable) {
                 event.preventDefault();
             }
+            this.recoverMutation(intent.inputType);
             return;
         }
         if (intent.classification === INPUT_CLASSIFICATION.composition) {
@@ -375,6 +388,10 @@ export class EditingHost {
      * a new keystroke is a new intent however the generations happen to line up. A secondary event does, and if the
      * primary path did not dispatch the intent, the secondary path must not dispatch it either - it is cancelled and
      * recovered as an unexpected native mutation instead.
+     *
+     * F-P3-06 puts *ownership* ahead of all of that for a secondary event. Cancelling, consuming the slot and recovering
+     * the projection are all acts on this editor, so an event that does not belong to the current editor interaction has
+     * to be recognised as such first and left completely untouched.
      */
     private runIntent(
         gesture: string,
@@ -385,6 +402,36 @@ export class EditingHost {
         commandsFor: (selection: CanonicalSelection) => TransactionCommand[] | null,
     ): void {
         if (authority === INTENT_AUTHORITY.secondary) {
+            // F-P3-06: the ownership gate runs before this event can be cancelled, before the intent slot is consulted
+            // and before any projection recovery is considered. A secondary event is an act on *this* editor, so an
+            // event belonging to another control or to a page whose focus has left the editor must not touch it at all.
+            const ownership = this.context.establishCaret(event);
+            if (ownership.targetOwnership === 'foreign' || ownership.targetOwnership === 'stale'
+                || ownership.focusOwnership === 'outside') {
+                // Not this editor's event: no cancel, no slot consumption, no recovery of a projection it has no
+                // business touching. The browser handles it exactly as it would have with no editor on the page.
+                this.counters.ownershipRefusals += 1;
+                return;
+            }
+            if (!ownership.ok || ownership.selection === null) {
+                // Editor-targeted, but the caret this event acts at cannot be resolved: the browser's selection leaves
+                // the projection or straddles its boundary, an endpoint was stamped by a superseded projection, or there
+                // is no caret evidence at all. The mutation is cancelled, because letting it run would edit the projection
+                // with no canonical transaction behind it, and refused rather than recovered: no intent is authorized, so
+                // the current slot is left untouched and no canonical mutation is authorized for a selection the user
+                // never pointed at (directive §2.1).
+                const code = ownership.diagnostic?.code ?? 'selectionStale';
+                const detail = ownership.diagnostic?.reason
+                    ?? 'the selection this secondary event carries does not resolve inside this projection';
+                if (event.cancelable) {
+                    event.preventDefault();
+                }
+                this.counters.ownershipRefusals += 1;
+                this.counters.refused += 1;
+                this.context.record(code, detail);
+                this.publish(gesture, code, detail);
+                return;
+            }
             if (event.cancelable) {
                 event.preventDefault();
             }
@@ -393,32 +440,36 @@ export class EditingHost {
                 this.publish(gesture, 'reentrant', 'a secondary event carrying an intent already dispatched at this generation');
                 return;
             }
-            // The primary authority for this intent did not dispatch it, so this event is a native mutation arriving
-            // with no canonical transaction behind it. It is recovered rather than dispatched: dispatching here would
-            // give the same intent two authoritative paths, and adopting it would invert the projection's authority.
+            // Ownership holds and the primary authority for this intent did not dispatch it, so this event is a native
+            // mutation arriving with no canonical transaction behind it. It is recovered rather than dispatched: dispatching
+            // here would give the same intent two authoritative paths, and adopting it would invert the projection's
+            // authority.
             this.recoverMutation(gesture);
             return;
         }
 
         const ownership = this.context.establishCaret(event);
         if (!ownership.ok || ownership.selection === null) {
-            // A foreign caret means the event does not belong to this projection at all: leave it completely
-            // alone. Anything else is inside the projection but cannot be resolved, so the mutation is still
-            // cancelled - the alternative is a native edit with no canonical transaction behind it.
-            if (ownership.nativeOwnership === 'foreign' || ownership.targetOwnership === 'foreign' || ownership.focusOwnership === 'outside') {
+            // F-P3-06: the two refusals this gate can make are different acts. An event whose *target* or *focus* is
+            // outside the projection belongs to another control, so it is left completely alone. An event that is
+            // targeted and focused inside the editor but carries a selection that leaves the projection, straddles its
+            // boundary or cannot be resolved is this editor's own unauthorized mutation: it is cancelled and refused,
+            // because letting it run would edit the projection with no canonical transaction behind it.
+            if (ownership.targetOwnership === 'foreign' || ownership.targetOwnership === 'stale'
+                || ownership.focusOwnership === 'outside') {
                 this.counters.ownershipRefusals += 1;
                 return;
             }
+            const code = ownership.diagnostic?.code ?? 'selectionStale';
+            const detail = ownership.diagnostic?.reason
+                ?? 'the caret ownership gate did not resolve a caret inside this projection';
             if (event.cancelable) {
                 event.preventDefault();
             }
             this.counters.ownershipRefusals += 1;
             this.counters.refused += 1;
-            this.publish(
-                gesture,
-                ownership.diagnostic?.code ?? 'selectionStale',
-                ownership.diagnostic?.reason ?? 'the caret ownership gate did not resolve a caret inside this projection',
-            );
+            this.context.record(code, detail);
+            this.publish(gesture, code, detail);
             return;
         }
 
@@ -440,7 +491,12 @@ export class EditingHost {
             return;
         }
 
-        const transaction = this.context.transact(commands, gesture, ownership.selection);
+        const transaction = this.context.transact({
+            commands,
+            gesture,
+            selection: ownership.selection,
+            origin: 'intent',
+        });
         this.recordSlot(gesture, transaction);
         this.counters.dispatched += 1;
         if (transaction.status === 'refused' || transaction.status === 'invalid' || transaction.status === 'mismatch') {

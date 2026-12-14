@@ -32,7 +32,7 @@ import {
 import { LINK_CLASSIFICATION, classifyHref } from './uriPolicy';
 import { PlaygroundCode } from './codes';
 import type { CanonicalSelection } from './selection';
-import type { TransactionOutcome } from './session';
+import type { TransactionOutcome, TransactionRequest } from './session';
 
 /**
  * The formatting state this layer can honestly report for one mark kind over one selection (directive §7.3).
@@ -106,8 +106,7 @@ export interface FormattingContext {
         options: { maxFragments?: number | null; maxSpans?: number | null; maxBoundaries?: number | null } | null
     ): SelectionContentResult | null;
     /** The one session-level transaction path (directive §3.2). */
-    transact(commands: TransactionCommand[], gesture: string,
-        pre: CanonicalSelection | null): TransactionOutcome;
+    transact(request: TransactionRequest): TransactionOutcome;
     /** Publish one bounded diagnostic through the session's collector. */
     record(code: PlaygroundCode, detail: string): void;
 }
@@ -183,11 +182,50 @@ function hexColor(hex: string): ColorValue {
 }
 
 /**
+ * Whether an explicit request for a payload-bearing kind actually carries the payload that kind needs.
+ *
+ * `color` and `highlight` carry a `value`, `link` carries an `href`. A request object for one of these with its payload
+ * field empty is a malformed request rather than a removal, and F-P3-09 requires a typed refusal for it: removal is
+ * expressed by the absence of a request, which is the shape the exposed control produces when its field is cleared.
+ */
+function carriesPayload(markKind: string, request: MarkRequest): boolean {
+    if (markKind === 'link') {
+        return request.href.length > 0;
+    }
+    return request.value !== null;
+}
+
+/**
  * The exposed mark kinds whose payload the accepted mark definitions require (validator `PAYLOAD_VALIDATED_MARK_TYPES`
- * minus `BARE_MARK_TYPES`, restricted to the P.3 controls). A control for one of these with no value can only remove
- * the mark, never apply it.
+ * minus `BARE_MARK_TYPES`, restricted to the P.3 controls). For these three kinds the control's own value decides
+ * whether the request applies or removes, which is why F-P3-09 separates them from the ordinary toggle marks.
  */
 export const PAYLOAD_REQUIRED_MARK_TYPES: readonly string[] = ['color', 'highlight', 'link'];
+
+/**
+ * The three outcomes F-P3-07 requires the formatting request path to keep distinct.
+ *
+ * Collapsing "no target was captured" and "the captured target is no longer usable" into one `null` is what let a stale
+ * target fall back to whatever selection happened to be in force. The distinction is carried in the resolution this
+ * method returns, not in retained state: at most one target and one transient resolution exist at a time (directive
+ * §7.2, §10.5).
+ */
+export const TARGET_STATE = Object.freeze({
+    /** No command target was captured for this request, so the current selection is the ordinary answer. */
+    none: 'none',
+    /** A captured target that revalidates against the current snapshot, projection and coordinates. */
+    valid: 'valid',
+    /** A captured target that does not revalidate, and must not be replaced by another selection. */
+    stale: 'stale',
+} as const);
+
+/** What one request may conclude about the retained command target. */
+export interface TargetResolution {
+    /** A `TARGET_STATE` value. */
+    state: string;
+    /** The target's canonical selection, present only when the state is `valid`. */
+    selection: CanonicalSelection | null;
+}
 
 export class FormattingController {
     private readonly context: FormattingContext;
@@ -233,24 +271,40 @@ export class FormattingController {
     }
 
     /**
-     * The retained target, revalidated against the current generations.
+     * The retained target, revalidated, and reported as one of the three states F-P3-07 names.
      *
-     * Returns null without clearing anything when the target is stale: the caller reports the rejection, and a later
-     * capture can replace it. Directive §7.2 requires rejecting stale targets rather than dispatching against them.
+     * Revalidation is more than the generation pair: the target's own qualification is compared with the session's,
+     * a projection has to be in force at all, and both endpoints have to name the snapshot this session currently owns
+     * rather than a superseded one. A stale target is retired here and reported as `stale` rather than `none`, because
+     * the caller has to refuse instead of formatting a different selection (directive §7.2).
      */
-    currentTarget(): CommandTarget | null {
+    currentTarget(): TargetResolution {
         const target = this.target;
         if (target === null) {
-            return null;
+            return { state: TARGET_STATE.none, selection: null };
         }
-        if (target.snapshotGeneration !== this.context.snapshotGeneration()
-            || target.projectionGeneration !== this.context.projectionGeneration()) {
+        const snapshot = this.context.snapshot();
+        const snapshotGeneration = this.context.snapshotGeneration();
+        const projectionGeneration = this.context.projectionGeneration();
+        const coordinatesCurrent = snapshot !== null
+            && snapshot.identity === target.selection.anchor.container.snapshotId
+            && snapshot.identity === target.selection.focus.container.snapshotId;
+        if (snapshot === null
+            || projectionGeneration === 0
+            || target.snapshotGeneration !== snapshotGeneration
+            || target.projectionGeneration !== projectionGeneration
+            || target.selection.snapshotGeneration !== snapshotGeneration
+            || target.selection.projectionGeneration !== projectionGeneration
+            || !coordinatesCurrent) {
             this.targetRejections += 1;
             this.target = null;
-            this.context.record('selectionStale', 'a retained toolbar command target was qualified by a superseded generation');
-            return null;
+            this.context.record('selectionStale',
+                snapshot === null || !coordinatesCurrent
+                    ? 'a retained toolbar command target named a snapshot this session no longer owns'
+                    : 'a retained toolbar command target was qualified by a superseded generation');
+            return { state: TARGET_STATE.stale, selection: null };
         }
-        return target;
+        return { state: TARGET_STATE.valid, selection: target.selection };
     }
 
     /** Release the target: completion, cancellation, document replacement and disposal all take this path. */
@@ -261,19 +315,29 @@ export class FormattingController {
     // ------------------------------------------------------------------ selection resolution
 
     /**
-     * The selection one formatting request will act on.
+     * The selection one formatting request will act on, and whether that request has been invalidated.
      *
-     * A retained command target wins when it is still valid, because the control that captured it may already have
-     * moved the native selection. Otherwise the active canonical selection is used. Directive §7.2 requires revalidating
-     * the target before dispatch and forbids unrelated keyboard events from using it - the editing host never calls
-     * this method, so a retained target can only be consumed by a formatting request.
+     * A retained command target wins when it still revalidates, because the control that captured it may already have
+     * moved the native selection. A target that does not revalidate invalidates the request: the selection currently
+     * in force is *not* substituted for it, which is the F-P3-07 property. Only a request that captured no target at
+     * all takes the active canonical selection. Directive §7.2 forbids unrelated keyboard events from consuming a
+     * retained target - the editing host never calls this method, so only a formatting request can.
      */
-    private selectionForRequest(): { selection: CanonicalSelection | null; usedTarget: boolean } {
-        const target = this.currentTarget();
-        if (target !== null) {
-            return { selection: target.selection, usedTarget: true };
+    private selectionForRequest(): { selection: CanonicalSelection | null; usedTarget: boolean; invalidated: boolean } {
+        const resolved = this.currentTarget();
+        if (resolved.state === TARGET_STATE.stale) {
+            return { selection: null, usedTarget: false, invalidated: true };
         }
-        return { selection: this.context.currentSelection(), usedTarget: false };
+        if (resolved.state === TARGET_STATE.valid) {
+            return { selection: resolved.selection, usedTarget: true, invalidated: false };
+        }
+        return { selection: this.context.currentSelection(), usedTarget: false, invalidated: false };
+    }
+
+    /** The typed refusal F-P3-07 asks for when a captured target has gone stale. */
+    private refuseStaleTarget(markKind: string): FormatOutcome {
+        return this.refuse(markKind, 'selectionStale',
+            'the command target captured for this request is no longer valid, and the selection now in force was not substituted for it');
     }
 
     // ------------------------------------------------------------------ mark state (directive §6.2, §7.3)
@@ -350,11 +414,12 @@ export class FormattingController {
     // ------------------------------------------------------------------ the command path
 
     /**
-     * Format one mark kind over the current selection, toggling as directive §6.2 describes.
+     * Format one mark kind over the selection this request resolved, with the semantics the kind's own shape implies.
      *
-     * `applied` removes the mark; `mixed` and `not-applied` apply it, because "otherwise apply the requested mark to
-     * the applicable selected text" is the rule for a partially formatted range. `unavailable` is refused rather than
-     * guessed at.
+     * The six ordinary marks toggle as directive §6.2 describes: `applied` removes, `mixed` and `not-applied` apply. The
+     * three payload-bearing kinds do not toggle (F-P3-09) - a request carrying a value sets that value, and a request
+     * carrying no value is the control's explicit removal of the kind. `unavailable` is refused rather than guessed at,
+     * and an invalidated request (F-P3-07) is refused rather than re-pointed at another selection.
      */
     format(markKind: string, request: MarkRequest | null): FormatOutcome {
         if (!P3_MARK_CONTROLS.includes(markKind as (typeof P3_MARK_CONTROLS)[number])) {
@@ -364,6 +429,12 @@ export class FormattingController {
         }
 
         const resolved = this.selectionForRequest();
+        if (resolved.invalidated) {
+            // F-P3-07: this request did capture a target, and that target has since gone stale. Formatting the selection
+            // that happens to be in force now would act on a range the developer never asked for, so the request is
+            // refused with its own typed outcome rather than silently re-pointed.
+            return this.refuseStaleTarget(markKind);
+        }
         const selection = resolved.selection;
         if (selection === null) {
             return this.refuse(markKind, 'selectionStale', 'no owned canonical selection is available for a formatting command');
@@ -379,20 +450,36 @@ export class FormattingController {
             return this.refuse(markKind, observed.code ?? 'intentUnsupported', observed.detail);
         }
 
-        if (request === null && PAYLOAD_REQUIRED_MARK_TYPES.indexOf(markKind) >= 0 && observed.state !== MARK_STATE.applied) {
-            // A colour, highlight or hyperlink mark carries a payload the accepted mark definitions require, so a
-            // payload-less control can only *remove* one. Applying it without a value would be an engine refusal, and
-            // reporting that as the primary path would hide the fact that this control has no value to apply.
-            return this.refuse(markKind, 'markUnsupported', 'this mark kind requires a validated payload to be applied');
+        const payloadKind = PAYLOAD_REQUIRED_MARK_TYPES.indexOf(markKind) >= 0;
+        if (payloadKind && request !== null && !carriesPayload(markKind, request)) {
+            // F-P3-09: an explicit request for a payload-bearing kind that carries no payload value is a malformed
+            // request, not a removal. Removal arrives as its own request shape (no payload request at all), so this
+            // case is refused with a typed code rather than dispatched with an empty value the validator would reject.
+            return this.refuse(markKind, 'markUnsupported', 'an explicit request for this mark kind carries no payload value');
+        }
+        if (payloadKind && request === null) {
+            // F-P3-09: for `color`, `highlight` and `link` the exposed control removes by carrying no value. That is an
+            // explicit removal of the kind, so it dispatches `clearMarks` whatever the observed state is; clearing a
+            // kind that is not present is the engine's canonical no-change, not a refusal of the control.
+            const command: TransactionCommand = {
+                kind: FORMAT_ACTION.remove,
+                selection: { anchor: selection.anchor, focus: selection.focus },
+                marks: [bareRequest(markKind)],
+            };
+            return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state, resolved.usedTarget);
         }
 
-        const remove = observed.state === MARK_STATE.applied;
+        // F-P3-09: an explicit payload is a value, not a toggle. It is applied whatever the selection currently carries
+        // - a different value replaces the existing one, the same value produces the engine's canonical no-change, and a
+        // mixed range does not block it. Only the six ordinary marks invert on the observed state, which is the approved
+        // toggle behaviour directive §6.2 describes for them.
+        const remove = !payloadKind && observed.state === MARK_STATE.applied;
         const marks = request === null ? bareRequest(markKind) : request;
         const command: TransactionCommand = remove
             ? { kind: FORMAT_ACTION.remove, selection: { anchor: selection.anchor, focus: selection.focus }, marks: [bareRequest(markKind)] }
             : { kind: FORMAT_ACTION.apply, selection: { anchor: selection.anchor, focus: selection.focus }, marks: [marks] };
 
-        return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state);
+        return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state, resolved.usedTarget);
     }
 
     /**
@@ -405,6 +492,9 @@ export class FormattingController {
      */
     clearFormatting(): FormatOutcome {
         const resolved = this.selectionForRequest();
+        if (resolved.invalidated) {
+            return this.refuseStaleTarget('format');
+        }
         const selection = resolved.selection;
         if (selection === null) {
             return this.refuse('format', 'selectionStale', 'no owned canonical selection is available for a clear-formatting command');
@@ -422,7 +512,7 @@ export class FormattingController {
             selection: { anchor: selection.anchor, focus: selection.focus },
             marks,
         };
-        return this.dispatch('format', command, FORMAT_GESTURE.clear, selection, MARK_STATE.mixed);
+        return this.dispatch('format', command, FORMAT_GESTURE.clear, selection, MARK_STATE.mixed, resolved.usedTarget);
     }
 
     /**
@@ -529,12 +619,17 @@ export class FormattingController {
         const resolved = this.selectionForRequest();
         const selection = resolved.selection;
         if (selection === null) {
+            // F-P3-07: an invalidated request shows as unavailable rather than as the state of a selection the developer
+            // never pointed a control at.
+            const diagnostics = resolved.invalidated
+                ? ['the retained command target is no longer valid, so no toolbar state could be read for it']
+                : [];
             const entries: ToolbarStateEntry[] = [];
             for (const kind of P3_MARK_CONTROLS) {
                 entries.push({ control: kind, enabled: false, state: MARK_STATE.unavailable });
             }
             entries.push({ control: 'clear', enabled: false, state: MARK_STATE.unavailable });
-            return { selection: 'unavailable', entries, diagnostics: [] };
+            return { selection: 'unavailable', entries, diagnostics };
         }
         if (isCollapsed(selection)) {
             const entries: ToolbarStateEntry[] = [];
@@ -562,10 +657,19 @@ export class FormattingController {
      * The target is released whether the transaction applied, changed nothing or was refused (directive §7.2: "Release
      * it after completion, cancellation, unrelated document replacement or disposal"), so a retained target can never
      * be consumed twice.
+     *
+     * F-P3-08: the request says which authority it carries. A selection that came from this layer's command target is
+     * declared as such, which is the only way the dispatcher lets a request through without an active native selection -
+     * and the dispatcher checks that claim against its own record rather than trusting it.
      */
     private dispatch(markKind: string, command: TransactionCommand, gesture: string,
-        pre: CanonicalSelection, state: string): FormatOutcome {
-        const outcome = this.context.transact([command], gesture, pre);
+        pre: CanonicalSelection, state: string, fromTarget: boolean): FormatOutcome {
+        const outcome = this.context.transact({
+            commands: [command],
+            gesture,
+            selection: pre,
+            origin: fromTarget ? 'command-target' : 'intent',
+        });
         this.releaseTarget();
         this.dispatches += 1;
         return {

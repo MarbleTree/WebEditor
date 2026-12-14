@@ -30,7 +30,7 @@ import type { InlineContentOutcome, InlineOccurrenceRecord } from '../../src/sna
 import type { TransactionCommand } from '../../src/transactions/types';
 import { PlaygroundCode } from './codes';
 import type { CanonicalSelection, CaretOwnership } from './selection';
-import type { TransactionOutcome } from './session';
+import type { TransactionOutcome, TransactionRequest } from './session';
 
 /**
  * The gesture names published for a clipboard dispatch.
@@ -72,8 +72,7 @@ export interface ClipboardContext {
     /** The snapshot's own inline-content query for one container address. */
     inlineContent(address: SnapshotAddress): InlineContentOutcome | null;
     /** The one session-level transaction path (directive §3.2). */
-    transact(commands: TransactionCommand[], gesture: string,
-        pre: CanonicalSelection | null): TransactionOutcome;
+    transact(request: TransactionRequest): TransactionOutcome;
     /** The session's one generation-qualified intent slot, read on behalf of this handler. */
     isDuplicateIntent(gesture: string): boolean;
     /** Record an intent dispatched by this handler into the session's slot. */
@@ -635,10 +634,18 @@ export class ClipboardController {
      * Recording is what keeps the browser's follow-on `beforeinput` and `input` from being read as an unexpected
      * mutation: both carry the gesture this layer just dispatched, at the generation pair the outcome produced
      * (directive §8.3, §9.4).
+     *
+     * A clipboard command is an ordinary editing request: its selection came from the same ownership gate every other
+     * intent uses, so it declares `intent` authority rather than the toolbar command-target authority (F-P3-08).
      */
     private dispatch(gesture: string, commands: TransactionCommand[],
         pre: CanonicalSelection): TransactionOutcome {
-        const transaction = this.context.transact(commands, gesture, pre);
+        const transaction = this.context.transact({
+            commands,
+            gesture,
+            selection: pre,
+            origin: 'intent',
+        });
         this.context.recordIntent(gesture, transaction);
         this.counters.dispatched += 1;
         if (!transaction.ok) {

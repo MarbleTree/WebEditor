@@ -761,7 +761,8 @@ async function setLinkControl(page: import('@playwright/test').Page, href: strin
 function expectMarks(block: Paragraph, kinds: string[], covered?: string): void {
     const items = (block.content ?? []).filter((item) => item.text.length > 0);
     expect(items.reduce((all, item) => all + item.text, ''), 'the items must still cover the paragraph').toBe(block.text);
-    const marked = items.filter((item) => kinds.every((kind) => item.marks.map(markKindOf).includes(kind)));
+    // An unmarked run omits `marks` entirely in the exported DJSON, exactly as `markedRuns` and `markOf` already assume.
+    const marked = items.filter((item) => kinds.every((kind) => (item.marks ?? []).map(markKindOf).includes(kind)));
     expect(marked.map((item) => item.text).join(''), `the runs carrying ${kinds.join('+')}`)
         .toBe(covered ?? block.text);
 }
@@ -1188,6 +1189,167 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         blocks = paragraphs(await exportedDocument(page));
         expect(markOf(blocks, 'link')).toBeNull();
         expect(await page.locator(FLOW_ROOT + ' .we-link-inert').count()).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- F-P3-09 case 1
+    test('a second colour replaces the first instead of toggling it away', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        await chooseColour(page, 'color', 'ff0000');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format'))
+            .toMatchObject({ ok: true, mark: 'color', action: 'setMarks', status: 'applied' });
+
+        // The same range, a different palette value. The generic toggle read 'gamma' as already coloured and removed the
+        // colour instead of changing it; an explicit payload is a value, so this has to be a second setMarks (F-P3-09).
+        await chooseColour(page, 'color', '0000ff');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const replaced = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format');
+        expect(replaced, JSON.stringify(replaced)).toMatchObject({ ok: true, action: 'setMarks' });
+
+        let blocks = paragraphs(await exportedDocument(page));
+        let colorMark = markOf(blocks, 'color');
+        expect(JSON.stringify(colorMark), 'the canonical colour is the second value').toContain('0000ff');
+        expect(JSON.stringify(colorMark)).not.toContain('ff0000');
+        expect(await page.locator(FLOW_ROOT + ' .we-accentBlue').allTextContents()).toEqual(['gamma']);
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').count()).toBe(0);
+
+        // The value already there applied again is the engine's canonical no-change, never a removal.
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const repeated = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format');
+        expect(repeated, JSON.stringify(repeated)).toMatchObject({ ok: true, action: 'setMarks' });
+        expect(['applied', 'no-change'], JSON.stringify(repeated)).toContain(repeated.status);
+
+        blocks = paragraphs(await exportedDocument(page));
+        colorMark = markOf(blocks, 'color');
+        expect(JSON.stringify(colorMark)).toContain('0000ff');
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+    });
+
+    // ---------------------------------------------------------------------- F-P3-09 case 2
+    test('a second highlight replaces the first instead of toggling it away', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        await chooseColour(page, 'highlight', 'ffff00');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format'))
+            .toMatchObject({ ok: true, mark: 'highlight', action: 'setMarks', status: 'applied' });
+
+        await chooseColour(page, 'highlight', '90e0a0');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const replaced = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format');
+        expect(replaced, JSON.stringify(replaced)).toMatchObject({ ok: true, mark: 'highlight', action: 'setMarks' });
+
+        const blocks = paragraphs(await exportedDocument(page));
+        const highlightMark = markOf(blocks, 'highlight');
+        expect(JSON.stringify(highlightMark), 'the canonical highlight is the second value').toContain('90e0a0');
+        expect(JSON.stringify(highlightMark)).not.toContain('ffff00');
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightGreen').allTextContents()).toEqual(['gamma']);
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').count()).toBe(0);
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+    });
+
+    // ---------------------------------------------------------------------- F-P3-09 case 3
+    test('a second hyperlink replaces the first and the affordance stays inert', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        await setLinkControl(page, 'https://example.com/first');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, LINK_APPLY), 'format'))
+            .toMatchObject({ ok: true, mark: 'link', action: 'setMarks', status: 'applied' });
+
+        await setLinkControl(page, 'https://example.com/second');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const replaced = envelopeOf(await pressToolbar(page, LINK_APPLY), 'format');
+        expect(replaced, JSON.stringify(replaced)).toMatchObject({ ok: true, mark: 'link', action: 'setMarks' });
+
+        const blocks = paragraphs(await exportedDocument(page));
+        const linkMark = markOf(blocks, 'link');
+        expect(JSON.stringify(linkMark), 'the canonical href is the second value').toContain('https://example.com/second');
+        expect(JSON.stringify(linkMark)).not.toContain('first');
+        // Amendment F06 still holds across a replacement: the affordance is visual, and no amount of editing makes the
+        // editor navigable.
+        expect(await page.locator(FLOW_ROOT + ' .we-link-inert').allTextContents()).toEqual(['gamma']);
+        expect(await page.locator(FLOW_ROOT + ' a').count()).toBe(0);
+        expect(await page.locator(FLOW_ROOT + ' [href]').count()).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- F-P3-09 case 4
+    test('an explicit payload applies across a mixed selection and leaves other marks alone', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // 'lpha' is unmarked and 'be' is bold, so the range is mixed for every ordinary control. F-P3-09 says a value is
+        // not a toggle: the mixed state must not block it, and it must not disturb the marks that made the range mixed.
+        await chooseColour(page, 'color', 'ff0000');
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 1 }, { path: [0, 0, 1, 0], offset: 2 });
+        await settle(page);
+        const applied = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, mark: 'color', action: 'setMarks' });
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expectMarks(blocks[0], ['color'], 'lphabe');
+        expectMarks(blocks[0], ['bold'], 'beta');
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+        // The command touched marks only: the block identity, its type and the paragraph's text are as authored.
+        expect(blocks[0].id).toBe('p1');
+        expect(blocks[0].type).toBe('paragraph');
+        // Joined rather than one element per run: how the renderer segments the coloured range is its own business,
+        // that the whole range carries the visible colour is not.
+        expect((await page.locator(FLOW_ROOT + ' .we-accentRed').allTextContents()).join(''))
+            .toBe('lphabe');
+    });
+
+    // ---------------------------------------------------------------------- F-P3-09 case 5
+    test('an invalid payload is refused with a typed code and authors nothing', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // The link field is a free-text input, so a hostile value reaches the request path rather than being filtered
+        // by the control. F-P3-09 requires a typed refusal for an invalid required payload, not a silent no-op and not
+        // an authored mark the renderer would then have to be trusted to keep inert.
+        await setLinkControl(page, 'javascript:alert(1)');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        const refused = envelopeOf(await pressToolbar(page, LINK_APPLY), 'format');
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+            ok: false,
+            mark: 'link',
+            code: 'playground.markUnsupported',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        expect(JSON.stringify(await exportedDocument(page)), 'a refused payload must not change the document')
+            .toBe(before);
+        expect(markOf(paragraphs(await exportedDocument(page)), 'link')).toBeNull();
+        expect(await page.locator(FLOW_ROOT + ' .we-link-inert').count()).toBe(0);
+
+        // The control is not left broken: a later request with a valid payload at the same selection applies normally, which
+        // is the same recovery F-P3-07 requires of a stale target.
+        await setLinkControl(page, 'https://example.com/after');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, LINK_APPLY), 'format'))
+            .toMatchObject({ ok: true, mark: 'link', action: 'setMarks', status: 'applied' });
+        expect(JSON.stringify(markOf(paragraphs(await exportedDocument(page)), 'link')))
+            .toContain('https://example.com/after');
     });
 
     // ---------------------------------------------------------------------- 10.2 case 18

@@ -120,6 +120,61 @@ export interface TransactionTiming {
 }
 
 /**
+ * F-P3-08 (contract §22.6): the internal request contract one dispatch has to satisfy.
+ *
+ * The three values the previous positional signature carried cannot carry the ownership contract: the dispatcher cannot
+ * tell whether a selection arrived from an editing intent that passed the caret ownership gate, or from a toolbar
+ * control's retained command target. Those two authorities are deliberately different (directive §3.2, §7.2) - one
+ * requires a current native selection, the other is allowed to act without one - so the request names which one
+ * supplied the selection and the dispatcher checks that authority's own record rather than taking the caller's word for
+ * it. This type is browser-local: nothing in it belongs to the canonical engine surface.
+ */
+export interface TransactionRequest {
+    commands: TransactionCommand[];
+    gesture: string;
+    /** The owned canonical selection the request was built from. */
+    selection: CanonicalSelection | null;
+    /**
+     * `intent` - an editing, keyboard or clipboard intent whose selection came through the caret ownership gate, and
+     * which therefore requires the selection this session currently owns. `command-target` - a toolbar command acting
+     * on the retained target, which is accepted only against the session's own revalidated record of that target.
+     */
+    origin: 'intent' | 'command-target';
+}
+
+/**
+ * Whether two canonical selections name the same range at the same generations.
+ *
+ * Used by the dispatcher to compare a request's selection with the authority it claims. Coordinates are compared
+ * exactly - a difference is a difference, and nothing here normalizes or relocates one (directive §5, contract §22.6).
+ */
+function sameSelection(a: CanonicalSelection, b: CanonicalSelection): boolean {
+    if (a === b) {
+        return true;
+    }
+    if (a.snapshotGeneration !== b.snapshotGeneration || a.projectionGeneration !== b.projectionGeneration
+        || a.collapsed !== b.collapsed || a.direction !== b.direction) {
+        return false;
+    }
+    return samePosition(a.anchor, b.anchor) && samePosition(a.focus, b.focus);
+}
+
+function samePosition(a: DocumentPosition, b: DocumentPosition): boolean {
+    if (a.offset !== b.offset || a.affinity !== b.affinity
+        || a.container.snapshotId !== b.container.snapshotId
+        || a.container.path.length !== b.container.path.length) {
+        return false;
+    }
+    for (let index = 0; index < a.container.path.length; index += 1) {
+        if (a.container.path[index].container !== b.container.path[index].container
+            || a.container.path[index].index !== b.container.path[index].index) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
  * P.3 WP1 §3.3: what one canonical transaction dispatch did.
  *
  * The four outcomes the directive distinguishes are all visible here without folding any of them into another:
@@ -236,6 +291,18 @@ export class EditorSession {
      */
     private editingSuspended = false;
     /**
+     * F-P3-08: this session's own record of the toolbar command target it captured, qualified by both generations.
+     *
+     * The formatting layer keeps a target for the control that captured it; the dispatcher needs an independent record
+     * so a request claiming command-target authority can be checked against this session rather than against the caller.
+     * It is bounded at one entry, and it is released on dispatch, cancellation, document replacement and disposal.
+     */
+    private commandTarget: {
+        selection: CanonicalSelection;
+        snapshotGeneration: number;
+        projectionGeneration: number;
+    } | null = null;
+    /**
      * The session-local counter behind `splitBlock.newId` (Architecture Q-P06, contract §7). Deterministic, bounded and
      * collision-checked against the current snapshot through the published identity query; no random or timestamp-derived
      * authored identity is produced anywhere in this layer.
@@ -283,7 +350,7 @@ export class EditorSession {
             nodeOwnership: (node) => node instanceof Node && this.renderer.provenanceOf(node) !== null ? 'owned' : 'foreign',
             establishCaret: (event) => this.selection.establishCaret(event),
             currentSelection: () => this.selection.currentSelection(),
-            transact: (commands, gesture, pre) => this.transact(commands, gesture, pre),
+            transact: (request) => this.transact(request),
             recoverProjection: () => this.recoverProjection(),
             suspendEditing: (reason) => this.suspendEditing(reason),
             authorNewId: () => this.authorNewId(),
@@ -297,7 +364,7 @@ export class EditorSession {
             maxProjectedNodes: () => this.allowances.maxProjectedNodes,
             currentSelection: () => this.selection.currentSelection(),
             selectRange: (snapshot, selection, options) => this.engine.selectRange(snapshot, selection, options),
-            transact: (commands, gesture, pre) => this.transact(commands, gesture, pre),
+            transact: (request) => this.transact(request),
             record: (code, detail) => this.diagnostics.record('formatting', code, detail,
                 this.snapshotGeneration, this.renderer.projectionId()),
         });
@@ -315,7 +382,7 @@ export class EditorSession {
             inlineContent: (address) => this.snapshot === null
                 ? null
                 : this.snapshot.inlineContentOf(address),
-            transact: (commands, gesture, pre) => this.transact(commands, gesture, pre),
+            transact: (request) => this.transact(request),
             isDuplicateIntent: (gesture) => this.editingHost.isDuplicateIntent(gesture),
             recordIntent: (gesture, transaction) => this.editingHost.recordIntent(gesture, transaction),
             record: (code, detail) => this.diagnostics.record('clipboard', code, detail,
@@ -442,6 +509,7 @@ export class EditorSession {
         // current valid selection across a refused replacement.
         this.selection.release();
         this.formatting.releaseTarget();
+        this.commandTarget = null;
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
         this.applyEditingHost(render.root);
@@ -803,14 +871,30 @@ export class EditorSession {
      * A control that must take focus (a colour selector, a hyperlink field) calls this first, because taking focus can
      * collapse or discard the selection the user meant to format. The capture is qualified by both generations, and
      * `formatting` revalidates it before dispatch.
+     *
+     * F-P3-08 adds the session's own copy of that record: the dispatcher has to be able to check a request that claims
+     * command-target authority against something this session holds, rather than against the caller's assertion that it
+     * captured a target. One entry only, released on the same occasions the formatting layer releases its own.
      */
     captureCommandTarget(): boolean {
-        return this.formatting.captureTarget();
+        if (!this.formatting.captureTarget()) {
+            return false;
+        }
+        const selection = this.selection.currentSelection();
+        this.commandTarget = selection === null
+            ? null
+            : {
+                selection,
+                snapshotGeneration: this.snapshotGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+            };
+        return true;
     }
 
     /** Release a retained toolbar command target without dispatching anything (cancellation, disposal). */
     releaseCommandTarget(): void {
         this.formatting.releaseTarget();
+        this.commandTarget = null;
     }
 
     formattingCounters(): ReturnType<FormattingController['countersSummary']> {
@@ -829,41 +913,107 @@ export class EditorSession {
      * the result's own mapping with the affinity the contract §6 table names for that command (B-17: `mapPosition`
      * and `mapSelection` are the only way a pre-command coordinate becomes a post-command one), and then handed to
      * the selection controller, which resolves it against the projection now in force.
+     *
+     * F-P3-08: the whole current-selection and editing-authorization contract is enforced here, before `applyTransaction`
+     * is reached, rather than only inside the controller that built the request. Individual controller checks stay in
+     * place - they produce the friendly refusals users see - but they are no longer the only thing standing between a
+     * malformed request and the engine. Nothing on this path normalizes or relocates an invalid coordinate: an invalid
+     * request is refused with the code that names the fault.
      */
-    transact(commands: TransactionCommand[], gesture: string,
-        pre: CanonicalSelection | null): TransactionOutcome {
-        const started = Date.now();
-        const empty: TransactionTiming = {
-            dispatchMs: 0, transactionMs: 0, mappingMs: 0, projectionMs: 0, restorationMs: 0, totalMs: 0,
-        };
-        if (this.disposed) {
-            return this.transactionRefusal('sessionDisposed', 'the session has been disposed', empty, started);
-        }
-        if (this.snapshot === null) {
-            return this.transactionRefusal('selectionStale',
-                'there is no document in force, so no canonical selection can be owned', empty, started);
-        }
-        // Directive §3.3: after a projection failure this session does not continue editing against a stale projection.
-        if (this.editingSuspended) {
-            return this.transactionRefusal('projectionFailed',
-                'editing is suspended until the projection is recovered', empty, started);
-        }
-        if (commands.length === 0) {
-            return this.transactionRefusal('intentUnsupported', 'no command was constructed for the intent',
-                empty, started);
-        }
-        if (pre === null) {
-            return this.transactionRefusal('selectionStale',
-                'the intent has no owned canonical selection to dispatch against', empty, started);
-        }
-        // Contract §22.6 keeps the collapsed-selection formatting refusal in the dispatcher as a backstop, even when a
-        // toolbar control should have disabled itself. The backstop is command-scoped rather than global: a collapsed
-        // selection is the ordinary state for a caret insertion, so only a mark command is refused here.
-        if (pre.collapsed && commands.some((command) =>
-            command.kind === FORMAT_ACTION.apply || command.kind === FORMAT_ACTION.remove)) {
-            return this.transactionRefusal('intentUnsupported',
-                'a formatting command requires a noncollapsed selection', empty, started);
-        }
+    transact(request: TransactionRequest): TransactionOutcome {
+       const started = Date.now();
+       const commands = request.commands;
+       const gesture = request.gesture;
+       const pre = request.selection;
+       const empty: TransactionTiming = {
+           dispatchMs: 0, transactionMs: 0, mappingMs: 0, projectionMs: 0, restorationMs: 0, totalMs: 0,
+       };
+       if (this.disposed) {
+           return this.transactionRefusal('sessionDisposed', 'the session has been disposed', empty, started);
+       }
+       if (this.snapshot === null) {
+           return this.transactionRefusal('selectionStale',
+               'there is no document in force, so no canonical selection can be owned', empty, started);
+       }
+       // F-P3-08: the session's editing authorization belongs to the dispatch contract, not only to the handlers. A
+       // session that has withdrawn its controlled editing host does not accept a canonical transaction, whatever
+       // request arrives.
+       if (!this.editing) {
+           return this.transactionRefusal('editingDisabled',
+               'this session does not currently authorize editing', empty, started);
+       }
+       // Directive §3.3: after a projection failure this session does not continue editing against a stale projection.
+       if (this.editingSuspended) {
+           return this.transactionRefusal('projectionFailed',
+               'editing is suspended until the projection is recovered', empty, started);
+       }
+       if (commands.length === 0) {
+           return this.transactionRefusal('intentUnsupported', 'no command was constructed for the intent',
+               empty, started);
+       }
+       if (pre === null) {
+           return this.transactionRefusal('selectionStale',
+               'the intent has no owned canonical selection to dispatch against', empty, started);
+       }
+       // F-P3-08: a projection has to be in force, and it has to be the projection of the snapshot in force. Editing
+       // against a projection this session no longer has is what directive §3.3 forbids; the two cases are reported
+       // apart because they need different recovery.
+       const projectedIdentity = this.renderer.projectedIdentity();
+       if (projectedIdentity === null) {
+           return this.transactionRefusal('projectionStale',
+               'no projection is in force for this session to edit', empty, started);
+       }
+       if (projectedIdentity !== this.snapshot.identity) {
+           return this.transactionRefusal('projectionStale',
+               'the projection in force did not come from the snapshot in force', empty, started);
+       }
+       // F-P3-08: the selection's own generation qualification, checked against the session rather than assumed. A
+       // stale snapshot generation and a stale projection generation are different faults with different recovery, so
+       // they keep their own codes.
+       if (pre.snapshotGeneration !== this.snapshotGeneration) {
+           return this.transactionRefusal('snapshotStale',
+               'the selection is qualified by a snapshot generation this session no longer owns', empty, started);
+       }
+       if (pre.projectionGeneration !== this.renderer.projectionId()) {
+           return this.transactionRefusal('staleGeneration',
+               'the selection is qualified by a projection generation that is no longer current', empty, started);
+       }
+       // F-P3-08: the coordinates themselves have to name the snapshot in force. They are checked exactly; an invalid
+       // coordinate is refused rather than normalized or relocated (directive §5).
+       if (pre.anchor.container.snapshotId !== this.snapshot.identity
+           || pre.focus.container.snapshotId !== this.snapshot.identity) {
+           return this.transactionRefusal('invalidPosition',
+               'the selection names coordinates in a snapshot this session does not own', empty, started);
+       }
+       // F-P3-08: applicable command ownership. An ordinary editing request acts on the selection this session currently
+       // owns, which is the selection the caret ownership gate established for it. A toolbar command may act without an
+       // active native selection, but only through the command-target path, and only against this session's own
+       // revalidated record of that target - which is consumed exactly once.
+       if (request.origin === 'command-target') {
+           const target = this.commandTarget;
+           this.commandTarget = null;
+           if (target === null
+               || target.snapshotGeneration !== this.snapshotGeneration
+               || target.projectionGeneration !== this.renderer.projectionId()
+               || !sameSelection(target.selection, pre)) {
+               return this.transactionRefusal('selectionStale',
+                   'the request claims a toolbar command target this session does not currently hold', empty, started);
+           }
+       } else {
+           const current = this.selection.currentSelection();
+           if (current !== null && !sameSelection(current, pre)) {
+               return this.transactionRefusal('selectionStale',
+                   'the selection this intent dispatches is not the selection this session currently owns', empty, started);
+           }
+       }
+       // Contract §22.6 keeps the collapsed-selection formatting refusal in the dispatcher as a backstop, even when a
+       // toolbar control should have disabled itself. The backstop is command-scoped rather than global: a collapsed
+       // selection is the ordinary state for a caret insertion, so only a mark command is refused here.
+       if (pre.collapsed && commands.some((command) =>
+           command.kind === FORMAT_ACTION.apply || command.kind === FORMAT_ACTION.remove)) {
+           return this.transactionRefusal('intentUnsupported',
+               'a formatting command requires a noncollapsed selection', empty, started);
+       }
 
         const origin = this.snapshot;
         const originGeneration = this.snapshotGeneration;
@@ -1248,6 +1398,7 @@ export class EditorSession {
         // P.3 §7.2: a retained toolbar command target is released with the session, so disposal cannot leave a
         // generation-qualified canonical selection reachable through a closure.
         this.formatting.dispose();
+        this.commandTarget = null;
         // P.3 WP6: the clipboard listeners and the last clipboard report go away with the session. The report holds
         // bounded scalars rather than clipboard text, but releasing it keeps disposal free of any retained content.
         this.clipboard.dispose();

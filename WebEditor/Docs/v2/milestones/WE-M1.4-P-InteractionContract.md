@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.11 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule**)
+**Revision:** 1.12 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -297,6 +297,7 @@ by the Playground layer.
 | `playground.selectionUnmappable` | `mapSelection` returned `unmappable`. |
 | `playground.domMutationRecovered` | Unexpected DOM mutation repaired by re-projection. |
 | `playground.reentrant` | Event suppressed by the reentrancy guard. |
+| `playground.editingDisabled` | An editing intent reaching the session dispatcher while editing authorization is off (added by §23.3). |
 | `playground.checkpointReadOnly` | A mutation intent at a read-only checkpoint. |
 | `playground.outsideProjection` | An event outside the projection. |
 | `playground.selectionOutsideProjection` | A browser selection outside the projection. |
@@ -944,3 +945,97 @@ converter. No pending typing marks, browser-only formatting state or hidden mark
 No undo/redo or transaction history. No font family, font size or paragraph alignment authoring. No heading conversion,
 list, image or table authoring. No visual-line or advanced navigation, no pagination. No incremental rendering redesign.
 No production editor integration and no replacement of the v1 editor. **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+
+## 23. WE-M1.4-P.3 final architectural corrections (2026-12-19)
+
+**Status:** authorized by the WE-M1.4-P.3 final architectural correction directive, revision 1.1, preserved verbatim at
+`milestones/WE-M1.4-P.3-Review-Directive.md`. This section states the required behaviour for the four findings that
+directive leaves open. It **narrows** §22.2, §22.5 and §22.6 and adds one code to §10's vocabulary; it changes no rule in
+§§1-21, no canonical engine API, no command kind, no mark schema and no mapping rule.
+
+### 23.1 Ownership precedes every effect of a secondary or clipboard event (F-P3-06)
+
+§22.2 makes the shared intent slot the authority for duplicate suppression but does not say what happens when the event
+carrying a secondary or clipboard-classified intent is **not** an act on the current editor interaction. Ownership is now
+established on the §22.4 gate **before** the event can be cancelled, before the intent slot is consulted, and before
+projection recovery can be considered. The same classification is applied on the primary, secondary and clipboard paths.
+
+| Ownership state | Disposition |
+|---|---|
+| Event target outside the current projection or bound to a superseded node, **or** document focus outside the editor | **left alone entirely** — not cancelled, not diagnosed, no projection recovery, no intent slot consumed. The browser handles it as it would with no editor on the page |
+| Event targeted and focused inside the editor, but its caret or native selection cannot be resolved — outside or straddling the projection, an endpoint stamped by a superseded projection, or no caret evidence | **cancelled and refused** with the ownership gate's own code (`selectionStale`, `selectionOutsideProjection`, `staleNode`, `projectionStale`). No canonical mutation is authorized, no recovery is initiated and the current intent slot is left untouched |
+| Ownership fully holds | the §22.2 policy applies unchanged: a duplicate against the slot is suppressed; otherwise the intent dispatches, or a non-cancelable or unexpected native mutation is recovered |
+
+A consequence the directive names: a delayed secondary event arriving after focus has left the editor can neither re-project
+an unrelated projection nor consume the slot belonging to the current interaction. Only the existing bounded epoch-and-
+generation intent slot is used; no per-event history is retained.
+
+### 23.2 The command target has three states, not two (F-P3-07)
+
+§22.6 requires a stale or invalid target to be rejected. The request path must additionally distinguish it from the case
+in which no target was ever captured, and must **not** substitute the current selection for a stale target:
+
+1. **No target captured** for this request — a valid current canonical selection may be used.
+2. **Valid target** — revalidated against snapshot generation, projection generation, projection integrity, the exact
+   selection coordinates and the target's own snapshot ownership, then used.
+3. **Stale or invalid target** — the request is refused with `playground.selectionStale`; no other selection is formatted;
+   the target is released and counted in `targetRejections`.
+
+The distinction between (1) and (3) is held as **bounded session-side state only**: one command-target record per session,
+written by capture and cleared by release, by document replacement and by disposal. A toolbar summary reports an
+invalidated request distinctly from an ordinary request that never captured a target.
+
+### 23.3 The dispatcher is the single enforcement point (F-P3-08)
+
+The session-level dispatcher enforces the complete current-selection and editing-authorization contract **before**
+`applyTransaction` is reached. Controller-level checks remain, but a controller check is not sufficient on its own.
+
+The browser-local internal request contract carries the evidence the dispatcher needs:
+
+```ts
+interface TransactionRequest {
+  commands: TransactionCommand[];
+  gesture: 'forward' | 'backward' | 'none';
+  selection: CanonicalSelection | null;
+  origin: 'intent' | 'command-target';
+}
+```
+
+This type is browser-local. The canonical engine and its published APIs are unchanged.
+
+The dispatcher refuses, without touching the engine, when any of the following fails: session lifecycle (open, document
+present); editing authorization — `playground.editingDisabled` when editing is off, `playground.projectionFailed` when it is
+suspended; a non-empty command list; a non-null owned selection; a projection in force whose projected identity is the current
+snapshot's (`playground.projectionStale`); the supplied selection's snapshot generation (`playground.snapshotStale`); the
+supplied selection's projection generation (`playground.staleGeneration`); both endpoints naming the snapshot the session
+owns (`playground.invalidPosition`); and the ownership attestation appropriate to `origin`. Coordinates are never normalized
+or relocated, and the §22.5 command-scoped collapsed-selection backstop remains.
+
+| `origin` | Ownership attestation |
+|---|---|
+| `intent` | the supplied selection must be the session's **current** canonical selection. Merely resolving at the current generations is not sufficient — `playground.selectionStale` |
+| `command-target` | the request may operate without an active native selection **only** by consuming the session's own command-target record, which only `captureCommandTarget()` writes and which is consumed exactly once. The §23.2 distinction is not weakened |
+
+### 23.4 Payload-bearing formatting is explicit, not a toggle (F-P3-09)
+
+§22.6's toggle rule is retained for the six ordinary marks (`bold`, `italic`, `underline`, `strikethrough`, `superscript`,
+`subscript`): a request removes the mark where the selection already carries it. For the three payload-bearing kinds
+(`color`, `highlight`, `link`) the request is **explicit**:
+
+| Request | Disposition |
+|---|---|
+| Valid payload, mark absent | `setMarks` with that payload |
+| Valid payload, a different payload already present | `setMarks` replacing the value. Surrounding mixed formatting does not block it |
+| Valid payload, the same value already present | `setMarks`; the engine may answer `no-change` |
+| No payload — explicit removal or clear-formatting | `clearMarks` for that kind, whether or not it was present |
+| Missing or invalid required payload | `playground.markUnsupported`, nothing dispatched |
+
+Unrelated marks, anchor, focus, selection direction and authored text are preserved in every case. The canonical mark
+schema, the palette and the URI safety policy are unchanged, and native `formatText*` and `insertLink` mutation paths remain
+unauthorized (§22.8).
+
+### 23.5 Vocabulary added by these corrections
+
+One code becomes newly reachable: `playground.editingDisabled`, an editing intent reaching the dispatcher while editing
+authorization is off. It is added to §10's table. No code is removed, redefined or reused from the engine's vocabulary, and
+the thirteen codes §22.9 lists remain as stated.
