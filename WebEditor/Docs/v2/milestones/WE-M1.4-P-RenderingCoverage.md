@@ -7,7 +7,7 @@ implements the positive profile in §2/§3/§4 and the placeholder policy in §5
 No accepted WE-M1.4 contract is amended; the vocabularies consulted below are quoted from the accepted validator and transaction
 layers as written.
 **Date:** 2026-12-08
-**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17; 1.8 records the WE-M1.4-P.2c interaction-coverage record in §18, which makes §17's planned interaction column actual; **1.9 records the WE-M1.4-P.2c-R1 rendering record in §19, which resolves L-P2c-05 and amends §17's observation row**)
+**Revision:** 1.10 (1.0 was the P.0 proposal; 1.1 records the accepted disposition and amendment; 1.2 records the P.1 renderer in §12; 1.3 records the WE-M1.4-P.1-R1 accounting correction in §13; 1.4 records the WE-M1.4-P.2-CP0 module-ownership record in §14; 1.5 records the WE-M1.4-P.2b projection-ownership record in §15; 1.6 records the WE-M1.4-P.2b-R1 projection-integrity record in §16; 1.7 records the WE-M1.4-P.2c-CP0 integrity-mechanism record in §17; 1.8 records the WE-M1.4-P.2c interaction-coverage record in §18, which makes §17's planned interaction column actual; **1.9 records the WE-M1.4-P.2c-R1 rendering record in §19, which resolves L-P2c-05 and amends §17's observation row; 1.10 records the WE-M1.4-P.3 rendering record in §20**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P06; `milestones/WE-M1.4-P-Architecture.md` §7; `milestones/WE-M1.4-P-InteractionContract.md` §5.
@@ -424,3 +424,65 @@ WE-M1.6 remain unauthorized, and R1 is submitted for architectural review rather
 
 **Authorization.** WE-M1.4-P.2c is implemented and submitted for architectural review. **P.3, P.4, WE-M1.5 and WE-M1.6
 remain unauthorized**, and P.2c does not continue automatically into P.3.
+## 20. WE-M1.4-P.3 rendering record (2026-12-18)
+
+P.3 turns the mutation columns of §2–§4 from future checkpoints into actual behaviour, and adds one renderer correction.
+**No coverage rule in §2–§9 is withdrawn**, the placeholder policy in §5 is unchanged, the safe DOM construction policy in
+§7 is unchanged, and the closed node ledger of §13.3 still accounts for every projected node. What follows is what the
+renderer now does.
+
+### 20.1 The mark coverage the toolbar can drive
+
+| Mark | Rendered as | Authority |
+|---|---|---|
+| `bold`, `italic`, `underline`, `strike` | `.we-bold` / `.we-italic` / `.we-underline` / `.we-strike` | §3 mark table, unchanged |
+| `superscript`, `subscript` | `.we-sup` / `.we-sub` | §3 mark table, unchanged |
+| `color` | `.we-ink`, `.we-paper`, `.we-accentRed/Blue/Green/Grey/Purple/Orange/Teal`, `.we-highlightYellow` through `COLOR_TOKENS` | §3 mark table, unchanged |
+| `highlight` | `.we-highlightYellow/Silver/Green/Blue/Rose` through `HIGHLIGHT_TOKENS` | **corrected in P.3** |
+| `link` | `.we-link-inert` — a styled span, never an `<a>`, never an `href`, never focusable as a navigation target | §6 inert-link rule, unchanged |
+| `code`, `smallCaps`, `allCaps`, `hidden`, `style` | rendered as before, with **no toolbar control** | §6.6 of the P.3 directive: readable and preserved, not authored here |
+| Deferred mark kinds | `.we-mark-deferred` plus `data-we-color="unmapped"` / `data-we-highlight="unmapped"` | §5 placeholder policy, unchanged |
+
+**The highlight correction.** Before P.3 the renderer styled a `highlight` mark with one hard-coded background and ignored
+the mark's own colour value, so a canonical highlight colour could be **stored without ever being visibly rendered** — the
+exact claim the P.3 directive §6.3 forbids. The `highlight` case now resolves through `HIGHLIGHT_TOKENS` with the same
+unmapped fallback the `color` case already used, and the four missing classes were added to the renderer's inline stylesheet.
+`COLOR_TOKENS` and `HIGHLIGHT_TOKENS` are the single authority for what a colour *looks like*: the toolbar palette, the
+renderer and the verification suite name the same set, so no supported value is claimed that is merely stored.
+
+### 20.2 Controlled editing does not change the projection shape
+
+Enabling editing adds **no projected node**: the `contenteditable` attribute is written to the off-page session root, not to
+the published flow root, and the non-editing state is expressed as **absence** of the attribute rather than
+`contenteditable="false"`. Writing it on-page after the bridge attached would have been observed as an unexpected native
+mutation and would have invalidated the projection generation — which is why the ordering matters and why the ledger of
+§13.3 is unchanged by P.3.
+
+The presentation-only caret affordance §19 records (R1-06, TD-68) is preserved exactly: `span.we-caret`,
+`data-we-role="caret-affordance"`, `aria-hidden="true"`, empty, the block's only caret target, charged as one projected
+node, and **absent from exported DJSON and from clipboard text**. A newly created empty paragraph is therefore clickable,
+navigable and editable with no authored placeholder.
+
+### 20.3 Projection protection stays on while editing is enabled
+
+§19's whole-generation observation is not relaxed for the editing posture. The observer remains attached for the whole
+projection generation, integrity is proved once per generation and reused, and a mutation makes the invalidation sticky.
+Controlled rendering is distinguished from unauthorized native mutation by draining and clearing pending records at
+publication and before coordinate-sensitive operations — never by suspending observation. A non-cancelable native input or
+an unexpected DOM change is therefore still detected, and recovery re-projects the accepted canonical snapshot rather than
+adopting DOM content.
+
+### 20.4 Playground page chrome correction
+
+The Playground report element is a `<pre>` whose unbounded single-line JSON propagated a ~7,774 px min-content width into a
+flex item with `min-width: auto`, widening the page and scrolling the projection stage off-screen (`scrollLeft: 976`,
+stage `left: -806`, `elementFromPoint` returning null). Real mouse interaction with the stage and the toolbar was then
+impossible. The development page now wraps the report (`white-space: pre-wrap`, `word-break: break-all`,
+`overflow-wrap: break-word`, `max-width: 100%`) and gives `main { min-width: 0 }`. Note that `overflow-wrap: break-word`
+alone does **not** reduce min-content width in Chromium; `word-break: break-all` is what does. This is development-page
+chrome only — it changes no projection class, no ledger figure and no production stylesheet (`css/editor.css` is the v1
+production editor stylesheet and is untouched).
+
+**Authorization at §20.** WE-M1.4-P.3 is authorized by `milestones/WE-M1.4-P.3-Directive.md` and implemented. It authorizes
+no further work: **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized**, and P.3 is submitted for architectural review and
+product-owner usability verification rather than continued automatically.

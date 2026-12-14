@@ -18,7 +18,11 @@
 // control. R1 (F06) puts the aggregate response budget on the diagnostic envelope as well as on the records inside it.
 
 import { EngineModule, isEngineModule, utf8Length, DEFAULT_ALLOWANCES, capText, PlaygroundCode, codeText } from '../../browser/src/index';
-import { PlaygroundHost, HostOutcome, HostSummary, ProbeReport, SelectionReport, fitFindingsList, fitTextResponse, wrapperBytes } from './host';
+import {
+    PlaygroundHost, HostOutcome, HostSummary, ProbeReport, SelectionReport,
+    FormatReport, ToolbarReport, EditingReport, ClipboardReport,
+    fitFindingsList, fitTextResponse, wrapperBytes,
+} from './host';
 
 /** The one host the page drives. A page has one Playground, so a second attach of the same page reuses it. */
 let host: PlaygroundHost | null = null;
@@ -294,6 +298,11 @@ export async function wePlaygroundCommand(
     | { kind: 'samples'; samples: { name: string; description: string }[] }
     | { kind: 'probe'; probe: ProbeReport }
     | { kind: 'selection'; selection: SelectionReport }
+    | { kind: 'format'; format: FormatReport }
+    | { kind: 'toolbar'; toolbar: ToolbarReport }
+    | { kind: 'editing'; editing: EditingReport }
+    | { kind: 'clipboard'; clipboard: ClipboardReport }
+    | { kind: 'palette'; palette: { color: string[]; highlight: string[] } }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
     | { kind: 'refusal'; code: string; detail: string; detailTruncated: boolean }
 > {
@@ -460,6 +469,63 @@ export async function wePlaygroundCommand(
             // key press, DOM node, snapshot, coordinate index or engine handle crosses the interop boundary in either
             // direction (directive section 11).
             return { kind: 'selection', selection: host.selection() };
+        // ------------------------------------------------------------------ P.3: controlled editing
+        //
+        // The editing commands follow the same rule as the probe and selection commands: the page names a control and
+        // clicks a button, and everything that is document content - a colour, an href - is read from the page's own
+        // element inside the browser layer. No colour value, no href and no mark payload crosses the interop boundary in
+        // either direction, and what comes back is a bounded scalar record.
+        case 'editOn':
+            return { kind: 'outcome', outcome: host.setEditing(true) };
+        case 'captureTarget':
+            // P.3 §7.2: a diagnostic that retains the current selection as a command target, so a later document
+            // replacement can be shown to invalidate it. No selection crosses the boundary in either direction.
+            return { kind: 'outcome', outcome: host.captureTarget() };
+        case 'editOff':
+            return { kind: 'outcome', outcome: host.setEditing(false) };
+        case 'editing':
+            return { kind: 'editing', editing: host.editingReport() };
+        case 'format':
+            if (argument === null || argument.length === 0) {
+                return refusal('commandUnknown', 'the formatting command needs a mark kind');
+            }
+            return { kind: 'format', format: host.format(argument) };
+        case 'formatStyle': {
+            // `underline:dotted`, `strike:double` - the accepted mark vocabulary is parsed here and refused by the
+            // formatting layer when the style is outside it, so the page cannot invent a mark property (directive §6.1).
+            const styleArgument = argument ?? '';
+            const separator = styleArgument.indexOf(':');
+            const kind = separator < 0 ? styleArgument : styleArgument.slice(0, separator);
+            const style = separator < 0 ? '' : styleArgument.slice(separator + 1);
+            if (kind !== 'underline' && kind !== 'strike') {
+                return refusal('commandUnknown', 'the styled formatting command needs underline or strike');
+            }
+            return {
+                kind: 'format',
+                format: host.formatStyle(kind, style === 'double' ? '' : style, style === 'double'),
+            };
+        }
+        case 'color': {
+            // The colour itself is read from the page's own select control; the argument only says which of the two
+            // controls to read. An empty select value means "remove the existing colour", which is the removal option
+            // directive §6.3 asks for.
+            if (argument !== 'color' && argument !== 'highlight') {
+                return refusal('commandUnknown', 'the colour command needs color or highlight');
+            }
+            return { kind: 'format', format: host.formatColor(argument, host.colorControlValue(argument)) };
+        }
+        case 'link':
+            return { kind: 'format', format: host.formatLink(host.linkControlValue()) };
+        case 'clearFormat':
+            return { kind: 'format', format: host.clearFormatting() };
+        case 'toolbar':
+            return { kind: 'toolbar', toolbar: host.toolbarReport() };
+        case 'clipboard':
+            return { kind: 'clipboard', clipboard: host.clipboardReport() };
+        case 'palette':
+            // P.3 §6.3: the page renders its colour options from this list rather than restating the palette in C#, so
+            // the controls cannot drift from the values the renderer is verified to display.
+            return { kind: 'palette', palette: host.palette() };
         case 'diagnostics': {
             // R1 F06: the records stay an array for the page, and the scalars beside them say what the budget left out.
             const report = host.diagnosticsReport();
@@ -501,6 +567,7 @@ function emptySummary(): HostSummary {
         diagnosticRecords: 0,
         latestDiagnostic: null,
         engineRootRegistered: false,
+        editing: false,
     };
 }
 

@@ -11,7 +11,8 @@
 
 import { describe, beforeEach, afterEach, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition, createPosition,
-    normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection } from '../../src/index';
+    normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, applyTransaction, mapPosition,
+    mapSelection, selectRange, findById, getSiblingAddresses } from '../../src/index';
 import { wePlaygroundAttach, wePlaygroundCommand } from '../src/index';
 import {
     DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,
@@ -20,9 +21,11 @@ import {
 import { PlaygroundHost, fitFindingsList, fitTextResponse, fitProbeReport, OUTCOME_WRAPPER_BYTES } from '../src/host';
 
 const ENGINE_URL = '../../src/index';
-// The engine module the host is injected with, including the P.2c navigation and selection surface (plan §11 PR-01).
+// The engine module the host is injected with, including the P.2c navigation and selection surface (plan §11 PR-01)
+// and the P.3 transaction, mapping, selection-content and identity surface the editing layer declares.
 const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
-    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection };
+    createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection,
+    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses };
 const BUDGET = DEFAULT_ALLOWANCES.maxInteropResponseBytes;
 
 /** How much of the canonical text the export response may show. The downloaded file is never cut. */

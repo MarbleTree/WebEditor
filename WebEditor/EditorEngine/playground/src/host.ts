@@ -33,6 +33,8 @@ import {
     DEFAULT_ALLOWANCES, PresentationAllowances, capText, escapeByteFor, serializedBytes, utf8Length,
     RENDERER_STYLESHEET, STYLESHEET_MARKER,
     PlaygroundCode, codeText, BridgeAffinity,
+    FormatOutcome, ToolbarSummary,
+    COLOR_PALETTE, HIGHLIGHT_PALETTE,
 } from '../../browser/src/index';
 import { projectInspectorJson, InspectorOutcome, inspectorCodeText } from './inspectorJson';
 import { SAMPLE_NAMES, SAMPLE_DESCRIPTIONS, sampleText } from './samples';
@@ -74,6 +76,28 @@ export const PROBE_INPUT_ID = 'we-playground-probe';
 export const SELECTION_INPUT_ID = 'we-playground-selection';
 
 /**
+ * P.3 WP5: the toolbar control group.
+ *
+ * The page owns the buttons; this layer owns the one listener it needs on them. A toolbar control can take focus, and
+ * taking focus can discard the native selection the user meant to format, so the command target is captured on
+ * `mousedown` - before the browser moves focus - rather than when the command runs, by which time the selection the
+ * developer had is already gone (directive §7.2).
+ */
+export const TOOLBAR_ID = 'we-playground-toolbar';
+
+/**
+ * P.3 WP5: the page's colour, highlight and hyperlink entry controls.
+ *
+ * Read by this layer for the same reason as the probe and selection controls: a colour and an href are document content,
+ * so reading them here keeps them out of C# in both directions. The value is validated against the accepted mark
+ * vocabulary and the presentation layer's URI policy in the browser layer, so the page cannot put an unsupported colour
+ * or an unsafe URI into the document.
+ */
+export const COLOR_INPUT_ID = 'we-playground-color';
+export const HIGHLIGHT_INPUT_ID = 'we-playground-highlight';
+export const LINK_INPUT_ID = 'we-playground-link';
+
+/**
  * P.2b: the longest child-index path a probe report may carry.
  *
  * A projected tree can be as deep as the node allowance, so the path is bounded on its own rather than being left to
@@ -107,6 +131,13 @@ export const PROBE_WRAPPER_BYTES = wrapperBytes('probe', 'probe');
 
 /** P.2c WP6: the fixed cost of the `{ kind: 'selection', selection: ... }` envelope an inspector record is published inside. */
 export const SELECTION_WRAPPER_BYTES = wrapperBytes('selection', 'selection');
+
+// P.3: the fixed cost of the four editing envelopes, measured the same way as the three above so the fitters and the
+// response-budget verification share one figure for each.
+export const FORMAT_WRAPPER_BYTES = wrapperBytes('format', 'format');
+export const TOOLBAR_WRAPPER_BYTES = wrapperBytes('toolbar', 'toolbar');
+export const EDITING_WRAPPER_BYTES = wrapperBytes('editing', 'editing');
+export const CLIPBOARD_WRAPPER_BYTES = wrapperBytes('clipboard', 'clipboard');
 
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
@@ -164,6 +195,8 @@ export interface HostSummary {
     latestDiagnostic: string | null;
     /** True while this host holds a claimed root in the engine's registry. */
     engineRootRegistered: boolean;
+    /** P.3: whether the projection in force is a controlled editing host. */
+    editing: boolean;
 }
 
 /**
@@ -316,6 +349,158 @@ export interface SelectionReport {
     responseBytes: number;
 }
 
+/**
+ * P.3 WP4/WP5: the result of one formatting command, as scalars.
+ *
+ * The three fields that describe what this layer decided (`action`, `state`, `mark`) sit beside the four that describe
+ * what the canonical transaction did (`status`, `canonicalAdvanced`, `commandsApplied`, `mappingSteps`), which is what
+ * lets a developer see why a toggle chose to apply rather than remove without the record becoming a document dump. The
+ * timing line is the directive's §10.4 split, reported as observations rather than assertions.
+ */
+export interface FormatReport {
+    ok: boolean;
+    /** The mark kind the control addressed, or `format` for the clear-formatting control. */
+    mark: string;
+    /** `setMarks` / `clearMarks`, or empty when nothing was dispatched. */
+    action: string;
+    /** The mark state observed before the action: `applied` / `not-applied` / `mixed` / `unavailable`. */
+    state: string;
+    code: string | null;
+    detail: string;
+    detailTruncated: boolean;
+    /** The engine's transaction status: `applied` / `no-change` / `refused` / `invalid` / `snapshot-mismatch`. */
+    status: string;
+    canonicalAdvanced: boolean;
+    engineCode: string;
+    commandsApplied: number;
+    mappingSteps: number;
+    /** `restored` / `cleared` / `preserved` / `unavailable`. */
+    selectionStatus: string;
+    projectionFailed: boolean;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    /** Directive §10.4: the measured stages, reported separately rather than folded into one figure. */
+    dispatchMs: number;
+    transactionMs: number;
+    mappingMs: number;
+    projectionMs: number;
+    restorationMs: number;
+    totalMs: number;
+    responseBytes: number;
+}
+
+/** One row of the toolbar state report (directive §7.3). */
+export interface ToolbarControlReport {
+    control: string;
+    /** False when the control needs a range and the current selection is collapsed or unavailable. */
+    enabled: boolean;
+    /** `applied` / `not-applied` / `mixed` / `unavailable`. */
+    state: string;
+}
+
+export interface ToolbarReport {
+    ok: boolean;
+    /** `range` / `collapsed` / `none`, as the selection controller answered it. */
+    selection: string;
+    controls: ToolbarControlReport[];
+    /** True when the fixed control list itself had to be dropped to fit the response budget. */
+    controlsTruncated: boolean;
+    code: string | null;
+    detail: string;
+    detailTruncated: boolean;
+    responseBytes: number;
+}
+
+/**
+ * P.3 WP1: the controlled editing host's own state.
+ *
+ * The counters are the only thing the layer retains about past intents (directive §9.4, §10.5), and the `last*` block is
+ * the single most recent intent rather than a history, which is what keeps a long typing run from growing a log.
+ */
+export interface EditingReport {
+    attached: boolean;
+    /** Whether the projection in force is a controlled editing host. */
+    enabled: boolean;
+    /** True after an applied result could not be projected: the safe non-editable state. */
+    suspended: boolean;
+    events: number;
+    dispatched: number;
+    refused: number;
+    cancelled: number;
+    duplicatesSuppressed: number;
+    ownershipRefusals: number;
+    compositionRefusals: number;
+    historyRefusals: number;
+    mutationsRecovered: number;
+    idsAuthored: number;
+    lastGesture: string;
+    /** The accepted canonical command the last intent dispatched, or empty when nothing was dispatched. */
+    lastCommand: string;
+    lastOwner: string;
+    lastSupport: string;
+    lastCancelled: boolean;
+    lastDispatched: boolean;
+    lastCode: string | null;
+    lastStatus: string;
+    lastCanonicalAdvanced: boolean;
+    lastSelectionStatus: string;
+    /** Commands the engine accepted and mapping steps it consumed for the last dispatched intent. Unprefixed, as in
+     * `FormatReport`, because these describe the transaction rather than the browser gesture that produced it. */
+    commandsApplied: number;
+    mappingSteps: number;
+    /** Directive §10.4: the measured stages of the last dispatched intent, reported separately rather than folded into
+     * one figure. All zero when the last intent dispatched nothing, which is what distinguishes a refusal from a
+     * transaction too fast to measure. */
+    dispatchMs: number;
+    transactionMs: number;
+    mappingMs: number;
+    projectionMs: number;
+    restorationMs: number;
+    totalMs: number;
+    /** The diagnostic text for the last intent. Named `detail`, as in every other published record, because this is the
+     * field the response-budget fitter caps; the `last*` fields above describe the intent itself. */
+    detail: string;
+    detailTruncated: boolean;
+    responseBytes: number;
+}
+
+/**
+ * P.3 WP6: the last clipboard request.
+ *
+ * The text itself is deliberately absent: a copy or a paste can be as long as the selection, and the directive bounds
+ * clipboard work rather than retaining its product. What is published is the count of code points and line breaks the
+ * representation contained, which is enough for a developer to see what the policy accepted.
+ */
+export interface ClipboardReport {
+    ok: boolean;
+    /** `copy` / `cut` / `paste`. */
+    action: string;
+    /** The accepted canonical command dispatched, or empty when nothing was dispatched. */
+    command: string;
+    /** False when the event was outside this projection and was left to the browser. */
+    handled: boolean;
+    code: string | null;
+    detail: string;
+    detailTruncated: boolean;
+    engineCode: string;
+    /** Code points placed on, or read from, the clipboard. A count, not retained content. */
+    characters: number;
+    /** Line breaks the constructed representation contains. */
+    lines: number;
+    status: string;
+    canonicalAdvanced: boolean;
+    selectionStatus: string;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    eventsSeen: number;
+    requestsHandled: number;
+    refusals: number;
+    dispatches: number;
+    duplicatesSuppressed: number;
+    conversionRefusals: number;
+    responseBytes: number;
+}
+
 /** P.2c WP6: the closed shape of a parsed selection request. */
 type SelectionRequest =
     | { ok: false; code: PlaygroundCode; reason: string }
@@ -327,6 +512,18 @@ export class PlaygroundHost {
     private readonly session: EditorSession;
     private container: HTMLElement | null = null;
     private stylesheetInstalled = false;
+
+    // P.3 WP5: the page's toolbar group. The listener is a stable reference so detach can name the same function it
+    // added, and the element is released with the host (F05).
+    private toolbarControl: HTMLElement | null = null;
+    private readonly onToolbarPress = (): void => {
+        // `mousedown` reaches this handler before the browser moves focus to the control, which is the only point at
+        // which the selection the developer had can still be captured: a colour selector or a hyperlink field takes
+        // focus, and taking focus can discard the native selection. What is captured is the session's own generation-qualified
+        // canonical selection, released by the command that consumes it, so a control that is clicked and then abandoned
+        // cannot leave a target behind for an unrelated keyboard event to use (directive §7.2).
+        this.session.captureCommandTarget();
+    };
 
     // R1 F04: the page's file control and the selection it currently holds. The File is the browser's own handle and
     // its contents are only read on demand, after the import allowance has been checked against its size. The listener
@@ -386,6 +583,16 @@ export class PlaygroundHost {
         // and the projection is not contenteditable, so the page's focus stays where the browser put it. The listeners
         // belong to the session's controller, which `detach` disposes (F05).
         this.session.attachSelection(container.ownerDocument);
+        // P.3 WP1/WP6: keyboard, composition and `beforeinput` events are dispatched at the focused node, and `copy`,
+        // `cut` and `paste` at the focused element, so both of those listeners belong to the document for exactly the
+        // reason `attachSelection` does. They are attached whether or not editing is enabled: while the projection is not
+        // an editing host every handler declines, so a Playground that never turns editing on behaves as it did in P.2c,
+        // and nothing outside this projection is intercepted either way (directive §2.2).
+        this.session.attachEditing(container.ownerDocument);
+        this.session.attachClipboard(container.ownerDocument);
+        // P.3 WP5: the toolbar's command-target capture, bound to the page's toolbar group by id the way the probe and
+        // selection controls are read by id, and released by detach (F05).
+        this.bindToolbar();
         return true;
     }
 
@@ -1339,6 +1546,7 @@ export class PlaygroundHost {
             diagnosticRecords: diagnostics.records.length,
             latestDiagnostic: latest === null ? null : latest.kind,
             engineRootRegistered: this.container !== null,
+            editing: this.session.isEditing(),
         };
     }
 
@@ -1419,6 +1627,294 @@ export class PlaygroundHost {
     }
 
     /**
+     * P.3 WP5: bind the page's toolbar group so a control press can capture a command target.
+     *
+     * Bound by id rather than passed in, like the probe and selection controls: the page names the element and this
+     * layer owns what is done with it. A page with no toolbar group is an ordinary state - a host attached to a
+     * container whose page has no editing affordance - so it returns false rather than refusing the attach.
+     */
+    bindToolbar(): boolean {
+        if (this.toolbarControl !== null) {
+            return true;
+        }
+        const toolbar = document.getElementById(TOOLBAR_ID);
+        if (toolbar === null) {
+            return false;
+        }
+        toolbar.addEventListener('mousedown', this.onToolbarPress);
+        this.toolbarControl = toolbar as HTMLElement;
+        return true;
+    }
+
+    /**
+     * P.3 WP5: the colour the page's colour or highlight control currently holds.
+     *
+     * Read here rather than passed in, for the same reason the open, probe and selection controls are read here: a colour
+     * is document content, and a `@bind` would put a server round trip in front of every formatting command. An empty
+     * value is the control's removal option, not an absent value, and the formatting layer decides whether the colour is
+     * one the renderer can actually display (directive §6.3).
+     */
+    colorControlValue(which: 'color' | 'highlight'): string | null {
+        const id = which === 'color' ? COLOR_INPUT_ID : HIGHLIGHT_INPUT_ID;
+        const control = document.getElementById(id);
+        if (control === null) {
+            return null;
+        }
+        // A `<select>` reports its current choice through `.value`; the palette option marked for removal reports the
+        // empty string, which is what routes the command to `clearMarks` for that kind.
+        return (control as HTMLSelectElement).value;
+    }
+
+    /**
+     * P.3 WP5: the hyperlink value the page's link control currently holds.
+     *
+     * The value is not filtered here: the presentation layer's URI safety policy is the single place that decides what
+     * may be authored, which keeps one gate rather than two that could drift apart (directive §6.2).
+     */
+    linkControlValue(): string | null {
+        const control = document.getElementById(LINK_INPUT_ID);
+        return control === null ? null : (control as HTMLInputElement).value;
+    }
+
+    /**
+     * P.3 §6.3: the colour palette this build's renderer can actually display.
+     *
+     * Published from the browser layer's own vocabulary rather than restated in the page, so the page's colour options
+     * cannot drift from the values the renderer is verified to display. Directive §6.3 forbids claiming support for a
+     * colour that is merely stored, so the page only ever offers colours this list proves are rendered.
+     */
+    palette(): { color: string[]; highlight: string[] } {
+        return { color: [...COLOR_PALETTE], highlight: [...HIGHLIGHT_PALETTE] };
+    }
+
+    /**
+     * P.3 §7.2: retain the current canonical selection as a transient command target, on request.
+     *
+     * A diagnostic rather than part of the editing path: a stale target can only be observed by capturing one and then
+     * replacing the document, which no ordinary control sequence does. The capture is qualified by both generations
+     * where it is taken, and the formatting layer rejects it rather than dispatching against it.
+     */
+    captureTarget(): HostOutcome {
+        const ok = this.session.captureCommandTarget();
+        return this.note(ok,
+            ok
+                ? 'the current canonical selection is retained as a command target'
+                : 'no current selection could be retained as a command target',
+            ok ? null : 'selectionStale');
+    }
+
+    /**
+     * P.3 WP1: turn controlled editing on or off.
+     *
+     * Enabling it re-projects, because the projection observer watches the published root's own attributes and writing
+     * `contenteditable` onto a root already on the page would be recorded as an unexpected native change. A failed
+     * rebuild leaves the projection in force exactly as it was and the request remembered for the next commit.
+     */
+    setEditing(enabled: boolean): HostOutcome {
+        const ok = this.session.setEditing(enabled);
+        return this.note(ok,
+            ok
+                ? enabled
+                    ? 'the projection in force is now a controlled editing host'
+                    : 'controlled editing is off; the projection is read-only again'
+                : 'the projection could not be rebuilt with the requested editing state; the projection in force is unchanged',
+            ok ? null : 'projectionFailed');
+    }
+
+    /** Whether the projection in force is currently a controlled editing host. */
+    editingEnabled(): boolean {
+        return this.session.isEditing();
+    }
+
+    /**
+     * P.3 WP4: run one formatting command and publish a bounded record.
+     *
+     * The mark kind is the control's own vocabulary; anything outside the nine exposed controls is refused by the
+     * formatting layer with `markUnsupported` rather than reaching the engine. The command target a toolbar press
+     * captured is consumed here and released, so the next control starts from the selection actually in force.
+     */
+    format(mark: string): FormatReport {
+        return this.formatOutcome(mark, this.session.toggleMark(mark));
+    }
+
+    /** P.3 WP4: apply a palette text colour or highlight, or remove the existing one when no colour is given. */
+    formatColor(kind: 'color' | 'highlight', hex: string | null): FormatReport {
+        return this.formatOutcome(kind, this.session.setColor(kind, hex));
+    }
+
+    /** P.3 WP4: apply a hyperlink that passes the URI safety policy, or remove the existing one. */
+    formatLink(href: string | null): FormatReport {
+        return this.formatOutcome('link', this.session.setLink(href));
+    }
+
+    /** P.3 WP4: clear the authorized, exposed formatting marks over the current selection. */
+    clearFormatting(): FormatReport {
+        return this.formatOutcome('format', this.session.clearFormatting());
+    }
+
+    /** P.3 WP4: an underline style or a double strikethrough, within the accepted mark vocabulary. */
+    formatStyle(kind: 'underline' | 'strike', style: string, double: boolean): FormatReport {
+        return this.formatOutcome(kind, this.session.setMarkStyle(kind, style, double));
+    }
+
+    private formatOutcome(mark: string, outcome: FormatOutcome): FormatReport {
+        const transaction = outcome.transaction;
+        const report: FormatReport = {
+            ok: outcome.ok,
+            mark,
+            action: outcome.action,
+            state: outcome.state,
+            code: outcome.code === null ? null : codeText(outcome.code),
+            detail: outcome.detail,
+            detailTruncated: false,
+            status: transaction === null ? '' : transaction.status,
+            canonicalAdvanced: transaction === null ? false : transaction.canonicalAdvanced,
+            engineCode: transaction === null ? '' : transaction.engineCode,
+            commandsApplied: transaction === null ? 0 : transaction.commandsApplied,
+            mappingSteps: transaction === null ? 0 : transaction.mappingSteps,
+            selectionStatus: transaction === null ? '' : transaction.selectionStatus,
+            projectionFailed: transaction === null ? false : transaction.projectionFailed,
+            snapshotGeneration: transaction === null ? this.session.summary().snapshotGeneration
+                : transaction.snapshotGeneration,
+            projectionGeneration: transaction === null ? this.session.summary().projectionGeneration
+                : transaction.projectionGeneration,
+            dispatchMs: transaction === null ? 0 : transaction.timing.dispatchMs,
+            transactionMs: transaction === null ? 0 : transaction.timing.transactionMs,
+            mappingMs: transaction === null ? 0 : transaction.timing.mappingMs,
+            projectionMs: transaction === null ? 0 : transaction.timing.projectionMs,
+            restorationMs: transaction === null ? 0 : transaction.timing.restorationMs,
+            totalMs: transaction === null ? 0 : transaction.timing.totalMs,
+            responseBytes: 0,
+        };
+        fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), FORMAT_WRAPPER_BYTES);
+        return report;
+    }
+
+    /**
+     * P.3 WP5: the bounded toolbar state report (directive §7.3).
+     *
+     * One row per exposed control, so the record cannot grow with the document, and derived only from canonical selection
+     * content - never from rendered CSS. `unavailable` is a distinct answer meaning the inspection could not complete
+     * inside the applicable allowance, which the directive requires over guessing a formatting state.
+     */
+    toolbarReport(): ToolbarReport {
+        const summary = this.session.toolbarState();
+        const controls: ToolbarControlReport[] = [];
+        for (const entry of summary.entries) {
+            controls.push({ control: entry.control, enabled: entry.enabled, state: entry.state });
+        }
+        const report: ToolbarReport = {
+            ok: true,
+            selection: summary.selection,
+            controls,
+            controlsTruncated: false,
+            code: null,
+            detail: summary.diagnostics.length === 0 ? '' : summary.diagnostics.join('; '),
+            detailTruncated: false,
+            responseBytes: 0,
+        };
+        fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), TOOLBAR_WRAPPER_BYTES);
+        if (report.responseBytes > this.responseBudget()) {
+            // The control list is fixed at ten rows, so a record that still does not fit is a configuration already
+            // reported as unsupportable. The list is dropped and the removal reported rather than publishing oversized.
+            report.controls = [];
+            report.controlsTruncated = true;
+            fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), TOOLBAR_WRAPPER_BYTES);
+        }
+        return report;
+    }
+
+    /**
+     * P.3 WP1: the controlled editing host's own report.
+     *
+     * The counters are the only thing the layer retains about past intents, and the `last*` block is the single most
+     * recent intent rather than a history, which is what keeps a long typing run from growing a log (directive §10.5).
+     */
+    editingReport(): EditingReport {
+        const state = this.session.editingSummary();
+        const counters = state.counters;
+        const last = state.last;
+        const lastTransaction = last === null ? null : last.transaction;
+        const report: EditingReport = {
+            attached: state.attached,
+            enabled: this.session.isEditing(),
+            suspended: this.session.isEditingSuspended(),
+            events: counters.events,
+            dispatched: counters.dispatched,
+            refused: counters.refused,
+            cancelled: counters.cancelled,
+            duplicatesSuppressed: counters.duplicatesSuppressed,
+            ownershipRefusals: counters.ownershipRefusals,
+            compositionRefusals: counters.compositionRefusals,
+            historyRefusals: counters.historyRefusals,
+            mutationsRecovered: counters.mutationsRecovered,
+            idsAuthored: counters.idsAuthored,
+            lastGesture: last === null ? '' : last.gesture,
+            lastCommand: last === null ? '' : last.command,
+            lastOwner: last === null ? '' : last.owner,
+            lastSupport: last === null ? '' : last.support,
+            lastCancelled: last === null ? false : last.cancelled,
+            lastDispatched: last === null ? false : last.dispatched,
+            lastCode: last === null || last.code === null ? null : codeText(last.code),
+            detail: last === null ? '' : last.detail,
+            detailTruncated: false,
+            lastStatus: lastTransaction === null ? '' : lastTransaction.status,
+            lastCanonicalAdvanced: lastTransaction === null ? false : lastTransaction.canonicalAdvanced,
+            lastSelectionStatus: lastTransaction === null ? '' : lastTransaction.selectionStatus,
+            commandsApplied: lastTransaction === null ? 0 : lastTransaction.commandsApplied,
+            mappingSteps: lastTransaction === null ? 0 : lastTransaction.mappingSteps,
+            dispatchMs: lastTransaction === null ? 0 : lastTransaction.timing.dispatchMs,
+            transactionMs: lastTransaction === null ? 0 : lastTransaction.timing.transactionMs,
+            mappingMs: lastTransaction === null ? 0 : lastTransaction.timing.mappingMs,
+            projectionMs: lastTransaction === null ? 0 : lastTransaction.timing.projectionMs,
+            restorationMs: lastTransaction === null ? 0 : lastTransaction.timing.restorationMs,
+            totalMs: lastTransaction === null ? 0 : lastTransaction.timing.totalMs,
+            responseBytes: 0,
+        };
+        fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), EDITING_WRAPPER_BYTES);
+        return report;
+    }
+
+    /**
+     * P.3 WP6: the last clipboard request.
+     *
+     * The clipboard text itself is deliberately absent: a copy or a paste can be as long as the selection, and the
+     * directive bounds clipboard work rather than retaining its product. What is published is how many code points and
+     * line breaks the representation contained, which is enough to see what the format policy accepted.
+     */
+    clipboardReport(): ClipboardReport {
+        const state = this.session.clipboardSummary();
+        const counters = this.session.clipboardCounters();
+        const transaction = state === null ? null : state.transaction;
+        const report: ClipboardReport = {
+            ok: state === null ? false : state.ok,
+            action: state === null ? '' : state.action,
+            command: state === null ? '' : state.command,
+            handled: state === null ? false : state.handled,
+            code: state === null || state.code === null ? null : codeText(state.code),
+            detail: state === null ? 'no clipboard request has been made' : state.detail,
+            detailTruncated: false,
+            engineCode: state === null ? '' : state.engineCode,
+            characters: state === null ? 0 : state.characters,
+            lines: state === null ? 0 : state.lines,
+            status: transaction === null ? '' : transaction.status,
+            canonicalAdvanced: transaction === null ? false : transaction.canonicalAdvanced,
+            selectionStatus: transaction === null ? '' : transaction.selectionStatus,
+            snapshotGeneration: this.session.summary().snapshotGeneration,
+            projectionGeneration: this.session.summary().projectionGeneration,
+            eventsSeen: counters.events,
+            requestsHandled: counters.handled,
+            refusals: counters.refused,
+            dispatches: counters.dispatched,
+            duplicatesSuppressed: counters.duplicatesSuppressed,
+            conversionRefusals: counters.conversionRefusals,
+            responseBytes: 0,
+        };
+        fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), CLIPBOARD_WRAPPER_BYTES);
+        return report;
+    }
+
+    /**
      * Take the host off the page (R1 F05).
      *
      * Everything this host owns is released: the projection is detached and its DOM handles dropped, the session is
@@ -1434,6 +1930,13 @@ export class PlaygroundHost {
             this.fileControl.removeEventListener('change', this.onFileChange);
             this.fileControl = null;
         }
+        if (this.toolbarControl !== null) {
+            this.toolbarControl.removeEventListener('mousedown', this.onToolbarPress);
+            this.toolbarControl = null;
+        }
+        // P.3 §7.2: a retained toolbar command target is released when the document is replaced or the host is disposed,
+        // so it cannot outlive the interaction it was captured for.
+        this.session.releaseCommandTarget();
         this.selectedFile = null;
         // A read still in flight is superseded by the sequence bump below, so a completed file read cannot resurrect
         // this host or replace the document a later page is showing.
@@ -1622,6 +2125,33 @@ export function fitSelectionReport(report: SelectionReport, budget: number, diag
     report.focusContainerPath = null;
     report.focusContainerPathTruncated = true;
     report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + SELECTION_WRAPPER_BYTES;
+}
+
+/**
+ * P.3: trim one of the editing records to the aggregate response budget.
+ *
+ * The pattern is the probe and selection fitters' unchanged: the one variable field is capped to the per-record diagnostic
+ * allowance first, and if the record still does not fit that field is dropped and the measurement retaken. The scalars
+ * that say what happened are never the part removed, and the counter written after the measurement is reserved at its
+ * widest so the published figure is an upper bound rather than an estimate.
+ */
+export function fitEditingReport(
+    report: { detail: string; detailTruncated: boolean; responseBytes: number },
+    budget: number,
+    diagnosticBound: number,
+    wrapper: number,
+): void {
+    const capped = capText(report.detail, diagnosticBound);
+    report.detail = capped.text;
+    report.detailTruncated = report.detailTruncated || capped.truncated;
+
+    if (serializedBytes(report) + 2 * COUNTER_DIGITS + wrapper <= budget) {
+        report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + wrapper;
+        return;
+    }
+    report.detail = '';
+    report.detailTruncated = true;
+    report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + wrapper;
 }
 
 /** The allowances the host was built with, so the page can show what it is enforcing. */

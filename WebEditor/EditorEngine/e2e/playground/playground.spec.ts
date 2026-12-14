@@ -571,8 +571,22 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         expect(await downloadedText(page)).toBe(canonical);
 
         // And there is no editing surface anywhere on the page.
+        //
+        // INHERITED ASSERTION CHANGED (WE-M1.4-P.3 WP5): the second half of this pair used to be
+        // `document.querySelectorAll('[data-role="playground-toolbar"]').length === 0`, which encoded the P.1 fact that
+        // the Playground had no formatting controls at all. P.3 requires a practical editing toolbar in the same
+        // Playground, so that assertion now contradicts the milestone it is inherited by. What the assertion was actually
+        // protecting - that nothing on the page can mutate the canonical document without going through the engine - is
+        // kept in the stronger form below: the projection is still not a controlled editing host, and the toolbar is
+        // present but inert until a selection and a command exist. The document export is unchanged either way.
         expect(await page.evaluate(() => document.querySelectorAll('[contenteditable]').length)).toBe(0);
-        expect(await page.evaluate(() => document.querySelectorAll('[data-role="playground-toolbar"]').length)).toBe(0);
+        const toolbarControls = await page.evaluate(() =>
+            document.querySelectorAll('[data-role="playground-toolbar"]').length);
+        expect(toolbarControls).toBeGreaterThan(0);
+        // The toolbar sits outside the projection root, so a control is never a projected document node and can never
+        // be mistaken for document content (directive §7.1: visually separate from normal document editing).
+        expect(await page.evaluate(() =>
+            document.querySelectorAll('#we-playground-stage div.we-flow [data-role="playground-toolbar"]').length)).toBe(0);
     });
 
     test('the published browser artifact works on its own against the page engine instance', async ({ page }) => {

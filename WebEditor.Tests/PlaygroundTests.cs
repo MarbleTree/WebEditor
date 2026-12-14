@@ -1,4 +1,5 @@
 using System.Net;
+using System.Linq;
 using Bunit;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.FileProviders;
@@ -32,6 +33,19 @@ public class PlaygroundTests
     // publishes scalars only, so no DOM node, snapshot or engine handle crosses the interop boundary.
     private static readonly string[] FixedCommandNames =
         ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "probe", "selection", "diagnostics", "detach"];
+
+    // P.3 WP5: the editing toolbar's commands. They are listed separately from FixedCommandNames because the toolbar
+    // buttons carry their own data-role values, which is how the page keeps document editing visibly apart from the
+    // diagnostic controls (directive §7.1). `palette` and `formatStyle` are deliberately absent: the first is issued by
+    // the panel itself at attach time and the second is exercised through the browser suite, so neither is a button the
+    // person can click.
+    private static readonly string[] ToolbarCommandNames =
+        ["editOn", "editOff", "editing", "format", "clearFormat", "color", "link", "toolbar", "clipboard", "captureTarget"];
+
+    // The six payload-free formatting controls the toolbar loops over. The three payload marks get their own controls
+    // because the person has to choose a colour or an href, which the browser layer then reads from the page.
+    private static readonly string[] ToolbarMarkNames =
+        ["bold", "italic", "underline", "strike", "superscript", "subscript"];
 
     [Fact]
     public async Task Browser_layer_is_served_from_the_Blazor_static_asset_root()
@@ -96,7 +110,7 @@ public class PlaygroundTests
         Assert.Contains("data-role=\"playground-report\"", html);
         Assert.Contains("data-role=\"playground-status\"", html);
         Assert.Contains("data-role=\"playground-engine-root-count\"", html);
-        foreach (var command in FixedCommandNames)
+        foreach (var command in FixedCommandNames.Concat(ToolbarCommandNames))
         {
             Assert.Contains($"data-command=\"{command}\"", html);
         }
@@ -104,8 +118,28 @@ public class PlaygroundTests
         // The sample buttons are driven by the sample list the module reports, so they are not in the first render.
         Assert.DoesNotContain("data-command=\"sample\"", html);
 
-        // P.1 is read-only: there is no editing surface on the page at all.
-        Assert.DoesNotContain("data-role=\"playground-toolbar\"", html);
+        // P.3 §7.1 supersedes the P.1 read-only rule for this page, so this is one of the inherited assertions the
+        // directive asks to be recorded as changed. It used to read:
+        //
+        //     Assert.DoesNotContain("data-role=\"playground-toolbar\"", html);
+        //
+        // The justification is WP5 itself: the Playground must publish a practical formatting toolbar so a person can
+        // test formatting without constructing canonical commands by hand. The guard is not weakened - it is inverted and
+        // then pinned further, because the toolbar's own identity and every control on it are now asserted by name.
+        Assert.Contains("data-role=\"playground-toolbar\"", html);
+        Assert.Contains("id=\"we-playground-toolbar\"", html);
+        foreach (var mark in ToolbarMarkNames)
+        {
+            Assert.Contains($"data-argument=\"{mark}\"", html);
+        }
+        Assert.Contains("id=\"we-playground-color\"", html);
+        Assert.Contains("id=\"we-playground-highlight\"", html);
+        Assert.Contains("id=\"we-playground-link\"", html);
+
+        // The second half of the old P.1 assertion still holds and still has to: the page's own markup never declares an
+        // editing host. contenteditable is written by the browser layer onto the projection root, and the projection
+        // observer watches the published root's own attributes, so a page-authored attribute would be indistinguishable
+        // from an unauthorised native change (directive §9.3).
         Assert.DoesNotContain("contenteditable", html);
     }
 
@@ -165,6 +199,24 @@ public class PlaygroundTests
                 $"The panel exposes a control for the {command} command.");
         }
         Assert.Empty(rendered.FindAll("button[data-role='playground-command'][data-command='sample']"));
+
+        // P.3 §7.1: the toolbar buttons carry their own data-role values rather than playground-command, which is how the
+        // page keeps normal document editing visibly separate from the diagnostic controls on the same page. The
+        // population is pinned per role so a later milestone cannot quietly fold the two groups together or drop a
+        // control without a test noticing.
+        Assert.Equal(2, rendered.FindAll("button[data-role='playground-edit-mode']").Count);
+        Assert.Equal(ToolbarMarkNames.Length, rendered.FindAll("button[data-role='playground-format']").Count);
+        Assert.Single(rendered.FindAll("button[data-role='playground-clear-format']"));
+        Assert.Equal(2, rendered.FindAll("button[data-role='playground-color-apply']").Count);
+        Assert.Single(rendered.FindAll("button[data-role='playground-link-apply']"));
+        Assert.Equal(3, rendered.FindAll("button[data-role='playground-toolbar-state']," +
+            "button[data-role='playground-editing-state'],button[data-role='playground-clipboard-state']").Count);
+        Assert.Single(rendered.FindAll("button[data-role='playground-target-capture']"));
+        foreach (var command in ToolbarCommandNames)
+        {
+            Assert.True(rendered.Find($"button[data-command='{command}']") is not null,
+                $"The panel exposes a toolbar control for the {command} command.");
+        }
     }
 
     [Fact]

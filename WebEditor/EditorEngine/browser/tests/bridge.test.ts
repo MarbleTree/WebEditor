@@ -10,7 +10,8 @@
 
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, resolvePosition, createPosition, normalizePosition, moveCursor,
-    createSelection, getSelectionRange, collapseSelection } from '../../src/index';
+    createSelection, getSelectionRange, collapseSelection, applyTransaction, mapPosition, mapSelection,
+    selectRange, findById, getSiblingAddresses } from '../../src/index';
 import { FlowRenderer, RenderOutcome } from '../src/renderer';
 import { EditorSession } from '../src/session';
 import { CoordinateBridge, BRIDGE_AFFINITY, BridgeConversion } from '../src/bridge';
@@ -21,7 +22,9 @@ import { Snapshot } from '../../src/snapshot/snapshot';
 
 // The engine module the bridge is injected with. `resolvePosition` is the published caret authority; the six
 // navigation and selection entry points are the P.2c surface the capability proof now requires (plan §11 PR-01), and
-// they are the real published functions rather than stubs so a test can tell a refusal from a fault.
+// they are the real published functions rather than stubs so a test can tell a refusal from a fault. P.3 adds the
+// transaction, mapping, selection-content and identity entry points the editing layer declares, so the injected module
+// still satisfies the widened proof.
 const ENGINE = {
     loadDocument: loadDocument,
     createSnapshot: createSnapshot,
@@ -34,6 +37,12 @@ const ENGINE = {
     createSelection: createSelection,
     getSelectionRange: getSelectionRange,
     collapseSelection: collapseSelection,
+    applyTransaction: applyTransaction,
+    mapPosition: mapPosition,
+    mapSelection: mapSelection,
+    selectRange: selectRange,
+    findById: findById,
+    getSiblingAddresses: getSiblingAddresses,
 };
 
 function snapshotOf(documentText: object) {

@@ -8,8 +8,12 @@
 // Only the codes a published path can actually produce are listed. The interaction codes the contract enumerates for
 // P.2c and P.3 (`inputTypeUnknown`, `intentUnsupported`, `markUnsupported`, `historyUnsupported`,
 // `compositionUnsupported`, the two clipboard codes, `selectionUnmappable`, `selectionOutsideProjection`,
-// `domMutationRecovered`, `reentrant`, `checkpointReadOnly`) remain deliberately absent rather than pre-declared,
-// because an unused code in a published vocabulary implies behaviour that does not exist.
+// `domMutationRecovered`, `reentrant`, `checkpointReadOnly`) were deliberately absent rather than pre-declared,
+// because an unused code in a published vocabulary implies behaviour that does not exist. P.3 declares exactly the
+// subset its editing, formatting and clipboard paths emit; `checkpointReadOnly` stays absent because no read-only
+// checkpoint is reachable through the Playground projection, and `reentrant` stays absent because P.3 replaces the
+// contract's boolean reentrancy guard with generation-qualified intent authority (F-P3-02) rather than suppressing
+// events by classification.
 //
 // P.2a adds no code of its own: the offset map reports its own typed refusal reasons, because binding them to
 // `playground.invalidPosition` is the P.2b bridge's job rather than this module's (plan §4.2, §13). P.2b then adds
@@ -62,6 +66,43 @@ export const PLAYGROUND_CODES = [
     // visual Home/End, bidirectional and platform word navigation (plan §5.3). Refused by name rather than approximated
     // with logical offsets.
     'navigationUnsupported',
+    // P.3: a `beforeinput` whose `inputType` is outside the reviewed matrix (contract §3.1, last row). Recorded so a
+    // new browser behaviour cannot become an unreviewed mutation path.
+    'inputTypeUnknown',
+    // P.3: a recognized editing intent with no accepted single-command representation - line- and word-granular
+    // deletion, Enter over a selection, an empty clipboard payload at a paragraph edge (contract §3.1, §4).
+    'intentUnsupported',
+    // P.3: a toolbar or browser path targeting one of the 11 deferred mark kinds, refused before any dispatch so the
+    // engine's own `transaction.markInvalid` stays the backstop rather than the primary path (contract §4).
+    'markUnsupported',
+    // P.3: a native browser undo/redo request, on the `keydown` and `beforeinput` paths alike (contract §3.1, §3.8).
+    'historyUnsupported',
+    // P.3: IME composition detected on `compositionstart`, or on any input path reporting `isComposing`. The document
+    // is left unchanged and the projection is recovered (contract §3.7).
+    'compositionUnsupported',
+    // P.3: a clipboard payload with no plain-text representation - HTML without plain text, an image or file entry, or
+    // selected content containing an occurrence the plain-text policy cannot render (contract §3.6, §8).
+    'clipboardFormatUnsupported',
+    // P.3: a paste whose text contains a line break. Canonical text never contains a newline, so a multiline paste has
+    // no single accepted command representation (contract C-03).
+    'clipboardMultilineUnsupported',
+    // P.3: `mapSelection` or `mapPosition` returned `unmappable` for an applied result. The applied canonical result is
+    // kept, the unavailable selection is cleared, and no caret is fabricated or relocated (contract §6, last row).
+    'selectionUnmappable',
+    // P.3: a browser selection with an endpoint outside the projection, or straddling its boundary, found at the F-P3-01
+    // ownership gate. It never authorizes a document mutation (directive §2.1).
+    'selectionOutsideProjection',
+    // P.3: an unexpected DOM mutation or a non-cancelable native input, recovered by re-projecting the accepted
+    // canonical snapshot. The DOM content is never adopted (contract §3.2, §3.9; directive §9.3).
+    'domMutationRecovered',
+    // P.3: an applied canonical result whose projection was refused. The accepted result is kept and displayed state
+    // is explicitly distinguished from it; editing enters the safe non-editable state until a projection recovers
+    // (directive §3.3, §9.3). Nothing is silently rolled back to reach that state.
+    'projectionFailed',
+    // P.3: a secondary event for an intent the session already dispatched, identified by the generation-qualified
+    // intent slot rather than by a boolean guard (contract §2, §3.2; directive §9.4). `checkpointReadOnly` stays
+    // absent: no read-only checkpoint is reachable through the Playground projection, so no path emits it.
+    'reentrant',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

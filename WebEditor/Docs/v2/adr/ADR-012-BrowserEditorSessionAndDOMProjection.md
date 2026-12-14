@@ -7,13 +7,13 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.8 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+**Revision:** 1.10 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
 status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
 at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR; 1.7 records the WE-M1.4-P.2c
 implementation status at the end of this ADR; 1.8 records the WE-M1.4-P.2c-R1 status at the end of this ADR, which supersedes
 CP0's per-operation verification memo and P.2c's single-slot memo; 1.9 records the formal architectural acceptance of P.2c
 and P.2c-R1 at the end of this ADR, which turns R1's pending-review governance note into an accepted one and records the four
-findings P.3 planning must carry)
+findings P.3 planning must carry; 1.10 records the WE-M1.4-P.3 implementation status at the end of this ADR, which closes findings F-P3-01 and F-P3-02 in this ADR terms and makes mutation dispatch, clipboard and identity authorship actual rather than proposed)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -429,3 +429,50 @@ in the accepted implementation:
 WE-M1.4-P.2c-CP0 remains accepted from its own review. **P.3 planning is authorized; P.3 implementation is not**, and no
 detailed P.3 implementation directive has been issued. **P.4, WE-M1.5 and WE-M1.6 remain unauthorized.** The canonical engine
 artifact is unchanged at 389 556 bytes, SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
+## WE-M1.4-P.3 status (2026-12-18)
+
+`milestones/WE-M1.4-P.3-Directive.md` authorized the P.3 implementation, and it is now delivered. **This ADR's decision and
+every amendment above it are unchanged by P.3.** What changes is the *pending verification* caveat: the parts of this ADR
+that P.3 built are no longer unbuilt, and the ADR's central claim — that a browser editor session holds a canonical snapshot
+as its only document authority and treats the DOM strictly as a projection — is now demonstrated by an editor a person can
+type into, rather than by a read-only viewer.
+
+| ADR claim | P.3 status |
+|---|---|
+| The session owns a canonical snapshot; the DOM is a projection of it | **verified by an editing session.** Every keystroke, deletion, split, merge, format and paste is a canonical transaction; the DOM is re-projected from the accepted result, never read as content |
+| All document mutation goes through accepted canonical transactions | **verified.** One session-level dispatcher over the seven existing command kinds, `applyTransaction` called exactly once per accepted intent |
+| Browser interaction remains browser-local; no per-keystroke server round trip | **verified.** The whole intent-to-restoration path is in-process; the Blazor host only publishes and reads bounded reports |
+| Development tooling is excluded from default production publication | **verified unchanged** by the production-isolation run on the P.3 tree |
+| Identity authorship | **now actual** rather than proposed: `splitBlock` carries a deterministic, bounded, session-authored `newId` proved unused through the published identity queries — the policy Q-P06 approved at P.0, not a random or timestamp-derived identity |
+| Clipboard | **now actual** within the plain-text policy: canonical extraction, write-before-delete for cut, and the §8.4 refusal set |
+| Mutation dispatch | **now actual**, including the five outcome policies of the P.3 directive §3.3 |
+
+### The two findings P.3 closes in this ADR's terms
+
+**F-P3-01** is closed by making the interception gate *native* rather than *retained*: the layer establishes that a session
+and projection are current, that the browser has a native selection with **both** endpoints inside the projection, that the
+retained canonical selection is qualified by the current snapshot and projection generations, that the event target and current
+focus are owned, and that the native endpoints resolve exactly to canonical positions. An outside or straddling native selection
+publishes `playground.selectionOutsideProjection` and authorizes nothing. The P.2c-R1 rule that an outside native selection
+clears active canonical selection ownership is not weakened, and the P.3 toolbar command target — which is a bounded,
+generation-qualified, released-after-use transient target the editing host never consults — does not reopen that question.
+
+**F-P3-02** is closed by naming one primary authority per intent and classifying every event that reaches a handler as primary
+or secondary, with a bounded intent slot keyed on gesture, dispatch epoch and both generations. This ADR's reentrancy language
+is superseded in the interaction contract, not here: the mechanism is no longer a boolean guard held for the duration of a
+dispatch, because such a guard cannot classify a delayed, duplicated or coalesced event that arrives after the guard is gone.
+
+### One browser-layer correction this ADR records
+
+The accepted mapping engine replays an insert step using the affinity carried by the **supplied** position, while the mapping
+API's affinity option labels only the returned position; and the accepted affinity rule (B-19) resolves a caret at the end of a
+**nonempty** container as `upstream`. A dispatcher that supplied the pre-command position with an option-only affinity therefore
+mapped the caret to a point **before** the text it had just inserted — visible as typing `tail` producing `tila`. The P.3
+dispatcher constructs the supplied position with the policy affinity for the command kind in force. **The engine, its mapping
+rules and its artifact are unchanged**; this is the browser layer using the published contract correctly, and it is recorded
+here because it is a session-lifecycle matter, not an interaction detail.
+
+**Governance after P.3.** WE-M1.4-P.3 is implemented and its required evidence is produced; it is submitted for architectural
+review and product-owner usability verification rather than accepted in advance. **P.4, WE-M1.5, WE-M1.6 and M2 remain
+unauthorized.** The canonical engine artifact is unchanged at 389 556 bytes, SHA-256
+`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.

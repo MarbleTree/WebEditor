@@ -1,0 +1,1558 @@
+// WE-M1.4-P.3 (WP7): real-browser interactive editing, formatting and clipboard verification.
+//
+// Directive section 10.2 lists 33 required workflows. They are required *scenarios*, not a mandatory one-test-per-
+// scenario count, and every one of them below is driven through the served, fingerprinted Playground the way a person
+// would drive it: a real mouse pointer for carets, drags and toolbar controls, and real keyboard events for typing,
+// deletion, paragraph splitting, navigation and clipboard shortcuts. Synthetic events appear only where the browser
+// cannot be made to produce the state at all - IME composition, an HTML-only clipboard payload, a duplicate `beforeinput`
+// for an intent already dispatched, an injected DOM mutation - and each such case says so beside the dispatch.
+//
+// Correctness is proved against canonical content, never against the DOM. The document is read back through the page's
+// own export control, which hands over the lossless DJSON text behind an object URL, and the expected text, marks and
+// structural identities beside each case are authored by hand from the fixture that declares them. Where a case also
+// reads the browser's own Selection, that is a second and independent surface and never the sole proof.
+//
+// Two differences from the inherited specs are deliberate and both come from WP5:
+//
+//   * Formatting controls are pressed with a real mouse pointer (`locator.click()`), as directive §7.4 requires. A real
+//     click on a button moves Chromium's caret into that button and fires a `selectionchange`, which this layer must and
+//     does refuse as a selection outside the projection. That is exactly why the toolbar captures an explicitly owned
+//     command target on `mousedown`, before focus moves (directive §7.2), and why these cases can assert both the
+//     formatting result and the ownership refusal in the same breath.
+//   * The command buttons are addressed by `data-command` alone rather than by `data-role="playground-command"`, because
+//     the P.3 toolbar buttons carry their own roles - that separation is what keeps document editing visibly apart from
+//     the diagnostic controls (directive §7.1).
+//
+// The timing fields the reports publish are read and printed, never asserted against a threshold: directive §10.4 forbids
+// machine-dependent timing assertions.
+import { test, expect } from '@playwright/test';
+
+const PAGE_URL = process.env.PLAYGROUND_URL ?? 'http://localhost:5190/playground';
+
+const REPORT = '[data-role="playground-report"]';
+const STATUS_VALUE = '[data-role="playground-status-value"]';
+const ROOT_COUNT = '[data-role="playground-engine-root-count"]';
+const FLOW_ROOT = '#we-playground-stage div.we-flow';
+
+async function reportText(page: import('@playwright/test').Page): Promise<string> {
+    return (await page.locator(REPORT).first().textContent()) ?? '';
+}
+
+async function report(page: import('@playwright/test').Page): Promise<Record<string, unknown>> {
+    return JSON.parse(await reportText(page)) as Record<string, unknown>;
+}
+
+/** The page's own status strip, as the developer sees it. */
+async function status(page: import('@playwright/test').Page): Promise<Record<string, string>> {
+    return page.evaluate((selector: string) => {
+        const values: Record<string, string> = {};
+        for (const cell of Array.from(document.querySelectorAll(selector))) {
+            values[cell.getAttribute('data-field') ?? ''] = cell.textContent ?? '';
+        }
+        return values;
+    }, STATUS_VALUE);
+}
+
+/**
+ * Wait for the page to publish the envelope produced by a control the case pressed.
+ *
+ * "The report changed" is not sufficient on its own: while the panel is building its colour and hyperlink selects it
+ * publishes a `palette` envelope of its own, and that envelope can land after the case's first press. It is never a
+ * response to a control, so it is skipped here rather than being mistaken for one (the inherited specs solve the same
+ * race with `clickCommandAwaitingKind`). No case in this file presses the palette control, so the filter cannot hide
+ * a real response.
+ */
+async function awaitReportChange(page: import('@playwright/test').Page, before: string): Promise<string> {
+    let latest = before;
+    await expect.poll(async () => {
+        const text = await reportText(page);
+        latest = text;
+        if (text === before) return false;
+        try {
+            return (JSON.parse(text) as { kind?: unknown }).kind !== 'palette';
+        } catch {
+            return false;
+        }
+    }, { timeout: 20_000 }).toBe(true);
+    return latest;
+}
+
+/**
+ * Click one of the page's controls and wait for the page to publish the result.
+ *
+ * Addressed by `data-command` alone, which covers both the inherited diagnostic controls and the P.3 toolbar. Every
+ * command names one button except `format` and `color`, which are always given an argument here.
+ *
+ * Pressed programmatically rather than with a pointer: these are the document and inspector commands, and a real click
+ * on any of them would move Chromium's caret into the button and erase the in-editor caret the case is observing. The
+ * formatting controls, where directive §7.4 demands a real pointer, use `pressToolbar` below instead.
+ */
+async function clickCommand(
+    page: import('@playwright/test').Page,
+    command: string,
+    argument?: string,
+): Promise<Record<string, unknown>> {
+    const selector = argument === undefined
+        ? `[data-command="${command}"]`
+        : `[data-command="${command}"][data-argument="${argument}"]`;
+    const before = await reportText(page);
+    await page.evaluate((target: string) => {
+        const button = document.querySelector<HTMLElement>(target);
+        if (button === null) throw new Error(`no ${target} command button`);
+        button.click();
+    }, selector);
+    return JSON.parse(await awaitReportChange(page, before)) as never;
+}
+
+/**
+ * Press a toolbar control with a real mouse pointer (directive §7.4).
+ *
+ * The pointer click is the point of the assertion: it is what makes focus move, `selectionchange` fire and the
+ * in-editor native selection be discarded, so the case can show that the formatting still landed on the selection the
+ * person had. Playwright's actionability checks stay on - a control that is covered, disabled or zero-sized fails the
+ * case rather than being clicked through.
+ */
+async function pressToolbar(
+    page: import('@playwright/test').Page,
+    selector: string,
+): Promise<Record<string, unknown>> {
+    const before = await reportText(page);
+    await page.locator(selector).first().click();
+    return JSON.parse(await awaitReportChange(page, before)) as never;
+}
+
+function envelopeOf(envelope: Record<string, unknown>, kind: string): Record<string, unknown> {
+    // The envelope's own refusal code and detail are the useful failure message, so they go in the assertion label
+    // rather than leaving the case with only `expected refusal, received outcome`.
+    expect(envelope.kind, JSON.stringify(envelope)).toBe(kind);
+    return envelope[kind] as Record<string, unknown>;
+}
+
+/**
+ * Give the page a canonical DJSON document, the way a developer pastes one in.
+ *
+ * Assigned rather than typed, exactly as the inherited specs do: the browser layer reads this control directly, and
+ * Playwright's `fill()` would focus the textarea and move Chromium's caret into it.
+ */
+async function supplyDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
+    await page.evaluate((value: string) => {
+        const control = document.querySelector('#we-playground-open');
+        if (control === null) throw new Error('no open control');
+        (control as HTMLTextAreaElement).value = value;
+    }, text);
+}
+
+async function openDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
+    await supplyDocument(page, text);
+    expect(envelopeOf(await clickCommand(page, 'openSupplied'), 'outcome')).toMatchObject({ ok: true });
+}
+
+/**
+ * Turn controlled editing on (directive §3.1).
+ *
+ * The Playground starts read-only, so every editing case has to ask for the editing host first. The published root
+ * carries `contenteditable="true"` once it is in force, which is asserted here rather than assumed: it is the visible
+ * half of the controlled-editing contract, and the page's own markup never declares it.
+ */
+async function enableEditing(page: import('@playwright/test').Page): Promise<void> {
+    expect(envelopeOf(await clickCommand(page, 'editOn'), 'outcome')).toMatchObject({ ok: true });
+    expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
+}
+
+/**
+ * The lossless canonical document behind an export envelope's download URL.
+ *
+ * This is the correctness surface for every case below: it is the engine's own serialization of the snapshot the session
+ * adopted, not a rendering of the DOM and not the DOM itself.
+ */
+async function exportedDocument(page: import('@playwright/test').Page): Promise<Record<string, unknown>> {
+    const envelope = await clickCommand(page, 'export');
+    expect(envelope.kind).toBe('export');
+    const url = String(envelope.downloadUrl);
+    expect(url).toMatch(/^blob:/);
+    const text = await page.evaluate((target: string) => fetch(target).then((r) => r.text()), url);
+    return JSON.parse(text) as Record<string, unknown>;
+}
+
+interface Paragraph { id: string; type: string; text: string; content: { text: string; marks: unknown[] }[] }
+
+/**
+ * The kind a canonical mark entry names.
+ *
+ * DJSON writes a plain mark as a bare string and a payload mark as an object carrying `type` (a colour adds `value`,
+ * a hyperlink adds `href`), which is why the run typing is `unknown[]` rather than `string[]`: a formatting case that
+ * asserted on `string[]` would silently miss every colour, highlight and hyperlink it applied.
+ */
+function markKindOf(mark: unknown): string {
+    return typeof mark === 'string' ? mark : String((mark as Record<string, unknown>)?.type ?? '');
+}
+
+/**
+ * The exported document flattened to the things the directive asks to be verified: block identity, block type, the
+ * paragraph's own text, and each run's text with its mark kinds.
+ *
+ * Paragraph text is asserted rather than run arrays wherever a case does not care how the engine segmented the run,
+ * because run segmentation is the engine's business; the marks and the identities are not.
+ */
+function paragraphs(doc: Record<string, unknown>): Paragraph[] {
+    const sections = (doc.sections ?? []) as Record<string, unknown>[];
+    expect(sections.length).toBe(1);
+    const blocks = ((sections[0].blocks ?? []) as Record<string, unknown>[]) as unknown as Paragraph[];
+    for (const block of blocks) {
+        block.text = (block.content ?? []).reduce((all, item) => all + item.text, '');
+    }
+    return blocks;
+}
+
+function texts(paragraphsValue: Paragraph[]): string[] {
+    return paragraphsValue.map((block) => block.text);
+}
+
+/** Every marked run in the document, with the mark kinds it carries. */
+function markedRuns(paragraphsValue: Paragraph[]): { text: string; kinds: string[] }[] {
+    const found: { text: string; kinds: string[] }[] = [];
+    for (const block of paragraphsValue) {
+        for (const item of block.content ?? []) {
+            const marks = item.marks ?? [];
+            if (marks.length > 0) found.push({ text: item.text, kinds: marks.map(markKindOf) });
+        }
+    }
+    return found;
+}
+
+/** The payload of the one mark of a given kind, so a colour or href can be asserted rather than inferred. */
+function markOf(paragraphsValue: Paragraph[], kind: string): Record<string, unknown> | null {
+    for (const block of paragraphsValue) {
+        for (const item of block.content ?? []) {
+            for (const mark of item.marks ?? []) {
+                if (markKindOf(mark) === kind) return typeof mark === 'string' ? {} : (mark as Record<string, unknown>);
+            }
+        }
+    }
+    return null;
+}
+
+// ------------------------------------------------------------------- the browser's own selection
+
+/**
+ * The browser's own selection, described without the bridge.
+ *
+ * Supplementary evidence only: the canonical proof is the exported document. This is here because the directive asks
+ * selection *direction* to be preserved, and direction is a property of the browser's range that the exported DJSON
+ * cannot show.
+ */
+async function nativeSelection(page: import('@playwright/test').Page): Promise<{
+    present: boolean;
+    collapsed: boolean;
+    runsBackward: boolean;
+    text: string;
+}> {
+    return page.evaluate(() => {
+        const root = document.querySelector('#we-playground-stage div.we-flow');
+        const selection = document.getSelection();
+        if (selection === null || selection.anchorNode === null || selection.focusNode === null) {
+            return { present: false, collapsed: true, runsBackward: false, text: '' };
+        }
+        const inside = root !== null && root.contains(selection.anchorNode) && root.contains(selection.focusNode);
+        let runsBackward = false;
+        if (!selection.isCollapsed) {
+            const range = document.createRange();
+            range.setStart(selection.focusNode, selection.focusOffset);
+            range.setEnd(selection.anchorNode, selection.anchorOffset);
+            runsBackward = range.startContainer === selection.focusNode
+                && range.startOffset === selection.focusOffset;
+        }
+        return {
+            present: inside,
+            collapsed: selection.isCollapsed,
+            runsBackward,
+            text: selection.toString(),
+        };
+    });
+}
+
+// --------------------------------------------------------------------- caret pointing
+
+/**
+ * The pixel that puts a caret at a chosen DOM boundary.
+ *
+ * Identical in behaviour to the inherited P.2c helper: a Range over the unit *at* the boundary gives that unit's box,
+ * one pixel inside its leading edge is unambiguously before it, and a zero-area target returns null so a missing box
+ * fails the case instead of quietly falling back to a synthetic selection assignment. A path that ends at a block is
+ * resolved through the text that block projects, which keeps an offset stable across a mark command that splits the
+ * block into several runs.
+ */
+async function caretPoint(page: import('@playwright/test').Page, path: number[], offset: number):
+    Promise<{ x: number; y: number; edgeX: number; textIndex: number; textOffset: number }> {
+    const point = await page.evaluate((spec: { path: number[]; offset: number }) => {
+        let node: Node | null = document.querySelector('#we-playground-stage div.we-flow');
+        for (const step of spec.path) {
+            node = node === null ? null : node.childNodes.item(step);
+        }
+        if (node === null) return null;
+        const range = document.createRange();
+        let length = 0;
+        let target: Text | null = null;
+        let textOffset = 0;
+        if (node.nodeType === 3) {
+            length = (node as Text).data.length;
+            target = node as Text;
+            textOffset = Math.min(spec.offset, length);
+            const start = spec.offset < length ? spec.offset : Math.max(0, length - 1);
+            range.setStart(node, start);
+            range.setEnd(node, Math.min(start + 1, length));
+        } else {
+            // A path that ends at a block is resolved through the text that block projects, so the same offset means
+            // the same place in the paragraph before and after a mark command splits it into several runs.
+            const texts: Text[] = [];
+            const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+            for (let seen = walker.nextNode(); seen !== null; seen = walker.nextNode()) texts.push(seen as Text);
+            for (const text of texts) length += text.data.length;
+            if (length === 0) {
+                if (node.childNodes.length === 0) {
+                    range.selectNode(node);
+                } else if (spec.offset < node.childNodes.length) {
+                    range.selectNode(node.childNodes.item(spec.offset));
+                } else {
+                    range.selectNode(node.childNodes.item(node.childNodes.length - 1));
+                }
+            } else {
+                let remaining = spec.offset < length ? spec.offset : length - 1;
+                let chosen = texts[texts.length - 1];
+                for (const text of texts) {
+                    if (remaining < text.data.length) { chosen = text; break; }
+                    remaining -= text.data.length;
+                }
+                target = chosen;
+                textOffset = spec.offset < length ? remaining : chosen.data.length;
+                range.setStart(chosen, remaining);
+                range.setEnd(chosen, remaining + 1);
+            }
+        }
+        const rect = range.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return null;
+        // Where this boundary sits in the projection's own text, so a drag can be checked against the browser's reading
+        // of it rather than against a coordinate the harness assigned behind the layer's back.
+        let textIndex = -1;
+        if (target !== null && length > 0) {
+            const root = document.querySelector('#we-playground-stage div.we-flow')!;
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let seen = 0;
+            for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+                if (n === target) { textIndex = seen; break; }
+                seen += 1;
+            }
+        }
+        // The collapsed rectangle sits exactly on the boundary; the unit box is what a click aims at.
+        let edgeX = rect.left;
+        if (target !== null && length > 0) {
+            const edge = document.createRange();
+            edge.setStart(target, textOffset);
+            edge.setEnd(target, textOffset);
+            const edgeRect = edge.getBoundingClientRect();
+            if (!(edgeRect.width === 0 && edgeRect.height === 0)) {
+                edgeX = edgeRect.left;
+            }
+        }
+        const x = spec.offset < length ? rect.left + 1 : rect.right - 1;
+        return { x, y: rect.top + rect.height / 2, edgeX, textIndex, textOffset };
+    }, { path, offset });
+    expect(point, 'no caret point for path ' + path.join(',') + ' offset ' + offset).not.toBeNull();
+    return point as { x: number; y: number; edgeX: number; textIndex: number; textOffset: number };
+}
+
+/**
+ * Click inside a projected run, the way a developer places a caret.
+ *
+ * A paragraph long enough to wrap to more lines than the viewport shows puts its later boundaries below the fold,
+ * where a mouse click has no hit target at all. Scrolling the page is what a real user does before aiming, so the
+ * boundary is re-read in the scrolled coordinates rather than clicking a pixel the browser would never report.
+ */
+async function clickCaret(page: import('@playwright/test').Page, path: number[], offset: number): Promise<void> {
+    let point = await caretPoint(page, path, offset);
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+        const visible = await page.evaluate((candidate: { x: number; y: number }) => {
+            if (candidate.y >= 0 && candidate.y < window.innerHeight - 8
+                && candidate.x >= 0 && candidate.x < window.innerWidth) {
+                return true;
+            }
+            window.scrollBy(0, candidate.y - Math.floor(window.innerHeight / 2));
+            return false;
+        }, point);
+        if (visible) {
+            break;
+        }
+        point = await caretPoint(page, path, offset);
+    }
+    await page.mouse.click(point.x, point.y);
+}
+
+/** The browser's own selection endpoints, addressed by projection text-node index and offset. */
+async function nativeEndpoints(page: import('@playwright/test').Page):
+    Promise<{ anchor: { textIndex: number; offset: number }; focus: { textIndex: number; offset: number } } | null> {
+    return await page.evaluate(() => {
+        const root = document.querySelector('#we-playground-stage div.we-flow');
+        const selection = document.getSelection();
+        if (selection === null || selection.anchorNode === null || selection.focusNode === null) {
+            return null;
+        }
+        const index = (node: Node): number => {
+            const walker = document.createTreeWalker(root!, NodeFilter.SHOW_TEXT);
+            let seen = 0;
+            for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+                if (n === node) return seen;
+                seen += 1;
+            }
+            return -1;
+        };
+        return {
+            anchor: { textIndex: index(selection.anchorNode), offset: selection.anchorOffset },
+            focus: { textIndex: index(selection.focusNode), offset: selection.focusOffset },
+        };
+    });
+}
+
+/**
+ * Drag from one projected boundary to another, forward or backward.
+ *
+ * A drag is not a click: Chromium resolves a drag point that falls inside a glyph to the boundary *after* that glyph,
+ * which is why aiming at the unit box produced a range one unit wide at each end. The boundary pixel is aimed at first
+ * and then nudged, and the browser's own endpoints are read back so the range is confirmed rather than assumed - a
+ * mismatch is reported rather than quietly editing a different range than the scenario describes.
+ */
+async function dragCaret(page: import('@playwright/test').Page,
+    from: { path: number[]; offset: number }, to: { path: number[]; offset: number }): Promise<void> {
+    const start = await caretPoint(page, from.path, from.offset);
+    const end = await caretPoint(page, to.path, to.offset);
+    if (start.textIndex < 0 || end.textIndex < 0) {
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(end.x, end.y);
+        await page.mouse.up();
+        return;
+    }
+    let matched = false;
+    let last: string | null = null;
+    for (const nudge of [0, -1, 1, -0.5, 0.5]) {
+        await page.mouse.move(start.edgeX + nudge, start.y);
+        await page.mouse.down();
+        await page.mouse.move(end.edgeX + nudge, end.y);
+        await page.mouse.up();
+        const actual = await nativeEndpoints(page);
+        if (actual !== null
+            && actual.anchor.textIndex === start.textIndex && actual.anchor.offset === start.textOffset
+            && actual.focus.textIndex === end.textIndex && actual.focus.offset === end.textOffset) {
+            matched = true;
+            break;
+        }
+        last = actual === null ? 'no native selection' : JSON.stringify({
+            anchor: actual.anchor, focus: actual.focus,
+            aim: { start: start.edgeX + nudge, end: end.edgeX + nudge },
+        });
+    }
+    expect(matched, 'the drag did not produce the selection the scenario describes at path '
+        + from.path.join(',') + ' ' + from.offset + ' -> ' + to.path.join(',') + ' ' + to.offset
+        + ' (last: ' + last + ')').toBe(true);
+}
+
+/**
+ * Wait for the layer's own reading of the interaction to settle.
+ *
+ * A drag is not one browser event but a sequence of them, and the controller reaches its canonical selection through
+ * an asynchronous `selectionchange`. `inspect` performs nothing, so retrying it can only observe, never manufacture.
+ */
+async function settle(page: import('@playwright/test').Page): Promise<void> {
+    await clickCommand(page, 'inspect');
+}
+
+// --------------------------------------------------------------------- clipboard fixtures
+
+/**
+ * Record what the layer writes to a copy or cut event.
+ *
+ * Headless Chromium's OS clipboard is not a fixture the assertions can depend on, and the directive allows synthetic
+ * events for browser states ordinary interaction cannot reliably produce. What is under test is the controller's
+ * reading of the event and the payload it writes back, so a `copy` listener registered after the controller's own
+ * (same target and phase, therefore running second) can read the formats straight off the event's `DataTransfer`.
+ */
+async function captureClipboard(page: import('@playwright/test').Page): Promise<void> {
+    await page.evaluate(() => {
+        const store = window as unknown as { [key: string]: unknown };
+        store.__weClipboard = [];
+        // All three clipboard kinds: the layer registers its own listener first, so by the time this one runs the
+        // payload a copy or a cut produced is already in the event's data transfer and can be read back.
+        for (const kind of ['copy', 'cut', 'paste'] as const) {
+            document.addEventListener(kind, (event: ClipboardEvent) => {
+                const transfer = event.clipboardData;
+                const record: Record<string, string> = { kind };
+                if (null !== transfer) {
+                    record.text = transfer.getData('text/plain');
+                    record.html = transfer.getData('text/html');
+                }
+                (store.__weClipboard as unknown[]).push(record);
+            });
+        }
+    });
+}
+
+async function clipboardPayload(page: import('@playwright/test').Page): Promise<{ text: string; html: string }[]> {
+    const payload = await page.evaluate(() => {
+        const store = window as unknown as { [key: string]: unknown };
+        return null == store.__weClipboard ? [] : store.__weClipboard;
+    });
+    return payload as { text: string; html: string }[];
+}
+
+/**
+ * Dispatch a clipboard event carrying the formats under test, reporting whether the layer cancelled it.
+ *
+ * `text/plain`, `text/html` and an image type are the three the policy distinguishes. The event is dispatched on
+ * `document`, which is where the controller listens, and cancelable so a refusal is observable as a cancelled event.
+ */
+async function clipboardEvent(page: import('@playwright/test').Page,
+    kind: 'copy' | 'cut' | 'paste', formats: { text?: string; html?: string; image?: boolean }): Promise<boolean> {
+    return await page.evaluate(
+        (plan: { kind: string; text?: string; html?: string; image?: boolean }) => {
+            const transfer = new DataTransfer();
+            if (undefined !== plan.text) {
+                transfer.setData('text/plain', plan.text);
+            }
+            if (undefined !== plan.html) {
+                transfer.setData('text/html', plan.html);
+            }
+            if (true === plan.image) {
+                transfer.items.add(new File(['not-really-a-png'], 'note.png', { type: 'image/png' }));
+            }
+            return !document.dispatchEvent(new ClipboardEvent(plan.kind, {
+                clipboardData: transfer, bubbles: true, cancelable: true,
+            }));
+        },
+        { kind, ...formats },
+    );
+}
+
+// ---------------------------------------------------------------------------- fixtures
+
+/**
+ * The document most cases below are authored against.
+ *
+ * Canonical coordinates are the code-point offsets inside each paragraph, written out by hand: paragraph 1 is
+ * 'alpha' + bold 'beta' = 0..9; paragraph 2 is 'gamma' = 0..5; paragraph 3 is empty = 0. Projected paths are relative
+ * to the projection root: section 0, block n, run r, text node 0. The empty paragraph's caret affordance is block 2's
+ * child 0, so `[0, 2, 0]` is the point that puts a caret in it.
+ */
+function flowDocument(): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{
+            id: 's1',
+            blocks: [
+                { id: 'p1', type: 'paragraph', content: [{ text: 'alpha' }, { text: 'beta', marks: ['bold'] }] },
+                { id: 'p2', type: 'paragraph', content: [{ text: 'gamma' }] },
+                { id: 'p3', type: 'paragraph', content: [] },
+            ],
+        }],
+    });
+}
+
+/** One paragraph holding one unmarked run of `text`. */
+function singleParagraph(text: string): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [{ text }] }] }],
+    });
+}
+
+/** Two compatible paragraphs, so a merge across their boundary is expected to be accepted. */
+function twoParagraphs(first: string, second: string): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{
+            id: 's1',
+            blocks: [
+                { id: 'p1', type: 'paragraph', content: [{ text: first }] },
+                { id: 'p2', type: 'paragraph', content: [{ text: second }] },
+            ],
+        }],
+    });
+}
+
+// ------------------------------------------------------------------- performance observations
+
+/**
+ * Print the phase timings one applied command reported (directive §10.4).
+ *
+ * Printed, never asserted against a threshold: §10.4 forbids machine-dependent timing assertions, and these figures
+ * are what the completion record quotes as representative elapsed observations rather than what the suite gates on.
+ */
+function reportTimings(label: string, record: Record<string, unknown>): void {
+    const fields = ['dispatchMs', 'transactionMs', 'mappingMs', 'projectionMs', 'restorationMs', 'totalMs'];
+    const parts: string[] = [];
+    for (const field of fields) {
+        parts.push(`${field}=${String(record[field])}`);
+    }
+    parts.push(`commandsApplied=${String(record.commandsApplied)}`, `mappingSteps=${String(record.mappingSteps)}`);
+    console.log(`P.3 timing ${label}: ${parts.join(' ')}`);
+}
+
+// ------------------------------------------------------------------- toolbar addressing
+
+/**
+ * The toolbar button for one of the six payload-free formatting controls.
+ *
+ * The page loops over its own mark list to build these, so addressing them by role plus argument is how a person
+ * reaches them; a control for a mark kind outside that list does not exist to click (directive §6.5, §6.6).
+ */
+function formatButton(mark: string): string {
+    return `[data-role="playground-format"][data-argument="${mark}"]`;
+}
+
+const COLOR_APPLY = '[data-role="playground-color-apply"]';
+const LINK_APPLY = '[data-role="playground-link-apply"]';
+const CLEAR_FORMAT = '[data-role="playground-clear-format"]';
+
+/**
+ * Choose a palette colour in the page's own select control.
+ *
+ * Assigned rather than passed as a command argument, exactly as the open, probe and selection controls work: a colour
+ * is document content and a `@bind` would put a server round trip in front of a formatting command. The empty string is
+ * the control's removal option, not an absent value.
+ */
+async function chooseColour(page: import('@playwright/test').Page, which: 'color' | 'highlight', hex: string):
+    Promise<void> {
+    await page.evaluate((spec: { which: string; hex: string }) => {
+        const id = spec.which === 'color' ? 'we-playground-color' : 'we-playground-highlight';
+        const control = document.getElementById(id);
+        if (control === null) throw new Error(`no ${id} control on the page`);
+        (control as HTMLSelectElement).value = spec.hex;
+    }, { which, hex });
+}
+
+/** Put a hyperlink value into the page's own link control. */
+async function setLinkControl(page: import('@playwright/test').Page, href: string): Promise<void> {
+    await page.evaluate((value: string) => {
+        const control = document.getElementById('we-playground-link');
+        if (control === null) throw new Error('no link control on the page');
+        (control as HTMLInputElement).value = value;
+    }, href);
+}
+
+/**
+ * The runs carrying every one of the given mark kinds cover exactly the given text.
+ *
+ * Asserted per run rather than per paragraph because the engine decides where run boundaries fall; what must hold is
+ * that no part of the intended text missed the mark and no part outside it picked the mark up. The covered text is
+ * explicit because a paragraph can legitimately hold other runs - a fixture's own bold run is not expected to gain
+ * the marks this case applied to its neighbour.
+ */
+function expectMarks(block: Paragraph, kinds: string[], covered?: string): void {
+    const items = (block.content ?? []).filter((item) => item.text.length > 0);
+    expect(items.reduce((all, item) => all + item.text, ''), 'the items must still cover the paragraph').toBe(block.text);
+    const marked = items.filter((item) => kinds.every((kind) => item.marks.map(markKindOf).includes(kind)));
+    expect(marked.map((item) => item.text).join(''), `the runs carrying ${kinds.join('+')}`)
+        .toBe(covered ?? block.text);
+}
+
+/** One row of the toolbar state report. */
+function reportRow(report: Record<string, unknown>, control: string):
+    { control: string; enabled: boolean; state: string } {
+    const rows = (report.controls ?? []) as { control: string; enabled: boolean; state: string }[];
+    const row = rows.find((entry) => entry.control === control);
+    expect(row, `the toolbar report has no ${control} row`).toBeDefined();
+    return row as { control: string; enabled: boolean; state: string };
+}
+
+test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the served browser', () => {
+    // Each test gets a fresh page, so a caret, selection or command target captured by one case cannot answer another
+    // case's request, and the engine root count starts where the inherited specs left it.
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 1
+    test('a real click and real typing modify canonical document content', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // A caret three code points into 'alpha', placed with a real pointer, then one real keystroke. The caret is
+        // inside an unmarked run, so the engine's affinity rules leave the inserted character unmarked too.
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.type('X');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alpXhabeta', 'gamma', '']);
+        // The bold run is untouched by an insertion that never touched it, and the structural identities are the
+        // fixture's own.
+        expect(markedRuns(blocks)).toEqual([{ text: 'beta', kinds: ['bold'] }]);
+        expect(blocks.map((block) => block.id)).toEqual(['p1', 'p2', 'p3']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ enabled: true, dispatched: 1, refused: 0, lastGesture: 'insertText' });
+        reportTimings('type-into-short-paragraph', editing);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 2
+    test('typing into an empty paragraph puts text where the caret affordance was', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // R1-06 (TD-68) resolved that an empty paragraph is clickable, navigable and editable with no authored placeholder.
+        // The click below is the evidence the caret affordance has a real box; the typing is the evidence it is editable.
+        await clickCaret(page, [0, 2, 0], 0);
+        await page.keyboard.type('Z');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', 'Z']);
+        // Nothing placeholder-like reached the canonical document: the exported text for the paragraph is exactly the
+        // character typed, and the affordance itself never appears in the export.
+        expect(JSON.stringify(await exportedDocument(page))).not.toMatch(/placeholder|&#8203;|\u2003|\uFEFF/);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 3
+    test('typing over a forward selection replaces the range', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // 'alphabeta' with offsets 1..4 selected is 'lph'; replacing it with one character gives 'aQabeta'.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 1 }, { path: [0, 0, 0, 0], offset: 4 });
+        expect((await nativeSelection(page)).text).toBe('lph');
+        await page.keyboard.type('Q');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['aQabeta', 'gamma', '']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        // A noncollapsed insertion goes through replaceSelection, not deleteSelection followed by insertText (contract
+        // C-05), so exactly one command was applied. The gesture stays `insertText` because that is what the browser
+        // reported; `lastCommand` is the canonical command the layer turned it into.
+        expect(editing).toMatchObject({ dispatched: 1, lastGesture: 'insertText', lastCommand: 'replaceSelection', lastStatus: 'applied' });
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 4
+    test('typing over a backward selection replaces the same range', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // The pointer goes from offset 4 back to offset 1, so the browser's range runs backward. The replacement result
+        // must not depend on the direction the drag happened to travel in.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 4 }, { path: [0, 0, 0, 0], offset: 1 });
+        const before = await nativeSelection(page);
+        expect(before.text).toBe('lph');
+        expect(before.runsBackward).toBe(true);
+        await page.keyboard.type('Q');
+
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['aQabeta', 'gamma', '']);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 5
+    test('Backspace and Delete remove one grapheme on either side of a caret', async ({ page }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+
+        // Backspace at offset 3 removes 'c'; Delete at the resulting offset 2 removes 'd'. The expected text after each
+        // keystroke is authored by hand rather than read back from the previous step.
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.press('Backspace');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abdef']);
+
+        await clickCaret(page, [0, 0, 0, 0], 2);
+        await page.keyboard.press('Delete');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abef']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ dispatched: 2, lastCommand: 'deleteSelection' });
+        reportTimings('repeated-deletion-short-paragraph', editing);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 6
+    test('deletion is grapheme-safe across a supplementary character and a combining mark', async ({ page }) => {
+        // 'a' + U+1F6E7 (steam train, a surrogate pair) + 'e' + U+0301 (combining acute accent) + 'z'. That is six
+        // UTF-16 units and six code points but only four graphemes, and the caret points below are DOM offsets the
+        // bridge maps to canonical positions: offset 3 is the boundary between the emoji and the base of the
+        // combining sequence, so both keystrokes start from the same visible place.
+        const text = 'a\ud83d\uded7e\u0301z';
+        await openDocument(page, singleParagraph(text));
+        await enableEditing(page);
+
+        // Backspace at that boundary must remove the whole emoji and leave no lone surrogate behind.
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.press('Backspace');
+        let blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['ae\u0301z']);
+        const exported = JSON.stringify(await exportedDocument(page));
+        expect(exported, 'a deletion must not leave a lone surrogate in the export').not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+
+        // Delete at the same boundary must remove 'e' plus its combining mark as one grapheme, not the base alone.
+        await openDocument(page, singleParagraph(text));
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.press('Delete');
+        // Delete at the same boundary must remove 'e' plus its combining mark as one grapheme, not the base alone: a
+        // base-only deletion would leave a stray combining mark behind, and the emoji on the other side is untouched.
+        blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['a\ud83d\uded7z']);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 7
+    test('Enter splits a paragraph and keeps the original block identity', async ({ page }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.press('Enter');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['abc', 'def']);
+        // The accepted engine contract preserves the original block identity for the head; the tail carries the
+        // session-authored identity, which is deterministic and bounded rather than random or timestamp-derived
+        // (directive §5.1, Q-P06's approved resolution).
+        expect(blocks[0].id).toBe('p1');
+        expect(blocks[1].id).toBe('we-p3-1');
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ lastCommand: 'splitBlock', idsAuthored: 1, lastStatus: 'applied' });
+        reportTimings('paragraph split', editing);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 8
+    test('Enter at the end of a paragraph creates an empty tail paragraph that can be typed into', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.press('Enter');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abc', '']);
+
+        // The empty tail is navigable and editable with no authored placeholder: the caret affordance is presentation-only,
+        // so the export above contains an empty content array rather than a space or a zero-width character.
+        await clickCaret(page, [0, 1, 0], 0);
+        await page.keyboard.type('tail');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abc', 'tail']);
+    });
+
+    // ----------------------------------------------------------------------- 10.2 case 9
+    test('Backspace at the start of a paragraph merges it with the previous one', async ({ page }) => {
+        await openDocument(page, twoParagraphs('abc', 'def'));
+        await enableEditing(page);
+
+        await clickCaret(page, [0, 1, 0, 0], 0);
+        await page.keyboard.press('Backspace');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['abcdef']);
+        expect(blocks.map((block) => block.id)).toEqual(['p1']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ lastGesture: 'backspace', lastCommand: 'mergeBlocks', lastStatus: 'applied' });
+        reportTimings('paragraph merge', editing);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 10
+    test('Delete at the end of a paragraph merges it with the next one', async ({ page }) => {
+        await openDocument(page, twoParagraphs('abc', 'def'));
+        await enableEditing(page);
+
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.press('Delete');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['abcdef']);
+        expect(blocks.map((block) => block.id)).toEqual(['p1']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ lastGesture: 'delete', lastCommand: 'mergeBlocks', lastStatus: 'applied' });
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 11
+    test('a real toolbar click applies bold over a dragged selection', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // Paragraph 2 is 'gamma' at code points 0..5, projected at [0, 1, 0, 0].
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+
+        const applied = envelopeOf(await pressToolbar(page, formatButton('bold')), 'format');
+        expect(applied).toMatchObject({
+            ok: true,
+            mark: 'bold',
+            action: 'setMarks',
+            state: 'not-applied',
+            status: 'applied',
+            commandsApplied: 1,
+            canonicalAdvanced: true,
+        });
+        reportTimings('bold apply', applied);
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+        expectMarks(blocks[1], ['bold']);
+        // The bold already authored on 'beta' is a different run and is untouched by this command.
+        expect(markedRuns(blocks)).toHaveLength(2);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 12
+    test('a real toolbar click removes bold from the selected text', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // The bold run is paragraph 1's second run, projected at [0, 0, 1, 0].
+        await dragCaret(page, { path: [0, 0, 1, 0], offset: 0 }, { path: [0, 0, 1, 0], offset: 4 });
+        await settle(page);
+
+        const removed = envelopeOf(await pressToolbar(page, formatButton('bold')), 'format');
+        // The toggle decision is the whole point of the case: an all-bold selection means the same control removes
+        // rather than applies (directive §6.2), and it must be derived from the snapshot, never from rendered CSS.
+        expect(removed).toMatchObject({
+            ok: true,
+            mark: 'bold',
+            action: 'clearMarks',
+            state: 'applied',
+            status: 'applied',
+            commandsApplied: 1,
+        });
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+        expect(markedRuns(blocks)).toEqual([]);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 13
+    test('italic, underline and strikethrough apply over a selection and leave other marks alone', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        for (const mark of ['italic', 'underline', 'strike']) {
+            await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 5 });
+            await settle(page);
+            const applied = envelopeOf(await pressToolbar(page, formatButton(mark)), 'format');
+            expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, action: 'setMarks', status: 'applied' });
+        }
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+        expectMarks(blocks[0], ['italic', 'underline', 'strike'], 'alpha');
+
+        // 'beta' keeps exactly the mark it was authored with: applying three marks to 'alpha' must not have widened
+        // them onto its neighbour (directive §6.2's "preserve unrelated marks").
+        const beta = (blocks[0].content ?? []).find((item) => item.text === 'beta');
+        expect(beta, 'the bold run is still its own run').not.toBeUndefined();
+        expect((beta as { text: string; marks: unknown[] }).marks.map(markKindOf)).toEqual(['bold']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 14
+    test('superscript and subscript apply to different parts of one paragraph', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // The paragraph is pointed at through its own text rather than through one projected run: the first command
+        // splits it, so the run that carried offset 0 no longer carries offset 5.
+        await dragCaret(page, { path: [0, 1], offset: 0 }, { path: [0, 1], offset: 3 });
+        await settle(page);
+        const first = envelopeOf(await pressToolbar(page, formatButton('superscript')), 'format');
+        expect(first, JSON.stringify(first)).toMatchObject({ ok: true, status: 'applied' });
+
+        // The toolbar click moved focus and discarded the native selection, so the next range is established the way
+        // a person would establish it: a click, then a drag. The click lands away from the drag's start point, because
+        // a click followed by a mousedown at the same coordinates is a double click, and Chromium then selects a word
+        // or starts a text-drag operation instead of beginning a new range.
+        await clickCaret(page, [0, 1], 0);
+        await dragCaret(page, { path: [0, 1], offset: 3 }, { path: [0, 1], offset: 5 });
+        await settle(page);
+        console.log('CASE14 ' + JSON.stringify(await page.evaluate(() => {
+            const describe = (node: Node | null, offset: number) => node === null ? null
+                : { name: node.nodeName, text: node.nodeType === 3 ? (node as Text).data : '', offset };
+            const selection = document.getSelection();
+            const first = describe(selection === null ? null : selection.anchorNode, selection === null ? -1 : selection.anchorOffset);
+            const second = describe(selection === null ? null : selection.focusNode, selection === null ? -1 : selection.focusOffset);
+            return { first, second };
+        })));
+        const range = await nativeSelection(page);
+        expect(range, JSON.stringify(range)).toMatchObject({ present: true, collapsed: false, text: 'ma' });
+        const second = envelopeOf(await pressToolbar(page, formatButton('subscript')), 'format');
+        expect(second, JSON.stringify(second)).toMatchObject({ ok: true, status: 'applied' });
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+        // Run segmentation is the engine's business; what is asserted is which text carries which vertical shift.
+        const items = (blocks[1].content ?? []).filter((item) => item.text.length > 0);
+        expect(items.map((item) => item.text).join('')).toBe('gamma');
+        expect(items.filter((item) => item.marks.map(markKindOf).includes('superscript')).map((item) => item.text).join(''))
+            .toBe('gam');
+        expect(items.filter((item) => item.marks.map(markKindOf).includes('subscript')).map((item) => item.text).join(''))
+            .toBe('ma');
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 15
+    test('a palette text colour is applied, visibly rendered, and removed', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // The colour comes from the page's own select rather than from an interop argument, so the value the developer
+        // can see is the value the command uses, and the palette the page offers is the palette this build's renderer
+        // is verified to display (directive §6.3).
+        await chooseColour(page, 'color', 'ff0000');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+
+        const applied = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, mark: 'color', action: 'setMarks', status: 'applied' });
+
+        let blocks = paragraphs(await exportedDocument(page));
+        const colorMark = markOf(blocks, 'color');
+        expect(colorMark, 'the colour is authored in the canonical document').not.toBeNull();
+        expect(JSON.stringify(colorMark)).toContain('ff0000');
+        // §6.3 forbids claiming a colour that is merely stored: the projected run must carry the renderer's own class,
+        // and that class is the one this build's stylesheet gives this palette value.
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').allTextContents()).toEqual(['gamma']);
+
+        // The same control with the palette's removal option clears the mark and the visible styling with it.
+        await chooseColour(page, 'color', '');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        console.log('CASE15 ' + JSON.stringify(await page.evaluate(() => {
+            const wide: string[] = [];
+            for (const el of Array.from(document.querySelectorAll('*'))) {
+                const box = (el as Element).getBoundingClientRect();
+                if (box.width > 1300) {
+                    wide.push(`${el.nodeName}.${el.className || '-'}.w${Math.round(box.width)}`);
+                }
+            }
+            return {
+                scrollLeft: document.documentElement.scrollLeft,
+                docWidth: document.documentElement.scrollWidth,
+                bodyWidth: document.body.getBoundingClientRect().width,
+                wide: wide.slice(0, 12),
+            };
+        })));
+        const removed = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format');
+        expect(removed, JSON.stringify(removed)).toMatchObject({ ok: true, action: 'clearMarks', status: 'applied' });
+
+        blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alphabeta', 'gamma', '']);
+        expect(markOf(blocks, 'color')).toBeNull();
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').count()).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 16
+    test('a palette highlight is applied, visibly rendered, and removed', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        await chooseColour(page, 'highlight', 'ffff00');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+
+        const applied = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, mark: 'highlight', action: 'setMarks', status: 'applied' });
+
+        let blocks = paragraphs(await exportedDocument(page));
+        const highlightMark = markOf(blocks, 'highlight');
+        expect(highlightMark, 'the highlight is authored in the canonical document').not.toBeNull();
+        expect(JSON.stringify(highlightMark)).toContain('ffff00');
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').allTextContents()).toEqual(['gamma']);
+
+        await chooseColour(page, 'highlight', '');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const removed = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format');
+        expect(removed, JSON.stringify(removed)).toMatchObject({ ok: true, action: 'clearMarks', status: 'applied' });
+
+        blocks = paragraphs(await exportedDocument(page));
+        expect(markOf(blocks, 'highlight')).toBeNull();
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').count()).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 17
+    test('a safe hyperlink is applied and removed without ever becoming navigable', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        await setLinkControl(page, 'https://example.com/safe');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+
+        const applied = envelopeOf(await pressToolbar(page, LINK_APPLY), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, mark: 'link', action: 'setMarks', status: 'applied' });
+
+        let blocks = paragraphs(await exportedDocument(page));
+        const linkMark = markOf(blocks, 'link');
+        expect(linkMark, 'the hyperlink is authored in the canonical document').not.toBeNull();
+        expect(JSON.stringify(linkMark)).toContain('https://example.com/safe');
+        // Amendment F06 still holds inside P.3: the affordance is visual and inert, so editing a link cannot navigate.
+        expect(await page.locator(FLOW_ROOT + ' .we-link-inert').allTextContents()).toEqual(['gamma']);
+        expect(await page.locator(FLOW_ROOT + ' a').count()).toBe(0);
+        expect(await page.locator(FLOW_ROOT + ' [href]').count()).toBe(0);
+
+        // The same control with an empty field removes the mark.
+        await setLinkControl(page, '');
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        const removed = envelopeOf(await pressToolbar(page, LINK_APPLY), 'format');
+        expect(removed, JSON.stringify(removed)).toMatchObject({ ok: true, action: 'clearMarks', status: 'applied' });
+
+        blocks = paragraphs(await exportedDocument(page));
+        expect(markOf(blocks, 'link')).toBeNull();
+        expect(await page.locator(FLOW_ROOT + ' .we-link-inert').count()).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 18
+    test('clear formatting removes the exposed marks and preserves everything else', async ({ page }) => {
+        // The fixture carries a `code` mark: authorized canonical vocabulary, but not one of the nine P.3 controls.
+        // Directive §6.4 says exactly this - the control clears the exposed kinds and nothing else.
+        await openDocument(page, JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{
+                id: 's1',
+                blocks: [{
+                    id: 'p1',
+                    type: 'paragraph',
+                    content: [{ text: 'plain', marks: ['code'] }, { text: 'loud', marks: ['bold', 'italic'] }],
+                }],
+            }],
+        }));
+        await enableEditing(page);
+
+        await dragCaret(page, { path: [0, 0, 1, 0], offset: 0 }, { path: [0, 0, 1, 0], offset: 4 });
+        await settle(page);
+
+        const cleared = envelopeOf(await pressToolbar(page, CLEAR_FORMAT), 'format');
+        expect(cleared).toMatchObject({ ok: true, mark: 'format', action: 'clearMarks', status: 'applied' });
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['plainloud']);
+        expect(markedRuns(blocks)).toEqual([{ text: 'plain', kinds: ['code'] }]);
+        // The block identity, the block type and the paragraph's own text are untouched by a mark command.
+        expect(blocks[0].id).toBe('p1');
+        expect(blocks[0].type).toBe('paragraph');
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 19
+    test('the toolbar reports applied, not-applied and mixed states from canonical content', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // A selection straddling unmarked 'alpha' and bold 'beta' is the mixed case for bold and the not-applied
+        // case for italic.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 3 }, { path: [0, 0, 1, 0], offset: 2 });
+        await settle(page);
+
+        const report = envelopeOf(await clickCommand(page, 'toolbar'), 'toolbar');
+        expect(report).toMatchObject({ ok: true, selection: 'available' });
+        expect(reportRow(report, 'bold')).toEqual({ control: 'bold', enabled: true, state: 'mixed' });
+        expect(reportRow(report, 'italic')).toEqual({ control: 'italic', enabled: true, state: 'not-applied' });
+        expect(reportRow(report, 'clear')).toEqual({ control: 'clear', enabled: true, state: 'applied' });
+        // One row per exposed control plus the clear control, so the report cannot grow with the document (§7.3).
+        const controls = report.controls as { control: string }[];
+        expect(controls.map((entry) => entry.control)).toEqual([
+            'bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', 'color', 'highlight', 'link', 'clear',
+        ]);
+
+        // A wholly bold selection is `applied`, which is what makes the toggle choose removal. The caret is first
+        // collapsed at a point away from the new range so the browser begins a fresh selection.
+        await clickCaret(page, [0, 0, 0, 0], 0);
+        await dragCaret(page, { path: [0, 0, 1, 0], offset: 0 }, { path: [0, 0, 1, 0], offset: 4 });
+        await settle(page);
+        expect(reportRow(envelopeOf(await clickCommand(page, 'toolbar'), 'toolbar'), 'bold'))
+            .toEqual({ control: 'bold', enabled: true, state: 'applied' });
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 20
+    test('formatting is refused for a collapsed selection and for a stale command target', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // A caret, not a range: the control must refuse with a typed code and the document must not change.
+        await clickCaret(page, [0, 0, 0, 0], 2);
+        await settle(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        const refused = envelopeOf(await pressToolbar(page, formatButton('bold')), 'format');
+        expect(refused).toMatchObject({
+            ok: false,
+            mark: 'bold',
+            code: 'playground.intentUnsupported',
+            status: '',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+
+        // A stale target: capture one, then replace the document so both generations move, and the retained target
+        // must be rejected rather than used (directive §7.2).
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+        await openDocument(page, singleParagraph('replacement'));
+        const stale = envelopeOf(await pressToolbar(page, formatButton('bold')), 'format');
+        expect(stale).toMatchObject({ ok: false, code: 'playground.selectionStale' });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['replacement']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 21
+    test('copying a selection puts canonical plain text on the clipboard', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+        await captureClipboard(page);
+
+        // 'lphabe' is code points 1..5 of paragraph 1's first run 'alpha' followed by 0..2 of its second run 'beta',
+        // so the range crosses a run boundary inside one paragraph.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 1 }, { path: [0, 0, 1, 0], offset: 2 });
+        await settle(page);
+        await page.keyboard.press('Control+c');
+
+        const clipboard = envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard');
+        expect(clipboard, JSON.stringify(clipboard)).toMatchObject({
+            ok: true, action: 'copy', handled: true, characters: 6, lines: 0, code: null,
+        });
+        // The payload is the canonical extraction, not `innerHTML` and not the DOM selection's own text: the run
+        // boundary in the middle of the range leaves no separator behind.
+        expect(await clipboardPayload(page)).toEqual([{ kind: 'copy', text: 'lphabe', html: '' }]);
+        // A copy changes nothing in the document.
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['alphabeta', 'gamma', '']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 22
+    test('cutting writes the clipboard before it deletes the selection', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+        await captureClipboard(page);
+
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 1 }, { path: [0, 1, 0, 0], offset: 4 });
+        await settle(page);
+        await page.keyboard.press('Control+x');
+
+        const clipboard = envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard');
+        expect(clipboard, JSON.stringify(clipboard)).toMatchObject({
+            ok: true, action: 'cut', handled: true, characters: 3, lines: 0, status: 'applied',
+        });
+        expect(await clipboardPayload(page)).toEqual([{ kind: 'cut', text: 'amm', html: '' }]);
+        // The document half of the cut: the selected range is gone through one canonical deleteSelection.
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['alphabeta', 'ga', '']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 23
+    test('a single-line plain-text paste inserts at a collapsed caret', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+        await clickCaret(page, [0, 1, 0, 0], 2);
+        await settle(page);
+        await clipboardEvent(page, 'paste', { text: 'P1' });
+
+        const clipboard = envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard');
+        expect(clipboard, JSON.stringify(clipboard)).toMatchObject({ ok: true, action: 'paste', handled: true, characters: 2, lines: 0 });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['alphabeta', 'gaP1mma', '']);
+        // A collapsed paste is one `insertText` through the one transaction path (directive 8.3).
+        expect(clipboard).toMatchObject({ command: 'insertText', status: 'applied', canonicalAdvanced: true });
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 24
+    test('a paste over a selected range replaces it rather than deleting and inserting', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        await clipboardEvent(page, 'paste', { text: 'R' });
+
+        expect(envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard')).toMatchObject({
+            ok: true, action: 'paste', characters: 1,
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['alphabeta', 'R', '']);
+        // Contract C-05: replacement is one `replaceSelection`, not a delete followed by an insert, so exactly one
+        // command is applied and the selection mapping is done once.
+        expect(envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard')).toMatchObject({
+            command: 'replaceSelection', dispatches: 1, status: 'applied',
+        });
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 25
+    test('a clipboard payload with both HTML and plain text uses the plain text', async ({ page }) => {
+        await openDocument(page, singleParagraph('ab'));
+        await enableEditing(page);
+
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+        // A synthetic payload: no ordinary user interaction can put a chosen HTML/plain pair on the clipboard of a
+        // headless browser, and directive 8.4 is a policy about the payload, so the payload is supplied directly.
+        const notConsumed = await page.evaluate(() => {
+            const transfer = new DataTransfer();
+            transfer.setData('text/html', '<p><b>html</b></p>');
+            transfer.setData('text/plain', 'plain');
+            return !document.dispatchEvent(new ClipboardEvent('paste', {
+                clipboardData: transfer, bubbles: true, cancelable: true,
+            }));
+        });
+        expect(notConsumed, 'the paste event is owned and cancelled').toBe(true);
+
+        expect(envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard')).toMatchObject({
+            ok: true, action: 'paste', characters: 5, lines: 0,
+        });
+        // The HTML is ignored entirely: nothing is parsed and nothing injected (directive 8.4).
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['aplainb']);
+        expect(await page.locator(FLOW_ROOT + ' b').count()).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 26
+    test('unsupported clipboard content is refused with a typed code', async ({ page }) => {
+        await openDocument(page, singleParagraph('ab'));
+        await enableEditing(page);
+        // A caret the layer can own: without one, every paste below is refused for the ownership reason rather than
+        // for the clipboard format this sub-case is about.
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        // HTML without plain text: refused rather than parsed.
+        expect(await clipboardEvent(page, 'paste', { html: '<p>only html</p>' })).toBe(true);
+        const htmlOnly = envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard');
+        expect(htmlOnly, JSON.stringify(htmlOnly)).toMatchObject({
+            ok: false, action: 'paste', code: 'playground.clipboardFormatUnsupported',
+        });
+
+        // Multiline text: refused, never flattened and never truncated.
+        expect(await clipboardEvent(page, 'paste', { text: 'one\ntwo' })).toBe(true);
+        expect(envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard')).toMatchObject({
+            ok: false, action: 'paste', code: 'playground.clipboardMultilineUnsupported',
+        });
+
+        // An image payload: refused.
+        expect(await clipboardEvent(page, 'paste', { image: true })).toBe(true);
+        expect(envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard')).toMatchObject({
+            ok: false, action: 'paste', code: 'playground.clipboardFormatUnsupported',
+        });
+
+        // Empty text is a no-change, even over a selection, and nothing in the document moves.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 2 });
+        await settle(page);
+        expect(await clipboardEvent(page, 'paste', { text: '' })).toBe(true);
+        expect(envelopeOf(await clickCommand(page, 'clipboard'), 'clipboard')).toMatchObject({
+            ok: true, action: 'paste', characters: 0,
+        });
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27
+    test('composition and native history are refused without adopting anything', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        // Composition events cannot be produced by ordinary interaction with a headless browser, so they are dispatched
+        // directly; every other case in this file comes from a real pointer or a real key (directive 9.1).
+        const refused = await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            return {
+                start: target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true })),
+                update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true, cancelable: true })),
+                end: target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true, cancelable: true })),
+            };
+        });
+        expect(refused).toEqual({ start: false, update: false, end: false });
+
+        // Native undo through the beforeinput path, and through the keyboard shortcut.
+        expect(await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            return target.dispatchEvent(new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true }));
+        })).toBe(false);
+        await page.keyboard.press('Control+z');
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ compositionRefusals: 3, dispatched: 0 });
+        expect(editing.historyRefusals).toBeGreaterThanOrEqual(2);
+        // Nothing composed and nothing undone reached the document, and the projection was recovered rather than read.
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('abc');
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 28
+    test('an unexpected DOM mutation is recovered from the accepted snapshot', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+
+        // The caret is placed first so the projection has a live in-editor endpoint, exactly as in the inherited
+        // P.2c tamper case. Editing being enabled must not have suspended the projection's protection (directive 9.3).
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+
+        // A non-cancelable `input` the session never dispatched, arriving over a projection whose text a rogue script
+        // has already changed. `input` is the authority for an unexpected native mutation (directive 2.2), and it is
+        // never a dispatch path, so the layer recovers rather than adopting anything.
+        const mutated = await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            const run = target.querySelector('span')!;
+            const before = run.textContent;
+            run.textContent = 'abcXYZ';
+            const settled = run.textContent === 'abcXYZ';
+            target.dispatchEvent(new InputEvent('input', {
+                inputType: 'insertText', data: 'XYZ', bubbles: true, cancelable: false,
+            }));
+            return { before, settled };
+        });
+        expect(mutated, 'the projection really was mutated before the event was dispatched').toEqual({
+            before: 'abc', settled: true,
+        });
+
+        // Recovery is a re-projection from the accepted snapshot, so the tampered text is gone rather than kept.
+        await expect.poll(() => page.locator(FLOW_ROOT).first().textContent(), { timeout: 20_000 }).toBe('abc');
+
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({
+            mutationsRecovered: 1,
+            lastCode: 'playground.domMutationRecovered',
+            dispatched: 0,
+        });
+
+        // The projection is back to what the snapshot says, and the snapshot never changed: DOM content was never
+        // adopted in either direction.
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abc']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 29
+    test('events outside the editor are left entirely alone', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        // Editing stays off, so this page owns no keyboard, navigation or clipboard intent at all (directive 2.2).
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe(null);
+
+        const untouched = await page.evaluate(() => {
+            const outside = document.querySelector('[data-role="playground-report"]')!;
+            return {
+                key: outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })),
+                text: outside.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true })),
+                copy: document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true })),
+            };
+        });
+        expect(untouched).toEqual({ key: true, text: true, copy: true });
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing).toMatchObject({ enabled: false, events: 0, dispatched: 0, cancelled: 0 });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['alphabeta', 'gamma', '']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 30
+    test('a secondary event for an intent already dispatched cannot mutate twice', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await page.keyboard.press('Backspace');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['bc']);
+
+        // The two events a browser fires after the keydown that already owned this intent. `beforeinput` is secondary
+        // for deletion, and `input` is never a dispatch path at all, so neither may mutate the document a second time
+        // (directive 9.4). A second primary `insertText` beforeinput would be indistinguishable from a new keystroke,
+        // which is why the duplicate here is expressed through the events that are genuinely secondary.
+        const suppressed = await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            return {
+                before: target.dispatchEvent(new InputEvent('beforeinput', {
+                    inputType: 'deleteContentBackward', bubbles: true, cancelable: true,
+                })),
+                after: target.dispatchEvent(new InputEvent('input', {
+                    inputType: 'deleteContentBackward', bubbles: true, cancelable: false,
+                })),
+            };
+        });
+        // The cancelable one is cancelled; the non-cancelable one cannot be, and is answered by suppression instead.
+        expect(suppressed, 'both follow-on events are owned by the layer').toEqual({ before: false, after: true });
+
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['bc']);
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({
+            dispatched: 1, duplicatesSuppressed: 2,
+        });
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 31
+    test('repeated editing in a long paragraph stays correct and the report stays bounded', async ({ page }) => {
+        const long = 'x'.repeat(5_000);
+        await openDocument(page, singleParagraph(long));
+        await enableEditing(page);
+
+        // The caret point is the last unit's box, so this is a place a real user can aim at rather than a coordinate
+        // assigned behind the layer's back.
+        await clickCaret(page, [0, 0, 0, 0], 5_000);
+        await page.keyboard.type('tail');
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual([long + 'tail']);
+
+        await clickCaret(page, [0, 0, 0, 0], 5_004);
+        await page.keyboard.press('Backspace');
+        const afterDelete = paragraphs(await exportedDocument(page));
+        expect(texts(afterDelete)).toEqual([long + 'tai']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        reportTimings('5,000-unit paragraph', editing);
+        // Four typed characters and one Backspace are five separate intents, each dispatched once: the point of the case
+        // is that the counters stay scalar rather than growing with the paragraph (directive 10.5).
+        expect(editing).toMatchObject({ dispatched: 5, lastGesture: 'backspace', lastCommand: 'deleteSelection' });
+        // The published record cannot grow with the document: the counters are scalars and the last-intent block is one
+        // record rather than a history (directive 10.5).
+        expect((await reportText(page)).length).toBeLessThan(4_000);
+
+        // A 20,000-unit paragraph, observed once: the point of the case is that the same path still produces the right
+        // canonical result at a size where a full re-projection would be visible to a person.
+        const veryLong = 'y'.repeat(20_000);
+        await openDocument(page, singleParagraph(veryLong));
+        await clickCaret(page, [0, 0, 0, 0], 20_000);
+        await page.keyboard.type('end');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual([veryLong + 'end']);
+        reportTimings('20,000-unit paragraph', envelopeOf(await clickCommand(page, 'editing'), 'editing'));
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 32
+    test('an edited document exports as DJSON and re-imports to the same content', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // Edit through three different paths so the exported text carries a typing insertion, a toolbar mark and the
+        // fixture's own authored mark.
+        await clickCaret(page, [0, 1, 0, 0], 0);
+        await page.keyboard.type('Q');
+        await dragCaret(page, { path: [0, 0, 1, 0], offset: 0 }, { path: [0, 0, 1, 0], offset: 4 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, formatButton('italic')), 'format')).toMatchObject({
+            ok: true, status: 'applied',
+        });
+
+        const edited = await exportedDocument(page);
+        expect(texts(paragraphs(edited))).toEqual(['alphabeta', 'Qgamma', '']);
+        expect(markedRuns(paragraphs(edited))).toEqual([
+            { text: 'beta', kinds: ['bold', 'italic'] },
+        ]);
+
+        // Re-import the exported text through the page's own open control, then read the canonical document back out
+        // again: the round trip must preserve text, marks and block identities.
+        await supplyDocument(page, JSON.stringify(edited));
+        expect(envelopeOf(await clickCommand(page, 'openSupplied'), 'outcome')).toMatchObject({ ok: true });
+        const reimported = await exportedDocument(page);
+        expect(texts(paragraphs(reimported))).toEqual(['alphabeta', 'Qgamma', '']);
+        expect(markedRuns(paragraphs(reimported))).toEqual([{ text: 'beta', kinds: ['bold', 'italic'] }]);
+        expect(paragraphs(reimported).map((block) => block.id)).toEqual(paragraphs(edited).map((block) => block.id));
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 33
+    test('detaching the session releases the editing, formatting and clipboard layers', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 2);
+        await settle(page);
+        // A retained command target and an attached clipboard listener both have to go with the session.
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
+
+        const detached = await clickCommand(page, 'detach');
+        expect(detached.kind).toBe('summary');
+        const values = await status(page);
+        expect(values.disposed).toBe('true');
+        expect(values.editing).toBe('false');
+        expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('0');
+        // The projection is off the page, so there is no editing host and no observed subtree left behind.
+        expect(await page.locator(FLOW_ROOT).count()).toBe(0);
+
+        // A later detach is answered by the entry rather than reaching a disposed session, which is the same refusal
+        // every other control gets once the host is gone.
+        expect(await clickCommand(page, 'detach')).toMatchObject({ kind: 'refusal', code: 'playground.notAttached' });
+    });
+});

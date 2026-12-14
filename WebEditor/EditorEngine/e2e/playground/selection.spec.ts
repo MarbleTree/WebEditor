@@ -834,14 +834,19 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         const afterKey = await selectionReport(page, '{"action":"inspect"}');
         expect(afterKey.anchorOffset).toBe(4);
         expect(Number(afterKey.navigations)).toBe(Number(baseline.navigations) + 1);
-        expect(Number(afterKey.captures)).toBe(captures);
+        // P.3 F-P3-01 changes this expectation: an existing canonical selection alone no longer establishes ownership
+        // of a keyboard event, so handling ArrowRight resolves the native caret through the capture path once. That is
+        // one capture for the key press itself, attributed to the navigation rather than to any event the controller
+        // observed. The behaviour under test - that the queued self-generated `selectionchange` adds nothing further -
+        // is still verified below, now against the post-navigation count rather than the pre-navigation one.
+        expect(Number(afterKey.captures)).toBe(captures + 1);
 
         // Wait for the queued event to land, then read again: the caret, the capture count and the recovery count
         // are all exactly where the navigation left them.
         await expect.poll(() => selectionReport(page, '{"action":"inspect"}')
             .then((value) => Number(value.eventsSeen)), { timeout: 20_000 }).toBeGreaterThan(eventsSeen);
         const settled = await selectionReport(page, '{"action":"inspect"}');
-        expect(Number(settled.captures)).toBe(captures);
+        expect(Number(settled.captures)).toBe(captures + 1);
         expect(Number(settled.recoveries)).toBe(recoveries);
         expect(settled.anchorOffset).toBe(4);
         expect(settled.focusOffset).toBe(4);

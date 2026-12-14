@@ -32,6 +32,7 @@ import { engineCapabilityFault } from './engine';
 import type { EngineModule } from './engine';
 import type { BridgeBoundScale, BridgeCoordinate, BridgeRefusal } from './bridge';
 import type { PlaygroundCode } from './codes';
+import { INTENT_OWNER, keyIntentOf } from './intents';
 
 /**
  * The engine vocabularies this module uses, restated as local literal sets rather than imported as values, for the same
@@ -93,6 +94,10 @@ export interface SelectionCounters {
     navigationRefusals: number;
     /** Controlled projection recoveries caused (WP1: ordinary selection changes must keep this at 0). */
     recoveries: number;
+    /** P.3 F-P3-01: events the ownership gate declined to intercept, so the page kept its own behaviour. */
+    ownershipRefusals: number;
+    /** P.3 F-P3-02: navigation keys owned, cancelled and diagnosed inside the editing context. */
+    unsupportedNavigation: number;
 }
 
 /** The bounded selection inspector record (WP6). Scalars and engine addresses only - never DOM nodes or snapshots. */
@@ -157,6 +162,21 @@ export interface InteractionOutcome {
     diagnostic: InteractionDiagnostic | null;
 }
 
+/**
+ * The outcome of adopting the canonical selection a transaction produced (P.3 §3.3).
+ *
+ * `unmappable` is distinguished from `refused` because the two lead to different published outcomes: an unmappable
+ * post-transaction pair clears the selection state and reports `playground.selectionUnmappable` while the applied
+ * canonical result stands, whereas a refusal to write at all leaves the previous selection in force where it is still
+ * valid.
+ */
+export interface SelectionAdoption {
+    ok: boolean;
+    status: 'restored' | 'unmappable' | 'refused';
+    selection: CanonicalSelection | null;
+    diagnostic: InteractionDiagnostic | null;
+}
+
 /** The canonical selection this controller owns (WP2). */
 export interface CanonicalSelection {
     snapshotGeneration: number;
@@ -174,6 +194,35 @@ interface NativeEndpoints {
     anchorOffset: number;
     focusNode: Node;
     focusOffset: number;
+}
+
+/**
+ * F-P3-01: the result of the ownership gate an editing or keyboard intent must pass before an event is intercepted.
+ *
+ * The inherited `ownsCaret()` answered true on a retained canonical selection alone, which let a keyboard event mutate
+ * the document while the caret the user was actually looking at belonged to something else, or to nothing at all. The
+ * gate now establishes all of the following, and reports which of them failed:
+ *
+ *   - current session and projection availability;
+ *   - current native selection ownership - the browser has endpoints, and both of them are inside the current projection;
+ *   - applicable event-target and focus ownership - where the event carries a target and where the document's focus is;
+ *   - valid snapshot and projection generations;
+ *   - exact canonical selection resolution - the native pair converted through the bridge and accepted by the engine.
+ *
+ * An outside or straddling native selection therefore never authorizes a document mutation, and the retained canonical
+ * selection is what the gate *produces*, never what it is proved by.
+ */
+export interface CaretOwnership {
+    ok: boolean;
+    /** The exact canonical selection the intent resolves to, when ownership holds. */
+    selection: CanonicalSelection | null;
+    diagnostic: InteractionDiagnostic | null;
+    /** `owned` / `foreign` / `stale` / `none` for the browser's own endpoints. */
+    nativeOwnership: string;
+    /** `owned` / `foreign` / `stale` / `not-applicable` for the event target, where it is a node at all. */
+    targetOwnership: string;
+    /** `owned` / `outside` / `unfocused` for the document's focus. */
+    focusOwnership: string;
 }
 
 /**
@@ -213,10 +262,14 @@ export class SelectionController {
     /** The engine calls the collapse-and-move step of one navigation delegated. */
     private moveEngineCalls = 0;
 
+    /** P.3 F-P3-02: set by the session when the projection becomes a controlled editing host. */
+    private inEditingContext = false;
+
     private counters: SelectionCounters = {
         eventsSeen: 0, selfEvents: 0, staleSelfEvents: 0, externalEvents: 0,
         captures: 0, captureRefusals: 0, restores: 0, restoreRefusals: 0,
         navigations: 0, navigationRefusals: 0, recoveries: 0,
+        ownershipRefusals: 0, unsupportedNavigation: 0,
     };
 
     /**
@@ -587,6 +640,147 @@ export class SelectionController {
     // ------------------------------------------------------------- WP5 navigation
 
     /**
+     * P.3: adopt the canonical selection a canonical transaction produced, and write it to the projection.
+     *
+     * This is the post-transaction half of the restoration contract, and it reuses the WP4 rules unchanged: the complete
+     * target selection is mapped and validated before the browser's selection is touched, the write uses `setBaseAndExtent`
+     * so a backward selection stays backward (amendment A04), and DOM node identity is not required to match the capture
+     * because the endpoints are re-derived from the projection now in force.
+     *
+     * The direction and collapsed-ness are the engine's own answer for the pair, taken from `createSelection`, so a
+     * `setMarks` result keeps the range the user had selected in the direction they selected it (contract §6) rather
+     * than a direction this layer inferred.
+     *
+     * A pair the bridge cannot resolve is reported as `unmappable` and leaves both the canonical selection and the
+     * browser's selection untouched. The caller then decides whether to clear the selection - it is the caller that knows
+     * whether the canonical result was applied, and only the caller may publish `playground.selectionUnmappable` (directive
+     * §3.3: never fabricate or silently relocate a caret).
+     */
+    adopt(anchor: DocumentPosition, focus: DocumentPosition): SelectionAdoption {
+        const authority = this.authority();
+        if (authority === null) {
+            this.counters.restoreRefusals += 1;
+            return {
+                ok: false,
+                status: 'refused',
+                selection: null,
+                diagnostic: this.fail('restore', 'both', 'projectionStale',
+                    'there is no projection in force to restore a post-transaction selection into').diagnostic,
+            };
+        }
+
+        const created = this.engine.createSelection(authority.snapshot, anchor, focus);
+        if (created.status !== 'ok' || created.selection === null) {
+            this.counters.restoreRefusals += 1;
+            return {
+                ok: false,
+                status: 'unmappable',
+                selection: null,
+                diagnostic: this.fail('restore', 'both', 'positionUnmappable',
+                    'the engine refused the post-transaction pair: ' + (created.diagnostics[0]?.code ?? created.status)).diagnostic,
+            };
+        }
+
+        const anchorDom = this.context.mapLogicalPosition(created.selection.anchor.container,
+            created.selection.anchor.offset, created.selection.anchor.affinity);
+        if (!anchorDom.ok) {
+            this.counters.restoreRefusals += 1;
+            return {
+                ok: false,
+                status: 'unmappable',
+                selection: null,
+                diagnostic: this.failFromBridge('restore', 'anchor', anchorDom).diagnostic,
+            };
+        }
+        const focusDom = this.context.mapLogicalPosition(created.selection.focus.container,
+            created.selection.focus.offset, created.selection.focus.affinity);
+        if (!focusDom.ok) {
+            this.counters.restoreRefusals += 1;
+            return {
+                ok: false,
+                status: 'unmappable',
+                selection: null,
+                diagnostic: this.failFromBridge('restore', 'focus', focusDom,
+                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls).diagnostic,
+            };
+        }
+
+        const view = this.document?.defaultView ?? null;
+        const native = view?.getSelection() ?? null;
+        if (native === null) {
+            this.counters.restoreRefusals += 1;
+            return {
+                ok: false,
+                status: 'refused',
+                selection: null,
+                diagnostic: this.fail('restore', 'both', 'staleNode',
+                    'the projection document exposes no selection to restore into').diagnostic,
+            };
+        }
+        try {
+            // R1-04: both endpoints are validated before the write, and `setBaseAndExtent` replaces the browser's
+            // selection outright, so `removeAllRanges` is not called first.
+            native.setBaseAndExtent(anchorDom.node, anchorDom.domOffset, focusDom.node, focusDom.domOffset);
+        } catch {
+            this.counters.restoreRefusals += 1;
+            // R1-04: the native selection the browser is left with is verified before canonical state is published, and
+            // the previous selection survives only while it is still valid.
+            if (!this.retainPreviousSelection()) {
+                return {
+                    ok: false,
+                    status: 'refused',
+                    selection: null,
+                    diagnostic: this.fail('restore', 'both', 'selectionStale',
+                        'the browser rejected the mapped endpoints and no valid selection remains: selection unavailable',
+                        anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls).diagnostic,
+                };
+            }
+            return {
+                ok: false,
+                status: 'refused',
+                selection: null,
+                diagnostic: this.fail('restore', 'both', 'positionUnmappable',
+                    'the browser rejected the mapped endpoints; the previous selection remains valid and is retained',
+                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls).diagnostic,
+            };
+        }
+
+        this.writeToken(anchorDom, focusDom);
+        const next: CanonicalSelection = {
+            snapshotGeneration: authority.snapshotGeneration,
+            projectionGeneration: authority.projectionGeneration,
+            anchor: created.selection.anchor,
+            focus: created.selection.focus,
+            direction: created.direction,
+            collapsed: created.collapsed,
+        };
+        this.current = next;
+        this.captureStatus = 'captured';
+        this.restoreStatus = 'restored';
+        // Both endpoints were mapped through the bridge; the engine call that made the pair is counted with them.
+        this.recordWork(anchorDom.steps + focusDom.steps,
+            anchorDom.delegatedCalls + focusDom.delegatedCalls + 1);
+        this.last = null;
+        this.counters.restores += 1;
+        return { ok: true, status: 'restored', selection: next, diagnostic: null };
+    }
+
+    /**
+     * P.3: retire the active canonical selection because a transaction left it unavailable.
+     *
+     * Directive §3.3: an applied result with an unmappable selection keeps the applied canonical result, clears the
+     * unavailable selection state and publishes `playground.selectionUnmappable`. Nothing is fabricated in its place, and
+     * the browser's own selection is deliberately not touched here - the caller re-projects first, and re-projection is
+     * what decides what the browser shows.
+     */
+    clearSelection(): void {
+        this.current = null;
+        this.captureStatus = 'none';
+    }
+
+    // ------------------------------------------------------------- WP5 navigation
+
+    /**
      * Apply one caret-navigation key. The engine's cursor is the only segmentation (WP5: no second Unicode algorithm),
      * and no document mutation command is dispatched.
      *
@@ -826,35 +1020,216 @@ export class SelectionController {
      * canonical selection of the current generation, or a native selection wholly inside the projection. A key pressed
      * while the page's caret belongs to something else (another element, or no caret at all) is left completely
      * alone, so the editor never swallows the page's own keyboard behaviour.
+     *
+     * P.3 supersedes two parts of that paragraph, and the supersession is recorded rather than silently applied:
+     *
+     *   - F-P3-01: the gate is no longer "a canonical selection of the current generation, or a native selection inside
+     *     the projection". It is the full `establishCaret()` gate, and a retained canonical selection is its output, not
+     *     its input.
+     *   - F-P3-02: within the owned editing context, an unsupported navigation key is cancelled as well as diagnosed.
+     *     Leaving Up/Down/Home/End uncancelled would let the browser move its own caret out from under the canonical
+     *     selection, which is the desync the paragraph above already refuses to allow for Left and Right. Home/End
+     *     remain deferred as *behaviour* - no visual-line approximation is introduced - while being owned as an *intent*.
+     *     "Within the owned editing context" is read literally: the cancellation is scoped to the period during which
+     *     the projection is a controlled editing host. Outside it the root is not contenteditable, no native caret
+     *     movement can desync a canonical selection from an editing surface, and swallowing Up or Home would take away
+     *     page keyboard behaviour the editor has no claim on - the P.2 posture the inherited coverage pins.
      */
     private readonly onKeyDown = (event: KeyboardEvent): void => {
-        const key = event.key;
-        if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'ArrowUp' && key !== 'ArrowDown'
-            && key !== 'Home' && key !== 'End') {
+        if (this.authority() === null) return;
+        // One authority per intent, decided by the published table rather than by which listener was attached first
+        // (F-P3-02). A key this handler does not own is left entirely alone here, whatever the other handler does with
+        // it.
+        const intent = keyIntentOf(event);
+        if (intent.owner !== INTENT_OWNER.navigation) return;
+        const caretOwned = intent.gesture === 'caretBackward' || intent.gesture === 'caretForward';
+        if (!caretOwned && !this.inEditingContext) return;
+        if (!this.establishCaret(event).ok) {
+            this.counters.ownershipRefusals += 1;
             return;
         }
-        if (this.authority() === null) return;
-        if (!this.ownsCaret()) return;
-        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        if (caretOwned) {
             event.preventDefault();
-            this.navigate(key, event.shiftKey);
+            this.navigate(intent.key, event.shiftKey);
+            return;
         }
+        // Owned, cancelled and diagnosed: the editing context keeps its native behaviour out of a caret it owns.
+        event.preventDefault();
+        this.counters.unsupportedNavigation += 1;
+        this.fail('navigate', 'both', 'navigationUnsupported', intent.reason);
     };
 
     /**
-     * Whether the caret the keyboard is acting on belongs to the editor.
+     * P.3 F-P3-02: record whether the projection is currently the editing context.
      *
-     * The controller owns it when it holds a canonical selection of the current generation, or when the browser's own
-     * selection is wholly inside the projection (a caret the user placed by clicking, which the controller has not
-     * captured yet). Anything else - no selection, a selection in another element, a selection straddling the
-     * projection - is not the editor's business.
+     * The session owns this flag (`setEditing` is the only thing that can make a projection an editing host); the
+     * controller only reads it, and only to decide whether an unsupported navigation key is owned enough to cancel.
      */
-    private ownsCaret(): boolean {
-        if (this.currentSelection() !== null) return true;
+    setEditingContext(inEditing: boolean): void {
+        this.inEditingContext = inEditing;
+    };
+
+    /**
+     * F-P3-01: establish that the event the caller is about to intercept acts on the editor's caret, and resolve the
+     * exact canonical selection it acts on.
+     *
+     * The order below is the requirement. Session and projection availability come first, because with no projection
+     * there is nothing to own. The browser's own endpoints come next: a retained canonical selection is never taken as
+     * evidence of ownership, so a keyboard or editing event cannot mutate the document while the caret the user is
+     * looking at belongs to another element, straddles the projection boundary, or does not exist. The event target and
+     * the document focus are qualified where they are applicable - a synthetic event dispatched at the document carries
+     * no node target, and a page whose focus is the body has no specific focus, and neither of those is a reason to
+     * refuse a caret the browser is genuinely showing inside the projection. Exact canonical resolution comes last,
+     * through the bridge and then the engine, so the selection the intent will dispatch with is proved rather than
+     * assumed.
+     */
+    establishCaret(event: Event | null): CaretOwnership {
+        const authority = this.authority();
+        if (authority === null) {
+            this.counters.ownershipRefusals += 1;
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'none',
+                targetOwnership: 'not-applicable',
+                focusOwnership: 'unfocused',
+                diagnostic: this.fail('ownership', 'both', 'projectionStale',
+                    'there is no projection in force whose caret an event could act on').diagnostic,
+            };
+        }
+
         const native = this.readNative();
-        if (native === null) return false;
-        return this.context.ownershipOf(native.anchorNode) === 'owned'
-            && this.context.ownershipOf(native.focusNode) === 'owned';
+        if (native === null) {
+            this.counters.ownershipRefusals += 1;
+            this.clearActiveSelection();
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'none',
+                targetOwnership: this.targetOwnershipOf(event),
+                focusOwnership: this.focusOwnership(),
+                diagnostic: this.fail('ownership', 'both', 'selectionStale',
+                    'the browser reports no selection endpoints, so no caret is owned').diagnostic,
+            };
+        }
+
+        const anchorOwnership = this.context.ownershipOf(native.anchorNode);
+        const focusNodeOwnership = this.context.ownershipOf(native.focusNode);
+        if (anchorOwnership === 'foreign' || focusNodeOwnership === 'foreign') {
+            this.counters.ownershipRefusals += 1;
+            // An outside or straddling native selection must not authorize a document mutation, and it retires the
+            // active canonical selection rather than being merged with it (P.2c-R1, preserved by P.3).
+            this.clearActiveSelection();
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'foreign',
+                targetOwnership: this.targetOwnershipOf(event),
+                focusOwnership: this.focusOwnership(),
+                diagnostic: this.fail('ownership', 'both', 'selectionOutsideProjection', anchorOwnership === focusNodeOwnership
+                    ? 'the selection is not wholly inside the editor projection'
+                    : 'the selection straddles the projection boundary').diagnostic,
+            };
+        }
+        if (anchorOwnership === 'stale' || focusNodeOwnership === 'stale') {
+            this.counters.ownershipRefusals += 1;
+            this.clearActiveSelection();
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'stale',
+                targetOwnership: this.targetOwnershipOf(event),
+                focusOwnership: this.focusOwnership(),
+                diagnostic: this.fail('ownership', 'both', 'staleNode',
+                    'a selection endpoint was stamped by a superseded projection').diagnostic,
+            };
+        }
+
+        const targetOwnership = this.targetOwnershipOf(event);
+        if (targetOwnership === 'foreign' || targetOwnership === 'stale') {
+            this.counters.ownershipRefusals += 1;
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'owned',
+                targetOwnership,
+                focusOwnership: this.focusOwnership(),
+                diagnostic: this.fail('ownership', 'both', 'outsideProjection',
+                    'the event is targeted at a node that does not belong to the current projection').diagnostic,
+            };
+        }
+        if (this.focusOwnership() === 'outside') {
+            this.counters.ownershipRefusals += 1;
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'owned',
+                targetOwnership,
+                focusOwnership: 'outside',
+                diagnostic: this.fail('ownership', 'both', 'outsideProjection',
+                    'the document\'s focus is on an element outside the projection').diagnostic,
+            };
+        }
+
+        const captured = this.captureOnce();
+        if (!captured.ok || captured.selection === null) {
+            this.counters.ownershipRefusals += 1;
+            return {
+                ok: false,
+                selection: null,
+                nativeOwnership: 'owned',
+                targetOwnership,
+                focusOwnership: 'owned',
+                diagnostic: captured.diagnostic,
+            };
+        }
+        return {
+            ok: true,
+            selection: captured.selection,
+            nativeOwnership: 'owned',
+            targetOwnership,
+            focusOwnership: 'owned',
+            diagnostic: null,
+        };
+    }
+
+    /**
+     * Who owns the node an event was targeted at.
+     *
+     * `not-applicable` is a real answer and not a pass: an event dispatched directly at the document, or a `selectionchange`
+     * which is only ever delivered on the document, carries no node to qualify. It is reported so a caller can see that
+     * the target check contributed nothing to the decision rather than assuming it succeeded.
+     *
+     * P.3 widens that answer to the page's own body and root element. A keyboard event whose target is the page rather
+     * than an element is what a browser produces when nothing specific has focus, and it is the shape the inherited
+     * coverage dispatches; calling it "foreign" would refuse every caret the browser is genuinely showing inside the
+     * projection. Whether the keyboard is acting on a *specific* outside element is the separate question `focusOwnership`
+     * answers, so nothing is let through by this widening that the focus check would otherwise catch.
+     */
+    private targetOwnershipOf(event: Event | null): string {
+        if (event === null) return 'not-applicable';
+        const target = event.target;
+        if (target === null || !(target instanceof Node)) return 'not-applicable';
+        const document = this.document;
+        if (document !== null && (target === document || target === document.documentElement || target === document.body)) {
+            return 'not-applicable';
+        }
+        return this.context.ownershipOf(target);
+    }
+
+    /**
+     * Who owns the document's current focus.
+     *
+     * `unfocused` covers a page with no focus or a focus on the root element itself, which is the state a non-editable
+     * page is in and is not a refusal. `outside` is a refusal: the keyboard is acting on a specific element that is
+     * not part of the projection, so the editor has no business intercepting the key.
+     */
+    private focusOwnership(): string {
+        const document = this.document;
+        if (document === null) return 'unfocused';
+        const active = document.activeElement;
+        if (active === null || active === document.body || active === document.documentElement) return 'unfocused';
+        return this.context.ownershipOf(active) === 'owned' ? 'owned' : 'outside';
     }
 
     /**

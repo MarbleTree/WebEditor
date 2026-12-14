@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.9 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20**)
+**Revision:** 1.11 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -39,6 +39,13 @@ The session installs listeners in this order and relies on it:
 A **reentrancy guard** is held for the whole dispatch: while it is held, `selectionchange`, `beforeinput`, `input` and
 mutation observation are classified `ignored` with reason `playground.reentrant`, so the session's own rendering and
 selection restoration cannot be mistaken for user intent.
+
+> **Superseded by §22 (F-P3-02, 2026-12-18).** Listener *installation* order is not the mechanism that prevents duplicate
+> dispatch, and a guard held only for the synchronous duration of a dispatch cannot classify a delayed, duplicated or
+> coalesced browser event at all — by the time such an event arrives the guard has been released. §22.2 replaces this
+> paragraph with the authoritative policy: one named **primary authority** per editing intent, an explicit primary/secondary
+> classification on every event that reaches a handler, and a bounded generation-qualified intent slot. The reason code
+> `playground.reentrant` is unchanged and is still what a suppressed secondary event reports.
 
 ## 3. Browser event support and refusal matrix
 
@@ -90,6 +97,12 @@ An `input` event is never a source of document content. It is only ever an obser
 | `Escape` | ignored | Clears modifier tracking state only. |
 | Modifier-only keys (`Shift`, `Alt`, `Control`, `Meta`, `CapsLock`) | ignored | Tracked for intent resolution only. |
 | `AltGr`/`Alt` + character sequences | refused | Composition-adjacent; see §6. |
+
+> **Two rows of this table are superseded by §22.3 (F-P3-02, 2026-12-18).** `Home` / `End` are **deferred**, not supported,
+> for P.3: the row above describes the full P.2–P.4 contract, and §22.3 records that P.3 refuses them by name with
+> `playground.navigationUnsupported` rather than approximating a visual-line boundary with a logical container boundary. `Tab`
+> is likewise **deferred** for P.3 (§22.3): no literal tab character is inserted, because no accepted `tab` inline coverage
+> exists in the Playground profile. The remaining rows stand unchanged.
 
 ### 3.4 `selectionchange`
 
@@ -255,6 +268,12 @@ The Playground projection is **not** an uncontrolled editing host. Under the pol
   `beforeinput` observation only.
 * In either case, the DOM is never read as a source of document content, and any DOM change the session did not itself
   produce is recovered by re-projection from the authoritative snapshot.
+
+> **Resolved by §22.1 (2026-12-18).** P.3 chooses the first branch: the Playground projection becomes a **controlled**
+> `contenteditable` host while editing is enabled. Native editing capability is an *input mechanism*, not document
+> authority — every editor-owned mutation intent is cancelled before the browser can act, and the canonical command is
+> dispatched from the observed intent instead. The second branch is not implemented and no synthetic caret exists. The
+> third bullet is unchanged and is what makes recovery from a non-cancelable native mutation possible.
 
 ## 10. Refusal code vocabulary
 
@@ -711,3 +730,217 @@ concern bridge accounting rather than interaction rules, and are recorded in `WE
 15 and in `milestones/WE-M1.4-P-VerificationPlan.md` §§16.4, 16.8.
 
 **P.3, P.4, WE-M1.5 and WE-M1.6 remain unauthorized for implementation.** This section authorizes P.3 *planning* only.
+## 22. WE-M1.4-P.3 interactive editing contract (2026-12-18)
+
+`milestones/WE-M1.4-P.3-Directive.md` authorizes P.3 implementation and resolves the two interaction findings §21 carried
+forward. This section is the normative statement of the interactive behaviour the Playground browser layer implements.
+**No rule in §19 or §20 is withdrawn.** Where this section narrows an older rule it says so and names it; the three places
+it does are §2's reentrancy paragraph, the §3.3 `Home`/`End` and `Tab` rows, and the §9 open question, each marked in place
+above.
+
+### 22.1 Controlled editing host (Q-P01 resolved, directive §3.1)
+
+While editing is enabled the Playground projection is a `contenteditable` host. The attribute is written to the **off-page**
+session root before the bridge attaches its mutation observer, and the non-editing state is expressed as **absence** of the
+attribute rather than `contenteditable="false"` — writing it on-page after attachment would record the session's own
+configuration as an unexpected native mutation and invalidate the projection generation.
+
+Native editing capability is an input mechanism, not document authority. For every editing intent the layer performs this
+sequence and no other:
+
+1. observe the browser's editing intent;
+2. establish current ownership (§22.4);
+3. resolve the exact canonical selection (§22.4);
+4. cancel the native mutation (§22.2);
+5. construct an accepted canonical command;
+6. dispatch it through one session-level transaction path (§22.5);
+7. adopt the accepted result;
+8. re-project and restore the selection.
+
+`document.execCommand` is not used. No edited DOM is imported as document content. No parallel document model exists.
+
+### 22.2 Event authority and cancellation (F-P3-02, directive §2.2)
+
+**One authoritative event path per editing intent.** Listener registration order is not a mechanism and is not relied on.
+Every event that reaches a handler is classified **primary** or **secondary** for its intent before anything else happens.
+
+| Event | Primary authority | Cancel before dispatch |
+|---|---|---|
+| Ordinary text insertion | `beforeinput` | yes |
+| Backspace and Delete | `keydown` | yes |
+| Enter | `keydown` | yes |
+| Left/Right and Shift navigation | `keydown` | yes, including on a typed refusal |
+| Copy, cut and paste | `copy` / `cut` / `paste` | yes |
+| Formatting | explicit toolbar command | n/a — no browser event |
+| Unexpected native mutation | `input` and mutation observation | cancel when cancelable |
+
+Rules an implementation must satisfy:
+
+| # | Rule |
+|---|---|
+| X-01 | An editor-owned **supported** mutation intent cancels its cancelable event before dispatching. |
+| X-02 | An editor-owned **unsupported** mutation intent cancels its cancelable event too. Refusal never leaves native editing as a fallback. |
+| X-03 | A non-cancelable unexpected mutation, or an `input` event the session did not itself author, is a **recovery condition** (§22.8), never a dispatch path and never a source of content. |
+| X-04 | A **secondary** event for an intent already dispatched is suppressed and reported `playground.reentrant`; it cannot cause a second canonical mutation. |
+| X-05 | A secondary event that is **not** recognisable as a duplicate of the last dispatched intent is treated as an unexpected native mutation and recovered (§22.8). It is never dispatched. |
+| X-06 | Duplicate suppression uses a bounded **intent slot** keyed on `{gesture, dispatch epoch, snapshot generation, projection generation}` plus an explicit primary/secondary classification. The epoch is advanced by every dispatch, so a later keystroke in the same generation is recognisable as a new intent while a delayed duplicate of the previous one is not. A boolean guard held only for the synchronous duration of a dispatch is explicitly insufficient (this is what supersedes §2's paragraph). |
+| X-07 | Outside the editor nothing is intercepted: unrelated keyboard, navigation and clipboard events keep native behaviour and produce no editor diagnostic. |
+
+### 22.3 Deferred navigation and text keys (directive §5.3, §2.2)
+
+| Key | P.3 disposition |
+|---|---|
+| Left / Right, Shift variants | supported through the accepted canonical navigation path; native default cancelled, **including when the navigation is then refused** |
+| Up / Down, word and page navigation, visual-line movement | refused by name with `playground.navigationUnsupported` and **cancelled inside the owned editing context** |
+| `Home` / `End` | **deferred for P.3** — refused by name, not approximated against a visual line |
+| `Tab` | **deferred for P.3** — no literal tab character is inserted |
+| Shift+Enter | **deferred** — no soft-break insertion |
+| `Ctrl`/`Meta` + `Z` / `Y`, `beforeinput` `historyUndo` / `historyRedo` | refused with `playground.historyUnsupported` and cancelled |
+
+**Narrowing of S-17 (recorded, not withdrawn).** S-17 states that a refused navigation key's default browser behaviour is
+not suppressed. That remains true **outside** the owned editing context. Inside it, an editor-owned unsupported navigation
+key is diagnosed **and cancelled**: allowing the native caret move would desynchronize the browser caret from the canonical
+selection the layer has already established ownership of, which is the same desynchronization the Left/Right exception
+§21/F-P3-02 recorded as deliberate and accepted. The scope is therefore the owning condition, not the key: the layer
+carries an explicit editing-context flag, sets it when editing is enabled, and cancels only while it is set. With editing
+off, the P.2c behaviour — refusal by name, native behaviour preserved — is unchanged and is still what the inherited
+P.2c assertion verifies.
+
+### 22.4 Ownership gate (F-P3-01, directive §2.1)
+
+An existing canonical selection alone **never** establishes ownership of a keyboard or editing event. Before intercepting,
+the layer must establish all of:
+
+| # | Check | Failure |
+|---|---|---|
+| O-1 | A session and a current projection exist and are attached. | no interception; the event is left native |
+| O-2 | The browser has a native selection and both of its endpoints are inside the current projection. | `playground.selectionOutsideProjection`; no mutation |
+| O-3 | The retained canonical selection is qualified by the **current** snapshot and projection generations. | `playground.selectionStale`; no mutation |
+| O-4 | The event target and current focus are owned by the editor, or are the document/body (which is not a foreign claim). | no interception; the event is left native |
+| O-5 | The native endpoints resolve **exactly** to canonical positions through the accepted mapping surface. | `playground.positionUnmappable`; no mutation, no relocation |
+
+A native selection **outside** the projection or **straddling** its boundary never authorizes a document mutation. The
+P.2c-R1 rule that an outside native selection clears active canonical selection ownership is **not** weakened by anything
+in P.3, including the toolbar command target (§22.6).
+
+Establishing caret ownership resolves the native caret through the capture path, so a key press that passes the gate costs
+exactly one capture. The inherited P.2c counter assertion was updated for that reason and the behaviour it guards — a
+delayed self-generated `selectionchange` adding nothing further — is still verified.
+
+### 22.5 Canonical transaction dispatch and post-transaction selection (directive §3.2, §3.3)
+
+One session-level dispatcher consumes the published canonical engine APIs and uses exactly the seven existing command
+kinds: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`.
+`applyTransaction` is called **exactly once** for an accepted editing intent. No speculative document mutation and no
+intermediate snapshot may become authoritative.
+
+| Outcome | Required behaviour |
+|---|---|
+| Applied | Adopt the accepted result snapshot; advance the snapshot generation; prepare and publish the corresponding projection; map the selection through the accepted mapping APIs; restore the resulting canonical selection. |
+| No-change | Preserve snapshot identity and a valid selection; do not rebuild the projection. |
+| Refused | Preserve the origin snapshot; preserve the previous selection only while valid, or safely restore it; publish a bounded typed diagnostic; **never** fall back to native editing. |
+| Applied, selection unmappable | Keep the applied canonical result; clear unavailable selection state; publish `playground.selectionUnmappable`; never fabricate or silently relocate a caret. |
+| Applied, projection failed | Keep canonical and displayed state explicitly distinguished; publish `playground.projectionFailed`; enter a safe non-editable state until a projection recovers; do not continue editing against a stale projection; do not silently roll back an accepted canonical result. |
+
+**Affinity is supplied inside the position, not only as an option.** The accepted mapping engine replays an insert step using
+the affinity carried by the *supplied* position, and `mapPosition`'s `affinity` option labels only the returned position.
+A caret captured at the end of a nonempty container resolves `upstream` under B-19, so a dispatcher that passed the
+original position with an option-only affinity would leave the caret **before** the text it just inserted. The P.3 dispatcher
+therefore constructs the supplied position with the §6 policy affinity for the command kind in force. This is a browser-layer
+correction; the engine and its mapping rules are unchanged.
+
+`splitBlock` carries a session-authored `newId` from a deterministic, bounded, session-local allocation (`we-p3-` plus a
+monotonic identity sequence, collision-checked against the published query surface, bounded by an attempt limit). No random
+or timestamp-derived authored identity exists.
+
+### 22.6 Formatting command path and the transient command target (directive §6, §7.2)
+
+Formatting is an **explicit toolbar command path**, not a keyboard or `beforeinput` path. For a valid noncollapsed selection
+the layer applies and removes marks through `setMarks` and `clearMarks`, preserving unrelated marks, anchor, focus,
+selection direction and authored text, then re-projects and restores the range. Toggle semantics are decided from **accepted
+snapshot queries**, never from rendered CSS. Payload marks (`color`, `highlight`, `link`) use validated payloads inside the
+existing canonical representation and the existing URI safety policy; a payload-less command may only *remove* those kinds.
+Formatting over a collapsed or unavailable selection is refused with a typed code, and the dispatcher retains that refusal as
+a backstop even when a toolbar control should have disabled itself.
+
+A control that needs focus (hyperlink entry, colour selection) captures an **explicitly owned, bounded command-target
+selection** on pointer-down, qualifies it by snapshot and projection generation, revalidates it immediately before dispatch,
+rejects a stale or invalid target, and releases it after completion, cancellation, unrelated document replacement or disposal.
+It is a transient command target, **not** a second active editor selection: the editing host never consults it, so an
+unrelated keyboard event cannot consume it.
+
+Toolbar state (`enabled`/`disabled`, `applied`, `not-applied`, `mixed`, `unavailable`) is derived from canonical selection
+content under the applicable projection allowance. When inspection cannot complete within that allowance the state is
+reported **`unavailable`**, which is a distinct value from `mixed`.
+
+### 22.7 Clipboard (directive §8, §8.4)
+
+Clipboard events are authoritative for copy, cut and paste; secondary browser events for the same intent are suppressed
+under X-04. Clipboard text is constructed from **canonical document content**, never from `innerHTML` or uncontrolled DOM
+selection text. Cut writes the clipboard representation successfully **before** dispatching `deleteSelection`; a failed write
+means no deletion. A canonical refusal after a successful write leaves the document intact and is reported as a refusal —
+clipboard and document state are **not** claimed to be externally atomic.
+
+| Payload | Disposition |
+|---|---|
+| Plain text, single line | supported (`insertText` at a collapsed caret, `replaceSelection` over a selection) |
+| HTML plus plain text | the plain-text representation is used |
+| HTML without plain text | refused — `playground.clipboardFormatUnsupported` |
+| Multiline text | refused — `playground.clipboardMultilineUnsupported` |
+| Images and files | refused — `playground.clipboardFormatUnsupported` |
+| Empty text | no-change, including when a noncollapsed selection exists |
+| Unsupported or oversized content | typed refusal |
+
+No clipboard HTML is parsed or injected in P.3 and pasted text is never silently truncated. Format detection, content
+conversion and canonical dispatch remain logically separated so that future rich-text support can convert supported
+external representations into canonical DJSON content without re-opening this contract (recorded as a high-priority product
+requirement in `WE-FUNCTIONAL-PARITY.md`, not implemented here).
+
+### 22.8 Composition, native history and unexpected DOM mutation (directive §9)
+
+IME composition is deferred: `compositionstart` and any input path reporting `isComposing` are refused with
+`playground.compositionUnsupported`, cancelable events are cancelled, and the projection is recovered from the accepted
+canonical snapshot. Composition DOM text is never imported. Ordinary Unicode editing support does **not** imply full
+Korean, Japanese or Chinese IME support.
+
+Native browser formatting mutations (`formatText*` input types) and native undo/redo are refused and cancelled; undo/redo
+remains WE-M1.5 scope.
+
+Generation-wide integrity verification and continuous observation are **not** suspended because editing is enabled.
+Controlled rendering remains distinguishable from unauthorized native mutation. For a non-cancelable input or an unexpected
+DOM change: the DOM content is never adopted; the accepted canonical snapshot is re-projected; the selection is revalidated
+before restoration and cleared if restoration is unavailable; and a bounded `playground.domMutationRecovered` diagnostic is
+published. Recovery is **lazy** by design — the observer records that a mutation occurred and the recorded state is drained
+at the next coordinate-sensitive operation — so a test or a user action must provoke such an operation to see the projection
+return.
+
+### 22.9 Vocabulary added by P.3
+
+Twelve `playground.*` codes become reachable in P.3. All were already declared in §10's vocabulary; none is new to the
+contract, and the engine's own codes are neither redefined nor reused.
+
+| Code | Emitted by |
+|---|---|
+| `inputTypeUnknown` | a `beforeinput` whose `inputType` is outside the reviewed matrix |
+| `intentUnsupported` | a recognized intent with no accepted single-command representation, including formatting over a collapsed selection |
+| `markUnsupported` | a toolbar path targeting a deferred mark kind, an out-of-palette colour, or an unsafe link target |
+| `historyUnsupported` | native undo/redo on either the `keydown` or the `beforeinput` path |
+| `compositionUnsupported` | IME composition detection |
+| `clipboardFormatUnsupported` | a clipboard payload with no plain-text representation |
+| `clipboardMultilineUnsupported` | a multiline paste |
+| `selectionUnmappable` | an applied result whose selection could not be mapped |
+| `selectionOutsideProjection` | an outside or straddling native selection at the ownership gate |
+| `domMutationRecovered` | an unexpected DOM mutation or non-cancelable native input, recovered |
+| `projectionFailed` | an applied result whose projection was refused |
+| `reentrant` | a secondary event for an intent already dispatched |
+
+Codes reused unchanged from earlier milestones: `selectionStale`, `navigationUnsupported`, `positionUnmappable`,
+`invalidPosition`, `outsideProjection`, `staleNode`, `projectionStale`, `oversizeProjection`.
+
+### 22.10 What P.3 does not do
+
+No canonical engine or upstream DJSON specification change. No rich-text clipboard import or export and no HTML-to-DJSON
+converter. No pending typing marks, browser-only formatting state or hidden mark inheritance. No full IME composition.
+No undo/redo or transaction history. No font family, font size or paragraph alignment authoring. No heading conversion,
+list, image or table authoring. No visual-line or advanced navigation, no pagination. No incremental rendering redesign.
+No production editor integration and no replacement of the v1 editor. **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**

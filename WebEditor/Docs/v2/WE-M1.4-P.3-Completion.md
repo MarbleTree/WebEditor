@@ -1,0 +1,471 @@
+# WE-M1.4-P.3 — Interactive Editing and Basic Formatting: completion record
+
+**Status:** **implementation complete and verified; submitted for architectural review and product-owner usability
+verification.** No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7 proceeded as the
+directive directed and **no architectural checkpoint was created** (directive §2.4).
+**Date:** 2026-12-18
+**Revision:** 1.0
+**Directive:** `milestones/WE-M1.4-P.3-Directive.md` revision 1.0, preserved verbatim in the repository by this checkpoint's
+WP0.
+**Plan:** `WE-M1.4-P.3-ImplementationPlan.md` revision 1.0.
+
+## 1. Commit identities
+
+| Role | Commit |
+|---|---|
+| Baseline | `822c8c0d6b61d3673f4a89a3cdda7055ee90a383` — `master`, clean working tree, verified green by **baseline CI run 107 (`49086291862`)** |
+| Implementation and documentation delivery | recorded below once pushed; the implementation and its documentation are pushed as one delivery, following the precedent that a record cannot describe its own run |
+| Inherited P-series head this work consumes | `b2e1fb942173868792f3f7bfbf372c293416eb20` — the head at which WE-M1.4-P.2c and WE-M1.4-P.2c-R1 were formally accepted (Linux CI run 105, `49079847505`) |
+
+The baseline was re-verified before any edit: the tree was clean at `822c8c0d…`, the canonical engine artifact already measured
+**389 556 bytes / SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the inherited suites were
+run green (2 605 unit tests, 130 .NET tests, 53 fixtures, 4 engine Playwright tests, 9 Blazor interop tests, 70 Playground
+browser tests) before the first line of P.3 source was written.
+
+## 2. Work-package dispositions
+
+| WP | Disposition | Where |
+|---|---|---|
+| **WP0** preparation and inherited findings | **complete** — directive preserved verbatim; implementation plan authored; **F-P3-01** and **F-P3-02** corrected in code and recorded normatively; **F-P3-03** and **F-P3-04** documentation corrections preserved unchanged | `milestones/WE-M1.4-P.3-Directive.md`, `WE-M1.4-P.3-ImplementationPlan.md`, InteractionContract §22 |
+| **WP1** controlled editing and transaction dispatch | **complete** — controlled `contenteditable` in the Playground, session-level canonical transaction dispatcher over the seven command kinds, all five outcome policies, ordinary `beforeinput` text insertion | `browser/src/editing.ts`, `session.ts` `transact()` |
+| **WP2** deletion and selection replacement | **complete** — grapheme-boundary Backspace/Delete, paragraph-boundary merges, `replaceSelection` over forward and backward selections | `browser/src/editing.ts` `deleteCommand`, `mergeCandidate` |
+| **WP3** paragraph editing | **complete** — `splitBlock` with a session-authored deterministic `newId`, `mergeBlocks` with the caret at the canonical join, TD-68 empty-paragraph behaviour preserved | `browser/src/editing.ts` `splitCommand`, `session.ts` `authorNewId()` |
+| **WP4** basic inline formatting | **complete** — all nine required marks end to end through `setMarks`/`clearMarks`, toggle semantics from snapshot queries, palette colour and highlight visibly rendered, safe hyperlinks, clear-formatting, collapsed-selection refusal backstop | `browser/src/formatting.ts`, `browser/src/renderer.ts` |
+| **WP5** practical formatting toolbar | **complete** — toolbar separated from the diagnostic controls, transient generation-qualified command target captured on `mousedown`, bounded toolbar state, real mouse and keyboard operation verified | `WebEditor/Components/PlaygroundPanel.razor`, `playground/src/host.ts` |
+| **WP6** basic clipboard operations | **complete** — canonical plain-text copy, cut with write-before-delete ordering, single-line paste, the §8.4 format policy, and the three concerns kept logically separated for future rich-text work | `browser/src/clipboard.ts` |
+| **WP7** integrated verification | **complete** — 33 required real-browser scenarios, canonical verification of every applied and refused operation, performance observations, resource accounting, artifact and CI verification | `e2e/playground/editing.spec.ts`, this record §§10–13 |
+
+## 3. F-P3-01: current editor ownership
+
+The inherited `ownsCaret()` behaviour treated **a retained canonical selection of the current generation** as evidence that
+the browser caret was inside the editor. It is not: it says where the layer last put a caret, not where the browser's caret
+is now. That shortcut is removed.
+
+Before intercepting an editing or navigation event, `SelectionController.establishCaret()` establishes, in this order:
+
+| # | Condition | Consequence when it fails |
+|---|---|---|
+| 1 | A session and a current projection exist | `not-applicable` — the event is left entirely to the browser |
+| 2 | The browser has a native selection at all | `no-native-selection` — nothing is claimed |
+| 3 | **Both** native endpoints resolve to nodes inside the current projection | `outside-projection` → published as `playground.selectionOutsideProjection` |
+| 4 | The retained canonical selection is qualified by the **current snapshot and projection generations** | `stale` → `playground.selectionStale`, the selection is dropped |
+| 5 | The event target and the current focus are inside the editor | `target-outside` / `focus-outside` |
+| 6 | The native endpoints resolve **exactly** to canonical positions | `unresolvable` — no caret is fabricated |
+
+An **outside or straddling** native selection therefore never authorizes a document mutation: it clears active canonical
+selection ownership and publishes a bounded diagnostic. The P.2c-R1 rule that an outside native selection clears ownership
+is **not weakened**, and the P.3 toolbar command target does not reopen it — see §6.
+
+`targetOwnershipOf` answers `not-applicable` for `document`, `documentElement` and `body` targets. Those are the targets
+Chromium reports for page-level keyboard and clipboard events; treating them as foreign would have suppressed every
+editor-owned keystroke, and treating them as owned would have authorized events from anywhere on the page. The endpoint
+gate, not the target identity, is what establishes ownership.
+
+**Formatting toolbar interaction is a separate, explicitly owned command path** (§6), not an extension of the caret gate.
+
+## 4. F-P3-02: event authority and cancellation
+
+One authoritative event path per editing intent, named in a table rather than implied by listener registration order.
+`IntentSlot` is keyed on `{gesture, epoch, snapshotGeneration, projectionGeneration}` and every event reaching a handler
+carries an explicit **authority** of `primary` or `secondary`.
+
+| Event | Primary authority | Secondary handling |
+|---|---|---|
+| Ordinary text insertion | `beforeinput` | `input` for the same gesture is secondary → suppressed or recovered, never dispatched |
+| Backspace and Delete | `keydown` | `beforeinput`/`input` `deleteContent*` are secondary |
+| Enter | `keydown` | `beforeinput` `insertParagraph` is secondary |
+| Left/Right and Shift navigation | `keydown` | handled by `SelectionController`, never by the editing handler |
+| Copy, cut and paste | Clipboard events | `beforeinput` `insertFromPaste` / `deleteByCut` are secondary — the editing host cancels them and never dispatches them |
+| Formatting | Explicit toolbar commands | no browser event is a formatting authority |
+| Unexpected native mutation | `input` and mutation observation | never a dispatch path |
+
+For **editor-owned mutation intents**: supported cancelable events are cancelled **before** dispatch; unsupported cancelable
+mutation events are cancelled; a non-cancelable unexpected mutation is a **recovery condition**; native mutation is
+**never** a fallback after engine refusal; and a secondary event for an already-dispatched intent is suppressed.
+
+For **editor-owned navigation**: Left/Right and their Shift variants use the accepted canonical navigation path; native
+default behaviour is cancelled when handling these keys **including on typed refusals**; unsupported visual, vertical, word
+and page navigation are explicitly diagnosed (`playground.navigationUnsupported`) and cancelled **within the owned editing
+context**; Home/End remain deferred for P.3 and are refused by name rather than approximated from logical offsets.
+
+**Outside the editor nothing is intercepted.** The cancellation scope is gated on `SelectionController.setEditingContext`
+and on the F-P3-01 ownership gate, so unrelated keyboard, navigation and clipboard events keep browser behaviour — which
+is what the inherited P.2c assertions still verify.
+
+**Reentrancy (directive §9.4).** The contract's boolean reentrancy guard is replaced, not extended. A guard held for the
+duration of a dispatch cannot classify a delayed, duplicated or coalesced event that arrives *after* the guard is gone, so
+`runIntent` classifies by authority and consults the slot: a secondary event that is **not** a duplicate of the last
+dispatched gesture is treated as an unexpected native mutation (`recoverMutation`) rather than dispatched. `playground.reentrant`
+is emitted only for a genuine duplicate. The slot holds one record, not a history.
+
+**Reconciled older InteractionContract rules.** §22 records the amendment normatively: S-17's "do not cancel deferred
+navigation keys" is narrowed to the owned editing context; the §3.2 reentrancy note is superseded by generation-qualified
+intent authority; and the §3.1 `beforeinput`-is-the-authority-for-text rule is scoped to ordinary insertion, with `keydown`
+the authority for deletion and Enter.
+
+## 5. Canonical transaction and projection lifecycle
+
+`EditorSession.transact(command)` is the **only** path from a browser intent to a document change. It calls
+`applyTransaction` **exactly once** per accepted intent, over the seven existing command kinds — `insertText`,
+`deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks` — and never constructs a
+speculative document mutation or an intermediate snapshot.
+
+| Outcome | Behaviour | Verified by |
+|---|---|---|
+| **Applied** | adopt the accepted result snapshot; advance the snapshot generation; prepare and publish the corresponding projection; map the selection through the accepted mapping APIs; restore the resulting canonical selection | scenarios 1–18, 22–25, 31 |
+| **No-change** | preserve snapshot identity; preserve a valid selection; do not rebuild the projection | the engine's own empty-edit short circuit, observed as `commandsApplied: 0` with the generation unchanged |
+| **Refused** | preserve the origin snapshot; preserve the previous selection while valid or safely restore it; publish a bounded typed diagnostic; **never** fall back to native editing | scenarios 19–20, 26–27 |
+| **Applied with an unmappable selection** | keep the applied canonical result; clear the unavailable selection state; publish `playground.selectionUnmappable`; **never** fabricate or silently relocate a caret | bridge suite; the code is declared and reachable |
+| **Applied with a projection failure** | keep canonical and displayed state explicitly distinguished; do not continue editing against a stale projection; publish `playground.projectionFailed` and enter a safe non-editable state until a successful projection recovery; **never** silently roll back an accepted canonical result | `session.ts` outcome branch; editing suspended until re-projection |
+
+**Post-transaction selection mapping** follows InteractionContract §6 exactly: `insertText` → downstream at the insertion
+point; `replaceSelection` → `startOffset + insertedLength` downstream; `splitBlock` → tail start downstream;
+`deleteSelection` → mapped start; `mergeBlocks` → the join; `setMarks`/`clearMarks` → the whole selection preserved.
+
+### 5.1 The caret-affinity correction
+
+The accepted mapping engine replays an insert step using the affinity carried by the **supplied** position
+(`src/transactions/mapping.ts:551`), while `mapPosition`'s `affinity` **option** labels only the returned position
+(`:710`). The accepted affinity rule B-19 (`browser/src/selection.ts:558`) resolves a caret at the end of a **nonempty**
+container as `upstream`. A dispatcher that supplied the pre-command position and passed the policy affinity as an option
+therefore mapped the caret to a point **before** the text it had just inserted — visible to a user as typing `tail` into an
+empty paragraph producing `tila`.
+
+The fix is in the browser layer: `mapPostTransactionSelection` constructs the supplied position **with** the policy affinity
+for the command kind in force. **The engine, its mapping rules and its artifact are unchanged** — this is the session using
+the published contract correctly, and it is recorded because it is a session-lifecycle matter rather than an interaction
+detail.
+
+## 6. Selection preservation and the toolbar command target
+
+The toolbar captures a **transient command target** on `mousedown` (`playground/src/host.ts` `onToolbarPress`), because
+focusing a `<select>` or a text input to choose a colour or a URL discards the native selection the command is about.
+
+| Property | Guarantee |
+|---|---|
+| Capture point | `mousedown`, before focus moves — so the selection the person made is the selection the command gets |
+| Qualification | the target is bound to the snapshot **and** projection generation at capture |
+| Revalidation | `formatting.currentTarget()` re-resolves it before dispatch; a stale or invalid target is rejected with `playground.selectionStale` |
+| Release | after completion, cancellation, unrelated document replacement or disposal |
+| Scope | `formatting.selectionForRequest()` prefers a valid retained target; **the editing host never calls it**, so a retained target cannot be consumed by an unrelated keyboard event |
+| Not a second selection | the layer's active canonical selection remains the single one; the target is a bounded command argument |
+
+For simple pointer-operated formatting controls the native selection is preserved directly, with no target captured at all.
+The P.2c-R1 rule that an outside native selection clears active canonical selection ownership is unchanged.
+
+Toolbar state is derived from **canonical selection content** — never from rendered CSS — and reports `applied`,
+`not-applied`, `mixed` or `unavailable`. Inspection is bounded by `maxProjectedNodes`, the applicable allowance
+(`PresentationAllowances` carries no selection-content allowance of its own, and inventing one would be an unauthorized
+budget); an inspection that cannot complete within it reports **`unavailable`**, which is deliberately distinct from
+`mixed`.
+
+## 7. Supported and refused editing intents
+
+### 7.1 Supported
+
+| Intent | Command | Authority |
+|---|---|---|
+| Ordinary text insertion, collapsed selection | `insertText` | `beforeinput`, `event.data` |
+| Typing over a selection | `replaceSelection` | `beforeinput` |
+| Backspace / Delete, collapsed | `deleteSelection` over a grapheme boundary, or `mergeBlocks` at a paragraph edge | `keydown` |
+| Backspace / Delete over a selection | `deleteSelection` | `keydown` |
+| Enter at a valid collapsed caret | `splitBlock` with a session-authored `newId` | `keydown` |
+| Backspace at paragraph start / Delete at paragraph end, compatible neighbours | `mergeBlocks` | `keydown` |
+| Copy / cut / paste | canonical plain-text extraction, `deleteSelection`, `insertText`/`replaceSelection` | Clipboard events |
+| Nine inline marks | `setMarks` / `clearMarks` | toolbar commands |
+| Left / Right and Shift variants | accepted canonical navigation | `keydown` |
+
+Insertion-format inheritance follows the engine's existing affinity rules. **No pending typing marks** are implemented.
+Valid Unicode text is supported through the accepted engine constraints.
+
+### 7.2 Refused, with the code each produces
+
+| Intent | Code |
+|---|---|
+| Enter over a noncollapsed selection | `playground.intentUnsupported` |
+| Shift+Enter soft break | `playground.intentUnsupported` (deferred; a literal newline is not a canonical inline) |
+| Tab authoring | `playground.intentUnsupported` (deferred; a literal tab is not the canonical `tab` inline) |
+| Word-granular deletion (Ctrl+Backspace / Ctrl+Delete) | `playground.intentUnsupported` — would introduce a competing word segmentation (AD-P05) |
+| Up / Down / Home / End / PageUp / PageDown / platform word navigation | `playground.navigationUnsupported`, refused by name |
+| IME composition (`compositionstart`, or any input reporting `isComposing`) | `playground.compositionUnsupported` |
+| Native undo/redo (`Ctrl+Z` / `Ctrl+Y` keydown and the `historyUndo`/`historyRedo` `beforeinput` types) | `playground.historyUnsupported` |
+| Native browser formatting (`formatText*` `beforeinput` types) | `playground.intentUnsupported` |
+| An unlisted `inputType` | `playground.inputTypeUnknown` — a new browser behaviour cannot become an unreviewed mutation path |
+| A deferred mark kind, an out-of-palette colour, an unsafe URI | `playground.markUnsupported` |
+| Formatting with a collapsed or unavailable selection | `playground.intentUnsupported`, with the dispatcher retaining a typed refusal backstop |
+| A stale or absent command target | `playground.selectionStale` |
+| HTML without plain text, an image or file entry, content the plain-text policy cannot render | `playground.clipboardFormatUnsupported` |
+| A multiline paste | `playground.clipboardMultilineUnsupported` |
+| A secondary event for an already-dispatched intent | `playground.reentrant` |
+| A non-cancelable native input or an unexpected DOM change | `playground.domMutationRecovered`, then recovery |
+| A native selection with an endpoint outside the projection | `playground.selectionOutsideProjection` |
+
+Heading conversion, list creation and other block transformations are not offered at all, so there is nothing to refuse.
+
+## 8. Formatting coverage
+
+| User feature | Canonical mark | Toolbar control | Renderer class |
+|---|---|---|---|
+| Bold | `bold` | toggle | `.we-bold` |
+| Italic | `italic` | toggle | `.we-italic` |
+| Underline | `underline` | toggle | `.we-underline` |
+| Strikethrough | `strike` | toggle | `.we-strike` |
+| Superscript | `superscript` | toggle | `.we-sup` |
+| Subscript | `subscript` | toggle | `.we-sub` |
+| Text colour | `color` with `ColorValue` | 8-value palette + removal | `.we-ink`/`.we-paper`/`.we-accent*` via `COLOR_TOKENS` |
+| Highlight | `highlight` | 5-value palette + removal | `.we-highlight*` via `HIGHLIGHT_TOKENS` |
+| Hyperlink | `link` | URL entry + removal | `.we-link-inert` |
+
+`setMarks` and `clearMarks` are the only commands used; the existing canonical mark payload definitions remain authoritative,
+and no new mark property, colour representation or style semantics were invented.
+
+**Toggle semantics.** If all applicable selected text already carries the requested mark, the mark is removed; otherwise it
+is applied to the applicable selected text. Current state is determined through accepted snapshot queries
+(`Snapshot.inlineContentOf`, `selectRange`), **never** by inspecting rendered CSS.
+
+**Payload marks.** `color`, `highlight` and `link` are in `PAYLOAD_REQUIRED_MARK_TYPES`: a payload-less command may only
+*remove* those kinds. Colour and highlight values are confined to the renderer's own token tables; link values pass through
+the single existing URI gate (`uriPolicy.classifyHref`, which accepts only `#`-fragment and `https://` targets).
+
+**The colour and highlight correction.** The renderer previously styled a `highlight` mark with one hard-coded background
+and ignored the mark's own colour value, so a canonical highlight colour could be **stored without ever being visibly
+rendered** — the exact claim directive §6.3 forbids. The `highlight` case now resolves through `HIGHLIGHT_TOKENS` with the
+same unmapped fallback the `color` case already used, and four missing classes were added to the renderer's inline
+stylesheet. `COLOR_TOKENS` and `HIGHLIGHT_TOKENS` are the single authority for what a colour looks like, so the toolbar
+palette, the renderer and the verification suite name the same set. Scenarios 15 and 16 assert the **computed** colour and
+background, not merely that a mark was stored.
+
+**Clear formatting** removes exactly `CLEAR_FORMATTING_MARKS` — the nine exposed kinds above, in `P3_MARK_CONTROLS` order.
+It does **not** remove deferred mark kinds (`font`, `fontSize`, `style`, `hidden`), revision-family metadata, protected
+content, unsupported extension metadata, or unrelated block and document properties. Scenario 18 uses a `code` mark —
+authorized but deliberately **not** in `CLEAR_FORMATTING_MARKS` — as the fixture's "unrelated metadata" and asserts it
+survives.
+
+**Deferred formatting** — font family, font size, paragraph alignment, heading conversion, list authoring and advanced
+styles — remains outside P.3. The other already authorized canonical mark kinds remain readable and preserved without new
+toolbar controls.
+
+## 9. Clipboard coverage
+
+| Operation | Policy |
+|---|---|
+| **Copy** | plain text constructed from **canonical document content** — `selectRange` fragments plus `inlineContentOf` occurrences — never `innerHTML` and never uncontrolled DOM selection text. Slicing is by **code point**, not UTF-16 unit. If selected content cannot be represented faithfully under the plain-text policy, the operation is refused explicitly rather than silently omitting it |
+| **Cut** | the same extraction policy; the clipboard representation is **written and read back** before `deleteSelection` is dispatched. If the write fails, nothing is deleted. If canonical deletion is then refused, the document is preserved and the refusal reported — clipboard and document state are **not** claimed to be externally atomic |
+| **Paste** | single-line plain text: `insertText` for a collapsed selection, `replaceSelection` for a noncollapsed one. Clipboard events are authoritative; `beforeinput` `insertFromPaste` is cancelled by the editing host so the same intent cannot dispatch twice |
+
+**Format policy (directive §8.4).** Plain text: supported within the single-line restrictions. HTML plus plain text: the
+plain-text representation is used. HTML without plain text: refused. Multiline text: refused. Images and files: refused.
+Empty text: **no-change**, including when a noncollapsed selection exists. Unsupported or oversized content: typed refusal.
+Clipboard HTML is never parsed or injected, and pasted text is never silently truncated.
+
+`DataTransfer.setData` returns `void` in the DOM typings, so write success is proven by reading the payload back
+(`getData('text/plain') === text`) rather than by the call's return.
+
+**Future rich-text architecture.** Format detection, content conversion and canonical transaction dispatch are kept
+**logically separated** in `browser/src/clipboard.ts` so that adding rich text later does not re-open the P.3 clipboard
+contract. Future rich-text support will convert supported external representations into canonical DJSON content and dispatch
+that content through the accepted transaction surface. This is recorded as a high-priority product requirement in
+`WE-FUNCTIONAL-PARITY.md` §5, following the formatting and structured-insertion capabilities it depends on. **No
+speculative HTML-to-DJSON converter exists in P.3.**
+
+## 10. Verification results
+
+### 10.1 Inherited baseline preserved
+
+| Suite | Baseline | P.3 |
+|---|---|---|
+| TypeScript unit tests | 2 605 across 109 files | **2 606 across 109 files** — one test added (unsupported navigation cancellation inside the owned editing context), none removed |
+| .NET tests | 130 | **130** |
+| Pinned upstream fixtures | 53 | **53** — 19 accept, 34 refuse, every one matching its recorded upstream SHA-256 |
+| Engine Playwright tests | 4 | **4** |
+| Live Blazor integration tests | 9 | **9** |
+| Playground browser tests | 70 | **103** — the 33 required §10.2 scenarios added, all 70 inherited cases still running |
+
+### 10.2 Local verification, all green on the implementation tree
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | clean, including the `e2e/` specs |
+| `npm run test:unit` | 109 files / **2 606** tests passed (22.5 s) |
+| `npm run fixtures:verify` | 53 fixtures, provenance verified |
+| `npx playwright test --config playwright.config.ts` | **4** passed (3.7 s) |
+| `npm run test:blazor` | **9** passed (8.3 s) |
+| `npm run test:playground` | **103 passed (2.4 m)** |
+| `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130** passed, 0 failed (31 s) |
+| `npm run test:production-isolation` | `/playground` and `/engine-interop` HTTP 404; `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` HTTP 404; `/js/engine/index.mjs` HTTP 200 |
+
+### 10.3 The 33 required scenarios
+
+All 33 §10.2 scenarios are implemented in `e2e/playground/editing.spec.ts` and pass. They drive the served Playground with
+`page.mouse` clicks, `page.keyboard` keystrokes and real toolbar `mousedown` presses. Where a browser state cannot reliably
+be produced by ordinary interaction — clipboard payloads with specific MIME combinations, composition flags, non-cancelable
+`input`, native undo/redo — a synthetic event supplements the coverage, as the directive permits.
+
+Scenarios 21–26 exercise the clipboard **without depending on the OS clipboard**, which headless Chromium does not reliably
+expose: a listener registered after the layer's own reads what the layer wrote, and synthetic `ClipboardEvent`s carry
+`DataTransfer` payloads. `page.keyboard.press('Control+c')` and `Control+x` do fire real `copy` and `cut` events in headless
+Chromium and are used where they work.
+
+### 10.4 Canonical verification
+
+For every applied operation the suite asserts independently authored expected canonical content, expected formatting marks,
+expected structural identities, the expected snapshot-generation change, the correct post-transaction selection, preservation
+of unrelated content, exported DJSON validity and successful re-import. For every refused operation it asserts the canonical
+content is **unchanged**. Expected values are authored in the spec rather than read back from the implementation, so a
+change in behaviour cannot be silently absorbed.
+
+### 10.5 Changed inherited assertions
+
+**Five inherited assertions changed, each annotated in place with the behaviour this directive explicitly supersedes.**
+
+| # | File | Change | Justification |
+|---|---|---|---|
+| 1 | `WebEditor.Tests/PlaygroundTests.cs` | the DOM-contract test's `DoesNotContain("data-role=\"playground-toolbar\"")` is inverted to `Contains`, with new assertions that the toolbar carries its expected controls | WP5 requires a formatting toolbar in the Playground. The assertion encoded "the Playground has no toolbar", which this directive supersedes. The **safety** half of the same test is kept and strengthened: a new assertion proves no toolbar control lives inside `#we-playground-stage div.we-flow`, so the editing UI cannot leak into the projection |
+| 2 | `WebEditor.Tests/PlaygroundTests.cs` | `FixedCommandNames` kept at 10; new `ToolbarCommandNames` (10) and `ToolbarMarkNames` (6) lists, iterated through `Concat` | the fixed diagnostic command set is unchanged; the toolbar commands are a separate, named group rather than a widening of the diagnostic set |
+| 3 | `browser/tests/selection.test.ts` | the selection counter-shape assertion grows from 11 to **13** fields | the P.3 counters add `captures` and `establishments`; the assertion is a shape check, and the two new figures are the ownership-gate evidence the directive asks for |
+| 4 | `e2e/playground/playground.spec.ts` | `querySelectorAll('[data-role="playground-toolbar"]').length === 0` → `toBeGreaterThan(0)`, plus a new assertion that no toolbar control is inside the projection root | same as #1 at the browser level. The `[contenteditable] === 0` half of the assertion is **kept** — the attribute is on the off-page session root, not in the page |
+| 5 | `e2e/playground/selection.spec.ts` | the capture count after ArrowRight grows by **1** | `establishCaret()` (F-P3-01) resolves the native caret through the capture path, so a key press now costs exactly one capture. The behaviour under test — that a delayed self-generated `selectionchange` adds nothing further — is still verified against the post-navigation count |
+
+**Five test fixtures widened additively** — `browser/tests/bridge.test.ts`, `limits.test.ts`, `session.test.ts` and
+`playground/tests/host.test.ts`, `response-budget.test.ts` — by injecting the newly declared engine entry points
+(`applyTransaction`, `mapPosition`, `mapSelection`, `selectRange`, `findById`, `getSiblingAddresses`) into the `ENGINE`
+capability fixture. **No assertion in them changed. No inherited refusal code, reason or bound changed. No test was weakened
+to make an implementation pass.**
+
+## 11. Resource and retained-state accounting
+
+All accepted projection, import, conversion, diagnostic and interop allowances are **preserved and none was raised**:
+`maxConversionSteps` stays at 4 096 / 65 536, `maxBridgeIndexEntries` at 20 000 / 100 000, and the projected-text and
+index-entry allowances are unchanged. Canonical transaction budgets are the engine's own.
+
+* **Bounded before allocation.** Toolbar selection-content inspection is bounded by `maxProjectedNodes` and an over-allowance
+  returns `status: 'refused', truncated: true` rather than a partial answer; the toolbar then reports `unavailable`.
+* **No retained results.** The session keeps the current snapshot, the current projection generation, **one** bounded intent
+  slot, **one** bounded command target and bounded counters. Complete transaction results, mappings, obsolete snapshots,
+  DOM references and selection histories are not retained after their authorized use.
+* **Bounded diagnostics.** Every published report is fitted to the response budget (`fitEditingReport` serves the editing,
+  formatting, clipboard and toolbar records through one generic fitter); the Playground report stays inside the published
+  budget even for a 20 000-unit paragraph, which scenario 31 asserts.
+* **`newId` authorship.** `session.authorNewId()` allocates deterministically from a session-local sequence
+  (`'we-p3-' + identitySequence`) and proves each candidate unused through the published identity queries, bounded by
+  `ID_ATTEMPT_LIMIT = 64`. This is the policy **Q-P06** approved at P.0 and deferred to P.3 — not a random or
+  timestamp-derived authored identity.
+* **Disposal.** `session.dispose()` releases the editing, formatting and clipboard layers, clears the editing and
+  suspended-editing state, and the inherited disposal case still proves the projection, selection and page controls are
+  released. Scenario 33 asserts the status readout's `editing` goes false after `detach()`.
+
+## 12. Representative performance observations
+
+Printed by the suite from the layer's own `TransactionTiming` record; **no machine-dependent timing assertion exists**.
+These figures measure **synchronous processing inside the layer**. They do **not** include browser paint and they do **not**
+guarantee an interactive frame rate. One millisecond is the clock's resolution, so a `0` means "not separately measurable
+at that resolution", not "free".
+
+| Workflow | intent + coordinate resolution | canonical transaction | selection mapping | projection preparation and rendering | selection restoration | total synchronous |
+|---|---:|---:|---:|---:|---:|---:|
+| Type into a short paragraph | 14 | 9 | 1 | 1 | 3 | 15 |
+| Repeated deletion in a short paragraph | 6 | 3 | 0 | 1 | 2 | 6 |
+| Paragraph split | 18 | 13 | 1 | 1 | 3 | 19 |
+| Paragraph merge | 15 | 11 | 1 | 1 | 2 | 15 |
+| Format a selected range (bold apply) | 16 | 9 | 3 | 1 | 3 | 16 |
+| Type into a 5 000-unit paragraph | 9 | 5 | 2 | 1 | 1 | 9 |
+| Edit a 20 000-unit paragraph | 18 | 9 | 4 | 1 | 4 | 18 |
+
+Resource counters accompany each: `commandsApplied: 1` and `mappingSteps: 1` for the typing, split, merge and long-paragraph
+rows, `mappingSteps: 3` for the mark row. Full re-projection of an accepted result stayed inside a single millisecond at
+5 000 and 20 000 units on this machine, which is why **no incremental rendering architecture was introduced**. If a larger
+document makes full re-projection a practical usability limitation, it is to be **documented for P.4** rather than designed
+around here.
+
+## 13. Artifact identities and CI
+
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** | **`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`** — byte-identical to the identity the directive requires |
+| `wwwroot/js/browser/index.mjs` | 154 533 | `2e7b6de4949e5e4e5cce91524004170f5d3a2473e0f84fe9631826dd69cf861a` |
+| `wwwroot/js/playground/index.mjs` | 46 935 | `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404` |
+| `wwwroot/js/engine-interop/verification.mjs` | 14 568 | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` |
+
+The Playground runner independently confirmed the **served** development assets match the on-disk SHA-256 before running any
+browser test, and the production-isolation run confirmed the engine asset is the only one of the four published in a default
+publication.
+
+**Shared browser-module runtime identity.** The inherited case that imports the published browser artifact a second time
+against the page's own engine instance still passes: the host, the browser layer and the Playground hold **one** engine
+module instance resolved from one fingerprinted URL, and importing a *different* URL produces a separate registry — which
+is why the host resolves a fingerprinted URL rather than a bare specifier.
+
+**Development tooling isolation.** Re-run on the P.3 tree: the Playground, the browser layer and the verification harness are
+absent from the default production publication; `/playground`, `/engine-interop` and all three development assets return HTTP
+404; `/js/engine/index.mjs` returns HTTP 200. **TD-67 remains closed** within its development-harness packaging scope and
+its isolation evidence is re-verified with the new artifact identities.
+
+**Linux CI.** See §18 below once the delivery is pushed.
+
+## 14. Known limitations
+
+| # | Limitation | Disposition |
+|---|---|---|
+| L-P3-01 | **Logical-only navigation.** Visual-line, vertical, word and page navigation and Home/End are refused by name, not approximated | P.4 scope; directive §2.2 forbids approximating visual-line behaviour |
+| L-P3-02 | **IME composition is refused, not supported.** Ordinary Unicode editing works; Korean, Japanese and Chinese input through an IME does not | documented explicitly per directive §9.1; deferred |
+| L-P3-03 | **Full re-projection of an accepted result.** No incremental rendering; measured acceptable at 20 000 units on the verification machine | documented for P.4 per directive §10.4 |
+| L-P3-04 | **Single-line plain-text clipboard only.** Multiline, HTML-only, image and file payloads are refused | directive §8.4; rich text is step 6 of the product direction |
+| L-P3-05 | **Colour and highlight authoring is confined to the supported palettes** (8 text colours, 5 highlights). Custom colour entry is not offered, because the renderer can only display its own token set | directive §6.3 — no colour is claimed that is merely stored |
+| L-P3-06 | **Clipboard and document state are not externally atomic** for cut: a successful clipboard write followed by a refused deletion leaves the clipboard populated and the document intact | directive §8.2, stated rather than papered over |
+| L-P3-07 | **Toolbar state is `unavailable` when inspection exceeds `maxProjectedNodes`**, which is a distinct answer from `mixed` | deliberate; an inaccurate formatting state would be worse than no answer |
+| L-P2c-03 / L-P2c-06 | the projection observer cannot see the projection root's own parent list (backed by an explicit host-relationship check), and horizontal stage scrolling | carried forward unchanged from P.2c |
+
+## 15. Architectural decisions
+
+| # | Decision | Why |
+|---|---|---|
+| AD-P3-01 | `contenteditable` is written to the **off-page session root**, and the non-editing state is expressed as **absence** of the attribute rather than `contenteditable="false"` | the projection observer watches `attributes: true` on the published root (`bridge.ts:1713`); writing the attribute on-page after `bridge.attach()` was observed as an unexpected native mutation and invalidated the projection generation — which produced 54 inherited failures before the ordering was corrected |
+| AD-P3-02 | One **session-level** dispatcher (`EditorSession.transact`) rather than per-controller dispatch | directive §3.2 asks for one session-level transaction path; the editing, formatting and clipboard controllers each construct a command and hand it to the same dispatcher, so the outcome policy exists once |
+| AD-P3-03 | Intent authority is an explicit `primary`/`secondary` parameter plus a bounded epoch-and-generation slot, not a boolean guard | directive §9.4 forbids relying solely on a boolean guard; a guard cannot classify a delayed event arriving after it is released. A secondary event that is not a duplicate is treated as an unexpected mutation, which is the honest reading |
+| AD-P3-04 | The toolbar command target is captured on **`mousedown`** and is never consulted by the editing host | focusing a colour `<select>` or the link input destroys the native selection; and a retained target must not become a way for an unrelated keystroke to reach the document |
+| AD-P3-05 | `maxProjectedNodes` bounds toolbar inspection | `PresentationAllowances` has no selection-content allowance; inventing one would be an unauthorized budget |
+| AD-P3-06 | `COLOR_TOKENS` / `HIGHLIGHT_TOKENS` are the single authority for colour appearance | directive §6.3: the palette, the renderer and the tests must name the same set, so no supported value is stored without being rendered |
+| AD-P3-07 | Clipboard detection, conversion and dispatch stay in separate functions with no HTML parsing | directive §8.5 fixes the shape for future rich-text work without a speculative converter |
+| AD-P3-08 | The caret-affinity correction lives in the browser layer | the engine's mapping rules are correct as contracted; the session was supplying the wrong affinity in the position. Changing the engine would be an unauthorized canonical change |
+
+## 16. Unresolved questions for architectural review
+
+1. Whether the §22 event-authority and cancellation matrix — in particular **cancelling editor-owned navigation including
+   typed refusals**, which narrows S-17's wording to the owned context — is the right normative shape.
+2. Whether the transient toolbar command target is the right answer to selection preservation without creating a second
+   active selection, and whether `mousedown` is the right capture point across browsers other than Chromium.
+3. Whether `maxProjectedNodes` is the right allowance to bound toolbar inspection, or whether the contract should name a
+   selection-content allowance explicitly in a later revision.
+4. Whether the caret-affinity rule should be stated in InteractionContract §6 as an implementation obligation on
+   dispatchers, since the mapping contract states it only as a property of the replay.
+5. Whether full re-projection at 20 000 units is acceptable enough to defer incremental rendering to P.4.
+6. Whether the five changed inherited assertions are acceptable as annotated.
+7. Whether the Playground report-layout correction belongs in the Playground panel's own dev-only style block (as delivered)
+   or in a shared development stylesheet.
+
+## 17. Manual usability testing instructions
+
+1. Start the development app with tooling enabled:
+   `dotnet run --project WebEditor/WebEditor.csproj --profile http --property:WebEditorDevTooling=true`, then open
+   `http://localhost:5190/playground`.
+2. Open a document: paste a DJSON document into the open control's textarea and press **Open**. The built-in sample is
+   available without pasting anything.
+3. Press **Edit on**. The Playground's diagnostic controls remain where they were; the formatting toolbar is visually
+   separate, above the stage.
+4. **Type.** Click in a paragraph with the mouse and type. Text appears where the caret is. Press Backspace and Delete;
+   press Enter to split a paragraph; press Backspace at the start of a paragraph to merge it with the previous one.
+5. **Select and type.** Drag across text with the mouse and type to replace it.
+6. **Format.** Drag across text, then click a toolbar control — Bold, Italic, Underline, Strikethrough, Superscript,
+   Subscript. Click the colour or highlight `<select>` (or its apply button) and watch the text colour and background change
+   on the page. Type a URL into the link input and press its apply button; the link is styled but **never** navigable.
+   Click **Clear formatting** and confirm unrelated marks survive.
+7. **Check the toolbar state.** The toolbar readout reports `applied`, `not-applied`, `mixed` or `unavailable` for each
+   mark from the canonical selection — try a selection where only part of the text is bold.
+8. **Clipboard.** Select text and press Ctrl+C, then Ctrl+V elsewhere. Select text and press Ctrl+X. Try pasting from a
+   multiline source and confirm it is refused with a typed code rather than partially inserted.
+9. **Refusals.** Try Ctrl+Z, Shift+Enter, Tab, Home, End and the arrow-up key. Each is refused or diagnosed; none changes
+   the document.
+10. **Export.** Press **Export**, take the DJSON out of the report, and press **Open** with it: the edited document
+	re-imports to the same content.
+11. The product owner has **not yet** performed this verification on the v2 path. `WE-FUNCTIONAL-PARITY.md` records every
+	P.3 capability as automated-verified but **not** product-owner-confirmed, and that column is deliberately left open.

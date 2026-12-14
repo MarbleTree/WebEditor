@@ -10,15 +10,18 @@
 
 import { describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
-    createSelection, collapseSelection } from '../../src/index';
+    createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
+    findById, getSiblingAddresses } from '../../src/index';
 import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
 
 // The capability surface P.2c's engine proof requires (plan §11 PR-01, R1-05): only the entry points the browser
-// layer actually calls are claimed.
+// layer actually calls are claimed. P.3 extends the proof with the transaction, mapping, selection-content and
+// identity entry points its editing layer calls, so an engine missing any of them is still refused by name.
 const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
-    moveCursor, createSelection, collapseSelection };
+    moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
+    selectRange, findById, getSiblingAddresses };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',

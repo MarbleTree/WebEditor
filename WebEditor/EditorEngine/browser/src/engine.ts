@@ -11,11 +11,18 @@
 
 import type { DocumentModel } from '../../src/model/kinds';
 import type { LoadResult, MoveOptions, CollapseOptions } from '../../src/api';
+import type { LookupResult } from '../../src/identity/types';
+import type { AddressList } from '../../src/traversal/address';
+import type { SnapshotAddress } from '../../src/traversal/types';
 import type { SnapshotResult, Snapshot } from '../../src/snapshot/snapshot';
 import type {
-    PositionContextResult, PositionResult, SelectionResult,
+    PositionContextResult, PositionResult, SelectionResult, SelectionContentResult,
     DocumentPosition, DocumentSelection,
 } from '../../src/selection/types';
+import type {
+    TransactionCommand, TransactionOptions, TransactionResult, TransactionMapping,
+    MappedPositionResult, MappedSelectionResult,
+} from '../../src/transactions/types';
 
 export interface EngineModule {
     /** The published canonical boundary: parse, validate and build a model in one call. */
@@ -60,6 +67,34 @@ export interface EngineModule {
     /** Collapse a selection to one of its four documented endpoints, preserving affinity by default. */
     collapseSelection(snapshot: Snapshot, selection: DocumentSelection, target: string,
         options: CollapseOptions | null): PositionResult;
+
+    // P.3: the canonical transaction surface, the mapping surface that turns a pre-command coordinate into a post-command
+    // one, the selection-content enumeration the clipboard and toolbar-state paths read, and the two identity queries the
+    // session-authored `newId` needs. Every one of these is already exported by the pinned engine artifact, so this is a
+    // browser-layer declaration of an existing capability: the declarations are type-only, the shipped browser artifact
+    // still carries no engine import, and the engine bundle stays byte-identical (directive §1.2, §3.2).
+    /**
+     * Run one accepted transaction against a snapshot.
+     *
+     * The editing layer calls this exactly once per accepted editing intent (directive §3.2). The result's `mapping` is
+     * the only route from a pre-command coordinate to a post-command one (contract B-17).
+     */
+    applyTransaction(snapshot: Snapshot, commands: TransactionCommand[],
+        options: TransactionOptions | null): TransactionResult;
+    /** Map one pre-command position onto the transaction's result snapshot. */
+    mapPosition(mapping: TransactionMapping, position: DocumentPosition,
+        options: { affinity?: string | null } | null): MappedPositionResult;
+    /** Map a pre-command selection onto the transaction's result snapshot, keeping anchor and focus distinct. */
+    mapSelection(mapping: TransactionMapping, selection: DocumentSelection,
+        options: { collapse?: string | null; normalize?: string | null } | null): MappedSelectionResult;
+    /** The selection's content as ordered story spans, each keeping its source address. */
+    selectRange(snapshot: Snapshot, selection: DocumentSelection,
+        options: { maxFragments?: number | null; maxSpans?: number | null; maxBoundaries?: number | null } | null
+    ): SelectionContentResult;
+    /** Look up an authored content id inside this snapshot, used only to prove a candidate `newId` is unused. */
+    findById(snapshot: Snapshot, id: string, foreign: null): LookupResult;
+    /** The qualified addresses of the collection an occurrence's own step indexes. */
+    getSiblingAddresses(snapshot: Snapshot, address: SnapshotAddress): AddressList;
 }
 
 /** The entry points an injected module must provide to be the engine this layer was written against. */
@@ -72,6 +107,15 @@ const ENGINE_CAPABILITIES = [
     'moveCursor',
     'createSelection',
     'collapseSelection',
+    // P.3: the transaction, mapping, selection-content and identity entry points the editing layer calls. R1-05 still
+    // applies in both directions: nothing listed here is unused, and an engine missing any of them is refused at
+    // construction naming the entry point it lacks rather than failing later.
+    'applyTransaction',
+    'mapPosition',
+    'mapSelection',
+    'selectRange',
+    'findById',
+    'getSiblingAddresses',
 ] as const;
 
 /** The root name this layer claims in the engine's registry. */

@@ -44,6 +44,7 @@
 
 import type { Snapshot } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress, TraversalNode } from '../../src/traversal/types';
+import type { ColorValue } from '../../src/model/kinds';
 import type { InlineContentOutcome, InlineOccurrenceRecord, MarkOccurrenceRecord } from '../../src/snapshot/types';
 
 import {
@@ -51,6 +52,7 @@ import {
     BLOCK_RENDER,
     INLINE_COVERAGE,
     COLOR_TOKENS,
+    HIGHLIGHT_TOKENS,
     STYLE_TOKENS,
     AUTHORIZED_MARK_TYPES,
     isExtensionName,
@@ -78,6 +80,22 @@ export function pathKeyOf(path: readonly { container: string; index: number }[])
         key = key + step.container + ':' + step.index + ';';
     }
     return key;
+}
+
+/**
+ * The renderer-owned class a canonical `ColorValue` may display as, or the empty string when it may not.
+ *
+ * Shared by the `color` and `highlight` mark cases so both prove the same thing: only a `kind: 'hex'` value is a
+ * candidate, the lookup is case-folded because the canonical validator accepts either case, and an unlisted value gets
+ * no styling rather than an approximation. A theme colour, an 8-digit value and an absent value all answer empty, and
+ * nothing authored is ever written into a `style` attribute or a URL (amendment F06.2).
+ */
+function colorClassName(color: ColorValue | null, tokens: Record<string, string>): string {
+    if (color === null || color.kind !== 'hex') {
+        return '';
+    }
+    const token = color.hex.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(tokens, token) ? tokens[token] : '';
 }
 
 /**
@@ -326,7 +344,12 @@ export const RENDERER_STYLESHEET = [
     '.we-smallcaps{font-variant:small-caps}.we-allcaps{text-transform:uppercase}',
     '.we-ink{color:#000000}.we-paper{color:#ffffff}.we-accentRed{color:#ff0000}',
     '.we-accentBlue{color:#0000ff}.we-accentGreen{color:#008000}.we-accentGrey{color:#808080}',
-    '.we-highlightYellow{background:#ffff00}',
+    '.we-accentPurple{color:#800080}.we-accentOrange{color:#ff8c00}.we-accentTeal{color:#008080}',
+    // P.3 §6.3: a highlight is a canonical mark with its own colour value, so each supported value needs a background of
+    // its own. Before P.3 only `we-highlightYellow` existed and the renderer applied it for every highlight colour,
+    // which stored a colour it never displayed.
+    '.we-highlightYellow{background:#ffff00}.we-highlightSilver{background:#c0c0c0}',
+    '.we-highlightGreen{background:#90e0a0}.we-highlightBlue{background:#a0d0ff}.we-highlightRose{background:#ffb0b0}',
     // Hidden text is an inspection policy, not a canonical change: it stays in the document and is presented as an
     // affordance only while the Playground is showing it (amendment F06.4).
     '.we-hidden{opacity:.35;text-decoration:underline dotted}',
@@ -1333,11 +1356,7 @@ export class FlowRenderer {
                     // The snapshot publishes a ColorValue structure, not a string: only a `kind: 'hex'` value with
                     // six digits can map to a renderer-owned class, and the lookup is case-folded because the canonical
                     // validator accepts either case. Nothing authored reaches the DOM.
-                    const color = mark.color;
-                    const token = color === null || color.kind !== 'hex' ? '' : color.hex.toLowerCase();
-                    const className = Object.prototype.hasOwnProperty.call(COLOR_TOKENS, token)
-                        ? COLOR_TOKENS[token]
-                        : '';
+                    const className = colorClassName(mark.color, COLOR_TOKENS);
                     if (className === '') {
                         // An unsupported colour value falls back to no styling plus an affordance. The authored value
                         // is never written into the DOM (amendment F06.2).
@@ -1348,9 +1367,20 @@ export class FlowRenderer {
                     }
                     break;
                 }
-                case 'highlight':
-                    element.classList.add('we-highlightYellow');
+                case 'highlight': {
+                    // P.3 §6.3: a highlight carries its own colour value, and that value decides the background. Before
+                    // P.3 this case applied one hard-coded background for every highlight colour, so a canonical highlight
+                    // colour could be stored without ever being displayed - the claim §6.3 forbids. The lookup, the
+                    // unmapped fallback and the "nothing authored reaches the DOM" rule are the `color` case's, unchanged.
+                    const className = colorClassName(mark.color, HIGHLIGHT_TOKENS);
+                    if (className === '') {
+                        element.classList.add('we-mark-deferred');
+                        element.setAttribute('data-we-highlight', 'unmapped');
+                    } else {
+                        element.classList.add(className);
+                    }
                     break;
+                }
                 case 'link': {
                     // Amendment F06: a link is an inert visual affordance for the whole Playground milestone. No
                     // anchor element is created and the authored href is never written into the DOM.

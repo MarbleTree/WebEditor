@@ -35,14 +35,19 @@ export const KNOWN_BLOCK_TYPES: readonly string[] = [
 ] as const;
 
 /**
- * Block coverage. `mutation` is recorded as `none` everywhere at P.1 because P.1 implements no mutation at all; the
- * accepted WE-M1.4 command coverage is reconciled per command family at P.3, and this column is where that reconciliation
- * will be recorded rather than being inferred from `render`.
+ * Block coverage. `mutation` was recorded as `none` everywhere at P.1 because P.1 implements no mutation at all. P.3
+ * reconciles it per command family, as this column was reserved for: the value names the accepted WE-M1.4 command families
+ * the browser layer can reach for that block type, and `none` means the projection is read-only or a placeholder, so no
+ * accepted command addresses it. It is a coverage statement, not a permission - the engine remains the authority on
+ * whether any particular command is accepted for a particular occurrence.
  */
 export const BLOCK_COVERAGE: Record<string, { render: string; caretTarget: boolean; mutation: string }> = {
-    paragraph: { render: BLOCK_RENDER.flow, caretTarget: true, mutation: 'none' },
-    heading: { render: BLOCK_RENDER.flow, caretTarget: true, mutation: 'none' },
-    code: { render: BLOCK_RENDER.flow, caretTarget: true, mutation: 'none' },
+    // `split-merge` is the `splitBlock`/`mergeBlocks` family, which the accepted structural layer restricts to
+    // `paragraph`; `mark` is the `setMarks`/`clearMarks` family, which the accepted mark layer accepts on paragraph,
+    // heading and code containers only.
+    paragraph: { render: BLOCK_RENDER.flow, caretTarget: true, mutation: 'text-structural-mark' },
+    heading: { render: BLOCK_RENDER.flow, caretTarget: true, mutation: 'text-mark' },
+    code: { render: BLOCK_RENDER.flow, caretTarget: true, mutation: 'text-mark' },
     blockquote: { render: BLOCK_RENDER.readOnly, caretTarget: false, mutation: 'none' },
     group: { render: BLOCK_RENDER.readOnly, caretTarget: false, mutation: 'none' },
     list: { render: BLOCK_RENDER.readOnly, caretTarget: false, mutation: 'none' },
@@ -115,10 +120,13 @@ export const DEFERRED_MARK_TYPES: readonly string[] = [
 export const BARE_MARK_TYPES = ['bold', 'italic', 'code', 'smallCaps', 'allCaps', 'hidden', 'subscript', 'superscript'] as const;
 
 /**
- * The renderer-owned colour token table (amendment F06.2). Keys are the canonical `ColorValue.hex` digits without a
+ * The renderer-owned text-colour token table (amendment F06.2). Keys are the canonical `ColorValue.hex` digits without a
  * leading `#`, which is the shape the model stores (the canonical writer emits `'#' + hex`), and only a `kind: 'hex'`
  * value is ever looked up. A theme colour, an 8-digit value and any unlisted value get no styling plus an affordance;
  * nothing authored is written into a DOM `style` attribute or a URL.
+ *
+ * P.3 §6.3 makes this table the single authority for what a text colour *looks like*: a value is only claimed as supported
+ * when it has an entry here, so the toolbar palette, the renderer and the verification suite all name the same set.
  */
 export const COLOR_TOKENS: Record<string, string> = {
     '000000': 'we-ink',
@@ -127,7 +135,24 @@ export const COLOR_TOKENS: Record<string, string> = {
     '0000ff': 'we-accentBlue',
     '008000': 'we-accentGreen',
     '808080': 'we-accentGrey',
+    '800080': 'we-accentPurple',
+    'ff8c00': 'we-accentOrange',
+    '008080': 'we-accentTeal',
     'ffff00': 'we-highlightYellow',
+};
+
+/**
+ * The renderer-owned highlight token table (P.3 §6.3). Before P.3 the renderer styled a `highlight` mark with one
+ * hard-coded background regardless of the mark's own colour value, so a canonical highlight colour could be stored
+ * without ever being visibly rendered - exactly the claim §6.3 forbids. The `highlight` case now goes through this
+ * lookup with the same unmapped fallback the `color` case uses, and the palette below is the set the toolbar offers.
+ */
+export const HIGHLIGHT_TOKENS: Record<string, string> = {
+    'ffff00': 'we-highlightYellow',
+    'c0c0c0': 'we-highlightSilver',
+    '90e0a0': 'we-highlightGreen',
+    'a0d0ff': 'we-highlightBlue',
+    'ffb0b0': 'we-highlightRose',
 };
 
 /** The renderer-owned style token table (amendment F06.2). A `styleId` not listed here gets no styling. */
@@ -136,6 +161,67 @@ export const STYLE_TOKENS: Record<string, string> = {
     'we-note': 'we-note',
     'we-title': 'we-title-token',
 };
+
+/**
+ * The mark kinds P.3 exposes as toolbar controls (directive §6.1). Each is an existing canonical mark capability,
+ * authored through `setMarks`/`clearMarks` with the existing payload definitions; nothing here invents a mark property,
+ * a colour representation or a style semantic. The other authorized kinds (`code`, `smallCaps`, `allCaps`, `hidden`,
+ * `style`) stay readable and preserved without a toolbar control (§6.6).
+ */
+export const P3_MARK_CONTROLS = [
+    'bold',
+    'italic',
+    'underline',
+    'strike',
+    'superscript',
+    'subscript',
+    'color',
+    'highlight',
+    'link',
+] as const;
+
+/**
+ * The exact mark kinds the clear-formatting control removes (§6.4): the nine exposed kinds above, and nothing else.
+ * Deferred kinds, revision-family metadata, protected content, unsupported extension metadata and every block or
+ * document property are outside the list, and `clearMarks` removes by kind while ignoring attributes, so a colour or
+ * highlight of any value is removed by naming its kind.
+ */
+export const CLEAR_FORMATTING_MARKS: readonly string[] = P3_MARK_CONTROLS;
+
+/**
+ * The text-colour palette the toolbar offers, as canonical `ColorValue` hex digits (no `#`). Every entry has a renderer
+ * class in `COLOR_TOKENS`, which is what makes it a supported colour rather than a stored one. Removal is a separate
+ * control and clears the `color` kind by name.
+ */
+export const COLOR_PALETTE: readonly string[] = [
+    'ff0000',
+    '0000ff',
+    '008000',
+    '800080',
+    'ff8c00',
+    '008080',
+    '808080',
+    '000000',
+];
+
+/** The highlight palette the toolbar offers, under the same rule as `COLOR_PALETTE`. Removal clears the `highlight` kind. */
+export const HIGHLIGHT_PALETTE: readonly string[] = [
+    'ffff00',
+    'c0c0c0',
+    '90e0a0',
+    'a0d0ff',
+    'ffb0b0',
+];
+
+/** True when a hex digit string is one the renderer can actually display as a text colour. */
+export function isSupportedColorHex(hex: string): boolean {
+    return Object.prototype.hasOwnProperty.call(COLOR_TOKENS, hex.toLowerCase());
+}
+
+/** True when a hex digit string is one the renderer can actually display as a highlight colour. */
+export function isSupportedHighlightHex(hex: string): boolean {
+    return Object.prototype.hasOwnProperty.call(HIGHLIGHT_TOKENS, hex.toLowerCase());
+}
 
 /** True when a block type is one the accepted validator recognizes rather than an extension or unknown name. */
 export function isKnownBlockType(type: string): boolean {

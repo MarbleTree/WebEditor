@@ -51,7 +51,24 @@ export type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeConversion,
 // rather than a second in the Playground artifact.
 export { SelectionController, SELECTION_VOCABULARIES } from './selection';
 export type { SelectionContext, SelectionCounters, SelectionSummary, InteractionDiagnostic, InteractionOutcome,
-    CanonicalSelection } from './selection';
+    CanonicalSelection, CaretOwnership, SelectionAdoption } from './selection';
+
+// P.3: the intent-authority table, the controlled editing host, the inline formatting command layer and the basic
+// clipboard layer. As with the bridge and the selection controller, the session owns each instance, so a host reaches
+// editing, formatting and clipboard behaviour through `EditorSession`; the modules and their record shapes are published
+// here so a developer-facing inspector can name them, and so the shared-module rule (D-P01-02) keeps one copy in the
+// browser artifact rather than a second in the Playground artifact.
+export { INTENT_OWNER, INTENT_SUPPORT, INPUT_CLASSIFICATION, keyIntentOf, inputIntentOf } from './intents';
+export type { KeyIntent, InputIntent } from './intents';
+
+export { EditingHost } from './editing';
+export type { EditingContext, EditingCounters, EditingOutcome } from './editing';
+
+export { FormattingController, MARK_STATE, FORMAT_ACTION, FORMAT_GESTURE, inspectionOptions } from './formatting';
+export type { FormattingContext, CommandTarget, FormatOutcome, ToolbarStateEntry, ToolbarSummary } from './formatting';
+
+export { ClipboardController, CLIPBOARD_GESTURE } from './clipboard';
+export type { ClipboardContext, ClipboardCounters, ClipboardReport } from './clipboard';
 
 export { PLAYGROUND_CODES, isPlaygroundCode, codeText } from './codes';
 export type { PlaygroundCode } from './codes';
@@ -65,10 +82,17 @@ export {
     DEFERRED_MARK_TYPES,
     BARE_MARK_TYPES,
     COLOR_TOKENS,
+    HIGHLIGHT_TOKENS,
     STYLE_TOKENS,
+    P3_MARK_CONTROLS,
+    CLEAR_FORMATTING_MARKS,
+    COLOR_PALETTE,
+    HIGHLIGHT_PALETTE,
     isKnownBlockType,
     isKnownInlineType,
     isExtensionName,
+    isSupportedColorHex,
+    isSupportedHighlightHex,
 } from './coverage';
 
 export { LINK_CLASSIFICATION, classifyHref, applyInertLinkAffordance } from './uriPolicy';

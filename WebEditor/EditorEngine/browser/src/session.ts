@@ -23,7 +23,9 @@
 import type { Snapshot, SnapshotResult } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress } from '../../src/traversal/types';
 import type { Finding } from '../../src/validation/diagnostics';
+import type { DocumentPosition, DocumentSelection } from '../../src/selection/types';
 import type { RenderOutcome, RenderFault, ProvenanceKind } from './renderer';
+import type { TransactionCommand, TransactionOptions, TransactionResult, TransactionMapping } from '../../src/transactions/types';
 
 import { FlowRenderer } from './renderer';
 import { CoordinateBridge } from './bridge';
@@ -33,8 +35,22 @@ import { DiagnosticSummary, DiagnosticsCollector } from './diagnostics';
 import { PresentationAllowances, allowancesOf, capText, utf8Length } from './limits';
 import { PlaygroundCode, codeText } from './codes';
 import { EngineModule, isEngineModule } from './engine';
+import { EditingHost } from './editing';
+import { FormattingController, inspectionOptions } from './formatting';
+import type { FormatOutcome, ToolbarSummary } from './formatting';
+import { ClipboardController } from './clipboard';
+import type { ClipboardReport } from './clipboard';
 import { SelectionController } from './selection';
-import type { InteractionOutcome, SelectionCounters, SelectionSummary } from './selection';
+import type { CanonicalSelection, CaretOwnership, InteractionOutcome, SelectionCounters,
+    SelectionSummary } from './selection';
+
+/**
+ * P.3 §5.1: the bound on `newId` candidate attempts (contract §7).
+ *
+ * A candidate that collides costs one identity query, so the bound is also the bound on the work an Enter gesture
+ * can spend on identity authorship. 64 is far past any realistic document and keeps the worst case finite.
+ */
+const ID_ATTEMPT_LIMIT = 64;
 
 /**
  * An engine finding bounded for display (R1 F06).
@@ -86,6 +102,63 @@ export interface SessionSummary {
     linkAffordances: number | null;
 }
 
+/**
+ * P.3 WP7 §10.4: where the measurable time in one editing dispatch went.
+ *
+ * The phases are reported separately because they answer different questions: transaction time is the engine's, projection
+ * time is the renderer's, and mapping and restoration are the selection layer's. `totalMs` is the synchronous processing
+ * window this layer controlled - it deliberately does not claim to include browser paint and supports no claim about
+ * interactive frame rate (directive §10.4). No test asserts on these numbers.
+ */
+export interface TransactionTiming {
+    dispatchMs: number;
+    transactionMs: number;
+    mappingMs: number;
+    projectionMs: number;
+    restorationMs: number;
+    totalMs: number;
+}
+
+/**
+ * P.3 WP1 §3.3: what one canonical transaction dispatch did.
+ *
+ * The four outcomes the directive distinguishes are all visible here without folding any of them into another:
+ *
+ *   - **applied** - `ok: true`, `canonicalAdvanced: true`, a new snapshot generation and a new projection;
+ *   - **no-change** - `ok: true`, `canonicalAdvanced: false`, both generations unmoved and no projection rebuilt;
+ *   - **refused** - `ok: false`, `canonicalAdvanced: false`, the origin snapshot preserved, the engine's own code in
+ *     `engineCode`, and no fallback to native editing;
+ *   - **applied with an unmappable selection** - `ok: true`, `canonicalAdvanced: true`, `code: 'selectionUnmappable'`,
+ *     `selectionStatus: 'cleared'`;
+ *   - **applied with a projection failure** - `canonicalAdvanced: true` together with `projectionFailed: true`, which is
+ *     what keeps the accepted canonical result and the displayed state explicitly distinguished rather than silently
+ *     rolling one back into the other.
+ *
+ * `code` is null when the refusal is the engine's rather than this layer's, exactly as `OpenOutcome` does: the engine's
+ * own code and bounded findings carry it, and this layer does not invent a Playground label for a canonical decision.
+ */
+export interface TransactionOutcome {
+    ok: boolean;
+    /** The engine's outcome vocabulary: `applied` / `no-change` / `refused` / `invalid` / `snapshot-mismatch`. */
+    status: string;
+    /** True when an accepted result replaced the snapshot, whatever happened to the projection afterwards. */
+    canonicalAdvanced: boolean;
+    code: PlaygroundCode | null;
+    /** The engine's own first finding code, or the empty string when this layer refused first. */
+    engineCode: string;
+    detail: string;
+    findings: BoundedFinding[];
+    commandsApplied: number;
+    /** Mapping steps the post-transaction selection resolution consumed, or 0 when no mapping was applied. */
+    mappingSteps: number;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    /** `restored` / `cleared` / `preserved` / `unavailable`. */
+    selectionStatus: string;
+    projectionFailed: boolean;
+    timing: TransactionTiming;
+}
+
 export class EditorSession {
     private readonly engine: EngineModule;
     private readonly allowances: PresentationAllowances;
@@ -106,6 +179,36 @@ export class EditorSession {
     private readonly selection: SelectionController;
 
     /**
+     * P.3 WP1: the controlled editing host.
+     *
+     * Owned by the session for the same reason the selection controller is: there must be exactly one set of editing
+     * listeners and exactly one intent slot per browser session, so a second caller attaching its own handlers cannot
+     * produce a second dispatch path (directive §9.4). The host is constructed with the session's own seams, so no
+     * snapshot and no engine handle is handed out through it.
+     */
+    private readonly editingHost: EditingHost;
+
+    /**
+     * P.3 WP4/WP5: the inline formatting command layer.
+     *
+     * Owned by the session for the same reason as the other two controllers: the toolbar command target must be a single
+     * bounded piece of state per browser session, so two callers cannot each retain a stale target and dispatch against
+     * it (directive §7.2). Like the others it is constructed with session-owned seams, so no engine handle and no
+     * retained snapshot reference crosses into it.
+     */
+    private readonly formatting: FormattingController;
+
+    /**
+     * P.3 WP6: the basic clipboard layer.
+     *
+     * Copy, cut and paste are handled here and nowhere else, because directive §2.2 makes the clipboard events the
+     * primary authority for those intents. The controller shares this session's intent slot with the editing host
+     * rather than keeping its own, which is what stops a dispatched paste or cut from being re-dispatched by the
+     * browser's follow-on `beforeinput` and `input` events (directive §8.3, §9.4).
+     */
+    private readonly clipboard: ClipboardController;
+
+    /**
      * The host's DOM insertion for a projection this session created. The session never touches the page itself, so a
      * controlled projection recovery has to ask the host to place the root it just made; without that, the recovered
      * projection is off-page and every coordinate in it is refused as outside the projected root.
@@ -116,6 +219,28 @@ export class EditorSession {
     private snapshotGeneration = 0;
     private initialized = false;
     private disposed = false;
+
+    /**
+     * P.3 WP1: whether this session presents its projection as a controlled editing host.
+     *
+     * `contenteditable` is an input mechanism, not document authority (directive §3.1): enabling it lets the browser
+     * observe the user's gesture, and every mutation still goes through one canonical transaction dispatch. It is off
+     * unless a caller turns it on, so the read-only posture P.1 established stays the default and a Playground that
+     * never enables it behaves exactly as it did.
+     */
+    private editing = false;
+    /**
+     * The safe non-editable state directive §3.3 requires after an applied result could not be projected: editing stops
+     * against a projection this session no longer has, and stays stopped until a projection succeeds. The accepted
+     * canonical result is not rolled back to get there.
+     */
+    private editingSuspended = false;
+    /**
+     * The session-local counter behind `splitBlock.newId` (Architecture Q-P06, contract §7). Deterministic, bounded and
+     * collision-checked against the current snapshot through the published identity query; no random or timestamp-derived
+     * authored identity is produced anywhere in this layer.
+     */
+    private identitySequence = 0;
 
     /**
      * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
@@ -149,6 +274,52 @@ export class EditorSession {
             mapLogicalPosition: (container, offset, affinity) =>
                 this.logicalPositionForSelection(container, offset, affinity),
             recoverProjection: () => this.recoverProjection(),
+        });
+        this.editingHost = new EditingHost(this.engine, {
+            snapshot: () => this.snapshot,
+            snapshotGeneration: () => this.snapshotGeneration,
+            projectionGeneration: () => this.renderer.projectionId(),
+            isEditing: () => this.isEditing(),
+            nodeOwnership: (node) => node instanceof Node && this.renderer.provenanceOf(node) !== null ? 'owned' : 'foreign',
+            establishCaret: (event) => this.selection.establishCaret(event),
+            currentSelection: () => this.selection.currentSelection(),
+            transact: (commands, gesture, pre) => this.transact(commands, gesture, pre),
+            recoverProjection: () => this.recoverProjection(),
+            suspendEditing: (reason) => this.suspendEditing(reason),
+            authorNewId: () => this.authorNewId(),
+            record: (code, detail) => this.diagnostics.record('editing', code, detail,
+                this.snapshotGeneration, this.renderer.projectionId()),
+        });
+        this.formatting = new FormattingController({
+            snapshot: () => this.snapshot,
+            snapshotGeneration: () => this.snapshotGeneration,
+            projectionGeneration: () => this.renderer.projectionId(),
+            maxProjectedNodes: () => this.allowances.maxProjectedNodes,
+            currentSelection: () => this.selection.currentSelection(),
+            selectRange: (snapshot, selection, options) => this.engine.selectRange(snapshot, selection, options),
+            transact: (commands, gesture, pre) => this.transact(commands, gesture, pre),
+            record: (code, detail) => this.diagnostics.record('formatting', code, detail,
+                this.snapshotGeneration, this.renderer.projectionId()),
+        });
+        this.clipboard = new ClipboardController({
+            snapshotGeneration: () => this.snapshotGeneration,
+            projectionGeneration: () => this.renderer.projectionId(),
+            maxProjectedNodes: () => this.allowances.maxProjectedNodes,
+            isEditing: () => this.isEditing(),
+            currentSelection: () => this.selection.currentSelection(),
+            establishCaret: (event) => this.selection.establishCaret(event),
+            selectRange: (selection) => this.snapshot === null
+                ? null
+                : this.engine.selectRange(this.snapshot, { anchor: selection.anchor, focus: selection.focus },
+                    inspectionOptions(this.allowances.maxProjectedNodes)),
+            inlineContent: (address) => this.snapshot === null
+                ? null
+                : this.snapshot.inlineContentOf(address),
+            transact: (commands, gesture, pre) => this.transact(commands, gesture, pre),
+            isDuplicateIntent: (gesture) => this.editingHost.isDuplicateIntent(gesture),
+            recordIntent: (gesture, transaction) => this.editingHost.recordIntent(gesture, transaction),
+            record: (code, detail) => this.diagnostics.record('clipboard', code, detail,
+                this.snapshotGeneration, this.renderer.projectionId()),
         });
     }
 
@@ -270,8 +441,10 @@ export class EditorSession {
         // document the session no longer has. A refused open never reaches here, which is what preserves the caller's
         // current valid selection across a refused replacement.
         this.selection.release();
+        this.formatting.releaseTarget();
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
+        this.applyEditingHost(render.root);
         this.bridge.attach(created.snapshot, render);
 
         this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
@@ -320,6 +493,7 @@ export class EditorSession {
         // A successful refresh retires the previous projection's handles and coordinate index; a refused refresh
         // leaves both exactly as they were, because nothing was adopted.
         if (outcome !== null && outcome.ok) {
+            this.applyEditingHost(outcome.root);
             this.bridge.attach(this.snapshot, outcome);
             // P.2c WP2 / R1-03: the projection generation moved, so the selection captured against the previous projection
             // is obsolete as a set of DOM coordinates. Its logical coordinates came from the accepted snapshot, so it is
@@ -405,8 +579,11 @@ export class EditorSession {
     /**
      * P.2c WP2: attach the `selectionchange` and `keydown` listeners to the projection's owner document.
      *
-     * The document rather than the root: `selectionchange` is only delivered on the document, and the projection is not
-     * contenteditable, so a root-level key listener would never fire while the page's focus is on the body.
+     * The document rather than the root: `selectionchange` is only delivered on the document, and a root-level key
+     * listener would never fire while the page's focus is on the body. P.3 amends the second half of the original
+     * reasoning - under P.3 the projection *is* contenteditable when a caller enables editing - but the document remains
+     * the correct attachment point, because the editing handler must also see keys whose target is outside the projection
+     * in order to decline them (F-P3-01).
      */
     attachSelection(document: Document): boolean {
         if (this.disposed) {
@@ -416,7 +593,542 @@ export class EditorSession {
         return true;
     }
 
-    /** P.2c WP3: capture the browser's current selection as the canonical selection. */
+    /**
+     * P.3 WP1: attach the controlled editing listeners.
+     *
+     * Same document as `attachSelection`, for the same reason: keyboard, composition and `beforeinput` events are
+     * dispatched at the focused node or at the editing host, never reliably at the projection root. The handlers
+     * decline events that do not belong to this projection rather than ignoring the ones whose target is outside it
+     * (F-P3-01), which is only possible when they can see the whole document.
+     */
+    attachEditing(document: Document): boolean {
+        if (this.disposed) {
+            return false;
+        }
+        this.editingHost.attach(document);
+        return true;
+    }
+
+    /** Detach the controlled editing listeners without disposing the session. */
+    detachEditing(): void {
+        this.editingHost.release();
+    }
+
+    /** The bounded editing report: attachment state, counters and the most recent intent outcome. */
+    editingSummary(): ReturnType<EditingHost['summary']> {
+        return this.editingHost.summary();
+    }
+
+    editingCounters(): ReturnType<EditingHost['countersSummary']> {
+        return this.editingHost.countersSummary();
+    }
+
+    /**
+     * P.3 WP6: attach the clipboard listeners.
+     *
+     * Same document as `attachSelection` and `attachEditing`: `copy`, `cut` and `paste` are dispatched at the focused
+     * element and bubble, so a listener on the projection root would miss them, and the handlers need the whole document
+     * in order to decline the events that do not belong to this projection (directive §2.2).
+     */
+    attachClipboard(document: Document): boolean {
+        if (this.disposed) {
+            return false;
+        }
+        this.clipboard.attach(document);
+        return true;
+    }
+
+    /** Detach the clipboard listeners without disposing the session. */
+    detachClipboard(): void {
+        this.clipboard.release();
+    }
+
+    /** The bounded clipboard report: the last request, its code and its counts. */
+    clipboardSummary(): ClipboardReport | null {
+        return this.clipboard.summary();
+    }
+
+    clipboardCounters(): ReturnType<ClipboardController['countersSummary']> {
+        return this.clipboard.countersSummary();
+    }
+
+    /**
+     * P.3 WP1: turn the projection in force into a controlled editing host.
+     *
+     * `contenteditable` is an input mechanism, not document authority (directive §3.1): it lets the browser observe the
+     * user's gesture and produce the events the editing layer reads, while every mutation still goes through one
+     * canonical transaction dispatch. It is off unless a caller turns it on, so the read-only posture P.1 established
+     * stays the default and a Playground that never enables it behaves exactly as it did.
+     *
+     * Enabling it re-projects. The projection observer watches the published root *including its own attributes*, so
+     * setting `contenteditable` on a root already on the page would be recorded as an unexpected DOM change and would
+     * invalidate the projection generation the session is about to dispatch against. A fresh root is built off-page,
+     * carries the attribute from the start, and is then attached, so the attribute change is never observed.
+     */
+    setEditing(enabled: boolean): boolean {
+        if (this.disposed) {
+            return false;
+        }
+        this.editing = enabled;
+        this.editingSuspended = false;
+        // F-P3-02 scopes unsupported-navigation cancellation to the editing context, so the navigation handler has to
+        // learn about the same switch the editing host does.
+        this.selection.setEditingContext(enabled);
+        if (this.snapshot === null) {
+            return true;
+        }
+        const outcome = this.renderer.render(this.snapshot);
+        if (outcome === null || !outcome.ok) {
+            // The request is remembered for the next commit; the projection in force is left exactly as it was rather
+            // than half-enabled.
+            this.applyEditingHost(this.projectedRoot());
+            return false;
+        }
+        this.applyEditingHost(outcome.root);
+        this.bridge.attach(this.snapshot, outcome);
+        if (this.painter !== null) {
+            this.painter(outcome.root);
+        }
+        this.selection.requalifyForProjection();
+        return true;
+    }
+
+    /** Whether the projection in force is currently a controlled editing host. */
+    isEditing(): boolean {
+        return this.editing && !this.editingSuspended;
+    }
+
+    /**
+     * Whether editing has been withdrawn after an applied result could not be projected.
+     *
+     * Reported separately from `isEditing` because the two states mean different things to a developer: one is the
+     * default read-only posture, the other is a fault this layer entered on its own and can only leave by recovering
+     * the projection (directive §3.3).
+     */
+    isEditingSuspended(): boolean {
+        return this.editingSuspended;
+    }
+
+    /**
+     * P.3 §3.3: enter the safe non-editable state after an applied result could not be projected.
+     *
+     * Editing stops against a projection this session no longer has; the accepted canonical result is deliberately not
+     * rolled back to get there. The state clears on the next successful projection commit, which is what `open`,
+     * `render`, `recoverProjection` and `setEditing` all do.
+     */
+    suspendEditing(reason: string): void {
+        if (this.editingSuspended) {
+            return;
+        }
+        this.editingSuspended = true;
+        this.diagnostics.record('editing', 'projectionFailed',
+            'editing suspended: ' + reason, this.snapshotGeneration, this.renderer.projectionId());
+        // The attribute is taken off a *replacement* root rather than off the one on the page. Writing `contenteditable`
+        // away on the published root would be an attribute mutation the observer records, which would report the session's
+        // own withdrawal as an unexpected native change to the document.
+        if (this.snapshot !== null) {
+            this.render();
+            if (this.painter !== null) {
+                this.painter(this.projectedRoot());
+            }
+        }
+    }
+
+    /**
+     * F-P3-01: the ownership gate an editing or keyboard intent must pass before this layer intercepts an event.
+     *
+     * Published so the editing handler consults the session's single gate rather than owning a second, weaker notion
+     * of "the caret is ours". The retained canonical selection is what the gate produces, never what it is proved by.
+     */
+    establishCaret(event: Event | null): CaretOwnership {
+        return this.selection.establishCaret(event);
+    }
+
+    /** The canonical selection this session currently owns, or null when it owns none. */
+    currentSelection(): CanonicalSelection | null {
+        return this.selection.currentSelection();
+    }
+
+    // ------------------------------------------------------------------ P.3 WP4/WP5: formatting commands
+    //
+    // These are the only route a toolbar control has into the document, and each one builds an existing canonical
+    // mark payload through the formatting layer rather than accepting a payload shape from the caller: the published
+    // mark definitions stay authoritative, and a Playground cannot invent a mark property or a colour representation
+    // (directive §6.1).
+
+    /**
+     * Toggle one exposed mark kind over the current selection (directive §6.2).
+     *
+     * A kind that carries a payload - colour, highlight, hyperlink - removes when the mark is already applied and
+     * refuses when it is not, rather than dispatching a payload-less `setMarks` the engine would reject.
+     */
+    toggleMark(kind: string): FormatOutcome {
+        return this.formatting.format(kind, null);
+    }
+
+    /** Apply or remove an underline style or a double strikethrough, using only accepted mark vocabulary. */
+    setMarkStyle(kind: 'underline' | 'strike', style: string, double: boolean): FormatOutcome {
+        return this.formatting.styled(kind, style, double);
+    }
+
+    /** Apply a palette colour as text colour or highlight, or remove the existing one when no colour is given. */
+    setColor(kind: 'color' | 'highlight', hex: string | null): FormatOutcome {
+        return this.formatting.color(kind, hex);
+    }
+
+    /** Apply a hyperlink whose value passes the presentation layer's URI safety policy, or remove the existing one. */
+    setLink(href: string | null): FormatOutcome {
+        return this.formatting.link(href);
+    }
+
+    /** Clear the authorized, exposed formatting marks over the current selection (directive §6.4). */
+    clearFormatting(): FormatOutcome {
+        return this.formatting.clearFormatting();
+    }
+
+    /**
+     * The bounded toolbar state report (directive §7.3).
+     *
+     * One entry per exposed control, derived from canonical selection content and never from rendered CSS. An
+     * inspection that cannot complete inside the applicable allowance reports `unavailable` rather than a formatting
+     * state this layer cannot establish.
+     */
+    toolbarState(): ToolbarSummary {
+        return this.formatting.toolbarSummary();
+    }
+
+    /**
+     * P.3 §7.2: capture the current canonical selection as a transient toolbar command target.
+     *
+     * A control that must take focus (a colour selector, a hyperlink field) calls this first, because taking focus can
+     * collapse or discard the selection the user meant to format. The capture is qualified by both generations, and
+     * `formatting` revalidates it before dispatch.
+     */
+    captureCommandTarget(): boolean {
+        return this.formatting.captureTarget();
+    }
+
+    /** Release a retained toolbar command target without dispatching anything (cancellation, disposal). */
+    releaseCommandTarget(): void {
+        this.formatting.releaseTarget();
+    }
+
+    formattingCounters(): ReturnType<FormattingController['countersSummary']> {
+        return this.formatting.countersSummary();
+    }
+
+    /**
+     * P.3 §3.2: the one session-level transaction path.
+     *
+     * Every accepted editing intent arrives here with the commands the editing layer built from an owned canonical
+     * selection, and `applyTransaction` is called exactly once for it. There is no second route into the document and
+     * no speculative mutation anywhere on this path: the candidate result is prepared, and only a completed result is
+     * committed together with its projection, exactly as `open` does for a document.
+     *
+     * The post-transaction caret is not computed here. It is obtained by mapping the pre-command coordinate through
+     * the result's own mapping with the affinity the contract §6 table names for that command (B-17: `mapPosition`
+     * and `mapSelection` are the only way a pre-command coordinate becomes a post-command one), and then handed to
+     * the selection controller, which resolves it against the projection now in force.
+     */
+    transact(commands: TransactionCommand[], gesture: string,
+        pre: CanonicalSelection | null): TransactionOutcome {
+        const started = Date.now();
+        const empty: TransactionTiming = {
+            dispatchMs: 0, transactionMs: 0, mappingMs: 0, projectionMs: 0, restorationMs: 0, totalMs: 0,
+        };
+        if (this.disposed) {
+            return this.transactionRefusal('sessionDisposed', 'the session has been disposed', empty, started);
+        }
+        if (this.snapshot === null) {
+            return this.transactionRefusal('selectionStale',
+                'there is no document in force, so no canonical selection can be owned', empty, started);
+        }
+        // Directive §3.3: after a projection failure this session does not continue editing against a stale projection.
+        if (this.editingSuspended) {
+            return this.transactionRefusal('projectionFailed',
+                'editing is suspended until the projection is recovered', empty, started);
+        }
+        if (commands.length === 0) {
+            return this.transactionRefusal('intentUnsupported', 'no command was constructed for the intent',
+                empty, started);
+        }
+        if (pre === null) {
+            return this.transactionRefusal('selectionStale',
+                'the intent has no owned canonical selection to dispatch against', empty, started);
+        }
+
+        const origin = this.snapshot;
+        const originGeneration = this.snapshotGeneration;
+        const originProjection = this.renderer.projectionId();
+
+        const transactionStarted = Date.now();
+        const result = this.engine.applyTransaction(origin, commands, null);
+        const transactionMs = Date.now() - transactionStarted;
+
+        if (result.status === 'no-change') {
+            // No-change preserves snapshot identity and rebuilds nothing. The selection is left exactly as it was,
+            // because nothing about the document moved.
+            return {
+                ok: true,
+                status: result.status,
+                canonicalAdvanced: false,
+                code: null,
+                engineCode: '',
+                detail: '',
+                findings: this.bound(result.diagnostics),
+                commandsApplied: result.commandsApplied,
+                mappingSteps: 0,
+                snapshotGeneration: originGeneration,
+                projectionGeneration: originProjection,
+                selectionStatus: 'preserved',
+                projectionFailed: false,
+                timing: this.timing(started, transactionMs, 0, 0, 0),
+            };
+        }
+
+        const applied = result.snapshot;
+        if (result.status !== 'applied' || applied === null) {
+            // Refused: the origin snapshot is preserved, no mapping exists, and the previous selection survives only
+            // while it is still valid against the unchanged projection. There is deliberately no fallback to native
+            // editing here - the handler that reached this point already cancelled the browser's default.
+            const restored = this.selection.restore();
+            this.diagnostics.record('transaction', null,
+                'refused ' + gesture + ': ' + (result.diagnostics[0]?.code ?? result.status),
+                originGeneration, originProjection);
+            return {
+                ok: false,
+                status: result.status,
+                canonicalAdvanced: false,
+                code: null,
+                engineCode: result.diagnostics[0]?.code ?? '',
+                detail: result.diagnostics[0]?.message ?? '',
+                findings: this.bound(result.diagnostics),
+                commandsApplied: result.commandsApplied,
+                mappingSteps: 0,
+                snapshotGeneration: originGeneration,
+                projectionGeneration: originProjection,
+                selectionStatus: restored.ok ? 'preserved' : 'unavailable',
+                projectionFailed: false,
+                timing: this.timing(started, transactionMs, 0, 0, 0),
+            };
+        }
+
+        // Applied. The mapping is consumed here and then released: nothing below retains it, the pre-command coordinate
+        // it was derived from, or the origin snapshot (directive §10.5).
+        const mappingStarted = Date.now();
+        const mapped = this.mapPostTransactionSelection(result.mapping, pre, commands[0].kind);
+        const mappingMs = Date.now() - mappingStarted;
+
+        this.snapshot = applied;
+        this.snapshotGeneration += 1;
+
+        const projectionStarted = Date.now();
+        const outcome = this.renderer.render(applied);
+        const projectionMs = Date.now() - projectionStarted;
+
+        if (outcome === null || !outcome.ok) {
+            // Directive §3.3: the accepted canonical result and the displayed state are explicitly distinguished. The
+            // canonical result stands, the projection failure is published as a typed failure, and editing enters the
+            // safe non-editable state rather than continuing against a projection this session no longer has.
+            this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code);
+            this.diagnostics.record('transaction', 'projectionFailed',
+                'applied ' + gesture + ' but the result could not be projected',
+                this.snapshotGeneration, originProjection);
+            return {
+                ok: true,
+                status: result.status,
+                canonicalAdvanced: true,
+                code: 'projectionFailed',
+                engineCode: '',
+                detail: outcome === null ? '' : outcome.faults[0].detail,
+                findings: [],
+                commandsApplied: result.commandsApplied,
+                mappingSteps: mapped.steps,
+                snapshotGeneration: this.snapshotGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+                selectionStatus: 'unavailable',
+                projectionFailed: true,
+                timing: this.timing(started, transactionMs, mappingMs, projectionMs, 0),
+            };
+        }
+
+        this.applyEditingHost(outcome.root);
+        this.bridge.attach(applied, outcome);
+        if (this.painter !== null) {
+            this.painter(outcome.root);
+        }
+
+        const restorationStarted = Date.now();
+        let selectionStatus = 'preserved';
+        let code: PlaygroundCode | null = null;
+        if (mapped.positions === null) {
+            // Directive §3.3: an applied result with an unmappable selection keeps the applied result, clears the
+            // unavailable selection state and publishes `playground.selectionUnmappable`. Nothing is fabricated in its
+            // place and no caret is silently relocated.
+            this.selection.clearSelection();
+            selectionStatus = 'cleared';
+            code = 'selectionUnmappable';
+            this.diagnostics.record('transaction', 'selectionUnmappable',
+                'applied ' + gesture + ' but the resulting selection could not be mapped',
+                this.snapshotGeneration, outcome.projectionId);
+        } else {
+            const adopted = this.selection.adopt(mapped.positions.anchor, mapped.positions.focus);
+            if (adopted.status === 'unmappable') {
+                this.selection.clearSelection();
+                selectionStatus = 'cleared';
+                code = 'selectionUnmappable';
+                this.diagnostics.record('transaction', 'selectionUnmappable',
+                    'applied ' + gesture + ' but the mapped selection is not addressable in the new projection',
+                    this.snapshotGeneration, outcome.projectionId);
+            } else {
+                selectionStatus = adopted.ok ? 'restored' : 'preserved';
+            }
+        }
+        const restorationMs = Date.now() - restorationStarted;
+
+        this.diagnostics.record('transaction', null,
+            'applied ' + gesture + ' (' + result.commandsApplied + ' command' +
+            (result.commandsApplied === 1 ? '' : 's') + ')',
+            this.snapshotGeneration, outcome.projectionId);
+
+        return {
+            ok: true,
+            status: result.status,
+            canonicalAdvanced: true,
+            code,
+            engineCode: '',
+            detail: '',
+            findings: this.bound(result.diagnostics),
+            commandsApplied: result.commandsApplied,
+            mappingSteps: mapped.steps,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: outcome.projectionId,
+            selectionStatus,
+            projectionFailed: false,
+            timing: this.timing(started, transactionMs, mappingMs, projectionMs, restorationMs),
+        };
+    }
+
+    /**
+     * The command-specific post-transaction coordinate (contract §6).
+     *
+     * The five caret gestures all reduce to mapping the pre-command coordinate with the affinity the table names, which
+     * is why there is no separate policy computation here: `downstream` is what makes an insertion, a replacement and a
+     * split adopt the position *after* what the user just produced, and the caret's own affinity is what a deletion or a
+     * merge needs. A mark command maps the whole selection so the developer keeps the range they formatted.
+     */
+    private mapPostTransactionSelection(mapping: TransactionMapping | null,
+        pre: CanonicalSelection, kind: string): { positions: DocumentSelection | null; steps: number } {
+        if (mapping === null) {
+            return { positions: null, steps: 0 };
+        }
+        if (kind === 'setMarks' || kind === 'clearMarks') {
+            const mapped = this.engine.mapSelection(mapping, { anchor: pre.anchor, focus: pre.focus }, null);
+            if (mapped.status !== 'ok' || mapped.selection === null) {
+                return { positions: null, steps: 1 };
+            }
+            return { positions: mapped.selection, steps: 1 };
+        }
+
+        // The coordinate to map, and the affinity to map it with. For a noncollapsed selection the ordered endpoint is
+        // the one the policy names; `direction` is the engine's own answer, so this is not a second selection model.
+        const forward = pre.direction === 'forward';
+        const start = forward ? pre.anchor : pre.focus;
+        const end = forward ? pre.focus : pre.anchor;
+        let position: DocumentPosition;
+        let affinity: string;
+        if (kind === 'insertText') {
+            position = pre.collapsed ? pre.focus : start;
+            affinity = 'downstream';
+        } else if (kind === 'replaceSelection') {
+            position = start;
+            affinity = 'downstream';
+        } else if (kind === 'splitBlock') {
+            position = pre.focus;
+            affinity = 'downstream';
+        } else if (kind === 'deleteSelection') {
+            position = start;
+            affinity = start.affinity;
+        } else if (kind === 'mergeBlocks') {
+            position = pre.collapsed ? pre.focus : end;
+            affinity = position.affinity;
+        } else {
+            return { positions: null, steps: 0 };
+        }
+
+        // The replay reads the affinity of the position it is given (mapping.ts:551); the option below only pins the
+        // affinity of the position it returns. A caret captured at the end of a container carries `upstream` (B-19), so
+        // supplying the policy affinity here is what makes the §6 table's "caret after what was typed" policy actually
+        // move the caret past the inserted text instead of leaving it in front of it.
+        const supplied: DocumentPosition = { container: position.container, offset: position.offset, affinity };
+        const mapped = this.engine.mapPosition(mapping, supplied, { affinity });
+        if (mapped.status !== 'ok' || mapped.position === null) {
+            return { positions: null, steps: 1 };
+        }
+        return { positions: { anchor: mapped.position, focus: mapped.position }, steps: 1 };
+    }
+
+    private transactionRefusal(code: PlaygroundCode, detail: string, timing: TransactionTiming,
+        started: number): TransactionOutcome {
+        this.diagnostics.record('transaction', code, detail, this.snapshotGeneration, this.renderer.projectionId());
+        return {
+            ok: false,
+            status: 'not-dispatched',
+            canonicalAdvanced: false,
+            code,
+            engineCode: '',
+            detail,
+            findings: [],
+            commandsApplied: 0,
+            mappingSteps: 0,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+            selectionStatus: 'preserved',
+            projectionFailed: false,
+            timing,
+        };
+    }
+
+    private timing(started: number, transactionMs: number, mappingMs: number, projectionMs: number,
+        restorationMs: number): TransactionTiming {
+        return {
+            dispatchMs: transactionMs + mappingMs + projectionMs + restorationMs,
+            transactionMs,
+            mappingMs,
+            projectionMs,
+            restorationMs,
+            totalMs: Date.now() - started,
+        };
+    }
+
+    /**
+     * P.3 WP1: mark the projected root as a controlled editing host, or as not one.
+     *
+     * The attribute is written only where it differs, so a commit that changes nothing writes nothing.
+     */
+    /**
+     * Put the controlled editing-host attribute on a projection root.
+     *
+     * Two rules make this safe. First, it runs on the *off-page* root, before `bridge.attach` puts an observer on it:
+     * the observer watches the published root including its own attributes, so an attribute write after attach would be
+     * recorded as an unexpected DOM change and would invalidate the very projection generation the session is about to
+     * dispatch against. Second, the non-editing state is the *absence* of the attribute rather than `contenteditable="false"`:
+     * a renderer-built root carries no such attribute, so turning editing off costs no mutation at all, and a stale
+     * `"false"` left on a root cannot be mistaken for an editing host by a later generation.
+     */
+    private applyEditingHost(root: HTMLElement | null): void {
+        if (root === null) {
+            return;
+        }
+        if (this.editing && !this.editingSuspended) {
+            if (root.getAttribute('contenteditable') !== 'true') {
+                root.setAttribute('contenteditable', 'true');
+            }
+        } else if (root.hasAttribute('contenteditable')) {
+            root.removeAttribute('contenteditable');
+        }
+    }
+
     selectionCapture(): InteractionOutcome {
         return this.selection.capture();
     }
@@ -517,9 +1229,20 @@ export class EditorSession {
             return false;
         }
         this.disposed = true;
+        // P.3: disposal withdraws the controlled editing host along with everything else this session owns, so the
+        // status readout cannot keep reporting an editing surface that has been taken off the page.
+        this.editing = false;
+        this.editingSuspended = false;
         // P.2c WP2: the listeners and the retained selection go away with the session, so a disposed session cannot
         // keep a document alive through a selection closure any more than it can through a snapshot reference.
         this.selection.dispose();
+        this.editingHost.dispose();
+        // P.3 §7.2: a retained toolbar command target is released with the session, so disposal cannot leave a
+        // generation-qualified canonical selection reachable through a closure.
+        this.formatting.dispose();
+        // P.3 WP6: the clipboard listeners and the last clipboard report go away with the session. The report holds
+        // bounded scalars rather than clipboard text, but releasing it keeps disposal free of any retained content.
+        this.clipboard.dispose();
         this.bridge.detach();
         this.renderer.dispose();
         this.diagnostics.clear();
@@ -561,6 +1284,7 @@ export class EditorSession {
         if (outcome === null || !outcome.ok) {
             return false;
         }
+        this.applyEditingHost(outcome.root);
         this.bridge.attach(this.snapshot, outcome);
         if (this.painter !== null) {
             this.painter(outcome.root);
@@ -570,6 +1294,33 @@ export class EditorSession {
         // bridge's on-page check, so a recovery could never preserve a selection whose logical coordinates are still valid.
         this.selection.requalifyForProjection();
         return true;
+    }
+
+    /**
+     * P.3 §5.1: author the `newId` a `splitBlock` command needs.
+     *
+     * The policy contract §7 requires is the one Q-P06 recorded: a session-local deterministic counter, each candidate
+     * checked for collision against the current snapshot through the published identity query. Nothing here is random
+     * or derived from a clock, so the same gesture sequence on the same document produces the same identities and a
+     * verification run can state them exactly. The candidate shape stays inside the authored-identity alphabet
+     * `[A-Za-z0-9_-.:]` and at most 64 characters, and the attempt bound keeps the worst case finite.
+     */
+    private authorNewId(): string | null {
+        if (this.snapshot === null) {
+            return null;
+        }
+        for (let attempt = 0; attempt < ID_ATTEMPT_LIMIT; attempt += 1) {
+            this.identitySequence += 1;
+            const candidate = 'we-p3-' + this.identitySequence;
+            if (candidate.length > 64) {
+                this.identitySequence -= 1;
+                return null;
+            }
+            if (this.engine.findById(this.snapshot, candidate, null).status !== 'found') {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private refuse(code: PlaygroundCode, detail: string, classification: string | null, nodeCount: number | null): OpenOutcome {

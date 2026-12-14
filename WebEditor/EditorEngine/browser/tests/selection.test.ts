@@ -14,13 +14,15 @@
 
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
-    createSelection, collapseSelection } from '../../src/index';
+    createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
+    findById, getSiblingAddresses } from '../../src/index';
 import { EditorSession, EngineModule, BridgeAffinity, InteractionOutcome } from '../src/index';
 import { SnapshotAddress } from '../../src/traversal/types';
 
 const ENGINE: EngineModule = {
     loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
-    moveCursor, createSelection, collapseSelection,
+    moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
+    selectRange, findById, getSiblingAddresses,
 };
 
 function flowDocument(blocks: object[]): string {
@@ -802,6 +804,35 @@ describe('WE-M1.4-P.2c WP5 keyboard caret navigation', () => {
         expect(session.selectionSummary().code).toBe(null);
     });
 
+    // P.3 F-P3-02 supersedes the previous paragraph for one period only: while the projection is a controlled editing
+    // host, an unsupported navigation key is owned, cancelled and diagnosed rather than left to the browser. The
+    // inherited assertion above is kept because it stages a read-only projection, which is not the editing context.
+    test('an unsupported navigation key is owned and cancelled inside the editing context', () => {
+        const { session } = stage(HELLO);
+        const before = session.exportCanonical().text;
+        expect(session.setEditing(true)).toBe(true);
+        expect(session.attachEditing(document)).toBe(true);
+        // The projection itself is the editing host, and it is the only thing that became editable.
+        expect(session.projectedRoot()!.getAttribute('contenteditable')).toBe('true');
+
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+            // Cancelled rather than ignored: letting the browser move a caret this layer owns is the desync F-P3-02
+            // refuses, and no visual-line or page-boundary approximation is introduced in its place.
+            expect(document.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }))).toBe(false);
+        }
+
+        expect(session.selectionCounters().unsupportedNavigation).toBe(4);
+        expect(session.selectionSummary().code).toBe('navigationUnsupported');
+        // Neither caret moved, and the document did not change.
+        expect(session.selectionSummary().anchorOffset).toBe(2);
+        expect(native().anchorOffset).toBe(2);
+        expect(session.exportCanonical().text).toBe(before);
+    });
+
     test('a keydown for an unrelated key is ignored', () => {
         const { session } = stage(HELLO);
         const before = session.selectionCounters();
@@ -886,7 +917,12 @@ describe('WE-M1.4-P.2c WP1 projection integrity through interaction', () => {
         expect(counters.captures).toBe(20);
         expect(counters.restores).toBe(20);
         expect(counters.recoveries).toBe(0);
-        expect(Object.keys(counters).length).toBe(11);
+        // P.3 adds two bounded scalars to this record (ownershipRefusals, unsupportedNavigation), so the pinned shape
+        // count moves 11 -> 13. Both are plain counters: neither retains a node, a snapshot, an index or a handle, so
+        // the property this test exists to protect - that repeated interaction retains nothing but scalars - is unchanged.
+        expect(Object.keys(counters).length).toBe(13);
+        expect(counters.ownershipRefusals).toBe(0);
+        expect(counters.unsupportedNavigation).toBe(0);
         // Read-only interaction: the canonical bytes never moved.
         expect(session.exportCanonical().text).toBe(before);
     });

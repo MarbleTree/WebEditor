@@ -22,9 +22,30 @@
 
 <div class="we-playground" data-role="playground-root" data-engine-module-url="@(_engineModuleUrl)">
     <p class="we-playground-note">
-        Development-only document playground. The canonical document lives in the editor engine; this page
-        displays it and never edits it. P.1 has no editing affordance at all.
+        Development-only document playground. The canonical document lives in the editor engine; this page displays it
+        and offers editing that goes through the canonical transaction engine. The DOM the page shows is a projection of
+        that document, never its source: typing, deleting, formatting and pasting are observed here and dispatched to the
+        engine, and what the engine accepts becomes the document.
     </p>
+
+    @* P.3 WP5: the page needs one rule of its own. The report readout is single-line JSON, and a block whose content
+       cannot wrap propagates its min-content width up through the flex layout, which widened the whole page to the
+       length of the last report (7,774px for a 560-byte one) and scrolled the stage off-screen. A real user - and any
+       pointer interaction - then aims at coordinates that are no longer on screen. The readout is a diagnostic, so it
+       wraps; the layout guard behind it keeps any other long content from widening the page again. This markup is
+       development-only, so no production page or stylesheet changes. *@
+    <style>
+        .we-playground-report {
+            white-space: pre-wrap;
+            word-break: break-all;
+            overflow-wrap: break-word;
+            max-width: 100%;
+        }
+
+        main {
+            min-width: 0;
+        }
+    </style>
 
     <div id="@ContainerId" class="we-playground-stage" data-role="playground-stage"></div>
 
@@ -74,6 +95,73 @@
                     disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Show diagnostics</button>
             <button type="button" data-role="playground-command" data-command="detach"
                     disabled="@(_playground is null)" @onclick="DetachAsync">Detach playground</button>
+        </div>
+
+        @* P.3 WP5: the editing toolbar, deliberately a separate group from the diagnostic controls above.
+
+           The page owns the buttons and the entry controls; the browser layer owns every decision about what a press
+           does. A press is not a document mutation: the toolbar's own mousedown handler captures the current canonical
+           selection as a transient command target, and the formatting layer revalidates it against both generations
+           before dispatching one canonical mark command (directive §7.2). The colour and hyperlink values are read from
+           these controls inside the browser layer, exactly like the open, probe and selection controls, so no colour and
+           no href crosses the interop boundary in either direction and no @bind puts a round trip in front of a
+           formatting command. *@
+        <div class="we-playground-toolbar" id="@ToolbarId" data-role="playground-toolbar">
+            <span class="we-playground-toolbar-heading">Editing</span>
+            <button type="button" data-role="playground-edit-mode" data-command="editOn"
+                    disabled="@(_playground is null)" @onclick="EditOnAsync">Enable editing</button>
+            <button type="button" data-role="playground-edit-mode" data-command="editOff"
+                    disabled="@(_playground is null)" @onclick="EditOffAsync">Disable editing</button>
+
+            <span class="we-playground-toolbar-heading">Formatting</span>
+            @foreach (var mark in MarkControls)
+            {
+                <button type="button" data-role="playground-format" data-command="format" data-argument="@mark"
+                        disabled="@(_playground is null)" @onclick="() => FormatAsync(mark)">@MarkLabel(mark)</button>
+            }
+            <button type="button" data-role="playground-clear-format" data-command="clearFormat"
+                    disabled="@(_playground is null)" @onclick="ClearFormatAsync">Clear formatting</button>
+
+            <span class="we-playground-toolbar-heading">Colour and links</span>
+            <label class="we-playground-color-label" for="@ColorInputId">Text colour</label>
+            <select id="@ColorInputId" class="we-playground-color" data-role="playground-color"
+                    disabled="@(_playground is null)">
+                <option value="">No text colour (remove)</option>
+                @foreach (var hex in _colorPalette)
+                {
+                    <option value="@hex">#@hex</option>
+                }
+            </select>
+            <button type="button" data-role="playground-color-apply" data-command="color" data-argument="color"
+                    disabled="@(_playground is null)" @onclick="ColorTextAsync">Apply text colour</button>
+
+            <label class="we-playground-color-label" for="@HighlightInputId">Highlight colour</label>
+            <select id="@HighlightInputId" class="we-playground-highlight" data-role="playground-highlight"
+                    disabled="@(_playground is null)">
+                <option value="">No highlight (remove)</option>
+                @foreach (var hex in _highlightPalette)
+                {
+                    <option value="@hex">#@hex</option>
+                }
+            </select>
+            <button type="button" data-role="playground-color-apply" data-command="color" data-argument="highlight"
+                    disabled="@(_playground is null)" @onclick="ColorHighlightAsync">Apply highlight</button>
+
+            <label class="we-playground-link-label" for="@LinkInputId">Hyperlink to apply (empty removes the link)</label>
+            <input type="text" id="@LinkInputId" class="we-playground-link" data-role="playground-link"
+                   spellcheck="false" />
+            <button type="button" data-role="playground-link-apply" data-command="link"
+                    disabled="@(_playground is null)" @onclick="LinkAsync">Apply hyperlink</button>
+
+            <span class="we-playground-toolbar-heading">Toolbar state</span>
+            <button type="button" data-role="playground-toolbar-state" data-command="toolbar"
+                    disabled="@(_playground is null)" @onclick="ToolbarAsync">Show toolbar state</button>
+            <button type="button" data-role="playground-editing-state" data-command="editing"
+                    disabled="@(_playground is null)" @onclick="EditingAsync">Show editing state</button>
+            <button type="button" data-role="playground-clipboard-state" data-command="clipboard"
+                    disabled="@(_playground is null)" @onclick="ClipboardAsync">Show clipboard state</button>
+            <button type="button" data-role="playground-target-capture" data-command="captureTarget"
+                    disabled="@(_playground is null)" @onclick="CaptureTargetAsync">Capture command target</button>
         </div>
 
         <label class="we-playground-open-label" for="we-playground-open">Canonical DJSON to open</label>
@@ -146,12 +234,43 @@
     // selection, a node and an engine handle from crossing the interop boundary in either direction.
     private const string SelectionInputId = "we-playground-selection";
 
+    // P.3 WP5: the toolbar group. Named here for the same reason as the controls above - one owner for the id - and
+    // never passed anywhere: the browser layer binds the group's mousedown event itself, which is what lets a control
+    // press capture a command target before the browser moves focus (directive §7.2).
+    private const string ToolbarId = "we-playground-toolbar";
+
+    // P.3 WP5: the colour, highlight and hyperlink entry controls. Read by the browser layer, like the open, probe and
+    // selection controls: a colour and an href are document content, so a @bind would put a server round trip in front
+    // of every formatting command and would carry document content through C# in both directions.
+    private const string ColorInputId = "we-playground-color";
+    private const string HighlightInputId = "we-playground-highlight";
+    private const string LinkInputId = "we-playground-link";
+
+    // P.3 WP4: the six toggle controls, in the order the toolbar shows them. The vocabulary is the browser layer's own
+    // P.3 mark list; a kind outside it is refused by the formatting layer rather than reaching the engine. The three
+    // payload marks (text colour, highlight, hyperlink) get their own controls below because they need a value the
+    // person chooses, and a payload-less command for those kinds is a removal only (directive §6.2).
+    private static readonly string[] MarkControls =
+    [
+        "bold", "italic", "underline", "strike", "superscript", "subscript",
+    ];
+
+    private static readonly Dictionary<string, string> MarkLabels = new()
+    {
+        ["bold"] = "Bold",
+        ["italic"] = "Italic",
+        ["underline"] = "Underline",
+        ["strike"] = "Strikethrough",
+        ["superscript"] = "Superscript",
+        ["subscript"] = "Subscript",
+    };
+
     private static readonly string[] StatusFields =
     [
         "attached", "disposed", "hasDocument", "snapshotGeneration", "projectionGeneration",
         "snapshotIdentity", "revision", "structuralNodes", "projectedElements", "projectedTextUnits",
         "placeholders", "readOnlyProjections", "linkAffordances", "diagnosticRecords", "latestDiagnostic",
-        "engineRootRegistered",
+        "engineRootRegistered", "editing",
     ];
 
     // CP0 C02: this component's attachment identity. The browser layer invalidates a pending attachment when this token
@@ -174,6 +293,10 @@
     private string? RefusalText => HostEnvironment.IsDevelopment() ? _refusal : DevelopmentRefusal;
     private int _engineRootCount;
     private List<string> _sampleNames = new();
+    // P.3 §6.3: the colour options the toolbar offers, read back from the browser layer's own palette. The page does not
+    // restate them in C#, so a colour the renderer is not verified to display can never appear as an option here.
+    private List<string> _colorPalette = new();
+    private List<string> _highlightPalette = new();
     private Dictionary<string, JsonElement> _summary = new();
     private Dictionary<string, JsonElement> _lastResult = new();
     private string? _downloadUrl;
@@ -212,6 +335,9 @@
         // R1 F04: the browser layer owns the file chooser's change event, so the page only tells it which element to
         // bind. Binding is what makes the selected file visible to the open-file control.
         await BindFileAsync();
+        // P.3 §6.3: the toolbar's colour options are the browser layer's palette, so the page reads them once at attach
+        // time rather than restating them in C#. StateHasChanged below is what makes them visible.
+        await PaletteAsync();
         // OnAfterRenderAsync completion does not schedule another render.
         StateHasChanged();
     }
@@ -277,6 +403,63 @@
     private async Task ProbeAsync() => await RunAsync("probe", null);
     private async Task SelectionAsync() => await RunAsync("selection", null);
     private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
+
+    // P.3 §7.1: the editing and formatting controls run through the same gated command path as the diagnostic controls
+    // above, so a formatting command cannot race a document replacement and every one of them refreshes the same status
+    // strip. The argument carries the canonical mark type or the payload the control is authoring.
+    private async Task EditOnAsync() => await RunAsync("editOn", null);
+    private async Task EditOffAsync() => await RunAsync("editOff", null);
+    private async Task EditingAsync() => await RunAsync("editing", null);
+
+    // One handler serves the six toggle buttons: the loop in the markup passes the mark kind, so the page never needs a
+    // method per kind and cannot offer a kind outside MarkControls.
+    private async Task FormatAsync(string mark) => await RunAsync("format", mark);
+    private async Task ClearFormatAsync() => await RunAsync("clearFormat", null);
+
+    // The three payload controls send only the name of the control to read. The colour and the href are read from the
+    // page's own element inside the browser layer, so no colour value and no URI crosses the interop boundary in either
+    // direction (directive 7.2, and the same rule the open, probe and selection controls already follow).
+    private async Task ColorTextAsync() => await RunAsync("color", "color");
+    private async Task ColorHighlightAsync() => await RunAsync("color", "highlight");
+    private async Task LinkAsync() => await RunAsync("link", null);
+
+    private async Task ToolbarAsync() => await RunAsync("toolbar", null);
+    private async Task ClipboardAsync() => await RunAsync("clipboard", null);
+
+    // P.3 §7.2: retain the current selection as a transient command target. A diagnostic, not part of the editing path:
+    // a stale target can only be observed by capturing one and then replacing the document.
+    private async Task CaptureTargetAsync() => await RunAsync("captureTarget", null);
+
+    // P.3 §6.3: the colour options come from the browser layer's own palette, so the toolbar can only offer values the
+    // renderer is verified to display. The page reads them out of the envelope the palette command produces.
+    private async Task PaletteAsync()
+    {
+        await RunAsync("palette", null);
+        if (_lastResult.TryGetValue("palette", out var paletteElement) &&
+            paletteElement.ValueKind == JsonValueKind.Object)
+        {
+            _colorPalette = ReadPalette(paletteElement, "color");
+            _highlightPalette = ReadPalette(paletteElement, "highlight");
+        }
+    }
+
+    private List<string> ReadPalette(JsonElement paletteElement, string field)
+    {
+        if (!paletteElement.TryGetProperty(field, out var values) || values.ValueKind != JsonValueKind.Array)
+        {
+            return new List<string>();
+        }
+
+        var read = new List<string>();
+        foreach (var value in JsonSerializer.Deserialize<string[]>(values.ToString()) ?? new string[0])
+        {
+            read.Add(value);
+        }
+        return read;
+    }
+
+    private string MarkLabel(string mark) =>
+        MarkLabels.TryGetValue(mark, out var label) ? label : mark;
 
     private async Task ExportAsync() => await RunAsync("export", null, true);
 

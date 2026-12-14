@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.10 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04**)
+**Revision:** 1.11 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -871,3 +871,113 @@ interception, deferred-navigation event cancellation reconciled with the interac
 and the refusal to claim constant total navigation complexity — and are recorded in
 `milestones/WE-M1.4-P.2c-R1-Acceptance.md` and `WE-M1.4-P.2c-R1-Completion.md` §15. **P.3, P.4, WE-M1.5 and WE-M1.6 remain
 unauthorized for implementation.**
+## 17. WE-M1.4-P.3 implementation evidence (2026-12-18)
+
+`milestones/WE-M1.4-P.3-Directive.md` authorized the P.3 implementation at baseline **`822c8c0d6b61d3673f4a89a3cdda7055ee90a383`**
+(baseline CI run 107, `49086291862`, success). The evidence this plan requires of P.3 is recorded below. The full narrative,
+including the changed inherited assertions and the manual usability instructions, is in `WE-M1.4-P.3-Completion.md`.
+
+### 17.1 Inherited baseline preserved
+
+| Inherited suite | Baseline | P.3 |
+|---|---|---|
+| TypeScript unit tests | 2,605 across 109 files | **2,606 across 109 files** — one test added (unsupported navigation cancellation inside the owned editing context), none removed |
+| .NET tests | 130 | **130** |
+| Pinned upstream fixtures | 53 | **53** — 19 accept, 34 refuse, every one matching its recorded upstream SHA-256 |
+| Engine Playwright tests | 4 | **4** |
+| Live Blazor integration tests | 9 | **9** |
+| Playground browser tests | 70 | **103** — the 33 required §10.2 scenarios added, all 70 inherited cases still running |
+
+### 17.2 Local verification, all green on the implementation tree
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | clean, including the `e2e/` specs |
+| `npm run test:unit` | 109 files / 2,606 tests passed (22.5 s) |
+| `npm run fixtures:verify` | 53 fixtures, provenance verified |
+| `npx playwright test --config playwright.config.ts` | 4 passed (3.4 s) |
+| `npm run test:blazor` | 9 passed (8.2 s) |
+| `npm run test:playground` | **103 passed (2.4 m)** |
+| `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | 130 passed, 0 failed (26 s) |
+| `npm run test:production-isolation` | Playground, browser layer and verification harness absent from the default publication; `/playground`, `/engine-interop` and all three development assets 404; `/js/engine/index.mjs` 200 |
+
+### 17.3 Artifact and runtime identity
+
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| `wwwroot/js/engine/index.mjs` | **389,556** | **`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`** — byte-identical to the accepted identity the directive requires |
+| `wwwroot/js/browser/index.mjs` | 154,533 | `2e7b6de4949e5e4e5cce91524004170f5d3a2473e0f84fe9631826dd69cf861a` |
+| `wwwroot/js/playground/index.mjs` | 46,935 | `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404` |
+| `wwwroot/js/engine-interop/verification.mjs` | 14,568 | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` |
+
+The engine asset is unchanged in the working tree, in the served development app (`/js/engine/index.mjs` measured 389,556 bytes
+live) and in the default-production publication the isolation tool publishes. Shared browser-module runtime identity is
+verified by the inherited Playground cases that read `registeredRootCount()` through a second import of the same resolved
+URL: the host, the browser layer and the Playground hold **one** engine module instance, and a second import of a *different*
+URL produces a separate registry — which is why the host resolves one fingerprinted URL rather than a specifier.
+
+### 17.4 §10.2 scenario coverage
+
+All 33 required scenarios are implemented as real-browser Playwright cases in `e2e/playground/editing.spec.ts`, driving the
+served Playground with `page.mouse` clicks, `page.keyboard` keystrokes and real toolbar `mousedown` presses. Where a browser
+state cannot reliably be produced by ordinary interaction — clipboard payloads with specific MIME combinations, composition
+flags, non-cancelable `input`, native undo/redo — a synthetic event supplements the coverage, as the directive permits. Every
+applied scenario asserts independently authored expected canonical content, marks, block identities, snapshot-generation
+change and post-transaction selection; every refused scenario asserts the canonical content is unchanged.
+
+Scenarios 21–26 exercise the clipboard without depending on the OS clipboard, which headless Chromium does not reliably
+expose: a listener registered after the layer's own reads what the layer wrote, and synthetic `ClipboardEvent`s carry
+`DataTransfer` payloads. `page.keyboard.press('Control+c')` and `Control+x` do fire real `copy` and `cut` events in headless
+Chromium and are used where they work.
+
+### 17.5 Performance observations (printed, never asserted)
+
+No machine-dependent timing assertion exists in the suite. The figures below are the representative elapsed observations the
+completion record quotes, printed by the suite from the layer's own `TransactionTiming` record. They measure **synchronous
+processing inside the layer**; they do not include browser paint and they do not guarantee an interactive frame rate.
+
+| Workflow | dispatch | transaction | mapping | projection | restoration | total |
+|---|---:|---:|---:|---:|---:|---:|
+| Type into a short paragraph | 20 | 14 | 2 | 1 | 3 | 20 |
+| Repeated deletion in a short paragraph | 5 | 3 | 0 | 1 | 1 | 5 |
+| Paragraph split | 9 | 6 | 1 | 0 | 2 | 12 |
+| Paragraph merge | 17 | 12 | 2 | 1 | 2 | 17 |
+| Format a selected range (bold apply) | 18 | 13 | 2 | 1 | 2 | 19 |
+| Type into a 5,000-unit paragraph | 9 | 5 | 1 | 1 | 2 | 9 |
+| Edit a 20,000-unit paragraph | 20 | 10 | 6 | 0 | 4 | 21 |
+
+One millisecond is the clock's resolution, so a `0` means "not separately measurable at that resolution", not "free". The
+5,000-unit and 20,000-unit rows show that full re-projection of an accepted result stays inside a single millisecond at those
+sizes on this machine, which is why no incremental rendering architecture was introduced; if a larger document makes full
+re-projection a practical usability limitation, it is to be documented for P.4 rather than designed around here.
+
+### 17.6 Resource and retained-state accounting
+
+All accepted projection, import, conversion, diagnostic and interop allowances are preserved and none was raised. Canonical
+transaction budgets are the engine's own. Toolbar selection-content inspection is bounded by `maxProjectedNodes`, the
+applicable allowance — `PresentationAllowances` carries no selection-content allowance of its own and inventing one would be
+an unauthorized budget — and an inspection that cannot complete reports `unavailable` rather than an inaccurate formatting
+state. Work is reserved before allocation or enumeration. The layer retains no complete transaction results, mappings,
+obsolete snapshots, DOM references or selection histories after their authorized use: the session keeps the current snapshot,
+the current projection generation, one bounded intent slot, one bounded command target and bounded counters. Inspector and
+diagnostic output is fitted to the response budget.
+
+### 17.7 Gaps this plan required of P.3, closed
+
+| Requirement | Evidence |
+|---|---|
+| Actual browser typing modifies canonical content | scenarios 1–4, 31 |
+| Deletion and replacement through canonical transactions | scenarios 3–6, 22, 24 |
+| Supported paragraph split and merge | scenarios 7–10 |
+| Required basic formatting visibly functional | scenarios 11–18, with measured colour and highlight classes |
+| Real toolbar interaction preserves the command target | scenarios 11–17 via `mousedown`, 19–20 for state and refusal |
+| Plain-text clipboard workflows | scenarios 21–25 |
+| Unsupported inputs fail safely | scenarios 26–28 |
+| Edited DJSON exports and re-imports | scenario 32 |
+| P.2 selection and navigation intact | all 70 inherited Playground cases, including the 20 in `selection.spec.ts` |
+| Canonical engine identity unchanged | §17.3 |
+| Development tooling isolated | §17.2 production-isolation row |
+
+**Authorization at §17.** WE-M1.4-P.3 is implemented and its required evidence is produced. It authorizes no further work:
+**P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized**, and P.3 is submitted for architectural review and product-owner
+usability verification rather than continued automatically.
