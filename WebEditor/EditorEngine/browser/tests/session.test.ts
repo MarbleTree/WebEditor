@@ -8,14 +8,14 @@
 // The engine is the real one, reached through the same injection the published artifact uses, so a test here exercises
 // the actual canonical boundary rather than a stand-in.
 
-import { describe, test, expect } from 'vitest';
+import { afterEach, describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
     findById, getSiblingAddresses } from '../../src/index';
 import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
-import type { InsertTextCommand } from '../../src/transactions/types';
+import type { DeleteSelectionCommand, InsertTextCommand, SplitBlockCommand } from '../../src/transactions/types';
 
 // The capability surface P.2c's engine proof requires (plan §11 PR-01, R1-05): only the entry points the browser
 // layer actually calls are claimed. P.3 extends the proof with the transaction, mapping, selection-content and
@@ -620,6 +620,22 @@ function insertCommands(identity: string, text: string): InsertTextCommand[] {
         affinity: 'downstream', text }];
 }
 
+/** One deletion over a logical range, in the shape the engine accepts. */
+function deleteCommands(identity: string, anchorOffset: number, focusOffset: number): DeleteSelectionCommand[] {
+    return [{
+        kind: 'deleteSelection',
+        selection: { anchor: caretIn(identity, anchorOffset), focus: caretIn(identity, focusOffset) },
+    }];
+}
+
+/** One paragraph split at a caret, in the shape the engine accepts. */
+function splitCommands(identity: string, newId: string): SplitBlockCommand[] {
+    return [{
+        kind: 'splitBlock', container: { snapshotId: identity, path: BLOCK0 }, offset: 2, affinity: 'downstream',
+        newId,
+    }];
+}
+
 /**
  * The real engine with a counter on the one call F-P3-08 keeps behind the validation boundary.
  *
@@ -753,6 +769,367 @@ describe('central transaction validation (F-P3-08)', () => {
         expect(refused.ok).toBe(false);
         expect(refused.code).toBe('intentUnsupported');
         expect(refused.commandsApplied).toBe(0);
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    // ------------------------------------------------------------------ the rest of the dispatch contract
+    //
+    // The directive asks for proof that a malformed request cannot reach `applyTransaction()`. A document that did not
+    // move is not that evidence on its own, so every case below reads the engine-invocation counter: zero invocations
+    // is the proof. Each fault keeps its own code, because nothing on this path normalizes or relocates a coordinate
+    // (directive §5) and the caller has to be able to tell the faults apart.
+
+    test('a selection qualified by a snapshot generation this session no longer owns is refused', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: ownedSelection(identity, generation + 1, projection, 0),
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('snapshotStale');
+        expect(refused.engineCode).toBe('');
+        expect(refused.selectionStatus).toBe('preserved');
+        expect(fixture.invocations()).toBe(0);
+        expect(s.summary().snapshotIdentity).toBe(identity);
+    });
+
+    test('a selection qualified by a projection generation this session no longer has is refused', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        // A re-projection moves the projection generation only, so the selection below is stale against the projection
+        // while its snapshot qualification is still current. The two faults have to stay distinguishable.
+        expect(s.render()).not.toBe(null);
+        expect(s.summary().projectionGeneration).toBe(projection + 1);
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: ownedSelection(identity, generation, projection, 0),
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('staleGeneration');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('coordinates naming a snapshot this session does not own are refused, not relocated', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+        const foreign = 'snap-never-published';
+
+        const refused = s.transact({
+            commands: insertCommands(foreign, 'x'),
+            gesture: 'type',
+            selection: {
+                snapshotGeneration: generation,
+                projectionGeneration: projection,
+                anchor: caretIn(foreign, 0),
+                focus: caretIn(foreign, 0),
+                direction: 'collapsed',
+                collapsed: true,
+            },
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('invalidPosition');
+        expect(fixture.invocations()).toBe(0);
+        // No substitution: the document is still the one this session opened, at the same generation.
+        expect(s.summary().snapshotIdentity).toBe(identity);
+        expect(s.summary().snapshotGeneration).toBe(generation);
+    });
+
+    test('a request against a projection this session has invalidated is refused', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        // Directive §3.3: a projection failure withdraws this session's editing surface. The canonical result of the
+        // work already accepted is not rolled back, but nothing further may be dispatched against the stale projection.
+        s.suspendEditing('the projection build failed');
+        expect(s.isEditingSuspended()).toBe(true);
+        expect(s.isEditing()).toBe(false);
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: ownedSelection(identity, generation, projection, 0),
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('projectionFailed');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a request while the session has withdrawn its editing host is refused with its own code', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        s.setEditing(false);
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: ownedSelection(identity, generation, projection, 0),
+            origin: 'intent',
+        });
+
+        // A withdrawn editing host is a different state from a failed projection, and it keeps its own code so the
+        // Playground can report why the control is inert.
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('editingDisabled');
+        expect(s.isEditingSuspended()).toBe(false);
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a request claiming a command target this session never captured is refused', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        // The request is well-formed in every other respect: the caller merely asserts that it holds a toolbar
+        // command target. That assertion is not authority - only this session's own revalidated record is.
+        const refused = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 2),
+            gesture: 'format-mark',
+            selection: ownedRange(identity, generation, projection, 0, 2),
+            origin: 'command-target',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a deletion over a current range reaches the engine', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        const applied = s.transact({
+            commands: deleteCommands(identity, 0, 2),
+            gesture: 'delete-selection',
+            selection: ownedRange(identity, generation, projection, 0, 2),
+            origin: 'intent',
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(applied.canonicalAdvanced).toBe(true);
+        expect(fixture.invocations()).toBe(1);
+    });
+
+    test('a paragraph split at a caret reaches the engine', () => {
+        const fixture = countedSession();
+        const s = fixture.session;
+        s.initialize();
+        s.setEditing(true);
+        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const projection = s.summary().projectionGeneration;
+
+        const applied = s.transact({
+            commands: splitCommands(identity, 'we-p3-split'),
+            gesture: 'split-paragraph',
+            selection: ownedSelection(identity, generation, projection, 2),
+            origin: 'intent',
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(applied.canonicalAdvanced).toBe(true);
+        expect(fixture.invocations()).toBe(1);
+    });
+});
+
+describe('command-target ownership at the dispatch boundary (F-P3-08)', () => {
+    const staged: { session: EditorSession; invocations: () => number }[] = [];
+
+    afterEach(() => {
+        // The listeners go on the shared test document, so a staged session that is left alive would see the next
+        // test's events. The native selection is cleared for the same reason.
+        for (const fixture of staged) {
+            fixture.session.dispose();
+        }
+        staged.length = 0;
+        const selection = document.getSelection();
+        if (selection !== null) {
+            selection.removeAllRanges();
+        }
+    });
+
+    /**
+     * A session whose projection is on the page and whose selection listeners are attached, with a native selection
+     * inside the first paragraph's text run. `captureCommandTarget` needs exactly this: with no current selection there
+     * is no target to capture, and the dispatcher's command-target attestation could not be exercised at all.
+     */
+    function stagedSession(): { session: EditorSession; invocations: () => number } {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+
+        let invocations = 0;
+        const counted: EngineModule = {
+            ...ENGINE,
+            applyTransaction: (snapshot, commands, options) => {
+                invocations += 1;
+                return applyTransaction(snapshot, commands, options);
+            },
+        };
+        const session = new EditorSession(counted, null);
+        session.initialize();
+        session.setProjectionPainter((root) => {
+            if (root !== null) {
+                container.appendChild(root);
+            }
+        });
+        session.setEditing(true);
+
+        const opened = session.open(VALID_TWO_PARAGRAPHS);
+        if (!opened.ok || opened.render === null) {
+            throw new Error('the staged session must open a document: ' + opened.code);
+        }
+        const root = opened.render.root;
+        if (root === null) {
+            throw new Error('the staged session must produce a projection root');
+        }
+        container.appendChild(root);
+        if (!session.attachSelection(document)) {
+            throw new Error('the selection listeners must attach');
+        }
+
+        const run = container.querySelector('span');
+        if (run === null || run.firstChild === null) {
+            throw new Error('the projection must contain a text run');
+        }
+        const selection = document.getSelection();
+        if (selection === null) {
+            throw new Error('the test document exposes no selection');
+        }
+        selection.setBaseAndExtent(run.firstChild!, 0, run.firstChild!, 3);
+        // The session captures a canonical selection when the browser reports one, exactly as a real drag is followed
+        // by a `selectionchange` delivery.
+        document.dispatchEvent(new Event('selectionchange'));
+
+        const fixture = { session, invocations: () => invocations };
+        staged.push(fixture);
+        return fixture;
+    }
+
+    test('a captured command target dispatches without an active native selection', () => {
+        const fixture = stagedSession();
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        const selection = s.currentSelection();
+        expect(selection).not.toBe(null);
+        expect(s.captureCommandTarget()).toBe(true);
+
+        const applied = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection,
+            origin: 'command-target',
+        });
+
+        // The approved path still works: a toolbar command may act on its own revalidated target.
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(fixture.invocations()).toBe(1);
+    });
+
+    test('a released command target cannot be claimed by a later request', () => {
+        const fixture = stagedSession();
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        const selection = s.currentSelection();
+        expect(selection).not.toBe(null);
+        expect(s.captureCommandTarget()).toBe(true);
+
+        // Cancellation releases the target. The request below is otherwise identical to the one that would have
+        // dispatched, so the only thing that can refuse it is the session's own record of the target.
+        s.releaseCommandTarget();
+
+        const refused = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection,
+            origin: 'command-target',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a command target qualified by a superseded projection generation cannot be claimed', () => {
+        const fixture = stagedSession();
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        expect(s.currentSelection()).not.toBe(null);
+        expect(s.captureCommandTarget()).toBe(true);
+
+        // The document is untouched, but the projection the target was captured against is gone.
+        expect(s.render()).not.toBe(null);
+
+        // The request is current in every respect - it carries a selection qualified by the generations now in force -
+        // so the only thing left that can refuse it is the session's own record of a target it no longer holds.
+        const refused = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection: ownedRange(identity, generation, s.summary().projectionGeneration, 0, 3),
+            origin: 'command-target',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
         expect(fixture.invocations()).toBe(0);
     });
 });

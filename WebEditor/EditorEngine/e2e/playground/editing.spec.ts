@@ -1352,6 +1352,84 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
             .toContain('https://example.com/after');
     });
 
+    // ---------------------------------------------------------------------- F-P3-09 case 6
+    test('clearing removes each payload-bearing mark rather than re-applying it', async ({ page }) => {
+        // F-P3-09 makes removal an explicit act for the three payload kinds: the observed state must not decide it, so a
+        // range that already carries a value has to lose that value. The Playground reaches removal through its one
+        // clear-formatting control, which now emits `clearMarks` for these kinds whatever the range holds.
+        // The three kinds are placed on three different runs because the pinned contract protects a run carrying a
+        // simultaneous `color` and `highlight` pair (`validation.markConflict`), so stacking them on one run is canonical
+        // refusal rather than something this milestone may arrange.
+        await openDocument(page, JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{
+                id: 's1',
+                blocks: [{
+                    id: 'p1',
+                    type: 'paragraph',
+                    content: [{ text: 'one' }, { text: 'two', marks: ['bold'] }, { text: 'three' }],
+                }],
+            }],
+        }));
+        await enableEditing(page);
+
+        await chooseColour(page, 'color', 'ff0000');
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 3 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format'))
+            .toMatchObject({ ok: true, mark: 'color', action: 'setMarks', status: 'applied' });
+
+        await chooseColour(page, 'highlight', 'ffff00');
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await dragCaret(page, { path: [0, 0, 2, 0], offset: 0 }, { path: [0, 0, 2, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format'))
+            .toMatchObject({ ok: true, mark: 'highlight', action: 'setMarks', status: 'applied' });
+
+        // A highlight and a link may share a run - only the colour pair is protected - and this is the state the clear
+        // control has to remove in one act.
+        await setLinkControl(page, 'https://example.com/first');
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await dragCaret(page, { path: [0, 0, 2, 0], offset: 0 }, { path: [0, 0, 2, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, LINK_APPLY), 'format'))
+            .toMatchObject({ ok: true, mark: 'link', action: 'setMarks', status: 'applied' });
+
+        let blocks = paragraphs(await exportedDocument(page));
+        expectMarks(blocks[0], ['color'], 'one');
+        expectMarks(blocks[0], ['highlight', 'link'], 'three');
+        expectMarks(blocks[0], ['bold'], 'two');
+        expect((await page.locator(FLOW_ROOT + ' .we-accentRed').allTextContents()).join('')).toBe('one');
+        expect((await page.locator(FLOW_ROOT + ' .we-highlightYellow').allTextContents()).join('')).toBe('three');
+        expect((await page.locator(FLOW_ROOT + ' .we-link-inert').allTextContents()).join('')).toBe('three');
+
+        // The colour run, then the clear control. Removal is explicit, so the value goes rather than being re-applied.
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 3 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, CLEAR_FORMAT), 'format'))
+            .toMatchObject({ ok: true, mark: 'format', action: 'clearMarks', status: 'applied' });
+
+        // The highlighted linked run, and the clear control again.
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await dragCaret(page, { path: [0, 0, 2, 0], offset: 0 }, { path: [0, 0, 2, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, CLEAR_FORMAT), 'format'))
+            .toMatchObject({ ok: true, mark: 'format', action: 'clearMarks', status: 'applied' });
+
+        blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['onetwothree']);
+        // The bold run the case never selected is the only marked run left: the clear removed the three payload kinds it
+        // was pointed at and nothing else.
+        expect(markedRuns(blocks)).toEqual([{ text: 'two', kinds: ['bold'] }]);
+        expect(blocks[0].id).toBe('p1');
+        expect(blocks[0].type).toBe('paragraph');
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').count()).toBe(0);
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').count()).toBe(0);
+        expect(await page.locator(FLOW_ROOT + ' .we-link-inert').count()).toBe(0);
+        expect(await page.locator(FLOW_ROOT + ' a').count()).toBe(0);
+    });
+
     // ---------------------------------------------------------------------- 10.2 case 18
     test('clear formatting removes the exposed marks and preserves everything else', async ({ page }) => {
         // The fixture carries a `code` mark: authorized canonical vocabulary, but not one of the nine P.3 controls.

@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.39 | Date: 2026-12-19 | Scope: WebEditor v2
+Revision: 1.40 | Date: 2026-12-19 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -512,3 +512,25 @@ publication. **TD-67 remains closed** on that evidence. P.2c authorizes no P.3, 
 **No new debt item is introduced by R1.** The correction closes one register item (**TD-68**, §27) and two recorded limitations (**L-P2c-02**, **L-P2c-05**); it opens nothing in its place. Three R1 observations are deliberately **not** register items. **(1)** The change in which code a live DOM tamper reports in the served page — `projection-mutation-detected` rather than `run-text-content-diverged`, because the whole-generation observer is drained before coordinate work — is a consequence of the approved R1-02 lifecycle, not a defect: the deterministic text comparison still fires at candidate preparation and is still proven in `browser/tests/bridge.test.ts`. **(2)** Horizontal stage scrolling (**L-P2c-06**) and visual wrapping (**L-P2c-01**) remain recorded limitations, because the directive defers them unless a minimal correction was necessary for the required verification and none was. **(3)** The bounded per-generation integrity proof is retained verification state, but it is bounded and generation-qualified as WP1 requires — one proof per generation plus the offset map the bridge already builds — so it is an approved mechanism rather than debt. **Deferred navigation** (up/down, visual Home/End, bidirectional visual, platform word navigation) stays deferred capability rather than debt under rule 6, and the formatting-toolbar selection preservation, actual text mutation, clipboard operations and editing-specific selection restoration named by the directive are **deferred to P.3**, which remains unauthorized.
 
 **TD-67 re-verification (WE-M1.4-P.2c-R1, 2026-12-15 — addendum, not a reopening).** R1 grows **both** development-only artifacts: the shared browser artifact from 93 188 to **97 081 bytes** (`b15320329f6d69872213935b9f6e102eb3ed1af066eb1035dda0e673e3bf42fb`) with the generation-wide integrity proof, the whole-generation projection observer and the reconciled engine capability surface, and the Playground artifact from 37 837 to **38 171 bytes** (`79a64815f2f40b428ce44ac9e3bdd2adf16cc3feeb145eeec26c9195312ee70e`) with the renamed verification report fields — while the accepted production engine bundle stays fixed at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` and the verification harness stays at 14 568 bytes `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153`. Because the growth is in the shared layer, the CP0-WP2 module-sharing property was re-checked on the freshly published artifacts rather than inherited: the served Playground artifact contains **exactly one** `from "../browser/index.mjs"` import, carries no browser-layer payload marker (no `class CoordinateBridge` or `SelectionOwner` text), and its session call sites are `attachSelection`, `projectionVerification`, `selectionCapture`, `selectionNavigate`, `selectionRestore` and `selectionSummary` — note that `selectionRequalify` is **not** among them, because R1-03's revalidation is internal to `session.recoverProjection()` rather than a published interop surface. The isolation check was re-run rather than assumed and still reports `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` as HTTP 404 while `/js/engine/index.mjs` is served, and the production-isolation test passes against the freshly built output. No new asset tree was added and no development asset became reachable from a default publication. **TD-67 remains closed** on that evidence, within its original development-harness packaging scope. R1 authorizes no P.3, P.4, WE-M1.5 or WE-M1.6 work.
+
+## 29. WE-M1.4-P.3 final architectural corrections — no new item (2026-12-19)
+
+**No new debt item is introduced.** The four corrections the WE-M1.4-P.3 final architectural correction directive requires
+(**F-P3-06** secondary event ownership, **F-P3-07** stale formatting command targets, **F-P3-08** central transaction
+validation, **F-P3-09** payload-bearing formatting semantics) close defects inside this milestone's own browser layer at
+`33d53aa64fb57ce3cf9708fbbfda677e5b89aae4`, and nothing is opened in their place. Three properties are deliberately **not**
+register items. **(1)** The `TransactionRequest` request contract is browser-local plumbing that carries ownership evidence
+to the session dispatcher: it publishes no new API, touches no engine surface, and retains no state beyond the one bounded
+command-target record §23.2 requires. **(2)** `playground.editingDisabled` is a refusal code, not a capability, and no
+capability was added by these corrections. **(3)** The eight new unit ownership cases, the eleven new unit dispatch-boundary
+cases, the nine new unit formatting cases and the six new Playground real-browser cases are verification state, not debt.
+
+**TD-67 remains closed** on re-run rather than inherited evidence: the shared browser artifact grows from 154 751 to
+**160 290 bytes** (`fb9f1de91c14d4bb8ea45e6245075e67e27c44a54fce513ed50c16af97dc04dc`) while the accepted production engine
+stays fixed at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` and the Playground
+artifact stays at 46 935 bytes `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`. The default-production
+publication again reports `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/
+verification.mjs` as HTTP 404 with `/js/engine/index.mjs` served unchanged, and the served-content check reports each
+development module byte-identical to the artifact on disk. Deferred capability is unchanged and remains deferred rather
+than debt under rule 6: no undo/redo, no rich-text clipboard, no IME composition system, no native `formatText*` or
+`insertLink` input path, no incremental rendering redesign. **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
