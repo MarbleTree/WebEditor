@@ -534,3 +534,17 @@ is altered by them. No new technical-debt item is introduced: the defect was in 
 closed by these corrections. **P.4, WE-M1.5 and WE-M1.6 remain unauthorized.** The run for the commit that adds this section is
 confirmed green out-of-band rather than transcribed as a further entry, following the precedent that a record does not start an
 endless transcription sequence.
+
+**Owner acceptance of the CI corrections (2026-12-14).** The owner accepted these corrections at head `9f7fb5f32292b935479e5db6e89c1cffbf5a1b06`,
+independently confirmed runs 110 (`49219630073`) and 111 (`49222787647`) successful, and formally closed architectural-review
+finding **F-P3-05**: the scrolling-coordinate correction and the equivalent-DOM-caret-representation correction are accepted as
+verification-harness corrections, and **no product implementation correction is required for F-P3-05**. The owner directed that the
+existing 103 Playground browser tests and their canonical-content expectations be preserved, and that no additional CI-specific
+correction milestone be opened.
+
+**Pending input.** The architectural review directive that registers F-P3-05 and the subsequent findings **F-P3-06** (secondary
+event ownership), **F-P3-07** (stale formatting command targets), **F-P3-08** (central transaction validation), **F-P3-09**
+(payload-bearing formatting semantics) and **F-P3-10** (timing documentation) has not been delivered to this repository: no file
+under `Docs/v2/` contains any of those identifiers, and the only P.3 findings recorded here are F-P3-01 through F-P3-04, inherited
+from `milestones/WE-M1.4-P.2c-R1-Acceptance.md`. Those five corrections are therefore not implemented, and the directive cannot be
+preserved verbatim until its text is supplied.
