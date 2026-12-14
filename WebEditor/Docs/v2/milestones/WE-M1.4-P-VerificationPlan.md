@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.11 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17**)
+**Revision:** 1.12 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -947,9 +947,18 @@ processing inside the layer**; they do not include browser paint and they do not
 | Edit a 20,000-unit paragraph | 20 | 10 | 6 | 0 | 4 | 21 |
 
 One millisecond is the clock's resolution, so a `0` means "not separately measurable at that resolution", not "free". The
-5,000-unit and 20,000-unit rows show that full re-projection of an accepted result stays inside a single millisecond at those
-sizes on this machine, which is why no incremental rendering architecture was introduced; if a larger document makes full
-re-projection a practical usability limitation, it is to be documented for P.4 rather than designed around here.
+ 5,000-unit and 20,000-unit rows show that full re-projection of an accepted result stays inside a single millisecond at those
+ sizes on this machine, which is why no incremental rendering architecture was introduced; if a larger document makes full
+ re-projection a practical usability limitation, it is to be documented for P.4 rather than designed around here.
+
+ **How the columns relate (F-P3-10).** The six figures are not six independent measurements. `dispatch` is a *derived sum*:
+ the session computes it as `transaction + mapping + projection + restoration`, so the dispatch column is exactly the other
+ four added together and never a fifth reading. `total` is the only independent figure — a wall-clock delta taken from the
+ moment `transact` is entered to the moment it returns a value. It follows that `total − dispatch` is the unmeasured remainder
+ of the call: the dispatcher's own validation, outcome and diagnostic construction, and the clock's resolution. A row where
+ `total` equals `dispatch` means that remainder was below one millisecond, not that it is zero. Every figure is a single
+ sample on a single machine, printed once per scenario; no percentile, no median, no minimum, no cross-run aggregate and no
+ frame-rate or interactivity claim is made from them, and none is asserted by the suite.
 
 ### 17.6 Resource and retained-state accounting
 
@@ -977,6 +986,31 @@ diagnostic output is fitted to the response budget.
 | P.2 selection and navigation intact | all 70 inherited Playground cases, including the 20 in `selection.spec.ts` |
 | Canonical engine identity unchanged | §17.3 |
 | Development tooling isolated | §17.2 production-isolation row |
+
+### 17.8 Correction delivery (F-P3-07, F-P3-08, F-P3-10)
+
+Two corrections were made to the browser layer after the §17 evidence above was produced. Both bring the implementation back
+in line with the already-accepted contract §22.6; neither changes any contract.
+
+| Correction | What the contract required | What changed |
+|---|---|---|
+| F-P3-07 — stale formatting command targets | The command target is released after completion, **cancellation**, unrelated document replacement or disposal | `FormattingController.refuse` releases the retained target before it reports, so a refused formatting command cannot leave a target alive for a later command at the same generation pair to consume |
+| F-P3-08 — central transaction validation | The dispatcher retains the collapsed-selection formatting refusal as a backstop, independently of whether the control disabled itself | `EditorSession.transact` refuses a `setMarks`/`clearMarks` command over a collapsed owned selection before the engine is reached. The backstop is command-scoped: a collapsed selection is the ordinary state for a caret insertion, so a text command at the same selection still dispatches |
+| F-P3-10 — timing documentation | The printed figures must be interpretable | §17.5 now states that `dispatch` is the derived sum of the four stage columns and `total` is the independent wall-clock envelope |
+
+| Measure | Before | After |
+|---|---|---|
+| TypeScript unit tests | 2,606 across 109 files | **2,616 across 110 files**, all passing (+10: new `browser/tests/formatting.test.ts`, plus four cases in `browser/tests/session.test.ts`), none removed |
+| Playground browser tests | 103 | **103**, unchanged, all passing against the corrected browser artifact |
+| `npm run typecheck` | exit 0 | exit 0 |
+| Canonical engine artifact | 389,556 bytes `ab2cf4e5…` | unchanged |
+| Playground driver artifact | 46,935 bytes `757511bc…` | unchanged |
+| Browser layer artifact | 154,533 bytes `2e7b6de4…` | **154,751 bytes `859abe478d67be9fed50e7b536e65d52774411fa1d22484b2067f2b44d55fbbe`** — the only artifact these corrections touch |
+
+**Still open at this delivery.** Findings F-P3-06 (secondary event ownership) and F-P3-09 (payload-bearing formatting
+semantics) are not implemented here: the architectural review directive that states their required behaviour is not present
+in `Docs/v2/`, and neither correction can be authored faithfully against a requirement that has not been recorded. They are
+listed as pending input, not as closed.
 
 **Authorization at §17.** WE-M1.4-P.3 is implemented and its required evidence is produced. It authorizes no further work:
 **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized**, and P.3 is submitted for architectural review and product-owner

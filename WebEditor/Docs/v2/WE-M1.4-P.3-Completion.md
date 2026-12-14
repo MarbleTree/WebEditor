@@ -4,8 +4,9 @@
 verification.** No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7 proceeded as the
 directive directed and **no architectural checkpoint was created** (directive §2.4).
 **Date:** 2026-12-18
-**Revision:** 1.1 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
-failures on the delivered head, the verification-harness corrections that close them, and the green run, in §18.
+**Revision:** 1.2 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
+failures on the delivered head, the verification-harness corrections that close them, and the green run, in §18; revision 1.2
+records the owner's acceptance of those corrections and the architectural-review correction delivery in §§18–19.
 **Directive:** `milestones/WE-M1.4-P.3-Directive.md` revision 1.0, preserved verbatim in the repository by this checkpoint's
 WP0.
 **Plan:** `WE-M1.4-P.3-ImplementationPlan.md` revision 1.0.
@@ -17,6 +18,7 @@ WP0.
 | Baseline | `822c8c0d6b61d3673f4a89a3cdda7055ee90a383` — `master`, clean working tree, verified green by **baseline CI run 107 (`49086291862`)** |
 | Implementation and documentation delivery | `051336b28c4f4785c2bfc2653eee210fe48800ab` — pushed as one delivery; **Linux CI run 108 (`49191886828`)** on that head **failed**, and two verification-harness corrections, `1e0243088139f44e7f2279d5739430d107b02037` and `6481ce9fea7884a9fb294f35abea8faa7668ab6c`, make **run 110 (`49219630073`)** green on the second of them. See §18. |
 | Inherited P-series head this work consumes | `b2e1fb942173868792f3f7bfbf372c293416eb20` — the head at which WE-M1.4-P.2c and WE-M1.4-P.2c-R1 were formally accepted (Linux CI run 105, `49079847505`) |
+| Architectural-review correction delivery | `95ef68fe3ccff1373700226d0bd6e8cf029e8abc` — F-P3-07 and F-P3-08 in the browser layer with ten regression cases; F-P3-10 in the verification plan. See §19. |
 
 The baseline was re-verified before any edit: the tree was clean at `822c8c0d…`, the canonical engine artifact already measured
 **389 556 bytes / SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the inherited suites were
@@ -546,5 +548,75 @@ correction milestone be opened.
 event ownership), **F-P3-07** (stale formatting command targets), **F-P3-08** (central transaction validation), **F-P3-09**
 (payload-bearing formatting semantics) and **F-P3-10** (timing documentation) has not been delivered to this repository: no file
 under `Docs/v2/` contains any of those identifiers, and the only P.3 findings recorded here are F-P3-01 through F-P3-04, inherited
-from `milestones/WE-M1.4-P.2c-R1-Acceptance.md`. Those five corrections are therefore not implemented, and the directive cannot be
-preserved verbatim until its text is supplied.
+from `milestones/WE-M1.4-P.2c-R1-Acceptance.md`. Three of the five — **F-P3-07**, **F-P3-08** and **F-P3-10** — name corrections
+the *already accepted* contract and verification plan already require, and are implemented in §19 below against that normative
+text. **F-P3-06** and **F-P3-09** are not implemented: their required behaviour is stated only in the missing directive, and
+neither can be authored faithfully against a requirement that has not been recorded. The directive itself cannot be preserved
+verbatim until its text is supplied.
+
+## 19. Correction delivery: F-P3-07, F-P3-08, F-P3-10
+
+Commit `95ef68fe3ccff1373700226d0bd6e8cf029e8abc` (**+309 / −1** — `browser/src/formatting.ts`, `browser/src/session.ts`,
+`browser/tests/formatting.test.ts`, `browser/tests/session.test.ts`).
+
+**What was authorized.** The owner's acceptance message directed that the previously authorized architectural review corrections
+F-P3-06 through F-P3-10 be proceeded with, that the 103 Playground browser tests and their canonical-content expectations be
+preserved, and that the review directive be preserved in the repository. The directive text is not in the repository, so the
+corrections were audited against the normative text that *is* in the repository — contract §22.6 of
+`milestones/WE-M1.4-P-InteractionContract.md` and §17.5 of `milestones/WE-M1.4-P-VerificationPlan.md` — and only those corrections
+that text already requires were made. No contract, allowance, bound or refusal vocabulary was changed by this delivery.
+
+**F-P3-07 — the retained command target outlived a refusal.** Contract §22.6 states that the command target is revalidated
+immediately before dispatch and released "after completion, cancellation, unrelated document replacement or disposal". A refusal
+*is* a cancellation, but `FormattingController.refuse` returned before `dispatch()` ran, and `releaseTarget()` was reached only
+from `dispatch()` and `dispose()`. So every refused formatting request — collapsed selection, unavailable inspection, out-of-vocabulary
+mark kind, stale target — left the captured target alive. The next formatting request at the same generation pair then consumed
+a selection the user no longer means, which is the failure mode directive §7.2 forbids. `refuse()` now releases the target before
+it reports. The release is a release rather than a rejection: the generations still match at that moment, so `targetRejections`
+stays at zero and the counter keeps reporting what it means.
+
+**F-P3-08 — the dispatcher had no collapsed-selection backstop.** Contract §22.6 keeps the collapsed-selection formatting refusal
+in the dispatcher "as a backstop, even when a toolbar control should have disabled itself", and §4 of this record asserts that
+backstop exists. It did not: `EditorSession.transact()` validated disposal, absence of a document, suspended editing, an empty
+command list and a null owned selection, and then handed the command to the engine. A formatting command over a collapsed selection
+reached `applyTransaction` and was answered by an engine refusal rather than by the dispatcher's own typed refusal. The backstop
+is now in `transact()`, and it is **command-scoped**: a collapsed selection is the ordinary state for a caret insertion, so only
+`setMarks` and `clearMarks` commands are refused there. A global collapsed-selection refusal would have broken text insertion.
+
+**F-P3-10 — the printed timing figures were not interpretable.** `EditorSession.timing()` computes `dispatchMs` as the sum of
+`transactionMs`, `mappingMs`, `projectionMs` and `restorationMs`, while `totalMs` is an independent wall-clock delta from entry to
+return. §17.5 of the verification plan printed the seven-column table and said the figures exclude browser paint, but never said
+that the `dispatch` column is a derived sum rather than a fifth measurement, nor what `total − dispatch` means. §17.5 now states
+both, and states that no percentile, aggregate or frame-rate claim is made from single samples.
+
+**Regression coverage.** Ten new unit tests, none of the 103 Playground cases altered:
+
+| File | Cases | What they pin |
+|---|---|---|
+| `browser/tests/formatting.test.ts` (new) | 6 | Target released by each refusal path (inspection unavailable, out-of-vocabulary kind, second request with no target); stale-generation target rejected rather than dispatched; a value-less colour control dispatching nothing; the two formatting actions being the engine's own command kinds |
+| `browser/tests/session.test.ts` | 4 | A `setMarks` and a `clearMarks` command over a collapsed owned selection refused at the dispatcher with the snapshot generation and diagnostics otherwise unchanged; a caret `insertText` at the same collapsed selection still applied; a noncollapsed `setMarks` not refused by the backstop |
+
+The formatting cases drive the layer through its own `FormattingContext` seam, whose `transact` throws: reaching the dispatcher
+is itself the failure the test is checking. The session cases use the real injected engine, so the refusal is proven to precede
+any canonical work rather than merely to look different.
+
+**Verification.** `npm run typecheck` exit 0; `npm run test:unit` exit 0 — **2 616 TypeScript unit tests across 110 files**, all
+passing (2 606 inherited + 10 new, none removed); `npm run test:playground` exit 0 — **103 Playground browser tests**, all passing
+against the corrected browser artifact, including the §10.2 case that formats over a dragged selection and the case that refuses
+formatting for a collapsed selection and a stale command target.
+
+**Artifact identities after this delivery.** The corrections touch browser sources only, so exactly one served artifact moves:
+
+| Artifact | Before | After |
+|---|---|---|
+| `wwwroot/js/engine/index.mjs` | 389 556 bytes `ab2cf4e5…` | **unchanged** — the accepted engine is untouched |
+| `wwwroot/js/browser/index.mjs` | 154 533 bytes `2e7b6de4…` | **154 751 bytes `859abe478d67be9fed50e7b536e65d52774411fa1d22484b2067f2b44d55fbbe`** |
+| `wwwroot/js/playground/index.mjs` | 46 935 bytes `757511bc…` | **unchanged** |
+
+The served-content check in `tools/run-playground.mjs` reported each served module byte-identical to the artifact on disk, at the
+figures above, so the tests ran against the corrected layer rather than a stale copy.
+
+**Governance.** These corrections make the implementation honour contract text that was already accepted; they add no capability,
+change no contract, and open no new milestone. P.3 remains **implementation complete and submitted for architectural review**, with
+F-P3-06 and F-P3-09 outstanding pending the directive. No new technical-debt item is introduced: both defects were in this
+milestone's own new browser layer and are closed here. **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
