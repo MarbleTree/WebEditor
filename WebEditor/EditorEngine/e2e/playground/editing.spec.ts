@@ -367,24 +367,80 @@ async function caretPoint(page: import('@playwright/test').Page, path: number[],
  * A paragraph long enough to wrap to more lines than the viewport shows puts its later boundaries below the fold,
  * where a mouse click has no hit target at all. Scrolling the page is what a real user does before aiming, so the
  * boundary is re-read in the scrolled coordinates rather than clicking a pixel the browser would never report.
+ *
+ * The click is then confirmed against the browser's own caret rather than assumed. Font metrics differ between
+ * platforms, so a wrapped paragraph's last line sits at a different place on Linux than on Windows, and a click that
+ * misses the text leaves no caret at all - which would otherwise show up only as a document that never changed. A
+ * miss is retried with a nudged aim, and a persistent miss is reported with what the browser actually resolved.
  */
 async function clickCaret(page: import('@playwright/test').Page, path: number[], offset: number): Promise<void> {
-    let point = await caretPoint(page, path, offset);
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-        const visible = await page.evaluate((candidate: { x: number; y: number }) => {
-            if (candidate.y >= 0 && candidate.y < window.innerHeight - 8
-                && candidate.x >= 0 && candidate.x < window.innerWidth) {
+    let last: string | null = null;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+        const point = await caretPoint(page, path, offset);
+        const inView = await page.evaluate((candidate: { x: number; y: number }) => {
+            if (candidate.y >= 8 && candidate.y < window.innerHeight - 8
+                && candidate.x >= 8 && candidate.x < window.innerWidth - 8) {
                 return true;
             }
-            window.scrollBy(0, candidate.y - Math.floor(window.innerHeight / 2));
+            // Two things have to be right before a scroll can bring a boundary into view. The measured position is
+            // relative to the scroll already in force, so it becomes a document position before it becomes a scroll
+            // offset; and the app's Bootstrap reboot sheet sets `scroll-behavior: smooth` on the root element, which
+            // makes a scroll request animate rather than land. The harness owns the viewport rather than the page's
+            // presentation, so it asks for an instant scroll and re-reads the boundary from settled coordinates - a
+            // mid-animation reading would put the click on a line the browser has not finished moving.
+            document.documentElement.style.scrollBehavior = 'auto';
+            const documentY = candidate.y + window.scrollY;
+            const limit = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            window.scrollTo(0, Math.min(limit, Math.max(0, Math.round(documentY - window.innerHeight / 2))));
             return false;
-        }, point);
-        if (visible) {
-            break;
+        }, { x: point.x, y: point.y });
+        if (!inView) {
+            continue;
         }
-        point = await caretPoint(page, path, offset);
+        const nudge = attempt % 3 === 0 ? 0 : (attempt % 3 === 1 ? -1 : 1);
+        await page.mouse.click(point.x + nudge, point.y);
+        const caret = await nativeCaret(page);
+        // A boundary that carries text is confirmed at that boundary. A boundary with no text at all - an empty
+        // paragraph, a zero-length run - has no text node to address, so what is confirmed there is that the browser
+        // put its caret inside the projection rather than outside it.
+        const confirmed = caret !== null
+            && (point.textIndex < 0
+                ? caret.textIndex === -1
+                : caret.textIndex === point.textIndex && caret.offset === point.textOffset);
+        if (confirmed) {
+            return;
+        }
+        last = caret === null
+            ? 'no caret inside the projection at aim ' + (point.x + nudge) + ',' + point.y
+            : JSON.stringify(caret) + ' at aim ' + (point.x + nudge) + ',' + point.y;
     }
-    await page.mouse.click(point.x, point.y);
+    expect(last, 'a click could not place a caret at path '
+        + path.join(',') + ' offset ' + offset + ' (last: ' + last + ')').toBeNull();
+}
+
+/** The browser's own caret, addressed by projection text-node index and offset. */
+async function nativeCaret(page: import('@playwright/test').Page):
+    Promise<{ textIndex: number; offset: number } | null> {
+    return await page.evaluate(() => {
+        const root = document.querySelector('#we-playground-stage div.we-flow');
+        const selection = document.getSelection();
+        if (selection === null || selection.anchorNode === null) {
+            return null;
+        }
+        if (root === null || (!root.contains(selection.anchorNode))) {
+            return null;
+        }
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let seen = 0;
+        for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+            if (n === selection.anchorNode) return { textIndex: seen, offset: selection.anchorOffset };
+            seen += 1;
+        }
+        // An empty paragraph has no text node for the browser to put a caret in, so Chromium addresses the element
+        // itself. That is still a caret inside the editor, and it is reported apart from a caret outside the projection
+        // so a case aiming at an empty paragraph can be confirmed rather than assumed.
+        return selection.anchorNode.nodeType === 1 ? { textIndex: -1, offset: selection.anchorOffset } : null;
+    });
 }
 
 /** The browser's own selection endpoints, addressed by projection text-node index and offset. */
@@ -960,14 +1016,6 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         await clickCaret(page, [0, 1], 0);
         await dragCaret(page, { path: [0, 1], offset: 3 }, { path: [0, 1], offset: 5 });
         await settle(page);
-        console.log('CASE14 ' + JSON.stringify(await page.evaluate(() => {
-            const describe = (node: Node | null, offset: number) => node === null ? null
-                : { name: node.nodeName, text: node.nodeType === 3 ? (node as Text).data : '', offset };
-            const selection = document.getSelection();
-            const first = describe(selection === null ? null : selection.anchorNode, selection === null ? -1 : selection.anchorOffset);
-            const second = describe(selection === null ? null : selection.focusNode, selection === null ? -1 : selection.focusOffset);
-            return { first, second };
-        })));
         const range = await nativeSelection(page);
         expect(range, JSON.stringify(range)).toMatchObject({ present: true, collapsed: false, text: 'ma' });
         const second = envelopeOf(await pressToolbar(page, formatButton('subscript')), 'format');
@@ -1012,21 +1060,6 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         await clickCaret(page, [0, 1, 0, 0], 2);
         await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
         await settle(page);
-        console.log('CASE15 ' + JSON.stringify(await page.evaluate(() => {
-            const wide: string[] = [];
-            for (const el of Array.from(document.querySelectorAll('*'))) {
-                const box = (el as Element).getBoundingClientRect();
-                if (box.width > 1300) {
-                    wide.push(`${el.nodeName}.${el.className || '-'}.w${Math.round(box.width)}`);
-                }
-            }
-            return {
-                scrollLeft: document.documentElement.scrollLeft,
-                docWidth: document.documentElement.scrollWidth,
-                bodyWidth: document.body.getBoundingClientRect().width,
-                wide: wide.slice(0, 12),
-            };
-        })));
         const removed = envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format');
         expect(removed, JSON.stringify(removed)).toMatchObject({ ok: true, action: 'clearMarks', status: 'applied' });
 
