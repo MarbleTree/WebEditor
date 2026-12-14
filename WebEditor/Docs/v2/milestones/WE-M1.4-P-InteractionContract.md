@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.12 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21**)
+**Revision:** 1.12 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -1039,3 +1039,59 @@ unauthorized (§22.8).
 One code becomes newly reachable: `playground.editingDisabled`, an editing intent reaching the dispatcher while editing
 authorization is off. It is added to §10's table. No code is removed, redefined or reused from the engine's vocabulary, and
 the thirteen codes §22.9 lists remain as stated.
+
+## 24. WE-M1.4-P.3 final review confirmation (2026-12-14)
+
+The owner's final review confirmation accepts **F-P3-06** and **F-P3-09** and asks for source-level confirmation of three
+properties before final architectural closure. Two were genuine gaps and one was partial; this section records the
+resulting contract, narrowing §23.2 and §23.3 and changing no rule in §§1–22. No code is added to or removed from §10's
+vocabulary.
+
+### 24.1 Retirement of a command target is not a downgrade (amends §23.2)
+
+§23.2's three states are **`none`**, **`valid`** and **`stale`**. A target retired by an event that is not the request that
+consumed it is retired as **`stale`**, not as **`none`**, for exactly the following reason: the distinction §23.2 requires
+is between *this request captured nothing* and *this request's capture was invalidated*, and a document replacement is an
+invalidation. So the retirement paths are split:
+
+| Retirement | Result for the next request from that control |
+|---|---|
+| Completion, refusal or cancellation of the request that captured the target | `none` — the target is consumed by that request |
+| Unrelated selection change, focus loss, document replacement, disposal | `stale` — the request is refused, and a different selection then in force is **not** formatted |
+
+An unrelated native selection change was already covered, because the retained target is revalidated against snapshot
+identity, both generations and endpoint ownership before use. Document replacement had to be moved onto the invalidation
+path. The retained state is one transient boolean consumed by the next request; no event history is introduced.
+
+### 24.2 A current selection the session owns is mandatory for an intent (amends §23.3)
+
+The `intent` row of §23.3's table is strengthened: the session must have a **current canonical selection**, and it must be
+the one the supplied selection carries. A request whose ownership evidence is *absent* is refused exactly as a request whose
+ownership evidence *conflicts* — both `playground.selectionStale`, nothing reaching `applyTransaction`. The two refusals
+carry different details so a report can tell them apart. The `command-target` row is unchanged: it remains the only route
+that may operate without an active native selection, and only through the session's own independently revalidated record.
+
+### 24.3 The dispatcher checks the projection's own verdict, not only its generation (amends §23.3)
+
+A projection generation number is not an integrity claim. Before `applyTransaction`, the dispatcher must consult the
+projection's own verdict — the browser-local equivalent of "this projection is still the one the page shows and nothing
+has changed it outside this session":
+
+| Check | Refusal |
+|---|---|
+| The projection has recorded a DOM mutation it has not accounted for | `playground.projectionStale` |
+| The projected root is no longer in the host it was published into | `playground.projectionStale` |
+
+The check must not consume the work a coordinate conversion would otherwise do and must not charge an allowance: it is a
+verdict, not a conversion. Where an ordinary editing request resolves coordinates through the bridge first, the bridge's
+own integrity check remains the first line of defence and the dispatcher's check is the backstop; a request that needs no
+coordinate conversion — a formatting request operating on its retained command target — is refused only by the dispatcher,
+which is why the property is proven that way.
+
+### 24.4 A requirement on future DJSON formatting interoperability
+
+Simultaneous foreground colour and highlighting on one text run is **not representable** in the accepted mark model: the
+pinned validator refuses the pair, the rendering protection predicate treats such a run as protected, and the formatting
+layer refuses a command that would create it. This section records that as a requirement on future DJSON formatting
+interoperability. It authorizes no change to the canonical specification, the mark schema, the palette or the engine in
+P.3, and it opens no milestone.

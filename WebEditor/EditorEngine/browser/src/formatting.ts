@@ -232,6 +232,14 @@ export class FormattingController {
 
     /** The retained command target, at most one at a time (directive §7.2). */
     private target: CommandTarget | null = null;
+    /**
+     * F-P3-07 review confirmation: whether the retained target was retired by something outside a formatting request -
+     * a document replacement or a disposal - rather than by the request about to be made. One boolean and no history:
+     * it keeps "this control's target was invalidated" distinguishable from "no target was ever captured for this
+     * request" for exactly one request, which is what stops a replacement from re-pointing the control at whatever
+     * selection the new document happens to have.
+     */
+    private targetInvalidated = false;
 
     /** Bounded counters, reported through the Playground inspector rather than used for behaviour. */
     private inspections = 0;
@@ -266,6 +274,7 @@ export class FormattingController {
             snapshotGeneration: this.context.snapshotGeneration(),
             projectionGeneration: this.context.projectionGeneration(),
         };
+        this.targetInvalidated = false;
         this.targetCaptures += 1;
         return true;
     }
@@ -281,6 +290,16 @@ export class FormattingController {
     currentTarget(): TargetResolution {
         const target = this.target;
         if (target === null) {
+            // The retirement came from outside a request, so this request is the invalidated one: it is reported as
+            // `stale` and refused, not treated as an ordinary request that may take the selection now in force. The
+            // fact is consumed here, which is what lets the next independent request operate normally.
+            if (this.targetInvalidated) {
+                this.targetInvalidated = false;
+                this.targetRejections += 1;
+                this.context.record('selectionStale',
+                    'the toolbar command target this request would have used was retired by a document replacement');
+                return { state: TARGET_STATE.stale, selection: null };
+            }
             return { state: TARGET_STATE.none, selection: null };
         }
         const snapshot = this.context.snapshot();
@@ -307,9 +326,32 @@ export class FormattingController {
         return { state: TARGET_STATE.valid, selection: target.selection };
     }
 
-    /** Release the target: completion, cancellation, document replacement and disposal all take this path. */
+    /**
+     * Release the target: completion, cancellation and an ordinary refusal take this path.
+     *
+     * This is a plain release - the next request is an ordinary one, which is what "a subsequent independent formatting
+     * request can operate normally" requires. A target retired by a document replacement or disposal does not use this
+     * path; see `invalidateTarget`.
+     */
     releaseTarget(): void {
         this.target = null;
+        this.targetInvalidated = false;
+    }
+
+    /**
+     * Retire the target because something outside a formatting request invalidated it: document replacement or disposal
+     * (session `open`, session `dispose`).
+     *
+     * Unlike `releaseTarget`, this leaves the one-request fact that the control's target is gone, so the request that
+     * control next makes is refused rather than re-pointed at the new document's selection (F-P3-07). When no target
+     * was retained there is nothing to invalidate, and the next request stays ordinary.
+     */
+    invalidateTarget(): void {
+        if (this.target === null) {
+            return;
+        }
+        this.target = null;
+        this.targetInvalidated = true;
     }
 
     // ------------------------------------------------------------------ selection resolution

@@ -1821,6 +1821,38 @@ export class CoordinateBridge {
         return null;
     }
 
+    /**
+     * F-P3-08: the projection-integrity verdict the transaction dispatcher needs before it can authorize a canonical
+     * transaction (contract §22.6, directive §3.3).
+     *
+     * A record still queued in the projection observer is a change to the published projection that this renderer did not
+     * author, and a root that no longer sits under the host it was published into is the same class of damage. Neither is
+     * repaired here and nothing mutated is imported into the canonical snapshot: the verdict is a refusal, and the
+     * generation stays refused until the next projection replaces it. The check spends no conversion work and charges no
+     * allowance; a drain it performs is counted in the generation's ordinary integrity accounting, exactly as the
+     * coordinate path counts one.
+     */
+    projectionIntegrity(): { ok: boolean; reason: string } {
+        if (this.projectionObserver === null) {
+            // No observer means no generation in force to prove. The dispatcher's own projection checks name that case
+            // with a narrower code, so the integrity verdict deliberately does not claim a second fault for it.
+            return { ok: true, reason: '' };
+        }
+        if (this.mutationDetected) {
+            return { ok: false, reason: 'projection-mutation-detected' };
+        }
+        if (this.observedRoot !== null && this.expectedHost !== null) {
+            const parent = this.observedRoot.parentNode;
+            if (parent !== null && parent !== this.expectedHost) {
+                return { ok: false, reason: 'projection-root-host-diverged' };
+            }
+        }
+        if (this.drainPendingRecords() > 0) {
+            return { ok: false, reason: 'projection-mutation-detected' };
+        }
+        return { ok: true, reason: '' };
+    }
+
     /** A fresh integrity accounting record for the generation about to be published (plan §10, R1-01). */
     private freshVerification(): BridgeVerification {
         return {

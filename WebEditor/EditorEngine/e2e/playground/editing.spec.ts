@@ -1885,4 +1885,101 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         // every other control gets once the host is gone.
         expect(await clickCommand(page, 'detach')).toMatchObject({ kind: 'refusal', code: 'playground.notAttached' });
     });
+
+    // ---------------------------------------------------------------------- F-P3-07 review confirmation
+    //
+    // Directive 7.2 asks that an invalidated request stay distinguishable from an ordinary request that captured no
+    // target. A document replacement retires the target a control captured, so the request that control next makes must
+    // be refused rather than re-pointed at whatever selection the replacement document happens to have. The request is
+    // made through the command button rather than `pressToolbar`, because a real toolbar press captures a fresh target
+    // on `mousedown` - correct for a new press, and it would hide the retired target behind it.
+    test('a document replacement cannot re-point an invalidated toolbar request at the new selection', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // Selection A in the first document, retained as this control's command target.
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+
+        // A replacement document: both generations move and the retained target is retired with the old snapshot.
+        await openDocument(page, singleParagraph('second'));
+
+        // Selection B, established after the replacement. This is the selection an ordinary request would have used.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 6 });
+        await settle(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        const refused = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+            ok: false,
+            mark: 'bold',
+            code: 'playground.selectionStale',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        // Neither selection A (gone with its document) nor selection B is modified.
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+
+        // The next independent request is ordinary again and formats the selection now in force.
+        const applied = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, status: 'applied', commandsApplied: 1 });
+        expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([{ text: 'second', kinds: ['bold'] }]);
+    });
+
+    // ---------------------------------------------------------------------- F-P3-08 review confirmation
+    //
+    // Directive 7.5 requires the central dispatcher itself to prove the projection is still the one in force before
+    // `applyTransaction`. The projection is tampered with here without any input event, so the editing layer is never
+    // told about it and cannot recover first. The request travels through the command target, which is a canonical range
+    // needing no DOM resolution, so nothing before the dispatcher consults the projection. The engine must not be reached,
+    // and the tampered projection must still be recoverable rather than read.
+    test('a projection the page changed underneath is refused before the engine is reached', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 2 });
+        await settle(page);
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+
+        const mutated = await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            const run = target.querySelector('span')!;
+            const before = run.textContent;
+            run.textContent = 'abcXYZ';
+            return { before, after: run.textContent };
+        });
+        expect(mutated, 'the projection really was changed on the page').toEqual({ before: 'abc', after: 'abcXYZ' });
+
+        const refused = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+            ok: false,
+            code: 'playground.projectionStale',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        expect(String(refused.detail)).toContain('changed outside this session');
+        // The canonical document is exactly what it was: nothing was adopted from the tampered projection, and nothing
+        // was formatted into it.
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abc']);
+        expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([]);
+
+        // The tampered generation is not trusted by the request that follows either. This one is refused one stage earlier
+        // - the command target was released with the refusal, so the selection has to be resolved from the DOM, and the
+        // bridge refuses coordinates in a projection it has seen change - but it is refused, and the engine is still
+        // untouched.
+        const again = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(again, JSON.stringify(again)).toMatchObject({ ok: false, commandsApplied: 0, canonicalAdvanced: false });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abc']);
+
+        // Recovery is a re-projection from the accepted snapshot, which is what the page's own editing control performs:
+        // the tampered text is gone rather than kept, and a request over the recovered projection applies normally.
+        expect(envelopeOf(await clickCommand(page, 'editOn'), 'outcome')).toMatchObject({ ok: true });
+        await expect.poll(() => page.locator(FLOW_ROOT).first().textContent(), { timeout: 20_000 }).toBe('abc');
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 2 });
+        await settle(page);
+        const applied = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, status: 'applied', commandsApplied: 1 });
+        expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([{ text: 'ab', kinds: ['bold'] }]);
+    });
 });

@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.13 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head**)
+**Revision:** 1.13 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -1061,3 +1061,51 @@ bundle built in the same run), `npm run test:playground` (109 passed) and `npm r
 **Authorization at §17.** WE-M1.4-P.3 is implemented and its required evidence is produced. It authorizes no further work:
 **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized**, and P.3 is submitted for architectural review and product-owner
 usability verification rather than continued automatically.
+
+### 17.10 The final review confirmation
+
+The review then confirmed the repository head at **`6bb092e936fc5ea0f6fb098ca91ecd476a1604f9`** with Linux CI run **116
+(`49387674519`)** independently confirmed successful, accepted **F-P3-06** and **F-P3-09**, and asked for source-level
+confirmation of three properties before final architectural closure. The audit was read-only first; two properties were
+genuine gaps and one was partial, so source corrections and focused regression coverage were required rather than a bare
+disposition. Each property has its own disposition in `WE-M1.4-P.3-Completion.md` §21 and its own clause in
+`milestones/WE-M1.4-P-InteractionContract.md` §24.
+
+| Property | Audit result | Produced evidence | Result |
+|---|---|---|---|
+| F-P3-07 — an unrelated selection change or document replacement cannot turn an invalidated toolbar request into an ordinary uncaptured request that formats a different selection | Partially satisfied: the native selection-change path was already safe, the document-replacement path retired the target as `none` rather than `stale` | 1 unit case in `browser/tests/formatting.test.ts` (replacement, then a different selection, then the original request) and 1 real-browser case in `e2e/playground/editing.spec.ts` (replacement, then a different selection, then the original command) | Both pass: `ok: false`, `playground.selectionStale`, `commandsApplied: 0`, neither selection modified, and a subsequent independent request applies normally |
+| F-P3-08 — an ordinary editing intent with no current native selection cannot reach `applyTransaction`; only the attested command-target path may operate without one | Genuine gap: the ownership test passed on a null current selection | 1 unit case in `browser/tests/session.test.ts` staging a real projection, setting the native selection to `null`, and dispatching a `delete` intent through a counting engine | Passes: `status: 'not-dispatched'`, `engineCalls === 0`, document unchanged, and the same request accepted once a caret the session owns is established |
+| F-P3-08 — the central dispatcher checks current projection integrity, including pending unauthorized DOM mutations, before canonical transaction execution | Genuine gap: the dispatcher checked the projection generation and projected identity but never the projection's own verdict | 1 unit case in `browser/tests/session.test.ts` (page changes the projected text, request carries an already-canonical selection, counting engine) and 1 real-browser case in `e2e/playground/editing.spec.ts` (tamper the projection, route a formatting command through a retained target, then recover) | Both pass: `playground.projectionStale` with `engineCalls === 0` in the unit case; `ok: false` with `commandsApplied: 0` in the browser case, and the projection returns to its canonical text after recovery |
+
+**Method notes.** The counting engine is the same wrapper §17.9 describes: it delegates to the real engine's `applyTransaction`
+unchanged and only counts, so the evidence is that the canonical entry point was not reached. The projection-integrity unit
+case must stage a real projection mounted in `document.body`, because the bridge refuses a root that is not on the page for a
+different reason. In the browser, ordinary editing resolves coordinates through the bridge, which drains the observer records
+and recovers first — so the inherited §17.9 tamper case proves the bridge's check, and the new case routes the request through
+a retained command target, which needs no coordinate conversion and can therefore be refused only by the dispatcher. A real
+toolbar press captures a fresh command target on `mousedown`, which is correct behaviour and would hide a retired target, so
+the F-P3-07 browser case reaches the command through the command button instead.
+
+**Measures at the resulting head.**
+
+| Measure | Before | After |
+|---|---|---|
+| TypeScript unit tests | 2,644 across 111 files | **2,647 across 111 files**, all passing (+3: two session, one formatting), none removed or weakened |
+| Playground browser tests | 109 | **111**, all passing (the 2 new cases above), none removed or weakened |
+| .NET tests | 130 | **130**, unchanged |
+| Engine browser tests | 4 | **4**, unchanged |
+| Live Blazor integration tests | 9 | **9**, unchanged |
+| Pinned upstream fixtures | 53 | **53**, unchanged |
+| `npm run typecheck` | exit 0 | exit 0 |
+| Canonical engine artifact | 389,556 bytes `ab2cf4e5…` | **unchanged** |
+| Playground driver artifact | 46,935 bytes `757511bc…` | **unchanged** |
+| Browser layer artifact | 160,290 bytes `fb9f1de9…` | **161,653 bytes `5aaef0b749839c9249df997afbda1cc174676131cae284020e072f224aee3c21`** — the only artifact these corrections touch |
+
+The full chain was re-run at the resulting head rather than inherited: `npm run build`, `npm run build:browser`,
+`npm run publish:playground`, `npm run fixtures:verify` (54 recorded files, 19 accept / 34 refuse), `npm run test:e2e` (4
+passed), `npm run test:unit`, `npm run test:blazor` (9 passed, with the engine served by Blazor re-hashed identical to the
+bundle built in the same run), `npm run test:playground` (111 passed, with every served module reported byte-identical to the
+artifact on disk) and `npm run test:production-isolation` (404 on `/js/browser`, `/js/playground` and
+`/js/engine-interop/verification.mjs`, engine served 200). `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` reports
+130 passed. **Authorization is unchanged by §17.10:** P.3 remains submitted for architectural review and product-owner
+usability verification, and **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**

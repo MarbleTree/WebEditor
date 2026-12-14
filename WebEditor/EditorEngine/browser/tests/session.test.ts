@@ -657,24 +657,98 @@ function countedSession(overrides: Partial<PresentationAllowances> | null = null
     return { session: new EditorSession(counted, overrides), invocations: () => invocations };
 }
 
+/**
+ * Staged sessions are disposed after every test in this file: their listeners go on the shared test document, so a
+ * session left alive would react to the next test's events, and the native selection would otherwise survive into it.
+ */
+const staged: { session: EditorSession; invocations: () => number; container: HTMLElement }[] = [];
+
+afterEach(() => {
+    for (const fixture of staged) {
+        fixture.session.dispose();
+    }
+    staged.length = 0;
+    const selection = document.getSelection();
+    if (selection !== null) {
+        selection.removeAllRanges();
+    }
+});
+
+/**
+ * A session whose projection is on the page and whose selection listeners are attached, with a native selection over
+ * the range the case asks for. `captureCommandTarget` needs exactly this: with no current selection there is no target
+ * to capture. The same is true of the ordinary intent path since F-P3-08 - an intent acts on the selection this session
+ * currently owns, so a request that is meant to reach the engine has to come from a session that actually owns one, which
+ * is the state every real keystroke is in.
+ */
+function stagedSession(anchorOffset: number = 0, focusOffset: number = 3): {
+    session: EditorSession;
+    invocations: () => number;
+    container: HTMLElement;
+} {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    let invocations = 0;
+    const counted: EngineModule = {
+        ...ENGINE,
+        applyTransaction: (snapshot, commands, options) => {
+            invocations += 1;
+            return applyTransaction(snapshot, commands, options);
+        },
+    };
+    const session = new EditorSession(counted, null);
+    session.initialize();
+    session.setProjectionPainter((root) => {
+        if (root !== null) {
+            container.appendChild(root);
+        }
+    });
+    session.setEditing(true);
+
+    const opened = session.open(VALID_TWO_PARAGRAPHS);
+    if (!opened.ok || opened.render === null) {
+        throw new Error('the staged session must open a document: ' + opened.code);
+    }
+    const root = opened.render.root;
+    if (root === null) {
+        throw new Error('the staged session must produce a projection root');
+    }
+    container.appendChild(root);
+    if (!session.attachSelection(document)) {
+        throw new Error('the selection listeners must attach');
+    }
+
+    const run = container.querySelector('span');
+    if (run === null || run.firstChild === null) {
+        throw new Error('the projection must contain a text run');
+    }
+    const selection = document.getSelection();
+    if (selection === null) {
+        throw new Error('the test document exposes no selection');
+    }
+    selection.setBaseAndExtent(run.firstChild!, anchorOffset, run.firstChild!, focusOffset);
+    // The session captures a canonical selection when the browser reports one, exactly as a real drag is followed
+    // by a `selectionchange` delivery.
+    document.dispatchEvent(new Event('selectionchange'));
+
+    const fixture = { session, invocations: () => invocations, container };
+    staged.push(fixture);
+    return fixture;
+}
+
 describe('central transaction validation (F-P3-08)', () => {
     test('a mark command over a collapsed selection is refused before the engine is reached', () => {
-        const fixture = countedSession();
+        const fixture = stagedSession(0, 0);
         const s = fixture.session;
-        s.initialize();
-        s.setEditing(true);
-        const opened = s.open(VALID_TWO_PARAGRAPHS);
-        expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
-        const generation = s.summary().snapshotGeneration;
-        const projection = s.summary().projectionGeneration;
         const before = s.summary();
         const beforeDiagnostics = s.diagnosticsSummary().total;
 
         const refused = s.transact({
             commands: markCommands(identity, 'setMarks', 0, 1),
             gesture: 'format-mark',
-            selection: ownedSelection(identity, generation, projection, 0),
+            selection: s.currentSelection()!,
             origin: 'intent',
         });
 
@@ -695,20 +769,15 @@ describe('central transaction validation (F-P3-08)', () => {
     });
 
     test('the backstop is command-scoped: a caret insertion at a collapsed selection still dispatches', () => {
-        const fixture = countedSession();
+        const fixture = stagedSession(0, 0);
         const s = fixture.session;
-        s.initialize();
-        s.setEditing(true);
-        const opened = s.open(VALID_TWO_PARAGRAPHS);
-        expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
         const generation = s.summary().snapshotGeneration;
-        const projection = s.summary().projectionGeneration;
 
         const applied = s.transact({
             commands: insertCommands(identity, 'x'),
             gesture: 'type',
-            selection: ownedSelection(identity, generation, projection, 0),
+            selection: s.currentSelection()!,
             origin: 'intent',
         });
 
@@ -716,29 +785,24 @@ describe('central transaction validation (F-P3-08)', () => {
         expect(applied.status).toBe('applied');
         expect(applied.canonicalAdvanced).toBe(true);
         expect(applied.snapshotGeneration).toBe(generation + 1);
-        // The caret itself is not restored here: this session has no painted projection, so the mapped position has
-        // no DOM endpoint to resolve against, and the outcome reports that honestly as `selectionUnmappable`. What is
-        // under test is that the command reached the engine at all, which the backstop would have prevented.
-        expect(applied.code).toBe('selectionUnmappable');
+        // The projection is on the page here, so the caret the transaction produced is mapped and restored rather than
+        // reported unmappable. What is under test is that the command reached the engine at all, which the backstop
+        // would have prevented.
+        expect(applied.code).toBe(null);
+        expect(applied.selectionStatus).toBe('restored');
         expect(applied.detail).not.toBe('a formatting command requires a noncollapsed selection');
         expect(fixture.invocations()).toBe(1);
     });
 
     test('a noncollapsed selection is not refused by the backstop', () => {
-        const fixture = countedSession();
+        const fixture = stagedSession(0, 2);
         const s = fixture.session;
-        s.initialize();
-        s.setEditing(true);
-        const opened = s.open(VALID_TWO_PARAGRAPHS);
-        expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
-        const generation = s.summary().snapshotGeneration;
-        const projection = s.summary().projectionGeneration;
 
         const applied = s.transact({
             commands: markCommands(identity, 'setMarks', 0, 2),
             gesture: 'format-mark',
-            selection: ownedRange(identity, generation, projection, 0, 2),
+            selection: s.currentSelection()!,
             origin: 'intent',
         });
 
@@ -749,20 +813,14 @@ describe('central transaction validation (F-P3-08)', () => {
     });
 
     test('a clear-formatting command over a collapsed selection is refused too', () => {
-        const fixture = countedSession();
+        const fixture = stagedSession(0, 0);
         const s = fixture.session;
-        s.initialize();
-        s.setEditing(true);
-        const opened = s.open(VALID_TWO_PARAGRAPHS);
-        expect(opened.ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
-        const generation = s.summary().snapshotGeneration;
-        const projection = s.summary().projectionGeneration;
 
         const refused = s.transact({
             commands: markCommands(identity, 'clearMarks', 0, 1),
             gesture: 'format-clear',
-            selection: ownedSelection(identity, generation, projection, 0),
+            selection: s.currentSelection()!,
             origin: 'intent',
         });
 
@@ -944,19 +1002,14 @@ describe('central transaction validation (F-P3-08)', () => {
     });
 
     test('a deletion over a current range reaches the engine', () => {
-        const fixture = countedSession();
+        const fixture = stagedSession(0, 2);
         const s = fixture.session;
-        s.initialize();
-        s.setEditing(true);
-        expect(s.open(VALID_TWO_PARAGRAPHS).ok).toBe(true);
         const identity = s.summary().snapshotIdentity!;
-        const generation = s.summary().snapshotGeneration;
-        const projection = s.summary().projectionGeneration;
 
         const applied = s.transact({
             commands: deleteCommands(identity, 0, 2),
             gesture: 'delete-selection',
-            selection: ownedRange(identity, generation, projection, 0, 2),
+            selection: s.currentSelection()!,
             origin: 'intent',
         });
 
@@ -967,6 +1020,26 @@ describe('central transaction validation (F-P3-08)', () => {
     });
 
     test('a paragraph split at a caret reaches the engine', () => {
+        const fixture = stagedSession(2, 2);
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+
+        const applied = s.transact({
+            commands: splitCommands(identity, 'we-p3-split'),
+            gesture: 'split-paragraph',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(applied.canonicalAdvanced).toBe(true);
+        expect(fixture.invocations()).toBe(1);
+    });
+
+    // ------------------------------------------------------------------ the two properties the final review asks the dispatcher to prove directly
+
+    test('an ordinary intent that carries no selection this session owns cannot reach the engine', () => {
         const fixture = countedSession();
         const s = fixture.session;
         s.initialize();
@@ -976,93 +1049,83 @@ describe('central transaction validation (F-P3-08)', () => {
         const generation = s.summary().snapshotGeneration;
         const projection = s.summary().projectionGeneration;
 
-        const applied = s.transact({
-            commands: splitCommands(identity, 'we-p3-split'),
-            gesture: 'split-paragraph',
-            selection: ownedSelection(identity, generation, projection, 2),
+        // Every other part of the contract holds: the generations are current, the coordinates name the snapshot in
+        // force, editing is authorized and the command is well-formed. What is missing is the only thing an ordinary
+        // intent is allowed to act on - the canonical selection the caret ownership gate established for it - and this
+        // session has none. The command-target path is the sole route that may operate without an active native selection,
+        // and it is attested by this session's own record rather than by the request's own assertion.
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: ownedSelection(identity, generation, projection, 0),
             origin: 'intent',
         });
 
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.detail).toContain('no selection this session currently owns');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a projection the page has changed underneath is refused before any canonical transaction', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        const selection = s.currentSelection();
+        expect(selection).not.toBe(null);
+
+        // An unauthorized change to the published projection: this renderer did not author it, and nothing about it is
+        // imported into the canonical snapshot. The bridge's projection observer has queued it, so the dispatcher has
+        // to refuse the transaction rather than derive a result from a projection the page changed underneath.
+        const run = fixture.container.querySelector('span');
+        expect(run).not.toBe(null);
+        run!.firstChild!.nodeValue = 'tampered';
+
+        const refused = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection,
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('projectionStale');
+        expect(refused.detail).toContain('the projection in force has changed outside this session');
+        expect(fixture.invocations()).toBe(0);
+        // The canonical document is exactly as it was: the tampering stayed in the presentation layer.
+        expect(s.summary().snapshotIdentity).toBe(identity);
+
+        // Recovery is the accepted primitive: `render` re-projects the owned snapshot without re-reading any input, so the
+        // tampered text is replaced from canonical text rather than imported into the snapshot. The caller places the new
+        // root on the page, exactly as the Playground host's refresh does, and the coordinate is then re-read against the
+        // projection now in force.
+        const rendered = s.render();
+        expect(rendered).not.toBe(null);
+        expect(rendered!.ok).toBe(true);
+        expect(rendered!.root).not.toBe(null);
+        fixture.container.appendChild(rendered!.root!);
+        const recovered = fixture.container.querySelector('span');
+        expect(recovered).not.toBe(null);
+        expect(recovered!.firstChild!.nodeValue).toBe('first');
+
+        const native = document.getSelection();
+        expect(native).not.toBe(null);
+        native!.setBaseAndExtent(recovered!.firstChild!, 0, recovered!.firstChild!, 3);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        const applied = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
         expect(applied.ok).toBe(true);
         expect(applied.status).toBe('applied');
-        expect(applied.canonicalAdvanced).toBe(true);
         expect(fixture.invocations()).toBe(1);
     });
 });
 
 describe('command-target ownership at the dispatch boundary (F-P3-08)', () => {
-    const staged: { session: EditorSession; invocations: () => number }[] = [];
-
-    afterEach(() => {
-        // The listeners go on the shared test document, so a staged session that is left alive would see the next
-        // test's events. The native selection is cleared for the same reason.
-        for (const fixture of staged) {
-            fixture.session.dispose();
-        }
-        staged.length = 0;
-        const selection = document.getSelection();
-        if (selection !== null) {
-            selection.removeAllRanges();
-        }
-    });
-
-    /**
-     * A session whose projection is on the page and whose selection listeners are attached, with a native selection
-     * inside the first paragraph's text run. `captureCommandTarget` needs exactly this: with no current selection there
-     * is no target to capture, and the dispatcher's command-target attestation could not be exercised at all.
-     */
-    function stagedSession(): { session: EditorSession; invocations: () => number } {
-        const container = document.createElement('div');
-        document.body.appendChild(container);
-
-        let invocations = 0;
-        const counted: EngineModule = {
-            ...ENGINE,
-            applyTransaction: (snapshot, commands, options) => {
-                invocations += 1;
-                return applyTransaction(snapshot, commands, options);
-            },
-        };
-        const session = new EditorSession(counted, null);
-        session.initialize();
-        session.setProjectionPainter((root) => {
-            if (root !== null) {
-                container.appendChild(root);
-            }
-        });
-        session.setEditing(true);
-
-        const opened = session.open(VALID_TWO_PARAGRAPHS);
-        if (!opened.ok || opened.render === null) {
-            throw new Error('the staged session must open a document: ' + opened.code);
-        }
-        const root = opened.render.root;
-        if (root === null) {
-            throw new Error('the staged session must produce a projection root');
-        }
-        container.appendChild(root);
-        if (!session.attachSelection(document)) {
-            throw new Error('the selection listeners must attach');
-        }
-
-        const run = container.querySelector('span');
-        if (run === null || run.firstChild === null) {
-            throw new Error('the projection must contain a text run');
-        }
-        const selection = document.getSelection();
-        if (selection === null) {
-            throw new Error('the test document exposes no selection');
-        }
-        selection.setBaseAndExtent(run.firstChild!, 0, run.firstChild!, 3);
-        // The session captures a canonical selection when the browser reports one, exactly as a real drag is followed
-        // by a `selectionchange` delivery.
-        document.dispatchEvent(new Event('selectionchange'));
-
-        const fixture = { session, invocations: () => invocations };
-        staged.push(fixture);
-        return fixture;
-    }
-
     test('a captured command target dispatches without an active native selection', () => {
         const fixture = stagedSession();
         const s = fixture.session;

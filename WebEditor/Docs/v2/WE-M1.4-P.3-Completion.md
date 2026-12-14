@@ -3,11 +3,13 @@
 **Status:** **implementation complete and verified; submitted for architectural review and product-owner usability
 verification.** No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7 proceeded as the
 directive directed and **no architectural checkpoint was created** (directive §2.4).
-**Date:** 2026-12-19
-**Revision:** 1.4 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
+**Date:** 2026-12-14
+**Revision:** 1.5 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
 failures on the delivered head, the verification-harness corrections that close them, and the green run, in §18; revision 1.2
 records the owner's acceptance of those corrections and the architectural-review correction delivery in §§18–19; revision 1.3
-records, in §19, the candidate sites for the two findings that remain open pending the review directive; revision 1.4 records the final architectural correction directive and the four findings it closes, in §20.
+records, in §19, the candidate sites for the two findings that remain open pending the review directive; revision 1.4 records
+the final architectural correction directive and the four findings it closes, in §20; revision 1.5 records the final review
+confirmation and the three properties it asked to be proved at source level, in §21.
 **Directive:** `milestones/WE-M1.4-P.3-Directive.md` revision 1.0, preserved verbatim in the repository by this checkpoint's
 WP0.
 **Plan:** `WE-M1.4-P.3-ImplementationPlan.md` revision 1.0.
@@ -637,7 +639,7 @@ directive has arrived and both are closed)**. No new technical-debt item is
 introduced: both defects were in this milestone's own new browser layer and are closed here. **P.4, WE-M1.5, WE-M1.6 and
 M2 remain unauthorized.**
 
-## 20. Final architectural correction delivery — F-P3-06, F-P3-07, F-P3-08, F-P3-09 (2026-12-19)
+## 20. Final architectural correction delivery — F-P3-06, F-P3-07, F-P3-08, F-P3-09 (2026-12-14)
 
 **Directive.** The **WE-M1.4-P.3 final architectural correction directive, revision 1.1**, received against baseline
 `e8875046adb70060407c9b8beaa3a291a38ec530` (Linux CI run 115 `49243684039`, successful) and preserved verbatim at
@@ -899,4 +901,154 @@ and no snapshot, mapping, target record or diagnostic store grew an unbounded li
 than inherited evidence (WE-TECHNICAL-DEBT §29). **WE-M1.4-P.3 formal acceptance remains pending** on architectural review
 and product-owner usability verification; **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized**, and no history, rich-text clipboard,
 IME composition or incremental rendering work was started.
+
+---
+
+## 21. Final review confirmation — F-P3-07, F-P3-08 (2026-12-14)
+
+The owner's confirmation on head `6bb092e936fc5ea0f6fb098ca91ecd476a1604f9` (Linux CI run 116, `49387674519`, green) accepted
+F-P3-06 and F-P3-09 and asked for source-level confirmation of three properties before architectural closure. Reading the
+delivered source, one property held for unrelated selection changes but not for document replacement, and two were genuine
+gaps. All three are corrected here; no closed finding was reopened, and no new milestone or feature was opened.
+
+### 21.1 F-P3-07 — an invalidated toolbar request cannot be downgraded into an uncaptured request
+
+**Original requirement.** An unrelated selection change or document replacement cannot turn an invalidated toolbar request
+into an ordinary uncaptured request that formats a different selection.
+
+**Confirmed root cause.** §20.2's correction kept the three target outcomes distinct *while a target was retained*, and
+`selectionForRequest()` refuses rather than substituting whenever a retained target fails to revalidate — which is what
+covers an unrelated native selection change. The document-replacement path in `session.open()` retired the target through
+`FormattingController.releaseTarget()`, the plain completion/cancellation release, which also cleared the fact that the
+retirement had happened outside a request. The next request from that control therefore resolved as `none` and took the
+selection then in force — exactly the downgrade the confirmation asks about.
+
+**Source correction.** `browser/src/formatting.ts` retains one transient boolean, `targetInvalidated`, beside the single
+retained target. `invalidateTarget()` retires a retained target and records that fact for exactly one request; `currentTarget()`
+consumes it and reports `stale` rather than `none`, incrementing `targetRejections` and recording a `selectionStale`
+diagnostic; `releaseTarget()` keeps its plain-release meaning, so completion, cancellation and an ordinary refusal still leave
+an ordinary request behind. `browser/src/session.ts` `open()` calls `invalidateTarget()` in place of `releaseTarget()`,
+ahead of the selection and command-target clearing.
+
+**Regression tests.** `browser/tests/formatting.test.ts` — "a document replacement retires the target without downgrading
+the request that follows it": capture target A, advance the snapshot, establish a different valid selection B, invalidate the
+target, then assert the original request is refused with `selectionStale`, an empty action, no transaction and no dispatch,
+and that the next independent request formats selection B normally. `e2e/playground/editing.spec.ts` — "a document replacement
+cannot re-point an invalidated toolbar request at the new selection", the same sequence in the served page with the canonical
+export read before and after, and the following ordinary request asserted to mark the new selection.
+
+**Verification evidence.** Both cases pass in the unit and served-page runs in §21.5. The inherited stale-target case (10.2
+case 20) and every target-release case from §20.2 still pass unchanged.
+
+**Remaining limitations.** A real toolbar press captures a fresh target on `mousedown` before focus moves (directive §7.2),
+which correctly makes it an ordinary request; the browser case therefore reaches the command through the command button so the
+retired target is the one under test. The marker is one request wide by design — §7.2 asks that the invalidated request stay
+distinguishable and forbids retaining more than that.
+
+### 21.2 F-P3-08 — an ordinary intent must carry a selection this session owns
+
+**Original requirement.** An ordinary editing intent with no current native selection cannot reach `applyTransaction()`;
+only the explicitly attested command-target path may operate without an active native selection.
+
+**Confirmed root cause.** The dispatcher's `origin: 'intent'` branch read `current !== null && !sameSelection(current, pre)`,
+so `current === null` — no native selection this session owns at all — satisfied the condition and fell through to the engine.
+Command targets carry an attestation that is consumed once and revalidated against both generations and the current snapshot
+identity; ordinary intents carried no such attestation and, with that condition, no positive ownership requirement either.
+
+**Source correction.** `browser/src/session.ts` `transact()` now refuses the two situations separately: a null current
+selection is refused as "this intent carries no selection this session currently owns", and a non-matching one as "this intent
+does not carry the selection this session currently owns", both `selectionStale` and both before `applyTransaction()`. The
+`command-target` branch is untouched and remains the only route that may operate without an active native selection, so the
+distinction the confirmation asks not to be weakened is the one the code now states.
+
+**Regression tests.** `browser/tests/session.test.ts` — "an ordinary intent that carries no selection this session owns
+cannot reach the engine", which drives a caret insertion through the dispatcher with no native selection in force and asserts
+`selectionStale`, the detail above and an engine invocation counter of zero. The six F-P3-08 dispatcher cases were restaged
+onto a shared harness that establishes a real current selection, so they exercise the ownership path rather than the new null
+refusal, and their original refusal codes are unchanged.
+
+**Verification evidence.** §21.5 runs; the valid-path cases in the same describe (caret insertion, deletion, paragraph split
+and merge, noncollapsed formatting) still dispatch, which is what §4 of the directive asks to be preserved alongside the
+refusals.
+
+**Remaining limitations.** None for the property. The editing layer resolves a native selection through the bridge before it
+builds an intent, so a null current selection is reachable only from a foreign or stale selection or from a direct call — which
+is precisely the case the dispatcher now has to answer.
+
+### 21.3 F-P3-08 — the dispatcher proves the projection is still the one in force
+
+**Original requirement.** The central dispatcher checks current projection integrity, including pending unauthorized DOM
+mutations, before canonical transaction execution.
+
+**Confirmed root cause.** The dispatcher proved the projection *generation number* and the snapshot identity behind it, but
+never consulted the bridge's own verdict about the published root. The observer's pending records were drained only inside
+coordinate conversion (`mapDomPosition`, `mapLogicalPosition`), so a request whose selection was already canonical — a
+command target, which needs no DOM resolution — reached `applyTransaction()` over a projection the page had changed underneath.
+
+**Source correction.** `browser/src/bridge.ts` gains `projectionIntegrity()`, a verdict-only check that spends no conversion
+work and charges no allowance: no observer means nothing is being watched; the sticky `mutationDetected` flag answers for
+mutations already observed; the published root's parent is compared with the host it was mounted in (R1-02's host-relationship
+proof); and `drainPendingRecords()` catches a change made since the generation was published. `browser/src/session.ts`
+`transact()` calls it after the projected-identity check and refuses with `projectionStale`, naming the bridge's reason in the
+detail. The check sits before the generation, coordinate and ownership checks, so nothing downstream can be reached over a
+projection that has changed.
+
+**Regression tests.** `browser/tests/session.test.ts` — "a projection the page has changed underneath is refused before any
+canonical transaction": a staged session with a real selection, a text node changed directly on the page, then the dispatcher
+refusal with an engine invocation counter of zero and an unchanged snapshot identity, followed by recovery from the accepted
+snapshot and a dispatch that does succeed. `e2e/playground/editing.spec.ts` — "a projection the page changed underneath is
+refused before the engine is reached", which tampers with the served projection without firing any input event, so the editing
+layer is never told and cannot recover first, and then shows the tampered projection is still recovered rather than edited on.
+
+**Verification evidence.** §21.5 runs, including the inherited 10.2 case 28, which still proves the editing layer's own
+recovery path (`mutationsRecovered: 1`, `dispatched: 0`).
+
+**Remaining limitations.** In the browser the dispatcher check is a backstop rather than the first line of defence: ordinary
+editing resolves coordinates through the bridge, which drains the same records and recovers before dispatching. The dispatcher
+is what stops a request that never touches the DOM at all, which is why the browser case routes the request through a command
+target.
+
+### 21.4 A future DJSON formatting interoperability requirement
+
+Simultaneous foreground colour and highlighting on one run is not representable in the accepted mark model: the pinned
+validator refuses the pair with `validation.markConflict`, the protection predicate treats such a run as protected, and
+`transactions/markMutation.ts` refuses a command that would create it. The Playground therefore exposes colour and highlight as
+two controls whose combination is refused by the engine rather than reconciled in the browser layer, and §20.4's limitation
+record points here. **Reconciling colour with highlighting is recorded as a requirement on future DJSON formatting
+interoperability** (ROADMAP future-milestone text, WE-TECHNICAL-DEBT §29); the canonical specification and the canonical engine
+are unchanged in P.3, and no browser-side approximation of the pair is introduced.
+
+### 21.5 Verification
+
+| Suite | Result |
+|---|---|
+| TypeScript unit tests | **2 647 across 111 files** — the §20.5 baseline of 2 644 plus one session case, one formatting case and the projection-integrity case |
+| Playground browser tests | **111** — the §20.5 baseline of 109 plus the two review-confirmation cases above |
+| .NET tests | **130** |
+| Pinned upstream fixtures | **53** |
+| Engine browser tests | **4** |
+| Live Blazor integration tests | **9** |
+| Production isolation | `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` HTTP 404; `/js/engine/index.mjs` served unchanged |
+
+`tsc --p tsconfig.json` is clean, `npm run build`, `build:browser`, `build:playground` and `publish:playground` all exit 0, and
+the artifact identities after this section are:
+
+| Artifact | Identity |
+|---|---|
+| `wwwroot/js/engine/index.mjs` | **389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`** — unchanged, exactly the identity the directive requires |
+| `wwwroot/js/browser/index.mjs` | **161 653 bytes `5aaef0b749839c9249df997afbda1cc174676131cae284020e072f224aee3c21`** — was 160 290 bytes `fb9f1de9…` before this section, the only artifact these corrections touch |
+| `wwwroot/js/playground/index.mjs` | **46 935 bytes `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`** — unchanged |
+
+Shared browser-module runtime identity was re-verified on the served page rather than inherited: the Playground artifact still
+imports the browser layer exactly once and carries no browser-layer payload.
+
+### 21.6 Governance
+
+The three corrections close defects inside this milestone's own browser layer. They add no canonical capability, change no
+engine API, mark schema or validator, and introduce no new public API: `projectionIntegrity()` and `invalidateTarget()` are
+browser-local, and the refusal vocabulary is unchanged — every refusal above reuses an existing `playground.*` code. No snapshot,
+mapping, target record or diagnostic store gained an unbounded lifetime; the one addition is a single boolean. **TD-67 remains
+closed** on re-run rather than inherited evidence. The date in this record's header and in §20's heading read 2026-12-19; the
+§20 delivery commits are dated 2026-12-14, and both are corrected here. **WE-M1.4-P.3 formal acceptance remains pending** on
+final architectural closure and product-owner usability verification; **WE-M1.4-P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
 

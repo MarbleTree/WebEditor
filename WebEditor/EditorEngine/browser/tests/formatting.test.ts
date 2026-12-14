@@ -344,6 +344,40 @@ describe('a stale command target is not replaced by another selection (F-P3-07)'
         expect(formatting2.toolbarSummary().selection).toBe('available');
         expect(formatting2.toolbarSummary().diagnostics.length).toBe(0);
     });
+
+    test('a document replacement retires the target without downgrading the request that follows it', () => {
+        const fixture = recording({ selection: selectionOf(0, 3) });
+        const formatting = new FormattingController(fixture.context);
+
+        // The control captures selection A before it takes focus.
+        expect(formatting.captureTarget()).toBe(true);
+        expect(formatting.currentTarget().state).toBe('valid');
+
+        // The session replaces the document, and its commit path retires the retained target through the invalidating
+        // path. A plain release here is the gap this review confirmation closes: it would leave the control's next
+        // request looking like one that never captured a target, free to format whatever selection the new document
+        // happens to have.
+        fixture.advance();
+        fixture.setSelection(selectionOf(1, 4));
+        formatting.invalidateTarget();
+
+        const refused = formatting.format('bold', null);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.action).toBe('');
+        expect(refused.transaction).toBe(null);
+        expect(fixture.dispatched.length).toBe(0);
+        expect(formatting.countersSummary().targetRejections).toBe(1);
+
+        // The fact is bounded to one request, and it is consumed by it: the next independent request is ordinary and
+        // formats the selection actually in force.
+        const second = formatting.format('bold', null);
+        expect(second.ok).toBe(true);
+        expect(second.action).toBe('setMarks');
+        expect(fixture.dispatched.length).toBe(1);
+        expect(markCommand(fixture.dispatched[0]).selection.anchor.offset).toBe(1);
+        expect(formatting.currentTarget().state).toBe('none');
+    });
 });
 
 describe('payload-bearing formatting is explicit, not a toggle (F-P3-09)', () => {

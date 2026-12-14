@@ -507,8 +507,12 @@ export class EditorSession {
         // generation is published, so there is no interval in which the controller holds a selection that belongs to a
         // document the session no longer has. A refused open never reaches here, which is what preserves the caller's
         // current valid selection across a refused replacement.
+        // F-P3-07 review confirmation: a replacement invalidates a toolbar control's retained target, it does not
+        // downgrade the control's next request into one that never captured a target. The retirement therefore leaves
+        // the bounded one-request fact behind, so the request is refused instead of formatting whatever selection the
+        // new document happens to have in force.
+        this.formatting.invalidateTarget();
         this.selection.release();
-        this.formatting.releaseTarget();
         this.commandTarget = null;
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
@@ -967,6 +971,17 @@ export class EditorSession {
            return this.transactionRefusal('projectionStale',
                'the projection in force did not come from the snapshot in force', empty, started);
        }
+       // F-P3-08: a projection that is present and current still has to be intact. A record the bridge's projection
+       // observer has queued is a change to the published projection this renderer did not author, and a root that no
+       // longer sits under the host it was published into is the same class of damage. Directive §3.3 forbids editing
+       // against either, so the transaction is refused here rather than derived from a projection the page has changed
+       // underneath. Nothing is repaired and nothing mutated is imported into the canonical snapshot.
+       const integrity = this.bridge.projectionIntegrity();
+       if (!integrity.ok) {
+           return this.transactionRefusal('projectionStale',
+               'the projection in force has changed outside this session' +
+               (integrity.reason === '' ? '' : ': ' + integrity.reason), empty, started);
+       }
        // F-P3-08: the selection's own generation qualification, checked against the session rather than assumed. A
        // stale snapshot generation and a stale projection generation are different faults with different recovery, so
        // they keep their own codes.
@@ -1000,8 +1015,16 @@ export class EditorSession {
                    'the request claims a toolbar command target this session does not currently hold', empty, started);
            }
        } else {
+           // F-P3-08 review confirmation: an ordinary intent acts on the selection the caret ownership gate established
+           // for it, so a session holding no current canonical selection carries no ownership evidence for this request
+           // and cannot dispatch it. The command-target path above is the only route that may operate without an active
+           // native selection, and only against this session's own revalidated record of that target.
            const current = this.selection.currentSelection();
-           if (current !== null && !sameSelection(current, pre)) {
+           if (current === null) {
+               return this.transactionRefusal('selectionStale',
+                   'this intent carries no selection this session currently owns', empty, started);
+           }
+           if (!sameSelection(current, pre)) {
                return this.transactionRefusal('selectionStale',
                    'the selection this intent dispatches is not the selection this session currently owns', empty, started);
            }
