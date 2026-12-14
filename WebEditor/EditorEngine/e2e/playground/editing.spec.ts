@@ -283,7 +283,7 @@ async function nativeSelection(page: import('@playwright/test').Page): Promise<{
  * block into several runs.
  */
 async function caretPoint(page: import('@playwright/test').Page, path: number[], offset: number):
-    Promise<{ x: number; y: number; edgeX: number; textIndex: number; textOffset: number }> {
+    Promise<{ x: number; y: number; edgeX: number; textIndex: number; textOffset: number; anchorId: string | null }> {
     const point = await page.evaluate((spec: { path: number[]; offset: number }) => {
         let node: Node | null = document.querySelector('#we-playground-stage div.we-flow');
         for (const step of spec.path) {
@@ -343,6 +343,18 @@ async function caretPoint(page: import('@playwright/test').Page, path: number[],
                 seen += 1;
             }
         }
+        // Which projected element the aim sits in, identified by the canonical id the renderer stamped on it. A boundary
+        // with no text of its own has no text index to confirm against, so this is what pins such an aim to its block.
+        let anchorId: string | null = null;
+        const stage = document.querySelector('#we-playground-stage div.we-flow')!;
+        for (let el: Element | null = node.nodeType === 1 ? node as Element : node.parentElement;
+            el !== null && el !== stage; el = el.parentElement) {
+            const stamped = el.getAttribute('data-we-id');
+            if (stamped !== null) {
+                anchorId = stamped;
+                break;
+            }
+        }
         // The collapsed rectangle sits exactly on the boundary; the unit box is what a click aims at.
         let edgeX = rect.left;
         if (target !== null && length > 0) {
@@ -355,10 +367,12 @@ async function caretPoint(page: import('@playwright/test').Page, path: number[],
             }
         }
         const x = spec.offset < length ? rect.left + 1 : rect.right - 1;
-        return { x, y: rect.top + rect.height / 2, edgeX, textIndex, textOffset };
+        return { x, y: rect.top + rect.height / 2, edgeX, textIndex, textOffset, anchorId };
     }, { path, offset });
     expect(point, 'no caret point for path ' + path.join(',') + ' offset ' + offset).not.toBeNull();
-    return point as { x: number; y: number; edgeX: number; textIndex: number; textOffset: number };
+    return point as {
+        x: number; y: number; edgeX: number; textIndex: number; textOffset: number; anchorId: string | null,
+    };
 }
 
 /**
@@ -400,12 +414,13 @@ async function clickCaret(page: import('@playwright/test').Page, path: number[],
         const nudge = attempt % 3 === 0 ? 0 : (attempt % 3 === 1 ? -1 : 1);
         await page.mouse.click(point.x + nudge, point.y);
         const caret = await nativeCaret(page);
-        // A boundary that carries text is confirmed at that boundary. A boundary with no text at all - an empty
-        // paragraph, a zero-length run - has no text node to address, so what is confirmed there is that the browser
-        // put its caret inside the projection rather than outside it.
+        // A boundary that carries text is confirmed at that boundary, whether the browser addressed the text node itself
+        // or the element boundary that sits at the same place in the paragraph's text. A boundary with no text at all -
+        // an empty paragraph, a zero-length run - has no text node to address, so what is confirmed there is that the
+        // browser put its caret on an element inside the block the aim belongs to.
         const confirmed = caret !== null
             && (point.textIndex < 0
-                ? caret.textIndex === -1
+                ? caret.atElement && (point.anchorId === null || caret.anchorId === point.anchorId)
                 : caret.textIndex === point.textIndex && caret.offset === point.textOffset);
         if (confirmed) {
             return;
@@ -418,9 +433,16 @@ async function clickCaret(page: import('@playwright/test').Page, path: number[],
         + path.join(',') + ' offset ' + offset + ' (last: ' + last + ')').toBeNull();
 }
 
-/** The browser's own caret, addressed by projection text-node index and offset. */
+/**
+ * The browser's own caret, addressed by projection text-node index and offset.
+ *
+ * Chromium does not always address a caret inside a text node: a click at the end of a run, or between two runs, is
+ * reported at the enclosing element's child boundary. That is the same place in the paragraph's text but not the same
+ * DOM position, so the element boundary is resolved to the projected text it sits next to - otherwise a caret the browser
+ * did place is mistaken for a caret it did not.
+ */
 async function nativeCaret(page: import('@playwright/test').Page):
-    Promise<{ textIndex: number; offset: number } | null> {
+    Promise<{ textIndex: number; offset: number; atElement: boolean; anchorId: string | null } | null> {
     return await page.evaluate(() => {
         const root = document.querySelector('#we-playground-stage div.we-flow');
         const selection = document.getSelection();
@@ -430,16 +452,51 @@ async function nativeCaret(page: import('@playwright/test').Page):
         if (root === null || (!root.contains(selection.anchorNode))) {
             return null;
         }
+        const leaves: Text[] = [];
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        let seen = 0;
-        for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
-            if (n === selection.anchorNode) return { textIndex: seen, offset: selection.anchorOffset };
-            seen += 1;
+        for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) leaves.push(n as Text);
+        const atElement = selection.anchorNode.nodeType === 1;
+        let anchorId: string | null = null;
+        for (let el: Element | null = atElement
+            ? selection.anchorNode as Element
+            : selection.anchorNode.parentElement;
+            el !== null && el !== root; el = el.parentElement) {
+            const stamped = el.getAttribute('data-we-id');
+            if (stamped !== null) {
+                anchorId = stamped;
+                break;
+            }
         }
-        // An empty paragraph has no text node for the browser to put a caret in, so Chromium addresses the element
-        // itself. That is still a caret inside the editor, and it is reported apart from a caret outside the projection
-        // so a case aiming at an empty paragraph can be confirmed rather than assumed.
-        return selection.anchorNode.nodeType === 1 ? { textIndex: -1, offset: selection.anchorOffset } : null;
+        if (!atElement) {
+            for (let i = 0; i < leaves.length; i += 1) {
+                if (leaves[i] === selection.anchorNode) {
+                    return { textIndex: i, offset: selection.anchorOffset, atElement, anchorId };
+                }
+            }
+            return null;
+        }
+        const caret = document.createRange();
+        caret.setStart(selection.anchorNode,
+            Math.min(selection.anchorOffset, selection.anchorNode.childNodes.length));
+        let lastBefore = -1;
+        let firstAtOrAfter = -1;
+        for (let i = 0; i < leaves.length; i += 1) {
+            if (caret.comparePoint(leaves[i], 0) < 0) {
+                lastBefore = i;
+            } else if (firstAtOrAfter === -1) {
+                firstAtOrAfter = i;
+            }
+        }
+        if (lastBefore !== -1) {
+            return { textIndex: lastBefore, offset: leaves[lastBefore].data.length, atElement, anchorId };
+        }
+        if (firstAtOrAfter !== -1) {
+            return { textIndex: firstAtOrAfter, offset: 0, atElement, anchorId };
+        }
+        // A caret inside a projection that projects no text at all - an empty paragraph in a document with no other
+        // text - has no text boundary to report, so what is known about it is that it is on an element inside the
+        // editor.
+        return { textIndex: -1, offset: 0, atElement, anchorId };
     });
 }
 
