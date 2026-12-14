@@ -4,9 +4,10 @@
 verification.** No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7 proceeded as the
 directive directed and **no architectural checkpoint was created** (directive §2.4).
 **Date:** 2026-12-18
-**Revision:** 1.2 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
+**Revision:** 1.3 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
 failures on the delivered head, the verification-harness corrections that close them, and the green run, in §18; revision 1.2
-records the owner's acceptance of those corrections and the architectural-review correction delivery in §§18–19.
+records the owner's acceptance of those corrections and the architectural-review correction delivery in §§18–19; revision 1.3
+records, in §19, the candidate sites for the two findings that remain open pending the review directive.
 **Directive:** `milestones/WE-M1.4-P.3-Directive.md` revision 1.0, preserved verbatim in the repository by this checkpoint's
 WP0.
 **Plan:** `WE-M1.4-P.3-ImplementationPlan.md` revision 1.0.
