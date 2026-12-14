@@ -1029,6 +1029,7 @@ are unchanged in P.3, and no browser-side approximation of the pair is introduce
 | Engine browser tests | **4** |
 | Live Blazor integration tests | **9** |
 | Production isolation | `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` HTTP 404; `/js/engine/index.mjs` served unchanged |
+| Linux CI | **run 117 (`49415819891`)** on `ubuntu-24.04` at head `a64a5a712e78af55ee18d42cdd3fe4a7369b3cea` — **success**, both the `engine` and `host` jobs, including the Playground browser integration step and the default-production isolation step |
 
 `tsc --p tsconfig.json` is clean, `npm run build`, `build:browser`, `build:playground` and `publish:playground` all exit 0, and
 the artifact identities after this section are:
@@ -1048,7 +1049,8 @@ The three corrections close defects inside this milestone's own browser layer. T
 engine API, mark schema or validator, and introduce no new public API: `projectionIntegrity()` and `invalidateTarget()` are
 browser-local, and the refusal vocabulary is unchanged — every refusal above reuses an existing `playground.*` code. No snapshot,
 mapping, target record or diagnostic store gained an unbounded lifetime; the one addition is a single boolean. **TD-67 remains
-closed** on re-run rather than inherited evidence. The date in this record's header and in §20's heading read 2026-12-19; the
-§20 delivery commits are dated 2026-12-14, and both are corrected here. **WE-M1.4-P.3 formal acceptance remains pending** on
-final architectural closure and product-owner usability verification; **WE-M1.4-P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+closed** on re-run rather than inherited evidence. The header and §20's heading previously read 2026-12-19; the §20 delivery
+commits are dated 2026-12-14 and both dates are corrected to that here. **WE-M1.4-P.3 formal acceptance remains pending**
+on final architectural closure and product-owner usability verification; **WE-M1.4-P.4, WE-M1.5, WE-M1.6 and M2 remain
+unauthorized.**
 
