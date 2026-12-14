@@ -616,7 +616,20 @@ formatting for a collapsed selection and a stale command target.
 The served-content check in `tools/run-playground.mjs` reported each served module byte-identical to the artifact on disk, at the
 figures above, so the tests ran against the corrected layer rather than a stale copy.
 
-**Governance.** These corrections make the implementation honour contract text that was already accepted; they add no capability,
-change no contract, and open no new milestone. P.3 remains **implementation complete and submitted for architectural review**, with
-F-P3-06 and F-P3-09 outstanding pending the directive. No new technical-debt item is introduced: both defects were in this
-milestone's own new browser layer and are closed here. **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+**The two open findings.** The review directive that names F-P3-06 and F-P3-09 has not been supplied to this
+milestone, so neither is implemented and neither is guessed. For the record, the sites the labels most plausibly point at are
+listed here so that the correction can be made as soon as the text arrives. **F-P3-06 (secondary event ownership):**
+`editing.ts` decides whether a `beforeinput` event is primary or secondary with a local ternary on `inputType`, while
+`intents.ts` owns the authority table, so the ownership decision exists in two places; separately, the clipboard branch
+cancels and increments `duplicatesSuppressed` without consulting the shared epoch-and-generation intent slot. The first
+reading is a refactor of where the decision lives, the second changes duplicate detection — they are not the same correction,
+which is why the directive is required. **F-P3-09 (payload-bearing formatting semantics):** the `formatText*` family and
+`insertLink` carry `event.data` payloads, and the payload guard converts an engine refusal into a local
+`markUnsupported` for the `mixed` and `not-applied` outcomes of the payload-required mark kinds (`color`, `highlight`,
+`link`); whether that payload should be validated, ignored or required is precisely what the directive would decide.
+
+**Governance.** These corrections make the implementation honour contract text that was already accepted; they add no
+capability, change no contract, and open no new milestone. P.3 remains **implementation complete and submitted for
+architectural review**, with F-P3-06 and F-P3-09 outstanding pending the directive. No new technical-debt item is
+introduced: both defects were in this milestone's own new browser layer and are closed here. **P.4, WE-M1.5, WE-M1.6 and
+M2 remain unauthorized.**
