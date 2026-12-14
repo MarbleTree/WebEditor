@@ -4,7 +4,8 @@
 verification.** No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7 proceeded as the
 directive directed and **no architectural checkpoint was created** (directive §2.4).
 **Date:** 2026-12-18
-**Revision:** 1.0
+**Revision:** 1.1 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
+failures on the delivered head, the verification-harness corrections that close them, and the green run, in §18.
 **Directive:** `milestones/WE-M1.4-P.3-Directive.md` revision 1.0, preserved verbatim in the repository by this checkpoint's
 WP0.
 **Plan:** `WE-M1.4-P.3-ImplementationPlan.md` revision 1.0.
@@ -14,7 +15,7 @@ WP0.
 | Role | Commit |
 |---|---|
 | Baseline | `822c8c0d6b61d3673f4a89a3cdda7055ee90a383` — `master`, clean working tree, verified green by **baseline CI run 107 (`49086291862`)** |
-| Implementation and documentation delivery | recorded below once pushed; the implementation and its documentation are pushed as one delivery, following the precedent that a record cannot describe its own run |
+| Implementation and documentation delivery | `051336b28c4f4785c2bfc2653eee210fe48800ab` — pushed as one delivery; **Linux CI run 108 (`49191886828`)** on that head **failed**, and two verification-harness corrections, `1e0243088139f44e7f2279d5739430d107b02037` and `6481ce9fea7884a9fb294f35abea8faa7668ab6c`, make **run 110 (`49219630073`)** green on the second of them. See §18. |
 | Inherited P-series head this work consumes | `b2e1fb942173868792f3f7bfbf372c293416eb20` — the head at which WE-M1.4-P.2c and WE-M1.4-P.2c-R1 were formally accepted (Linux CI run 105, `49079847505`) |
 
 The baseline was re-verified before any edit: the tree was clean at `822c8c0d…`, the canonical engine artifact already measured
@@ -400,7 +401,8 @@ absent from the default production publication; `/playground`, `/engine-interop`
 404; `/js/engine/index.mjs` returns HTTP 200. **TD-67 remains closed** within its development-harness packaging scope and
 its isolation evidence is re-verified with the new artifact identities.
 
-**Linux CI.** See §18 below once the delivery is pushed.
+**Linux CI.** The delivery head's own run **failed** — see §18, which records runs 108 and 109, the two harness corrections
+and the green run 110 on the pushed master tip.
 
 ## 14. Known limitations
 
@@ -469,3 +471,66 @@ its isolation evidence is re-verified with the new artifact identities.
 	re-imports to the same content.
 11. The product owner has **not yet** performed this verification on the v2 path. `WE-FUNCTIONAL-PARITY.md` records every
 	P.3 capability as automated-verified but **not** product-owner-confirmed, and that column is deliberately left open.
+
+## 18. Linux CI on the delivered head
+
+The delivery's own CI runs did not pass, so the record states that plainly: the acceptance evidence for P.3 is the green run
+on the corrected harness head, not the run on the delivery head.
+
+| Run | Head | Result | What it showed |
+|---|---|---|---|
+| **108** (`49191886828`) | `051336b28c4f4785c2bfc2653eee210fe48800ab` — the P.3 delivery | **failure** attempt 1 — 102 passed, 1 failed; started 2026-12-14T01:28:05Z, completed 01:34:15Z | `e2e/playground/editing.spec.ts` › *repeated editing in a long paragraph stays correct and the report stays bounded*: the typed `tail` never reached the document |
+| **109** (`49214527312`) | `1e0243088139f44e7f2279d5739430d107b02037` — first harness correction | **failure** attempt 1 — 102 passed, 1 failed; started 2026-12-14T04:45:33Z, completed 04:51:22Z | the same scenario, now failing with `a click could not place a caret at path 0,0,0,0 offset 5004 (last: {"textIndex":-1,"offset":1} at aim 323.90625,359.625)` |
+| **110** (`49219630073`) | `6481ce9fea7884a9fb294f35abea8faa7668ab6c` — second harness correction | **success** attempt 1 — 103 passed; started 2026-12-14T05:28:16Z, completed 05:33:48Z | the pushed master tip is green, and the **default-production isolation** step ran and passed |
+
+**Run 108 — the harness, not the delivered layers.** The failure was reproduced locally against the served development host
+and diagnosed with a temporary instrumented spec, which showed the browser layer doing the work correctly: the 5 004-unit
+canonical paragraph the case expects (the 5 000-unit fixture plus the typed `tail`), with an `applied` editing report. What
+failed was the harness's own mouse placement.
+`clickCaret` scrolled the page from a `getBoundingClientRect()` y-coordinate as if it were a document offset, and the app's
+Bootstrap reboot sheet sets `scroll-behavior: smooth` on the root element, so the scroll request animated and the boundary was
+re-measured mid-animation. On `ubuntu-24.04` font metrics the later lines of a 5 000-unit paragraph sit far enough below the
+fold that the aim landed outside the projection, no `beforeinput` event was produced at all, and the case could only report a
+document that never changed.
+
+Correction `1e0243088139f44e7f2279d5739430d107b02037` (**+67 / −34**, `e2e/playground/editing.spec.ts` only): the measured boundary is converted to a document position, the harness asks for an instant scroll and clamps it to the
+document, the aim is re-read from settled coordinates, and every click is confirmed against the browser's own caret before it
+is accepted — retried with a nudged aim, and a persistent miss reported with what the browser actually resolved. Two leftover
+`CASE14`/`CASE15` diagnostic prints are removed from the suite.
+
+**Run 109 — a caret the browser did place being read as a caret it did not.** With the geometry corrected the click landed, and
+the confirmation predicate then rejected it. Chromium reported the caret at the paragraph element's child boundary (`anchorNode`
+the `<p>`, `anchorOffset` 1) rather than inside its text node — the same place in the paragraph's text, but not the same DOM
+position — and the predicate demanded an exact text-node match. The case retried eight times and failed with the diagnostic
+quoted in the table above.
+
+Correction `6481ce9fea7884a9fb294f35abea8faa7668ab6c` (**+74 / −17**, `e2e/playground/editing.spec.ts` only): `nativeCaret` now
+resolves an element-addressed caret into the projection's text-leaf coordinate space — the leaves are walked in document order
+and a collapsed `Range` at the caret locates the boundary, which maps to the end of the last leaf before it or the start of the
+first leaf at or after it. A caret aimed at a boundary that carries no text of its own (an empty paragraph, a zero-length run)
+is confirmed against the projected element the aim belongs to, identified by the canonical id the renderer stamps on it, rather
+than against any element inside the projection. That branch was exercised directly in Chromium through `setBaseAndExtent` at
+paragraph start, both run boundaries, paragraph end and an empty paragraph, which mapped to leaf 0 offset 0, leaf 0 offset 5,
+leaf 1 offset 4, leaf 2 offset 5 and the empty paragraph's element respectively; the temporary spec used for that evidence was
+deleted rather than kept in the suite.
+
+**What did not change.** Both corrections touch one file under `e2e/playground/` — the harness that drives the served page. No
+product source, contract, allowance, bound, refusal code, fixture or .NET test changed, and the three served development artifact
+identities are byte-identical before and after (`wwwroot/js/engine/index.mjs` **389 556** bytes `ab2cf4e5…`,
+`wwwroot/js/browser/index.mjs` **154 533** bytes `2e7b6de4…`, `wwwroot/js/playground/index.mjs` **46 935** bytes `757511bc…`),
+which is the artifact-level proof that no delivered layer was altered. The 33 §10.2 scenarios, their expectations and their
+assertions are unchanged; what changed is that the harness verifies the browser's own caret instead of assuming its click landed,
+which is precisely why the second failure became visible at all rather than passing silently as it had on Windows.
+
+**CI output noise.** Both failed runs and the green run carry an `IArticleService` `Connection refused (localhost:32773)` line
+from the development host's unrelated article service. It is the host's own resilient HTTP client logging a failed call, it
+fails no test, and it is not a P.3 finding. On runs 108 and 109 the `host` job's **default-production isolation** step was
+*skipped*, because the Playground step ahead of it failed; run 110 is therefore the run on which the TD-67 isolation evidence
+is re-verified with the P.3 artifact identities, which is another reason the delivery head alone is not the evidence.
+
+**Governance.** P.3 remains **implementation complete and submitted for architectural review**; these are verification-harness
+corrections on the delivered head, not a corrective milestone, and no P.3 disposition, work-package record or limitation above
+is altered by them. No new technical-debt item is introduced: the defect was in this checkpoint's own new harness code and is
+closed by these corrections. **P.4, WE-M1.5 and WE-M1.6 remain unauthorized.** The run for the commit that adds this section is
+confirmed green out-of-band rather than transcribed as a further entry, following the precedent that a record does not start an
+endless transcription sequence.
