@@ -558,3 +558,139 @@ describe('atomic document replacement (R1 F03)', () => {
         expect(s.summary()).toEqual(beforeSummary);
     });
 });
+
+// ---------------------------------------------------------------------------
+//
+// F-P3-08 (contract §22.6): the dispatcher validates a command against the owned canonical selection before the engine
+// is reached, independently of whether the control that built the command had disabled itself. Contract §22.6 keeps that
+// refusal in the dispatcher as a backstop, so a formatting command over a collapsed selection has to be refused there
+// rather than being handed to the engine. The backstop is command-scoped: a collapsed selection is the ordinary state
+// for a caret insertion, so a text command at the same selection must still dispatch.
+// ---------------------------------------------------------------------------
+
+/**
+ * A text-bearing container in the flow profile is the paragraph block itself: an entry of the block's `content` array
+ * is an inline occurrence, which the engine gives no interior text positions.
+ */
+function caretIn(identity: string, offset: number) {
+    return { container: { snapshotId: identity, path: BLOCK0 }, offset, affinity: 'downstream' };
+}
+
+/** The session's own generation-qualified selection record, collapsed when both endpoints share an offset. */
+function ownedSelection(identity: string, generation: number, offset: number) {
+    return {
+        snapshotGeneration: generation,
+        projectionGeneration: generation,
+        anchor: caretIn(identity, offset),
+        focus: caretIn(identity, offset),
+        direction: 'collapsed',
+        collapsed: true,
+    };
+}
+
+describe('central transaction validation (F-P3-08)', () => {
+    test('a mark command over a collapsed selection is refused before the engine is reached', () => {
+        const s = session();
+        s.initialize();
+        const opened = s.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+        const before = s.summary();
+        const beforeDiagnostics = s.diagnosticsSummary().total;
+
+        const refused = s.transact([{
+            kind: 'setMarks',
+            selection: { anchor: caretIn(identity, 0), focus: caretIn(identity, 1) },
+            marks: [{ type: 'bold', style: '', double: false, href: '', title: '', target: '',
+                value: null, styleId: null, description: '' }],
+        }], 'format-mark', ownedSelection(identity, generation, 0));
+
+        expect(refused.ok).toBe(false);
+        expect(refused.status).toBe('not-dispatched');
+        expect(refused.code).toBe('intentUnsupported');
+        expect(refused.engineCode).toBe('');
+        expect(refused.commandsApplied).toBe(0);
+        expect(refused.mappingSteps).toBe(0);
+        expect(refused.selectionStatus).toBe('preserved');
+        expect(refused.canonicalAdvanced).toBe(false);
+
+        // Nothing about the document moved, and the refusal is one bounded diagnostic.
+        expect(s.summary()).toEqual(before);
+        expect(s.diagnosticsSummary().total).toBe(beforeDiagnostics + 1);
+    });
+
+    test('the backstop is command-scoped: a caret insertion at a collapsed selection still dispatches', () => {
+        const s = session();
+        s.initialize();
+        const opened = s.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+
+        const applied = s.transact([{
+            kind: 'insertText',
+            container: { snapshotId: identity, path: BLOCK0 },
+            offset: 0,
+            affinity: 'downstream',
+            text: 'x',
+        }], 'type', ownedSelection(identity, generation, 0));
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(applied.canonicalAdvanced).toBe(true);
+        expect(applied.snapshotGeneration).toBe(generation + 1);
+        // The caret itself is not restored here: this session has no painted projection, so the mapped position has
+        // no DOM endpoint to resolve against, and the outcome reports that honestly as `selectionUnmappable`. What is
+        // under test is that the command reached the engine at all, which the backstop would have prevented.
+        expect(applied.code).toBe('selectionUnmappable');
+        expect(applied.detail).not.toBe('a formatting command requires a noncollapsed selection');
+    });
+
+    test('a noncollapsed selection is not refused by the backstop', () => {
+        const s = session();
+        s.initialize();
+        const opened = s.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+
+        const applied = s.transact([{
+            kind: 'setMarks',
+            selection: { anchor: caretIn(identity, 0), focus: caretIn(identity, 2) },
+            marks: [{ type: 'bold', style: '', double: false, href: '', title: '', target: '',
+                value: null, styleId: null, description: '' }],
+        }], 'format-mark', {
+            snapshotGeneration: generation,
+            projectionGeneration: generation,
+            anchor: caretIn(identity, 0),
+            focus: caretIn(identity, 2),
+            direction: 'forward',
+            collapsed: false,
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(applied.canonicalAdvanced).toBe(true);
+    });
+
+    test('a clear-formatting command over a collapsed selection is refused too', () => {
+        const s = session();
+        s.initialize();
+        const opened = s.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        const identity = s.summary().snapshotIdentity!;
+        const generation = s.summary().snapshotGeneration;
+
+        const refused = s.transact([{
+            kind: 'clearMarks',
+            selection: { anchor: caretIn(identity, 0), focus: caretIn(identity, 1) },
+            marks: [{ type: 'bold', style: '', double: false, href: '', title: '', target: '',
+                value: null, styleId: null, description: '' }],
+        }], 'format-clear', ownedSelection(identity, generation, 0));
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('intentUnsupported');
+        expect(refused.commandsApplied).toBe(0);
+    });
+});

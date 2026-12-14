@@ -36,7 +36,7 @@ import { PresentationAllowances, allowancesOf, capText, utf8Length } from './lim
 import { PlaygroundCode, codeText } from './codes';
 import { EngineModule, isEngineModule } from './engine';
 import { EditingHost } from './editing';
-import { FormattingController, inspectionOptions } from './formatting';
+import { FormattingController, inspectionOptions, FORMAT_ACTION } from './formatting';
 import type { FormatOutcome, ToolbarSummary } from './formatting';
 import { ClipboardController } from './clipboard';
 import type { ClipboardReport } from './clipboard';
@@ -855,6 +855,14 @@ export class EditorSession {
         if (pre === null) {
             return this.transactionRefusal('selectionStale',
                 'the intent has no owned canonical selection to dispatch against', empty, started);
+        }
+        // Contract §22.6 keeps the collapsed-selection formatting refusal in the dispatcher as a backstop, even when a
+        // toolbar control should have disabled itself. The backstop is command-scoped rather than global: a collapsed
+        // selection is the ordinary state for a caret insertion, so only a mark command is refused here.
+        if (pre.collapsed && commands.some((command) =>
+            command.kind === FORMAT_ACTION.apply || command.kind === FORMAT_ACTION.remove)) {
+            return this.transactionRefusal('intentUnsupported',
+                'a formatting command requires a noncollapsed selection', empty, started);
         }
 
         const origin = this.snapshot;

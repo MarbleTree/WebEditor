@@ -581,6 +581,11 @@ export class FormattingController {
 
     private refuse(markKind: string, code: PlaygroundCode, detail: string): FormatOutcome {
         this.refusals += 1;
+        // Contract §22.6 releases the command target after completion, cancellation, unrelated document replacement or
+        // disposal. A refusal is a cancellation, so the target goes with it: releasing it only in `dispatch` would leave
+        // a retained target alive after a refused command, where a later command at the same generation pair could
+        // consume a selection the user no longer means.
+        this.releaseTarget();
         this.context.record(code, detail);
         return {
             ok: false,
