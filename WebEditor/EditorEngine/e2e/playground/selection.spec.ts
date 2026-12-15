@@ -82,6 +82,18 @@ function outcomeOf(envelope: Record<string, unknown>): Record<string, unknown> {
  * (OPEN_INPUT_ID), and Playwright's `fill()` would focus the textarea and move Chromium's caret into it. A case that
  * opens a second document part-way through must not lose the caret it placed in the first one for that reason.
  */
+/**
+ * WE-M1.4-P.4.1 (WP4): open the Playground's developer panel.
+ *
+ * The panel is closed by default - that is the point of P.4.1 - so a case that reaches a diagnostic control opens it
+ * the way a person does, by pressing the page's own toggle. The controls are in the document either way, so this is
+ * an interaction step rather than a change to what the page offers.
+ */
+async function openDeveloperTools(page: import('@playwright/test').Page): Promise<void> {
+    await page.locator('[data-role="playground-devtools-toggle"]').first().click();
+    await expect(page.locator('[data-role="playground-devtools-body"]')).toBeVisible();
+}
+
 async function supplyDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
     await page.evaluate((value: string) => {
         const control = document.querySelector('#we-playground-open');
@@ -338,6 +350,7 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         await page.goto(PAGE_URL);
         await page.waitForSelector('[data-role="playground-root"]');
         await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
     });
 
     // --------------------------------------------------------------------------- 1

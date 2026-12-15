@@ -21,33 +21,361 @@
    defence in depth for the case where a development build is served outside a development environment. *@
 
 <div class="we-playground" data-role="playground-root" data-engine-module-url="@(_engineModuleUrl)">
-    <p class="we-playground-note">
-        Development-only document playground. The canonical document lives in the editor engine; this page displays it
-        and offers editing that goes through the canonical transaction engine. The DOM the page shows is a projection of
-        that document, never its source: typing, deleting, formatting and pasting are observed here and dispatched to the
-        engine, and what the engine accepts becomes the document.
-    </p>
+    @* WE-M1.4-P.4.1 (WP0, WP1): the placement defect and its disposition.
 
-    @* P.3 WP5: the page needs one rule of its own. The report readout is single-line JSON, and a block whose content
-       cannot wrap propagates its min-content width up through the flex layout, which widened the whole page to the
-       length of the last report (7,774px for a 560-byte one) and scrolled the stage off-screen. A real user - and any
-       pointer interaction - then aims at coordinates that are no longer on screen. The readout is a diagnostic, so it
-       wraps; the layout guard behind it keeps any other long content from widening the page again. This markup is
-       development-only, so no production page or stylesheet changes. *@
+       The projection was never attached in the wrong place. `wePlaygroundAttach` names one element - the stage - and
+       `paintRoot` writes only the renderer's own root into it, so the document has always been inside `#we-playground-
+       stage`. What the page never did was give that element any presentation. It was a bare block with no background,
+       no border, no padding and no minimum height, emitted *before* the control groups, so an empty stage collapsed to
+       zero height and a projected document grew downwards into the same visual band the first row of buttons occupied.
+       The only visually distinct box on the whole page was the canonical-JSON textarea, which is why the document read
+       as being in the wrong place and why the textarea read as the editing surface. The correction is page chrome only:
+       an ordered set of regions, and a stage that is visibly a document. No engine, browser-layer, contract, allowance
+       or projection change is involved.
+
+       The stylesheet below lives inside this development-only component, so it is removed together with the page and
+       can never reach a default publication. `css/editor.css` - the v1 production editor stylesheet - is not modified;
+       the presentation it already publishes for a toolbar (`.toolbar`, `.toolbar button`, `.toolbar-label`,
+       `.toolbar-text`) is reused by class, unchanged. *@
     <style>
+        /* P.3 WP5 layout guard, kept: the report readout is single-line JSON, and a block whose content cannot wrap
+           propagates its min-content width up through the flex layout, which widened the whole page to the length of
+           the last report (7,774px for a 560-byte one) and scrolled the stage off-screen. A real user - and any
+           pointer interaction - then aims at coordinates that are no longer on screen. */
+        main {
+            min-width: 0;
+        }
+
+        .we-playground {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        /* 1. Compact page header. */
+        .we-playground-header {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+            .we-playground-title {
+                margin: 0;
+                font-size: 1.1rem;
+                font-weight: 600;
+            }
+
+            .we-playground-badge {
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.04em;
+                color: #8a5a00;
+                background: #fff4d6;
+                border: 1px solid #e6c98a;
+                border-radius: 999px;
+                padding: 2px 8px;
+            }
+
+        /* 2 and 3. The two toolbars. The v1 .toolbar rule supplies the surface; the rules below only order the groups
+           inside it and give the Playground's own controls the same compact metrics. */
+        .we-playground-docbar,
+        .we-playground-toolbar {
+            align-items: center;
+            gap: 6px;
+            border-radius: 8px;
+            padding: 8px 10px;
+        }
+
+            .we-playground-docbar .we-playground-sample-menu,
+            .we-playground-toolbar .we-playground-color,
+            .we-playground-toolbar .we-playground-highlight,
+            .we-playground-toolbar .we-playground-link {
+                height: auto;
+            }
+
+        .we-playground-group {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #5b6472;
+        }
+
+        .we-playground-separator {
+            width: 1px;
+            height: 20px;
+            margin: 0 4px;
+            background: #d4dbe5;
+        }
+
+        .we-playground-field-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: #3b4250;
+        }
+
+        /* The sample menu replaces the separate per-sample "Load" buttons that used to sit among the document
+           controls. One grouped control, one entry per built-in sample. Razor reads a bracketed word inside a style
+           block as a tag, so no placeholder is bracketed here. */
+        .we-playground-sample-menu {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 3px 4px;
+            border: 1px solid #c9ced6;
+            border-radius: 6px;
+            background: #ffffff;
+        }
+
+            .we-playground-sample-menu .we-playground-sample-entry {
+                min-width: 0;
+                height: 26px;
+                padding: 0 7px;
+                font-size: 11px;
+                border-color: #e3e7ee;
+                background: #f7f8fa;
+                border-radius: 4px;
+            }
+
+        /* A control the Playground shows but does not implement. It is never clickable and carries no command. */
+        .we-playground-future {
+            color: #9aa3af;
+            background: #f2f4f7;
+            border-style: dashed;
+            cursor: not-allowed;
+        }
+
+        .we-playground-glyph-strike {
+            text-decoration: line-through;
+        }
+
+        .we-playground-glyph-color {
+            border-bottom: 3px solid #b00000;
+            border-radius: 0;
+        }
+
+        .we-playground-glyph-highlight {
+            background: #ffff00;
+        }
+
+        /* The canonical toolbar state, read from the browser layer's own report and never from rendered CSS. */
+        .we-playground-toolbar-states {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 3px;
+        }
+
+            .we-playground-state-chip {
+                display: inline-flex;
+                align-items: baseline;
+                gap: 4px;
+                padding: 2px 5px;
+                border: 1px solid #d4dbe5;
+                border-radius: 4px;
+                background: #ffffff;
+                font-size: 10px;
+                color: #3b4250;
+            }
+
+                .we-playground-state-chip .we-playground-state-key {
+                    font-weight: 600;
+                }
+
+                .we-playground-state-chip .we-playground-state-value {
+                    color: #5b6472;
+                }
+
+                .we-playground-state-chip[data-state="applied"] .we-playground-state-value {
+                    color: #14532d;
+                }
+
+                .we-playground-state-chip[data-state="mixed"] .we-playground-state-value {
+                    color: #7c2d12;
+                }
+
+                .we-playground-state-chip[data-state="unavailable"] {
+                    background: #f2f4f7;
+                    border-style: dashed;
+                }
+
+        /* 4. The editing surface. This is the region the reported defect was about: the stage now has a height of its
+           own, a document background, and a neutral workspace around it, so the projected document is unmistakably
+           the document. Flow layout is preserved - no fixed paper dimensions, no pagination, no inner scroller. */
+        .we-playground-surface {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 14px;
+            min-width: 0;
+            background: #e8ebef;
+            border: 1px solid #c9ced6;
+            border-radius: 8px;
+        }
+
+            .we-playground-surface-caption {
+                font-size: 11px;
+                color: #5b6472;
+            }
+
+            .we-playground-stage {
+                width: 100%;
+                max-width: 74em;
+                min-height: 340px;
+                margin: 0 auto;
+                padding: 22px 26px;
+                background: #ffffff;
+                border: 1px solid #c9ced6;
+                border-radius: 4px;
+                box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+                color: #111418;
+                caret-color: #000000;
+            }
+
+                /* The caret and the selection have to stay visible while a person edits. The caret colour is set
+                   explicitly because the surface's own colour is not the caret's only cue, and the focus ring is put on
+                   the stage rather than suppressed, so a keyboard user can see where the editing host is. */
+                .we-playground-stage:focus-within {
+                    outline: 2px solid #2563eb;
+                    outline-offset: 1px;
+                }
+
+        /* 5. Compact status bar. The full 17-field record moves into the developer panel; this bar carries the few
+           figures a person editing a document actually watches. */
+        .we-playground-statusbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 14px;
+            padding: 6px 10px;
+            border: 1px solid #d4dbe5;
+            border-radius: 6px;
+            background: #f7f8fa;
+            font-size: 11px;
+            color: #3b4250;
+        }
+
+            .we-playground-status-item {
+                display: inline-flex;
+                align-items: baseline;
+                gap: 5px;
+            }
+
+                .we-playground-status-key {
+                    font-weight: 600;
+                    color: #5b6472;
+                }
+
+        /* 6. Collapsible developer tools, closed by default. The body is in the document either way - the diagnostic
+           controls have to stay reachable and the report stays readable - so "closed" is a presentation state of this
+           page, not a removal of the controls. Nothing in this region is inside the projection. */
+        .we-playground-devtools {
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            border: 1px solid #d4dbe5;
+            border-radius: 8px;
+            background: #fbfcfd;
+        }
+
+            .we-playground-devtools-summary {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 8px 10px;
+                border-bottom: 1px solid #e5eaf2;
+            }
+
+                .we-playground-devtools-heading {
+                    font-size: 11px;
+                    font-weight: 700;
+                    text-transform: uppercase;
+                    letter-spacing: 0.05em;
+                    color: #5b6472;
+                }
+
+                .we-playground-devtools-note {
+                    font-size: 11px;
+                    color: #6b7280;
+                }
+
+            .we-playground-devtools-body {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+                padding: 10px;
+                min-width: 0;
+            }
+
+                .we-playground-devtools.we-devtools-closed .we-playground-devtools-body {
+                    display: none;
+                }
+
+        .we-playground-note {
+            font-size: 12px;
+            line-height: 1.4;
+            color: #3b4250;
+            max-width: 78em;
+        }
+
         .we-playground-report {
             white-space: pre-wrap;
             word-break: break-all;
             overflow-wrap: break-word;
             max-width: 100%;
+            padding: 6px;
+            background: #ffffff;
+            border: 1px solid #d4dbe5;
+            border-radius: 4px;
+            font-size: 11px;
         }
 
-        main {
-            min-width: 0;
+        .we-playground-status {
+            display: grid;
+            grid-template-columns: max-content 1fr;
+            gap: 2px 10px;
+            font-size: 11px;
+        }
+
+            .we-playground-status dt {
+                font-weight: 600;
+                color: #5b6472;
+            }
+
+            .we-playground-status dd {
+                margin: 0;
+                color: #3b4250;
+            }
+
+        /* 13. Narrower browser widths. The regions stack rather than scroll sideways. */
+        @@media (max-width: 900px) {
+            .we-playground-docbar,
+            .we-playground-toolbar {
+                padding: 6px;
+                gap: 5px;
+            }
+
+            .we-playground-surface {
+                padding: 8px;
+            }
+
+                .we-playground-stage {
+                    min-height: 260px;
+                    padding: 14px;
+                }
+
+            .we-playground-statusbar {
+                gap: 3px 10px;
+                font-size: 10px;
+            }
         }
     </style>
 
-    <div id="@ContainerId" class="we-playground-stage" data-role="playground-stage"></div>
+    <header class="we-playground-header" data-role="playground-header">
+        <h2 class="we-playground-title" data-role="playground-title">WebEditor v2 Playground</h2>
+        <span class="we-playground-badge" data-role="playground-dev-badge">development only</span>
+    </header>
 
     @if (RefusalText is not null)
     {
@@ -55,49 +383,68 @@
     }
     else
     {
-        <div class="we-playground-controls">
-            <button type="button" data-role="playground-command" data-command="new"
-                    disabled="@(_playground is null)" @onclick="NewAsync">New empty document</button>
+        @* WE-M1.4-P.4.1 (WP2): the document management toolbar. Every control here is an existing capability; the
+           milestone only groups it. The five separate "Load <sample>" buttons that used to sit in this row are replaced
+           by one grouped sample menu, and the diagnostic controls that used to share the row move into the developer
+           panel below the editing surface. The v1 `.toolbar` presentation is reused by class. *@
+        <div class="toolbar we-playground-docbar" data-role="playground-doc-toolbar">
+            <span class="we-playground-group">Document</span>
 
-            <button type="button" data-role="playground-command" data-command="openSupplied"
-                    disabled="@(_playground is null)" @onclick="OpenAsync">Open supplied document</button>
+            <button type="button" class="toolbar-text" data-role="playground-command" data-command="new"
+                    title="New empty document" aria-label="New empty document"
+                    disabled="@(_playground is null)" @onclick="NewAsync">New</button>
+
+            @* "Open" opens the canonical DJSON in the developer panel's import control. The text itself is read by the
+               browser layer from that control (OPEN_INPUT_ID), exactly as it always was: no document crosses into C#. *@
+            <button type="button" class="toolbar-text" data-role="playground-command" data-command="openSupplied"
+                    title="Open the canonical DJSON in the developer import control" aria-label="Open document"
+                    disabled="@(_playground is null)" @onclick="OpenAsync">Open</button>
 
             @* R1 F04: the file chooser is the browser's own. This control only asks the browser layer to open the file
                the chooser currently holds, so no file contents and no document ever travel through C#. *@
-            <button type="button" data-role="playground-command" data-command="openFile"
-                    disabled="@(_playground is null)" @onclick="OpenFileAsync">Open selected file</button>
+            <button type="button" class="toolbar-text" data-role="playground-command" data-command="openFile"
+                    title="Open the file the browser's chooser is holding" aria-label="Open selected file"
+                    disabled="@(_playground is null)" @onclick="OpenFileAsync">Open file</button>
 
-            @foreach (var sampleName in _sampleNames)
+            <button type="button" class="toolbar-text" data-role="playground-command" data-command="export"
+                    title="Export canonical DJSON" aria-label="Export canonical DJSON"
+                    disabled="@(_playground is null)" @onclick="ExportAsync">Export</button>
+
+            @* The canonical text never crosses into C#: the browser layer hands it over as an object URL and this page
+               only renders the link plus the byte count. The link is released when a newer export replaces it or when
+               the Playground detaches. *@
+            @if (_downloadUrl is not null)
             {
-                <button type="button" data-role="playground-command" data-command="sample" data-argument="@sampleName"
-                        disabled="@(_playground is null)" @onclick="() => SampleAsync(sampleName)">Load @sampleName</button>
+                <a class="we-playground-download" data-role="playground-download" href="@_downloadUrl"
+                   download="@_downloadName">Download @(_downloadBytes) bytes</a>
             }
 
-            <button type="button" data-role="playground-command" data-command="refresh"
-                    disabled="@(_playground is null)" @onclick="RefreshCommandAsync">Re-project</button>
-            <button type="button" data-role="playground-command" data-command="export"
-                    disabled="@(_playground is null)" @onclick="ExportAsync">Export canonical DJSON</button>
-            <button type="button" data-role="playground-command" data-command="inspect"
-                    disabled="@(_playground is null)" @onclick="InspectAsync">Inspect canonical JSON</button>
+            <span class="we-playground-separator"></span>
+            <span class="we-playground-group">Sample</span>
 
-            @* P.2b: one coordinate probe. The page only clicks the button - the browser layer reads the request from
-               this page's own control and publishes a scalar report, so no coordinate travels through C# on the way
-               in and no DOM node, provenance record, coordinate index or engine handle travels on the way out. *@
-            <button type="button" data-role="playground-command" data-command="probe"
-                    disabled="@(_playground is null)" @onclick="ProbeAsync">Probe a coordinate</button>
-            @* P.2c WP6: one selection interaction plus the bounded inspector record. As with the probe, the page only
-               clicks the button: the browser layer reads the request from this page's own control and publishes scalars,
-               so no key press, DOM node, snapshot, coordinate index or engine handle crosses the interop boundary in
-               either direction. *@
-            <button type="button" data-role="playground-command" data-command="selection"
-                    disabled="@(_playground is null)" @onclick="SelectionAsync">Inspect the selection</button>
-            <button type="button" data-role="playground-command" data-command="diagnostics"
-                    disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Show diagnostics</button>
-            <button type="button" data-role="playground-command" data-command="detach"
-                    disabled="@(_playground is null)" @onclick="DetachAsync">Detach playground</button>
+            <div class="we-playground-sample-menu" data-role="playground-sample-menu">
+                @foreach (var sampleName in _sampleNames)
+                {
+                    <button type="button" class="we-playground-sample-entry" data-role="playground-command"
+                            data-command="sample" data-argument="@sampleName"
+                            title="Load the @sampleName sample document" aria-label="Load sample @sampleName"
+                            disabled="@(_playground is null)" @onclick="() => SampleAsync(sampleName)">@sampleName</button>
+                }
+            </div>
+
+            <span class="we-playground-separator"></span>
+            <span class="we-playground-group">Editing</span>
+
+            <button type="button" class="toolbar-text" data-role="playground-edit-mode" data-command="editOn"
+                    title="Turn controlled editing on" aria-label="Enable editing"
+                    disabled="@(_playground is null)" @onclick="EditOnAsync">Edit on</button>
+            <button type="button" class="toolbar-text" data-role="playground-edit-mode" data-command="editOff"
+                    title="Turn controlled editing off" aria-label="Disable editing"
+                    disabled="@(_playground is null)" @onclick="EditOffAsync">Edit off</button>
         </div>
 
-        @* P.3 WP5: the editing toolbar, deliberately a separate group from the diagnostic controls above.
+        @* P.3 WP5: the editing toolbar, deliberately a separate group from the diagnostic controls, which now live in
+           the developer panel below the editing surface.
 
            The page owns the buttons and the entry controls; the browser layer owns every decision about what a press
            does. A press is not a document mutation: the toolbar's own mousedown handler captures the current canonical
@@ -105,25 +452,28 @@
            before dispatching one canonical mark command (directive §7.2). The colour and hyperlink values are read from
            these controls inside the browser layer, exactly like the open, probe and selection controls, so no colour and
            no href crosses the interop boundary in either direction and no @bind puts a round trip in front of a
-           formatting command. *@
-        <div class="we-playground-toolbar" id="@ToolbarId" data-role="playground-toolbar">
-            <span class="we-playground-toolbar-heading">Editing</span>
-            <button type="button" data-role="playground-edit-mode" data-command="editOn"
-                    disabled="@(_playground is null)" @onclick="EditOnAsync">Enable editing</button>
-            <button type="button" data-role="playground-edit-mode" data-command="editOff"
-                    disabled="@(_playground is null)" @onclick="EditOffAsync">Disable editing</button>
+           formatting command.
 
-            <span class="we-playground-toolbar-heading">Formatting</span>
+           WE-M1.4-P.4.1 (WP3): the same controls, in the directive's three groups - basic formatting, colour, and links
+           and clearing - with the v1 toolbar's glyph-and-tooltip presentation reused (a short recognisable label plus a
+           `title` and an `aria-label`, which is how the v1 toolbar already names its controls). The state readout at the
+           end is the browser layer's own bounded toolbar report, so the four states a person sees come from canonical
+           selection content and never from rendered CSS. *@
+        <div class="toolbar we-playground-toolbar" id="@ToolbarId" data-role="playground-toolbar">
+            <span class="we-playground-group">Basic</span>
+
             @foreach (var mark in MarkControls)
             {
-                <button type="button" data-role="playground-format" data-command="format" data-argument="@mark"
-                        disabled="@(_playground is null)" @onclick="() => FormatAsync(mark)">@MarkLabel(mark)</button>
+                <button type="button" class="@MarkButtonClass(mark)" data-role="playground-format"
+                        data-command="format" data-argument="@mark"
+                        title="@MarkTitle(mark)" aria-label="@MarkLabel(mark)"
+                        disabled="@(_playground is null)" @onclick="() => FormatAsync(mark)">@MarkGlyph(mark)</button>
             }
-            <button type="button" data-role="playground-clear-format" data-command="clearFormat"
-                    disabled="@(_playground is null)" @onclick="ClearFormatAsync">Clear formatting</button>
 
-            <span class="we-playground-toolbar-heading">Colour and links</span>
-            <label class="we-playground-color-label" for="@ColorInputId">Text colour</label>
+            <span class="we-playground-separator"></span>
+            <span class="we-playground-group">Colour</span>
+
+            <label class="we-playground-field-label" for="@ColorInputId">Text colour</label>
             <select id="@ColorInputId" class="we-playground-color" data-role="playground-color"
                     disabled="@(_playground is null)">
                 <option value="">No text colour (remove)</option>
@@ -132,10 +482,12 @@
                     <option value="@hex">#@hex</option>
                 }
             </select>
-            <button type="button" data-role="playground-color-apply" data-command="color" data-argument="color"
-                    disabled="@(_playground is null)" @onclick="ColorTextAsync">Apply text colour</button>
+            <button type="button" class="we-playground-glyph-color" data-role="playground-color-apply"
+                    data-command="color" data-argument="color"
+                    title="Apply the selected text colour, or remove it with the first option" aria-label="Apply text colour"
+                    disabled="@(_playground is null)" @onclick="ColorTextAsync">A</button>
 
-            <label class="we-playground-color-label" for="@HighlightInputId">Highlight colour</label>
+            <label class="we-playground-field-label" for="@HighlightInputId">Highlight colour</label>
             <select id="@HighlightInputId" class="we-playground-highlight" data-role="playground-highlight"
                     disabled="@(_playground is null)">
                 <option value="">No highlight (remove)</option>
@@ -144,73 +496,207 @@
                     <option value="@hex">#@hex</option>
                 }
             </select>
-            <button type="button" data-role="playground-color-apply" data-command="color" data-argument="highlight"
-                    disabled="@(_playground is null)" @onclick="ColorHighlightAsync">Apply highlight</button>
+            <button type="button" class="we-playground-glyph-highlight" data-role="playground-color-apply"
+                    data-command="color" data-argument="highlight"
+                    title="Apply the selected highlight colour, or remove it with the first option" aria-label="Apply highlight"
+                    disabled="@(_playground is null)" @onclick="ColorHighlightAsync">A</button>
 
-            <label class="we-playground-link-label" for="@LinkInputId">Hyperlink to apply (empty removes the link)</label>
+            <span class="we-playground-separator"></span>
+            <span class="we-playground-group">Links</span>
+
+            <label class="we-playground-field-label" for="@LinkInputId">Hyperlink (empty removes the link)</label>
             <input type="text" id="@LinkInputId" class="we-playground-link" data-role="playground-link"
                    spellcheck="false" />
-            <button type="button" data-role="playground-link-apply" data-command="link"
-                    disabled="@(_playground is null)" @onclick="LinkAsync">Apply hyperlink</button>
+            <button type="button" class="toolbar-text" data-role="playground-link-apply" data-command="link"
+                    title="Apply, update or remove the hyperlink on the current selection" aria-label="Apply, update or remove hyperlink"
+                    disabled="@(_playground is null)" @onclick="LinkAsync">Link</button>
 
-            <span class="we-playground-toolbar-heading">Toolbar state</span>
-            <button type="button" data-role="playground-toolbar-state" data-command="toolbar"
-                    disabled="@(_playground is null)" @onclick="ToolbarAsync">Show toolbar state</button>
-            <button type="button" data-role="playground-editing-state" data-command="editing"
-                    disabled="@(_playground is null)" @onclick="EditingAsync">Show editing state</button>
-            <button type="button" data-role="playground-clipboard-state" data-command="clipboard"
-                    disabled="@(_playground is null)" @onclick="ClipboardAsync">Show clipboard state</button>
-            <button type="button" data-role="playground-target-capture" data-command="captureTarget"
-                    disabled="@(_playground is null)" @onclick="CaptureTargetAsync">Capture command target</button>
+            <button type="button" class="toolbar-text" data-role="playground-clear-format" data-command="clearFormat"
+                    title="Clear the supported formatting over the current selection" aria-label="Clear formatting"
+                    disabled="@(_playground is null)" @onclick="ClearFormatAsync">Clear</button>
+
+            <span class="we-playground-separator"></span>
+            <span class="we-playground-group">Future</span>
+
+            @* Directive §7: undo and redo are shown as explicitly unavailable and are never implemented. The controls
+               carry no command and are always disabled, so a person can see the gap rather than guess at it. *@
+            <button type="button" class="toolbar-text we-playground-future" disabled title="Undo is not available in this build" aria-label="Undo, not available">Undo</button>
+            <button type="button" class="toolbar-text we-playground-future" disabled title="Redo is not available in this build" aria-label="Redo, not available">Redo</button>
+
+            <span class="we-playground-separator"></span>
+            <span class="we-playground-group">State</span>
+
+            @* The four states the accepted toolbar report can answer with, so the readout below can be read without
+               guessing what a word means. *@
+            <span class="we-playground-states-legend" data-role="playground-states-legend">applied / not applied / mixed / unavailable</span>
+
+            <div class="we-playground-toolbar-states" data-role="playground-toolbar-states">
+                @foreach (var state in _toolbarStates)
+                {
+                    <span class="we-playground-state-chip" data-role="playground-state-chip"
+                          data-control="@state.Control" data-state="@state.State">
+                        <span class="we-playground-state-key">@StateLabel(state.Control)</span>
+                        <span class="we-playground-state-value" data-role="playground-state-value">@StateWord(state.State)</span>
+                    </span>
+                }
+            </div>
         </div>
 
-        <label class="we-playground-open-label" for="we-playground-open">Canonical DJSON to open</label>
-        @* The Playground module reads this element directly (OPEN_INPUT_ID). No @bind: a bind would put a server
-           round trip in front of every paste, and the value the developer sees is already the value that opens. *@
-        <textarea id="we-playground-open" class="we-playground-open" data-role="playground-open"
-                  rows="6" spellcheck="false"></textarea>
-
-        @* R1 F04: a native file chooser. The browser layer binds its change event and reads File.size before reading
-           the file, so an oversized document costs a stat rather than a decode. *@
-        <label class="we-playground-file-label" for="@FileInputId">Canonical DJSON file to open</label>
-        <input type="file" id="@FileInputId" class="we-playground-file" data-role="playground-file" />
-
-        @* P.2b: the coordinate-probe request. Owned and read by the browser layer (PROBE_INPUT_ID), like the open
-           control: no @bind, because a bind would put a server round trip in front of every coordinate the developer
-           types. The request is a JSON coordinate, never a document. *@
-        <label class="we-playground-probe-label" for="@ProbeInputId">Coordinate probe request (JSON)</label>
-        <input type="text" id="@ProbeInputId" class="we-playground-probe" data-role="playground-probe"
-               spellcheck="false" />
-
-        @* P.2c WP6: the selection request. Owned and read by the browser layer (SELECTION_INPUT_ID), like the probe
-           control: no @bind, because a bind would put a server round trip in front of every interaction the developer
-           runs. The request names an action and, for a navigation, a key name - never a document and never a node. *@
-        <label class="we-playground-selection-label" for="@SelectionInputId">Selection request (JSON)</label>
-        <input type="text" id="@SelectionInputId" class="we-playground-selection" data-role="playground-selection"
-               spellcheck="false" />
-
-        <pre class="we-playground-report" data-role="playground-report">@(_report)</pre>
-
-        @* The canonical text never crosses into C#: the browser layer hands it over as an object URL and this page
-            only renders the link plus the byte count. The link is released when a newer export replaces it or when
-            the Playground detaches. *@
-        @if (_downloadUrl is not null)
-        {
-            <a class="we-playground-download" data-role="playground-download" href="@_downloadUrl"
-               download="@_downloadName">Download @(_downloadBytes) bytes</a>
-        }
-
-        <dl class="we-playground-status" data-role="playground-status">
-            @foreach (var field in StatusFields)
-            {
-                <dt data-role="playground-status-field" data-field="@field">@field</dt>
-                <dd data-role="playground-status-value" data-field="@field">@StatusValue(field)</dd>
             }
-        </dl>
 
-        <span class="we-playground-engine-roots" data-role="playground-engine-root-count">@(_engineRootCount)</span>
-    }
-</div>
+            @* WE-M1.4-P.4.1 (WP1, §4.2): the editing surface. The stage is the one element the browser layer may write into,
+               and it is now a visibly bounded document region rather than a zero-height block sitting in the control row: a
+               neutral workspace around it, a distinct page background, content padding, a minimum editing height and a
+               responsive width. Flow layout is preserved - no fixed paper dimensions, no pagination and no nested scroller -
+               and the canonical-JSON textarea is below this region, inside the developer panel, so it cannot be mistaken for
+               the surface. *@
+            <div class="we-playground-surface" data-role="playground-surface">
+                <div class="we-playground-surface-caption" data-role="playground-surface-caption">
+                    Editing surface. What appears below is the projected canonical document; the document itself lives in the
+                    engine, and this region is its only visible place.
+                </div>
+                <div id="@ContainerId" class="we-playground-stage" data-role="playground-stage"></div>
+            </div>
+
+            @if (RefusalText is null)
+            {
+                @* WE-M1.4-P.4.1 (WP1, §4.5): the compact status bar. The full 17-field record moves into the developer panel;
+                   these are the figures a person editing a document watches, plus the single-engine-instance count, which stays
+                   visible because it is the integrity figure the page exists to show. *@
+                <div class="we-playground-statusbar" data-role="playground-statusbar">
+                    <span class="we-playground-status-item">
+                        <span class="we-playground-status-key">Document</span>
+                        <span class="we-playground-status-value" data-role="playground-status-compact-value" data-field="hasDocument">@StatusValue("hasDocument")</span>
+                    </span>
+                    <span class="we-playground-status-item">
+                        <span class="we-playground-status-key">Editing</span>
+                        <span class="we-playground-status-value" data-role="playground-status-compact-value" data-field="editing">@StatusValue("editing")</span>
+                    </span>
+                    <span class="we-playground-status-item">
+                        <span class="we-playground-status-key">Revision</span>
+                        <span class="we-playground-status-value" data-role="playground-status-compact-value" data-field="revision">@StatusValue("revision")</span>
+                    </span>
+                    <span class="we-playground-status-item">
+                        <span class="we-playground-status-key">Projection</span>
+                        <span class="we-playground-status-value" data-role="playground-status-compact-value" data-field="projectionGeneration">@StatusValue("projectionGeneration")</span>
+                    </span>
+                    <span class="we-playground-status-item">
+                        <span class="we-playground-status-key">Engine roots</span>
+                        <span class="we-playground-engine-roots" data-role="playground-engine-root-count">@(_engineRootCount)</span>
+                    </span>
+                </div>
+
+                @* WE-M1.4-P.4.1 (WP4): every technical verification control, grouped by purpose, closed by default. The body
+                   stays in the document when closed so the controls remain reachable and the report remains readable to the
+                   suites that read it; "closed" is this page's presentation state, not a removal of a capability. Nothing in
+                   this region is inside the projection, and the toggle below is a page-side control that issues no command at
+                   all - opening or closing the panel cannot reach the document. *@
+                <div class="we-playground-devtools @(DevToolsClass())" data-role="playground-devtools">
+                    <div class="we-playground-devtools-summary" data-role="playground-devtools-summary">
+                        <span class="we-playground-devtools-heading">Developer tools</span>
+                        <span class="we-playground-devtools-note">Closed by default. Nothing in this panel edits the document.</span>
+                        <button type="button" class="toolbar-text" data-role="playground-devtools-toggle"
+                                title="Show or hide the developer tools" aria-label="Toggle developer tools"
+                                @onclick="ToggleDevToolsAsync">@DevToolsToggleLabel()</button>
+                    </div>
+
+                    <div class="we-playground-devtools-body" data-role="playground-devtools-body">
+                        <p class="we-playground-note">
+                            Development-only document playground. The canonical document lives in the editor engine; this page
+                            displays it and offers editing that goes through the canonical transaction engine. The DOM the page
+                            shows is a projection of that document, never its source: typing, deleting, formatting and pasting
+                            are observed here and dispatched to the engine, and what the engine accepts becomes the document.
+                        </p>
+
+                        <span class="we-playground-group">Document inspection</span>
+
+                        @* The Playground module reads this element directly (OPEN_INPUT_ID). No @bind: a bind would put a server
+                           round trip in front of every paste, and the value the developer sees is already the value that opens. *@
+                        <label class="we-playground-field-label" for="we-playground-open">Canonical DJSON to open</label>
+                        <textarea id="we-playground-open" class="we-playground-open" data-role="playground-open"
+                                  rows="6" spellcheck="false"></textarea>
+
+                        @* R1 F04: a native file chooser. The browser layer binds its change event and reads File.size before
+                           reading the file, so an oversized document costs a stat rather than a decode. *@
+                        <label class="we-playground-field-label" for="@FileInputId">Canonical DJSON file to open</label>
+                        <input type="file" id="@FileInputId" class="we-playground-file" data-role="playground-file" />
+
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="inspect"
+                                title="Inspect the canonical JSON of the current document" aria-label="Inspect canonical JSON"
+                                disabled="@(_playground is null)" @onclick="InspectAsync">Inspect</button>
+
+                        <span class="we-playground-separator"></span>
+                        <span class="we-playground-group">Coordinate and selection inspection</span>
+
+                        @* P.2b: the coordinate-probe request. Owned and read by the browser layer (PROBE_INPUT_ID), like the open
+                           control: no @bind, because a bind would put a server round trip in front of every coordinate the
+                           developer types. The request is a JSON coordinate, never a document. *@
+                        <label class="we-playground-field-label" for="@ProbeInputId">Coordinate probe request (JSON)</label>
+                        <input type="text" id="@ProbeInputId" class="we-playground-probe" data-role="playground-probe"
+                               spellcheck="false" />
+                        @* P.2b: one coordinate probe. The page only clicks the button - the browser layer reads the request from
+                           this page's own control and publishes a scalar report, so no coordinate travels through C# on the way
+                           in and no DOM node, provenance record, coordinate index or engine handle travels on the way out. *@
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="probe"
+                                title="Convert one coordinate through the position bridge" aria-label="Probe a coordinate"
+                                disabled="@(_playground is null)" @onclick="ProbeAsync">Probe</button>
+
+                        @* P.2c WP6: the selection request. Owned and read by the browser layer (SELECTION_INPUT_ID), like the
+                           probe control: no @bind, because a bind would put a server round trip in front of every interaction
+                           the developer runs. The request names an action and, for a navigation, a key name - never a document
+                           and never a node. *@
+                        <label class="we-playground-field-label" for="@SelectionInputId">Selection request (JSON)</label>
+                        <input type="text" id="@SelectionInputId" class="we-playground-selection" data-role="playground-selection"
+                               spellcheck="false" />
+                        @* P.2c WP6: one selection interaction plus the bounded inspector record. As with the probe, the page only
+                           clicks the button: the browser layer reads the request from this page's own control and publishes
+                           scalars, so no key press, DOM node, snapshot, coordinate index or engine handle crosses the interop
+                           boundary in either direction. *@
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="selection"
+                                title="Run one selection interaction and read the bounded report" aria-label="Inspect the selection"
+                                disabled="@(_playground is null)" @onclick="SelectionAsync">Selection</button>
+
+                        @* P.3 §7.2: retain the current selection as a transient command target. A diagnostic, not part of the
+                           editing path: a stale target can only be observed by capturing one and then replacing the document. *@
+                        <button type="button" class="toolbar-text" data-role="playground-target-capture" data-command="captureTarget"
+                                title="Capture the current selection as a transient command target" aria-label="Capture command target"
+                                disabled="@(_playground is null)" @onclick="CaptureTargetAsync">Capture target</button>
+
+                        <span class="we-playground-separator"></span>
+                        <span class="we-playground-group">Diagnostics and lifecycle</span>
+
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="diagnostics"
+                                title="List the bounded diagnostic records" aria-label="Show diagnostics"
+                                disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Diagnostics</button>
+                        <button type="button" class="toolbar-text" data-role="playground-toolbar-state" data-command="toolbar"
+                                title="Read the bounded toolbar state report" aria-label="Show toolbar state"
+                                disabled="@(_playground is null)" @onclick="ToolbarAsync">Toolbar state</button>
+                        <button type="button" class="toolbar-text" data-role="playground-editing-state" data-command="editing"
+                                title="Read the controlled editing host's own state" aria-label="Show editing state"
+                                disabled="@(_playground is null)" @onclick="EditingAsync">Editing state</button>
+                        <button type="button" class="toolbar-text" data-role="playground-clipboard-state" data-command="clipboard"
+                                title="Read the clipboard controller's state" aria-label="Show clipboard state"
+                                disabled="@(_playground is null)" @onclick="ClipboardAsync">Clipboard state</button>
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="refresh"
+                                title="Re-project the accepted snapshot without changing the document" aria-label="Re-project"
+                                disabled="@(_playground is null)" @onclick="RefreshCommandAsync">Re-project</button>
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="detach"
+                                title="Detach the Playground host and verify the page releases it" aria-label="Detach playground"
+                                disabled="@(_playground is null)" @onclick="DetachAsync">Detach</button>
+
+                        <pre class="we-playground-report" data-role="playground-report">@(_report)</pre>
+
+                        <dl class="we-playground-status" data-role="playground-status">
+                            @foreach (var field in StatusFields)
+                            {
+                                <dt data-role="playground-status-field" data-field="@field">@field</dt>
+                                <dd data-role="playground-status-value" data-field="@field">@StatusValue(field)</dd>
+                            }
+                        </dl>
+                    </div>
+                </div>
+            }
+        </div>
 
 @code {
     // Published by EditorEngine (`npm run publish:playground`) into development-only asset roots.
@@ -302,6 +788,15 @@
     private string? _downloadUrl;
     private string? _downloadName;
     private int _downloadBytes;
+
+    // WE-M1.4-P.4.1 (WP4): the developer panel is closed until the person on the page opens it. The state belongs to
+    // this component alone and issues no command, so opening or closing the panel has no route to the document.
+    private bool _devToolsOpen = false;
+
+    // WE-M1.4-P.4.1 (WP3): one row per exposed toolbar control, taken from the browser layer's own bounded toolbar
+    // report. This is the only formatting state the page shows, and it is never inferred from how the projection looks
+    // (directive §7.3).
+    private List<(string Control, string State)> _toolbarStates = new();
 
     // R1 F06 follow-up: Blazor does not serialise event handlers, so two quick clicks run their command chains
     // concurrently and the chain that finishes last owns the page's report. A control clicked earlier can therefore
@@ -461,6 +956,99 @@
     private string MarkLabel(string mark) =>
         MarkLabels.TryGetValue(mark, out var label) ? label : mark;
 
+    // WE-M1.4-P.4.1 (WP3): the toolbar shows a short recognisable glyph per control, the same convention the v1 toolbar
+    // uses (`B`, `I`, `U`, `Link`, `Clear`), with the full name carried by `title` and `aria-label` rather than by the
+    // visible text. The accessible name is what a screen reader and a test both address, so a glyph cannot rename a
+    // control out of existence.
+    private static readonly Dictionary<string, string> MarkGlyphs = new()
+    {
+        ["bold"] = "B",
+        ["italic"] = "I",
+        ["underline"] = "U",
+        ["strike"] = "S",
+        ["superscript"] = "x\u00b2",
+        ["subscript"] = "x\u2082",
+    };
+
+    private static readonly Dictionary<string, string> MarkTitles = new()
+    {
+        ["bold"] = "Toggle bold on the current selection",
+        ["italic"] = "Toggle italic on the current selection",
+        ["underline"] = "Toggle underline on the current selection",
+        ["strike"] = "Toggle strikethrough on the current selection",
+        ["superscript"] = "Toggle superscript on the current selection",
+        ["subscript"] = "Toggle subscript on the current selection",
+    };
+
+    private string MarkGlyph(string mark) =>
+        MarkGlyphs.TryGetValue(mark, out var glyph) ? glyph : MarkLabel(mark);
+
+    private string MarkTitle(string mark) =>
+        MarkTitles.TryGetValue(mark, out var title) ? title : $"Toggle {MarkLabel(mark)} on the current selection";
+
+    // The v1 toolbar's own presentation classes, reused rather than restated: `toolbar-label` sizes a glyph control,
+    // and the italic/underline variants are how v1 already makes those two glyphs look like what they do.
+    private string MarkButtonClass(string mark)
+    {
+        if (mark == "italic")
+        {
+            return "toolbar-label toolbar-italic";
+        }
+        if (mark == "underline")
+        {
+            return "toolbar-label toolbar-underline";
+        }
+        if (mark == "strike")
+        {
+            return "toolbar-label we-playground-glyph-strike";
+        }
+        return "toolbar-label";
+    }
+
+    // The four states the accepted toolbar report answers with (InteractionContract §25). `not-applied` is spelled with
+    // a space for a person reading the strip and kept verbatim in `data-state` for anything reading it programmatically.
+    private static readonly Dictionary<string, string> StateWords = new()
+    {
+        ["applied"] = "applied",
+        ["not-applied"] = "not applied",
+        ["mixed"] = "mixed",
+        ["unavailable"] = "unavailable",
+    };
+
+    private static readonly Dictionary<string, string> StateControlLabels = new()
+    {
+        ["bold"] = "Bold",
+        ["italic"] = "Italic",
+        ["underline"] = "Underline",
+        ["strike"] = "Strike",
+        ["superscript"] = "Sup",
+        ["subscript"] = "Sub",
+        ["color"] = "Colour",
+        ["highlight"] = "Highlight",
+        ["link"] = "Link",
+        ["clear"] = "Clear",
+    };
+
+    private string StateWord(string state) =>
+        StateWords.TryGetValue(state, out var word) ? word : state;
+
+    private string StateLabel(string control) =>
+        StateControlLabels.TryGetValue(control, out var label) ? label : control;
+
+    // WE-M1.4-P.4.1 (WP4): the panel's collapsed state is a presentation state of this page. The body stays in the
+    // document either way, so the diagnostic controls stay reachable and the report stays readable; only the closed
+    // class hides it.
+    private string DevToolsClass() => _devToolsOpen ? "we-devtools-open" : "we-devtools-closed";
+
+    private string DevToolsToggleLabel() => _devToolsOpen ? "Close" : "Open";
+
+    private async Task ToggleDevToolsAsync()
+    {
+        // A page-side control with no command behind it: the toggle cannot reach the canonical document, which is what
+        // directive §8 scenario 12 checks from the other side.
+        _devToolsOpen = !_devToolsOpen;
+    }
+
     private async Task ExportAsync() => await RunAsync("export", null, true);
 
     // A detach envelope is not an export envelope, so this releases the page's download link at the point the
@@ -516,6 +1104,8 @@
             _summary = envelope ?? new Dictionary<string, JsonElement>();
         }
 
+        await RefreshToolbarStatesAsync();
+
         if (_sampleNames.Count == 0)
         {
             var samples = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
@@ -537,6 +1127,41 @@
         {
             _engineRootCount = await engine.InvokeAsync<int>("registeredRootCount");
         }
+    }
+
+    // WE-M1.4-P.4.1 (WP3): refresh the toolbar readout from the browser layer's own report. This is a read, not a
+    // request: the formatting layer resolves the retained command target observationally for it (P.3 F-P3-07), so
+    // refreshing cannot retire a target a control is about to consume. It deliberately does not go through RunAsync,
+    // because it is not a response to a control and must never replace the page's report.
+    private async Task RefreshToolbarStatesAsync()
+    {
+        if (_playground is null || _engineModuleUrl is null)
+        {
+            return;
+        }
+
+        var envelope = await _playground.InvokeAsync<Dictionary<string, JsonElement>>(
+            "wePlaygroundCommand", _engineModuleUrl, "toolbar", string.Empty, _attachmentToken);
+        if (envelope is null || !envelope.TryGetValue("toolbar", out var toolbarElement)
+            || toolbarElement.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var read = new List<(string Control, string State)>();
+        if (toolbarElement.TryGetProperty("controls", out var controls) && controls.ValueKind == JsonValueKind.Array)
+        {
+            // `enabled` is a JSON boolean in the report, so the rows are read as JSON elements rather than as a
+            // string dictionary; only the control name and the state word are shown.
+            foreach (var entry in JsonSerializer.Deserialize<List<Dictionary<string, JsonElement>>>(controls.ToString())
+                ?? new List<Dictionary<string, JsonElement>>())
+            {
+                var control = entry.TryGetValue("control", out var controlValue) ? controlValue.ToString() : string.Empty;
+                var state = entry.TryGetValue("state", out var stateValue) ? stateValue.ToString() : string.Empty;
+                read.Add((control.Trim('"'), state.Trim('"')));
+            }
+        }
+        _toolbarStates = read;
     }
 
     private string StatusValue(string field)

@@ -156,6 +156,19 @@ function envelopeOf(envelope: Record<string, unknown>, kind: string): Record<str
  * Assigned rather than typed, exactly as the inherited specs do: the browser layer reads this control directly, and
  * Playwright's `fill()` would focus the textarea and move Chromium's caret into it.
  */
+/**
+ * WE-M1.4-P.4.1 (WP4): open the Playground's developer panel.
+ *
+ * The panel is closed by default - that is the point of P.4.1 - so a case that reaches a diagnostic control opens it
+ * the way a person does, by pressing the page's own toggle. The controls are in the document either way, so this is
+ * an interaction step rather than a change to what the page offers. It happens before any selection exists, so the
+ * pointer click that opens it cannot disturb a caret or a range a case is about to establish.
+ */
+async function openDeveloperTools(page: import('@playwright/test').Page): Promise<void> {
+    await page.locator('[data-role="playground-devtools-toggle"]').first().click();
+    await expect(page.locator('[data-role="playground-devtools-body"]')).toBeVisible();
+}
+
 async function supplyDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
     await page.evaluate((value: string) => {
         const control = document.querySelector('#we-playground-open');
@@ -805,6 +818,7 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         await page.goto(PAGE_URL);
         await page.waitForSelector('[data-role="playground-root"]');
         await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
     });
 
     // ----------------------------------------------------------------------- 10.2 case 1

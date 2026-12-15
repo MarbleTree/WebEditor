@@ -1,18 +1,9 @@
 @page "/playground"
 
-<PageTitle>WebEditor document playground</PageTitle>
-
-<h2>Document playground (development only)</h2>
-
-<p>
-    The page below loads the browser editing layer and the Playground driver published by
-    <code>EditorEngine</code> (<code>npm run publish:playground</code>) and imports the same compiled
-    engine module the rest of the host uses.
-</p>
-
-<p>
-    This route exists only when the host is built with <code>-p:WebEditorDevTooling=true</code>. A default
-    build and a default publication contain neither this route nor the Playground assets.
-</p>
+@* WE-M1.4-P.4.1 (WP1, §4.1): the page header and the lengthy technical explanation are the panel's own, because the
+   panel is where the Playground's regions are ordered. This route element carries only the document title; the
+   packaging note below the fold is replaced by the development badge in the header and by the full explanation inside
+   the developer panel. *@
+<PageTitle>WebEditor v2 Playground (development only)</PageTitle>
 
 <PlaygroundPanel />

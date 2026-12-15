@@ -92,6 +92,18 @@ async function clickCommandAwaitingKind(
     return JSON.parse(await reportText(page)) as never;
 }
 
+/**
+ * WE-M1.4-P.4.1 (WP4): open the Playground's developer panel.
+ *
+ * The panel is closed by default - that is the point of P.4.1 - so a case that reaches a diagnostic control opens it
+ * the way a person does, by pressing the page's own toggle. The controls are in the document either way, so this is
+ * an interaction step rather than a change to what the page offers.
+ */
+async function openDeveloperTools(page: import('@playwright/test').Page): Promise<void> {
+    await page.locator('[data-role="playground-devtools-toggle"]').first().click();
+    await expect(page.locator('[data-role="playground-devtools-body"]')).toBeVisible();
+}
+
 /** Type canonical DJSON into the page's open control, the way a developer pastes it in. */
 async function supplyDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
     // The Playground reads this element itself, so there is no server round trip to wait for: filling it is enough.
@@ -162,6 +174,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         // The page attaches on first render; the root count only reaches 1 once the Playground module has imported
         // the engine URL the page handed it.
         await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
     });
 
     test('the development route serves the Playground and does not refuse it', async ({ page }) => {
@@ -408,7 +421,10 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         await clickCommand(page, 'sample', 'hostile-content');
         await clickCommand(page, 'export');
 
-        const foreign = seen.filter((url) => !url.startsWith('http://localhost:5190/') && !url.startsWith('blob:'));
+        // The origin the page was served from, rather than a hard-coded port: the suite is pointed at the host through
+        // PLAYGROUND_URL, and what this case rejects is any request outside the host that served the page.
+        const origin = new URL(PAGE_URL).origin;
+        const foreign = seen.filter((url) => !url.startsWith(`${origin}/`) && !url.startsWith('blob:'));
         expect(foreign).toEqual([]);
         expect(seen.length).toBeGreaterThan(0);
     });
@@ -679,6 +695,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         await page.goto(PAGE_URL);
         await page.waitForSelector('[data-role="playground-root"]');
         await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
     });
 
     test('the page offers a native file chooser beside the paste control (R1 F04)', async ({ page }) => {
@@ -1014,6 +1031,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
             await page.goto(PAGE_URL);
             await page.waitForSelector('[data-role="playground-root"]');
             await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+            await openDeveloperTools(page);
         });
 
         // The fingerprinted URLs the page actually fetched. These are the module identities the browser resolved
@@ -1249,6 +1267,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
         await page.goto(PAGE_URL);
         await page.waitForSelector('[data-role="playground-root"]');
         await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
     });
 
     async function runOk(page: import('@playwright/test').Page, command: string, argument?: string): Promise<void> {
