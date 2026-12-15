@@ -25,14 +25,15 @@ public class PlaygroundTests
     private const string EngineModuleUrl = "http://localhost/js/engine/index.mjs";
     private const string PlaygroundModuleUrl = "http://localhost/js/playground/index.mjs";
 
-    // The commands the panel offers before the Playground module has answered anything. The sample buttons are
-    // additional: they are generated from the sample list the module reports, so a first render has none of them.
-    // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding. P.2b adds
+    // The commands the panel offers before the Playground module has answered anything. The sample selector is
+    // additional: its options are generated from the sample list the module reports, so a first render has none of them.
+    // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding; P.4.1-R1 (WP1)
+    // then moves that command behind the chooser itself, so it is no longer a button of its own. P.2b adds
     // probe, which asks the browser layer to convert one coordinate; it is a verification control, not an editing one.
     // P.2c adds selection, which asks the browser layer for the bounded selection inspector report; like the probe it
     // publishes scalars only, so no DOM node, snapshot or engine handle crosses the interop boundary.
     private static readonly string[] FixedCommandNames =
-        ["new", "openSupplied", "openFile", "refresh", "export", "inspect", "probe", "selection", "diagnostics", "detach"];
+        ["new", "export", "openSupplied", "inspect", "probe", "selection", "diagnostics", "refresh", "detach"];
 
     // P.3 WP5: the editing toolbar's commands. They are listed separately from FixedCommandNames because the toolbar
     // buttons carry their own data-role values, which is how the page keeps document editing visibly apart from the
@@ -97,9 +98,12 @@ public class PlaygroundTests
         Assert.Contains("data-role=\"playground-root\"", html);
         Assert.Contains("id=\"we-playground-stage\"", html);
         Assert.Contains("data-role=\"playground-open\"", html);
-        // R1 F04: the file chooser is the browser's own control, published by the page and named by the page.
+        // R1 F04 (WP1): the file chooser is the browser's own control, published by the page and named by the page.
         Assert.Contains("id=\"we-playground-file\"", html);
         Assert.Contains("data-role=\"playground-file\"", html);
+        // R1 F04 (WP3): the sample selector is published the same way - a page element the browser layer reads.
+        Assert.Contains("id=\"we-playground-sample\"", html);
+        Assert.Contains("data-role=\"playground-sample-select\"", html);
         // P.2b: the coordinate-probe request is likewise a page element the browser layer reads, so a coordinate never
         // travels through C# in either direction.
         Assert.Contains("id=\"we-playground-probe\"", html);
@@ -115,7 +119,9 @@ public class PlaygroundTests
             Assert.Contains($"data-command=\"{command}\"", html);
         }
 
-        // The sample buttons are driven by the sample list the module reports, so they are not in the first render.
+        // The sample control is a dropdown whose options are driven by the sample list the module reports, so it is not
+        // populated in the first render, and it carries no data-command of its own: the choice is read from the selector
+        // by the browser layer rather than passed through C# (P.4.1-R1 WP3).
         Assert.DoesNotContain("data-command=\"sample\"", html);
 
         // P.3 §7.1 supersedes the P.1 read-only rule for this page, so this is one of the inherited assertions the
@@ -175,10 +181,17 @@ public class PlaygroundTests
             "The panel supplies the single container the Playground may project into.");
         Assert.True(rendered.Find("textarea[id='we-playground-open'][data-role='playground-open']") is not null,
             "The supplied-document control is a page element the browser layer reads directly, with no server bind.");
-        // R1 F04: a native file chooser, not a textarea and not an upload control. The page names it; the browser
-        // layer binds its change event and reads File.size before reading the file, so no file contents cross here.
+        // R1 F04 (WP1): a native file chooser, not a textarea and not an upload control. The page names it; the browser
+        // layer binds its change event and reads File.size before reading the file, so no file contents cross here. P.4.1-R1
+        // moves it out of the developer panel and into the document toolbar, because opening a document is a document
+        // action and the directive requires that the person never opens developer tools to open a document.
         Assert.True(rendered.Find("input[id='we-playground-file'][type='file'][data-role='playground-file']") is not null,
             "The page offers a browser-owned file chooser whose contents never travel through C#.");
+        Assert.Single(rendered.FindAll("div[data-role='playground-doc-toolbar'] input[type='file'][data-role='playground-file']"));
+        // R1 F04 (WP3): one dropdown replaces the row of per-sample buttons, and it sits in the same toolbar row.
+        Assert.True(rendered.Find("select[id='we-playground-sample'][data-role='playground-sample-select']") is not null,
+            "The page offers one sample selector rather than a button per sample.");
+        Assert.Single(rendered.FindAll("div[data-role='playground-doc-toolbar'] select[data-role='playground-sample-select']"));
         // P.2b: the probe request control is a plain text input the browser layer reads when the probe button is clicked.
         // It is not bound, so no coordinate crosses the interop boundary inbound, and the report the page renders back
         // is scalars only.
@@ -199,6 +212,16 @@ public class PlaygroundTests
                 $"The panel exposes a control for the {command} command.");
         }
         Assert.Empty(rendered.FindAll("button[data-role='playground-command'][data-command='sample']"));
+        // R1 F04 (WP3): the document toolbar keeps exactly the two document commands it still shows as buttons - New and
+        // Export - so a later milestone cannot quietly fold the diagnostic controls back into this row.
+        Assert.Equal(2, rendered.FindAll("div[data-role='playground-doc-toolbar'] button[data-role='playground-command']").Count);
+
+        // R1 F04 (WP2): the Playground enables editing when it attaches, so the on/off controls are developer tools rather
+        // than document-toolbar affordances. They keep their own data-role, so the population is still pinned to two below;
+        // what P.4.1-R1 changes is where they sit, which is the half of the product-owner observation this test can pin
+        // without a browser.
+        Assert.Equal(2, rendered.FindAll("div[data-role='playground-devtools-body'] button[data-role='playground-edit-mode']").Count);
+        Assert.Empty(rendered.FindAll("div[data-role='playground-doc-toolbar'] button[data-role='playground-edit-mode']"));
 
         // P.3 §7.1: the toolbar buttons carry their own data-role values rather than playground-command, which is how the
         // page keeps normal document editing visibly separate from the diagnostic controls on the same page. The

@@ -93,6 +93,38 @@ async function clickCommandAwaitingKind(
 }
 
 /**
+ * WE-M1.4-P.4.1-R1 (WP3): choose a sample from the page's sample dropdown.
+ *
+ * The row of per-sample buttons is gone, so this is the way a developer now loads a sample: pick the option, and the
+ * page's own change handler issues the open command. The chosen name never travels through C# - the browser layer reads
+ * the selector's value - so the helper deliberately passes nothing but the option to select. The selector is cleared
+ * first because a select reports a change only when its value differs, which would otherwise make a second pick of the
+ * same sample a silent no-op.
+ */
+async function loadSample(
+    page: import('@playwright/test').Page,
+    name: string,
+): Promise<{ kind: string; outcome?: Record<string, unknown>; summary?: Record<string, unknown> } & Record<string, unknown>> {
+    const before = await reportText(page);
+    await page.evaluate(() => {
+        const control = document.querySelector('#we-playground-sample') as HTMLSelectElement | null;
+        if (control !== null) {
+            control.value = '';
+        }
+    });
+    await page.locator('#we-playground-sample').selectOption(name);
+    await expect.poll(() => reportText(page), { timeout: 20_000 }).not.toBe(before);
+    return JSON.parse(await reportText(page)) as never;
+}
+
+/** Choose a sample and require the page to report that it opened. */
+async function sampleOk(page: import('@playwright/test').Page, name: string): Promise<void> {
+    const result = await loadSample(page, name);
+    expect(result.kind).toBe('outcome');
+    expect((result.outcome as Record<string, unknown>).ok).toBe(true);
+}
+
+/**
  * WE-M1.4-P.4.1 (WP4): open the Playground's developer panel.
  *
  * The panel is closed by default - that is the point of P.4.1 - so a case that reaches a diagnostic control opens it
@@ -102,6 +134,36 @@ async function clickCommandAwaitingKind(
 async function openDeveloperTools(page: import('@playwright/test').Page): Promise<void> {
     await page.locator('[data-role="playground-devtools-toggle"]').first().click();
     await expect(page.locator('[data-role="playground-devtools-body"]')).toBeVisible();
+}
+
+/**
+ * Open the developer panel only when it is closed, so a case can reach a control in it without risking the toggle
+ * closing a panel an earlier step already opened.
+ */
+async function ensureDeveloperTools(page: import('@playwright/test').Page): Promise<void> {
+    const panel = page.locator('[data-role="playground-devtools"]').first();
+    const panelClass = (await panel.getAttribute('class')) ?? '';
+    if (panelClass.includes('we-devtools-closed')) {
+        await page.locator('[data-role="playground-devtools-toggle"]').first().click();
+    }
+    await expect(page.locator('[data-role="playground-devtools-body"]')).toBeVisible();
+}
+
+/**
+ * WE-M1.4-P.4.1-R1 (WP2): put the page back into the read-only state the Playground used to start in.
+ *
+ * Editing is now enabled when the Playground attaches, so a case that needs a projection which is not an editing host
+ * has to say so, through the developer panel's own Edit off control. The behavioral assertion is unchanged - only the
+ * state it depends on is established rather than assumed.
+ */
+async function disableEditing(page: import('@playwright/test').Page): Promise<void> {
+    await ensureDeveloperTools(page);
+    const before = await reportText(page);
+    await page.locator('[data-role="playground-edit-mode"][data-command="editOff"]').first().click();
+    await expect.poll(() => reportText(page), { timeout: 20_000 }).not.toBe(before);
+    const envelope = JSON.parse(await reportText(page)) as { outcome?: Record<string, unknown> };
+    expect(envelope.outcome?.ok).toBe(true);
+    expect(await page.evaluate(() => document.querySelectorAll('#we-playground-stage [contenteditable]').length)).toBe(0);
 }
 
 /** Type canonical DJSON into the page's open control, the way a developer pastes it in. */
@@ -219,14 +281,14 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('every built-in sample loads through the canonical boundary', async ({ page }) => {
-        // The page builds one control per built-in sample from the module's own Samples listing, so the buttons the
-        // developer sees are the evidence that the listing works.
-        const names = await page.locator('[data-role="playground-command"][data-command="sample"]')
-            .evaluateAll((buttons: HTMLElement[]) => buttons.map((button) => button.getAttribute('data-argument') ?? ''));
+        // WE-M1.4-P.4.1-R1 (WP3): the page builds one option per built-in sample inside its sample dropdown rather than
+        // one button per sample, so the options the developer sees are the evidence that the listing works.
+        const names = await page.locator('#we-playground-sample option')
+            .evaluateAll((options: HTMLOptionElement[]) => options.map((option) => option.getAttribute('value') ?? ''));
         expect(names).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
 
         for (const name of names) {
-            const result = await clickCommand(page, 'sample', name);
+            const result = await loadSample(page, name);
             const outcome = result.outcome as Record<string, unknown>;
             expect(outcome.ok, `sample ${name}`).toBe(true);
             expect(outcome.code, `sample ${name}`).toBeNull();
@@ -234,7 +296,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('supported flow content is projected as flow, paragraphs and runs', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const counts = await stageCounts(page);
         expect(counts.classes['we-flow']).toBe(1);
         expect(counts.classes['we-paragraph'] ?? 0).toBeGreaterThan(1);
@@ -249,7 +311,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('an empty paragraph is projected as an empty block, not omitted', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         // WE-M1.4-P.2b: an empty paragraph now carries the caret affordance, which is presentation-only and aria-hidden.
         // The claim this case makes is unchanged - the block is present and holds no authored content - so the measure
         // allows the affordance and still rejects any paragraph carrying authored text.
@@ -272,7 +334,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('nested containers are projected read-only with their own structure', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-structure');
+        await loadSample(page, 'flow-structure');
         const counts = await stageCounts(page);
         for (const className of ['we-blockquote', 'we-group', 'we-list', 'we-table', 'we-list-item', 'we-table-row', 'we-table-cell']) {
             expect(counts.classes[className] ?? 0, className).toBeGreaterThan(0);
@@ -283,7 +345,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('unsupported and opaque content becomes a bounded placeholder', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-structure');
+        await loadSample(page, 'flow-structure');
         const counts = await stageCounts(page);
         expect(counts.classes['we-placeholder'] ?? 0).toBeGreaterThan(0);
         const labels = await page.evaluate((selector: string) => {
@@ -298,7 +360,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('export and re-open are canonically byte-stable', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-structure');
+        await loadSample(page, 'flow-structure');
         const first = await clickCommand(page, 'export');
         expect(first.kind).toBe('export');
         expect(first.ok).toBe(true);
@@ -337,7 +399,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('an invalid document is refused with the boundary classification', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const identityBefore = (await status(page)).snapshotIdentity;
 
         await supplyDocument(page, '{"schema":"djson","version":2,"minor":0,"layoutMode":"flow","sections":[');
@@ -356,7 +418,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('an oversized import is refused before it is parsed', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const identityBefore = (await status(page)).snapshotIdentity;
 
         // Allowance F07.1: 2 MiB. The gate is a byte-length check, so this costs no parse.
@@ -371,7 +433,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('authored markup cannot create elements, attributes or navigation', async ({ page }) => {
-        await clickCommand(page, 'sample', 'hostile-content');
+        await loadSample(page, 'hostile-content');
         const tags = await stageTags(page);
         for (const forbidden of ['a', 'script', 'iframe', 'img', 'button', 'input', 'form', 'svg']) {
             expect(tags[forbidden] ?? 0, forbidden).toBe(0);
@@ -386,7 +448,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
 
     test('link marks become inert affordances with no navigation target', async ({ page }) => {
         // The hostile-content sample is the one that carries link marks: relative, https and mailto.
-        await clickCommand(page, 'sample', 'hostile-content');
+        await loadSample(page, 'hostile-content');
         const affordances = await page.evaluate((selector: string) => {
             const stage = document.querySelector(selector) as HTMLElement;
             const marked = Array.from(stage.querySelectorAll('[data-we-link]'));
@@ -417,8 +479,8 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         page.on('request', (request) => seen.push(request.url()));
         await page.goto(PAGE_URL);
         await page.waitForSelector('[data-role="playground-root"]');
-        await clickCommand(page, 'sample', 'flow-structure');
-        await clickCommand(page, 'sample', 'hostile-content');
+        await loadSample(page, 'flow-structure');
+        await loadSample(page, 'hostile-content');
         await clickCommand(page, 'export');
 
         // The origin the page was served from, rather than a hard-coded port: the suite is pointed at the host through
@@ -430,7 +492,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('a document too large to project is refused without truncating the session', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const identityBefore = (await status(page)).snapshotIdentity;
 
         // Allowance F07.2: 20,000 projected nodes. 21,000 empty paragraphs exceed it while staying inside the
@@ -455,7 +517,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('the inspector reports overflow instead of hiding it', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const smallEnvelope = await clickCommand(page, 'inspect');
         const small = smallEnvelope.inspect as Record<string, unknown>;
         expect(smallEnvelope.kind).toBe('inspect');
@@ -499,7 +561,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     test('loading a document replaces the session state and moves the snapshot generation', async ({ page }) => {
         await clickCommand(page, 'new');
         const afterNew = await status(page);
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const afterSample = await status(page);
 
         expect(Number(afterSample.snapshotGeneration)).toBe(Number(afterNew.snapshotGeneration) + 1);
@@ -508,7 +570,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('re-projecting invalidates the previous projection without changing the snapshot', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const before = await status(page);
         const oldRoot = await page.evaluateHandle((selector: string) => document.querySelector(selector)!.firstElementChild as Element, STAGE);
 
@@ -528,7 +590,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('detach is idempotent and releases the engine root', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
 
         const first = await clickCommand(page, 'detach');
@@ -574,7 +636,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
     });
 
     test('no control can change the canonical document', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-structure');
+        await loadSample(page, 'flow-structure');
         const canonical = await downloadedText(page);
         expect(canonical.length).toBeGreaterThan(0);
 
@@ -595,6 +657,12 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         // protecting - that nothing on the page can mutate the canonical document without going through the engine - is
         // kept in the stronger form below: the projection is still not a controlled editing host, and the toolbar is
         // present but inert until a selection and a command exist. The document export is unchanged either way.
+        //
+        // WE-M1.4-P.4.1-R1 (WP2) changes the state this half of the pair depends on rather than the assertion: the
+        // Playground now enables editing when it attaches, so the case turns editing off through the developer panel's
+        // own control first. The point being pinned - a projection that is not an editing host cannot be made into one
+        // by a diagnostic control - is unchanged.
+        await disableEditing(page);
         expect(await page.evaluate(() => document.querySelectorAll('[contenteditable]').length)).toBe(0);
         const toolbarControls = await page.evaluate(() =>
             document.querySelectorAll('[data-role="playground-toolbar"]').length);
@@ -607,7 +675,7 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
 
     test('the published browser artifact works on its own against the page engine instance', async ({ page }) => {
         // The page has a projection of its own, so the independent session below can be proved not to disturb it.
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const engineUrl = await page.evaluate(() => document.querySelector('[data-role="playground-root"]')?.getAttribute('data-engine-module-url') ?? '');
         // The page resolves the fingerprinted asset URL to an absolute one before handing it to the module.
         expect(engineUrl).toMatch(/\/js\/engine\/index\./);
@@ -657,11 +725,13 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
 });
 
 // ---------------------------------------------------------------------------
-// WE-M1.4-P.1-R1 (F04, F05, F06): the browser's own file chooser, the host lifecycle, and the aggregate
-// response budget on a live page.
+// WE-M1.4-P.1-R1 (F04, F05, F06) and WE-M1.4-P.4.1-R1 (WP1): the browser's own file picker as the page's Open
+// command, the host lifecycle, and the aggregate response budget on a live page.
 //
 // F04 is driven through the native control: Playwright hands the page a File the same way the OS picker does, so
-// File.size is real, the change event is real, and no file contents travel through C# in either direction.
+// File.size is real, the change event is real, and no file contents travel through C# in either direction. P.4.1-R1
+// makes that control the document toolbar's Open command itself, so the suite drives the whole workflow a person
+// follows: press Open, the picker opens, a file is chosen, and the document opens without a second click.
 //
 // F05 is driven through the published entry's own attach contract, because a Blazor page only ever attaches one
 // container with one engine URL: reattaching elsewhere is the only way to see whether the host it replaces was
@@ -670,13 +740,42 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
 
 const FILE_INPUT = '#we-playground-file';
 
-/** Hand the page's file chooser a file, which is what fires the change event the browser layer listens for. */
-async function chooseFile(
+/**
+ * Press the page's Open control, choose a file in the picker it opens, and read the envelope the page publishes.
+ *
+ * The click is the browser-local user activation the native picker needs, and Playwright's filechooser event is how
+ * the suite answers that picker the way a person would. The page's own change handler then issues the open command,
+ * so what is waited for here is the page's report of the open rather than a result the suite asked for.
+ */
+async function openThroughPicker(
     page: import('@playwright/test').Page,
     name: string,
     buffer: Buffer,
-): Promise<void> {
-    await page.locator(FILE_INPUT).setInputFiles([{ name, mimeType: 'application/json', buffer }]);
+): Promise<{ kind: string; outcome?: Record<string, unknown>; summary?: Record<string, unknown> } & Record<string, unknown>> {
+    const before = await reportText(page);
+    const chooserRequest = page.waitForEvent('filechooser');
+    await page.locator(FILE_INPUT).first().click();
+    const chooser = await chooserRequest;
+    expect(await chooser.element().evaluate((node: Element) => node.getAttribute('id') ?? '')).toBe('we-playground-file');
+    await chooser.setFiles([{ name, mimeType: 'application/json', buffer }]);
+    await expect.poll(() => reportText(page), { timeout: 20_000 }).not.toBe(before);
+    return JSON.parse(await reportText(page)) as never;
+}
+
+/** Press the page's Open control and dismiss the picker without choosing anything. */
+async function cancelPicker(page: import('@playwright/test').Page): Promise<void> {
+    const chooserRequest = page.waitForEvent('filechooser');
+    await page.locator(FILE_INPUT).first().click();
+    // The picker is answered by dismissal: setFiles is never called, which is what a person pressing Escape does.
+    await chooserRequest;
+}
+
+/** How many files the page's Open control still holds. */
+async function chosenFileCount(page: import('@playwright/test').Page): Promise<number> {
+    return page.evaluate(() => {
+        const control = document.querySelector('#we-playground-file') as HTMLInputElement | null;
+        return control === null || control.files === null ? -1 : control.files.length;
+    });
 }
 
 /** A document whose findings list is long enough that the per-record payload cap has to do real work. */
@@ -698,24 +797,28 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         await openDeveloperTools(page);
     });
 
-    test('the page offers a native file chooser beside the paste control (R1 F04)', async ({ page }) => {
+    test('the document toolbar opens the browser picker instead of offering a second button (P.4.1-R1 WP1)', async ({ page }) => {
         await expect(page.locator(FILE_INPUT)).toHaveCount(1);
         await expect(page.locator(FILE_INPUT)).toHaveAttribute('type', 'file');
         await expect(page.locator(FILE_INPUT)).toHaveAttribute('data-role', 'playground-file');
-        await expect(page.locator('[data-role="playground-command"][data-command="openFile"]')).toHaveCount(1);
-        // The existing textarea import and sample controls are preserved, not replaced.
+        // The picker is the document toolbar's Open control, where a person looking for a document command will find
+        // it, and there is no separate openFile button left behind.
+        await expect(page.locator('[data-role="playground-doc-toolbar"] input[type="file"][data-role="playground-file"]')).toHaveCount(1);
+        await expect(page.locator('[data-role="playground-command"][data-command="openFile"]')).toHaveCount(0);
+        // Raw import stays available, inside developer tools and named for what it does.
         await expect(page.locator('#we-playground-open')).toHaveCount(1);
-        await expect(page.locator('[data-role="playground-command"][data-command="openSupplied"]')).toHaveCount(1);
-        await expect(page.locator('[data-role="playground-command"][data-command="sample"]')).not.toHaveCount(0);
+        await expect(page.locator('[data-role="playground-devtools-body"] [data-command="openSupplied"]')).toHaveCount(1);
+        // And the samples are one dropdown rather than a row of buttons.
+        await expect(page.locator('#we-playground-sample')).toHaveCount(1);
+        await expect(page.locator('[data-role="playground-command"][data-command="sample"]')).toHaveCount(0);
     });
 
     test('a selected file opens through the canonical boundary (R1 F04)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const canonical = await downloadedText(page);
         const before = await status(page);
 
-        await chooseFile(page, 'local-copy.djson', Buffer.from(canonical, 'utf8'));
-        const result = await clickCommand(page, 'openFile');
+        const result = await openThroughPicker(page, 'local-copy.djson', Buffer.from(canonical, 'utf8'));
         expect(result.kind).toBe('outcome');
         const outcome = result.outcome as Record<string, unknown>;
         expect(outcome.ok).toBe(true);
@@ -730,15 +833,19 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         expect(await downloadedText(page)).toBe(canonical);
         // And what crossed into C# was scalars plus a bounded findings list, never the document.
         expect(Number(outcome.responseBytes)).toBeLessThanOrEqual(64 * 1024);
+        // The picker's selection is spent once the attempt completes. A file input reports a change only when its value
+        // differs, so a control left holding the file that was just opened would make a second pick of that file a silent
+        // no-op for a real person; the suite cannot observe that directly (Playwright always dispatches the change),
+        // which is why the cleared control is what is pinned here.
+        expect(await chosenFileCount(page)).toBe(0);
     });
 
     test('an invalid file is refused and the document in force is unchanged (R1 F04)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const before = await status(page);
         const canonical = await downloadedText(page);
 
-        await chooseFile(page, 'broken.djson', Buffer.from('not json at all', 'utf8'));
-        const result = await clickCommand(page, 'openFile');
+        const result = await openThroughPicker(page, 'broken.djson', Buffer.from('not json at all', 'utf8'));
         const outcome = result.outcome as Record<string, unknown>;
         expect(outcome.ok).toBe(false);
         expect(outcome.code).toBe('playground.documentRefused');
@@ -754,15 +861,14 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
     });
 
     test('an oversized file is refused on its size before its contents are read (R1 F04)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const before = await status(page);
 
         // The import allowance is 2 MiB. This file is larger, so the size check must refuse it without a decode,
         // which is why the report quotes both numbers rather than a parse error.
         const huge = Buffer.from('x'.repeat(2 * 1024 * 1024 + 4096), 'utf8');
-        await page.locator(FILE_INPUT).setInputFiles([{ name: 'huge.djson', mimeType: 'application/json', buffer: huge }]);
+        const result = await openThroughPicker(page, 'huge.djson', huge);
 
-        const result = await clickCommand(page, 'openFile');
         const outcome = result.outcome as Record<string, unknown>;
         expect(outcome.ok).toBe(false);
         expect(outcome.code).toBe('playground.oversizeImport');
@@ -775,27 +881,41 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
     });
 
-    test('a canceled selection leaves the current document open (R1 F04)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+    test('canceling the picker leaves the current document and session state alone (P.4.1-R1 WP1)', async ({ page }) => {
+        await loadSample(page, 'flow-basic');
         const before = await status(page);
+        const reportBefore = await reportText(page);
 
-        await chooseFile(page, 'chosen.djson', Buffer.from('{}', 'utf8'));
-        // The developer cancels the picker: the browser clears the control, which the host reads as "nothing selected".
-        await page.locator(FILE_INPUT).setInputFiles([]);
+        await cancelPicker(page);
 
-        const result = await clickCommand(page, 'openFile');
-        const outcome = result.outcome as Record<string, unknown>;
-        expect(outcome.ok).toBe(false);
-        expect(outcome.code).toBe('playground.documentRefused');
-        expect(String(outcome.detail)).toContain('no file is selected');
-
+        // Dismissing the picker is not a document action at all: the page publishes nothing, and the document the person
+        // was editing is still the one on the page.
+        expect(await reportText(page)).toBe(reportBefore);
         const after = await status(page);
         expect(after.snapshotIdentity).toBe(before.snapshotIdentity);
+        expect(after.snapshotGeneration).toBe(before.snapshotGeneration);
         expect(after.hasDocument).toBe('true');
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+        expect(await chosenFileCount(page)).toBe(0);
+    });
+
+    test('choosing the same file again opens it again (P.4.1-R1 WP1)', async ({ page }) => {
+        await loadSample(page, 'flow-basic');
+        const canonical = await downloadedText(page);
+
+        const first = await openThroughPicker(page, 'same-file.djson', Buffer.from(canonical, 'utf8'));
+        expect((first.outcome as Record<string, unknown>).ok).toBe(true);
+        const afterFirst = await status(page);
+
+        const second = await openThroughPicker(page, 'same-file.djson', Buffer.from(canonical, 'utf8'));
+        expect((second.outcome as Record<string, unknown>).ok).toBe(true);
+        const afterSecond = await status(page);
+        expect(Number(afterSecond.snapshotGeneration)).toBe(Number(afterFirst.snapshotGeneration) + 1);
+        expect(await downloadedText(page)).toBe(canonical);
     });
 
     test('navigating away and back leaves one host, one root and one projection (R1 F05)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
 
         await page.goto(new URL('/', page.url()).href);
@@ -808,14 +928,14 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         expect(await page.locator('[data-role="playground-stage"]').count()).toBe(1);
         expect((await stageCounts(page)).elements).toBe(1);
 
-        const result = await clickCommand(page, 'sample', 'flow-basic');
+        const result = await loadSample(page, 'flow-basic');
         expect((result.outcome as Record<string, unknown>).ok).toBe(true);
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
         expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
     });
 
     test('reattaching to another container and another engine URL releases the host it replaces (R1 F05)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const engineUrl = await page.evaluate(() =>
             document.querySelector('[data-role="playground-root"]')?.getAttribute('data-engine-module-url') ?? '');
         expect(engineUrl).toMatch(/\/js\/engine\/index\.[a-z0-9]+\.mjs$/);
@@ -896,13 +1016,13 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         // The page recovered: its own controls drive the host now attached to its own stage. A different sample is
         // used so the report is observably new - the restored host starts at generation 1, which would otherwise
         // reproduce the report this test opened with byte for byte.
-        await clickCommand(page, 'sample', 'flow-structure');
+        await loadSample(page, 'flow-structure');
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
         expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
     });
 
     test('a detached Playground revokes the export URL it offered (R1 F05)', async ({ page }) => {
-        await clickCommand(page, 'sample', 'flow-basic');
+        await loadSample(page, 'flow-basic');
         const exported = await clickCommand(page, 'export');
         const url = String(exported.downloadUrl);
         expect(url).toMatch(/^blob:/);
@@ -1020,7 +1140,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
 
         // Still responsive: the WebSocket survived a response that was deliberately capped rather than allowed to grow.
         expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
-        const after = await clickCommand(page, 'sample', 'flow-basic');
+        const after = await loadSample(page, 'flow-basic');
         expect((after.outcome as Record<string, unknown>).ok).toBe(true);
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
     });
@@ -1065,7 +1185,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         // first, which leaves no published host for the pending attachment to be confused with; the attach is then
         // started and left unawaited while the disposal is issued against it.
         test('a disposal during engine import leaves no host, no root and no projection', async ({ page }) => {
-            await runOk(page, 'sample', 'flow-basic');
+            await sampleOk(page, 'flow-basic');
             expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
 
             const urls = await moduleUrls(page);
@@ -1117,7 +1237,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         // CP0 C02: container identity, not container ID. The element the caller named is gone by the time the
         // engine import resolves, so publishing a host for it would project into a detached node.
         test('a same-ID container replacement during attachment is refused', async ({ page }) => {
-            await runOk(page, 'sample', 'flow-basic');
+            await sampleOk(page, 'flow-basic');
 
             const urls = await moduleUrls(page);
             const attached = await page.evaluate(async ({ urls, id }) => {
@@ -1145,7 +1265,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
             // and still answers its own controls.
             expect(attached.roots).toBe(1);
             expect(attached.stageChildren).toBe(0);
-            await runOk(page, 'sample', 'flow-basic');
+            await sampleOk(page, 'flow-basic');
             expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
         });
 
@@ -1206,7 +1326,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         // browser resolved for the shared specifier has to change what the Playground's own render produces; an
         // embedded copy would be unaffected by the patch.
         test('the Playground and the standalone browser layer share one module instance', async ({ page }) => {
-            await runOk(page, 'sample', 'flow-basic');
+            await sampleOk(page, 'flow-basic');
 
             const urls = await moduleUrls(page);
             const patched = await page.evaluate(async ({ browserUrl }) => {
@@ -1255,7 +1375,7 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
 
             // One engine instance and one root for the whole page, before and after the shared-module probe.
             expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
-            await runOk(page, 'sample', 'flow-basic');
+            await sampleOk(page, 'flow-basic');
             expect(await page.locator(ROOT_COUNT).first().textContent()).toBe('1');
         });
     });
@@ -1322,10 +1442,13 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     }
 
     test('the page offers a coordinate probe, and a request it cannot parse is refused', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
         await expect(page.locator('[data-role="playground-command"][data-command="probe"]')).toHaveCount(1);
         await expect(page.locator('#we-playground-probe')).toHaveCount(1);
         // A probe control is not an editing surface: nothing on the page becomes contenteditable because one exists.
+        // WE-M1.4-P.4.1-R1 (WP2): the Playground enables editing when it attaches, so the case turns editing off first
+        // and then makes the assertion, which is still about the probe control rather than about the page's default.
+        await disableEditing(page);
         expect(await page.evaluate(() => document.querySelectorAll('[contenteditable]').length)).toBe(0);
 
         const empty = probeOf(await probeReport(page, ''));
@@ -1344,7 +1467,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('DOM coordinates in the served projection become canonical coordinates', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
 
         // "The quick brown fox" is the first run of the first paragraph: root > section > p > span > text.
         const ascii = probeOf(await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}'));
@@ -1386,7 +1509,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('the empty paragraph affordance carries a coordinate both ways and never enters the export', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
 
         const affordance = probeOf(await probeReport(page, '{"direction":"dom","path":[0,1,0],"offset":0,"affinity":"downstream"}'));
         expect(affordance.ok).toBe(true);
@@ -1423,7 +1546,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('affinity decides which of two equivalent boundary spellings is returned', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
 
         // Canonical 6 in the fourth paragraph is the boundary between "plain " and "italic".
         const down = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/3"],"offset":6,"affinity":"downstream"}'));
@@ -1513,7 +1636,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('nodes the projection did not create, and paths it does not have, are refused', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
         const canonical = await downloadedText(page);
 
         // A node injected inside the active root is inside the DOM and outside the projection. Root containment is
@@ -1542,7 +1665,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('the probe report is scalars only, inside the published budget, and does not accumulate index entries', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
 
         const envelope = await probeReport(page, '{"direction":"dom","path":[0,0,0,0],"offset":5,"affinity":"downstream"}');
         expect(Object.keys(envelope)).toEqual(['kind', 'probe']);
@@ -1574,7 +1697,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     // Each tampering is made with DOM APIs from the page itself, which is how a browser extension, a stray contenteditable
     // or a misbehaving script would damage a projection - and none of them changes the canonical document.
     test('an owned text node moved into another owned wrapper is refused in both directions', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
         const before = await downloadedText(page);
 
         // The first run's text node is moved into the bold run's wrapper. Afterwards the node is still stamped by this
@@ -1612,7 +1735,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('a same-length text replacement inside the projection is refused, not trusted', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
         const before = await downloadedText(page);
 
         // Every structural fact the index holds still holds: same node, same parent, same length. Only the characters
@@ -1648,7 +1771,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('a projected node removed from the page is refused rather than answered', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
         const before = await downloadedText(page);
 
         await page.evaluate(() => {
@@ -1699,7 +1822,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('the served artifacts carry the bridge, and the page loaded the fingerprinted ones', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
         const urls = await servedUrls(page);
         // Blazor serves content-hashed copies, so the URL the browser resolved is not the published file name.
         expect(urls.browser).not.toContain('index.mjs');
@@ -1728,7 +1851,7 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
     });
 
     test('round-trip equality holds in both directions (supplementary to the authored expectations above)', async ({ page }) => {
-        await runOk(page, 'sample', 'flow-basic');
+        await sampleOk(page, 'flow-basic');
 
         const out = probeOf(await probeReport(page, '{"direction":"logical","path":["sections/0","blocks/0"],"offset":20,"affinity":"downstream"}'));
         expect(out.ok).toBe(true);
@@ -1751,5 +1874,100 @@ test.describe('WE-M1.4-P.2b coordinate bridge in the served browser', () => {
         expect(again.ok).toBe(true);
         expect(again.domPath).toEqual([0, 3, 3, 0]);
         expect(again.domOffset).toBe(2);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// WE-M1.4-P.4.1-R1 (WP1 and WP3): the document toolbar's own controls.
+//
+// The Open button and the row of sample buttons are gone. What replaces them is a picker that is itself the Open
+// command and a dropdown that carries every sample, so the cases below drive the page the way the product owner
+// described trying to use it: press Open, pick a file, and press a sample name. Raw import is checked where the
+// directive left it - inside developer tools, next to the textarea it belongs to.
+// ---------------------------------------------------------------------------
+
+const SAMPLE_SELECT = '#we-playground-sample';
+
+/** A one-paragraph document with the given text, for the raw-import cases. */
+function paragraphDocument(text: string): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{
+            id: 's1',
+            blocks: [{ id: 'p1', type: 'paragraph', content: [{ text }] }],
+        }],
+    });
+}
+
+test.describe('WE-M1.4-P.4.1-R1 document management toolbar', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+    });
+
+    test('pasted DJSON still opens through the developer panel action (WP1 raw import)', async ({ page }) => {
+        await ensureDeveloperTools(page);
+        // The raw import path keeps an explicit name beside the textarea, so a developer who pastes a document is not
+        // left guessing which control adopts it - the ambiguous "Open" the document toolbar used to show is gone.
+        await expect(page.locator('[data-role="playground-devtools-body"] [data-command="openSupplied"]'))
+            .toHaveText('Open pasted DJSON');
+        await expect(page.locator('[data-role="playground-devtools-body"] label[for="we-playground-open"]'))
+            .toContainText('Canonical DJSON to open');
+
+        await supplyDocument(page, paragraphDocument('pasted in'));
+        const envelope = await clickCommand(page, 'openSupplied');
+        expect(envelope.kind).toBe('outcome');
+        expect((envelope.outcome as Record<string, unknown>).ok, JSON.stringify(envelope)).toBe(true);
+
+        const canonical = await downloadedText(page);
+        expect(canonical).toContain('pasted in');
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+    });
+
+    test('every sample document is reachable through the sample selector (WP3)', async ({ page }) => {
+        const options = await page.evaluate((selector: string) => Array.from(document.querySelectorAll(selector + ' option'))
+            .map((option) => option.getAttribute('value') ?? ''), SAMPLE_SELECT);
+        expect(options).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+
+        for (const name of options) {
+            const envelope = await loadSample(page, name);
+            expect((envelope.outcome as Record<string, unknown>).ok, name + ': ' + JSON.stringify(envelope)).toBe(true);
+            // The dropdown shows the sample that is in force, and the document it opened is the one the page projects.
+            const shown = await page.evaluate((selector: string) => (document.querySelector(selector) as HTMLSelectElement | null)?.value ?? '', SAMPLE_SELECT);
+            expect(shown, name).toBe(name);
+            expect((await stageCounts(page)).classes['we-flow'], name).toBe(1);
+            expect(await downloadedText(page), name).toContain('"djson"');
+        }
+
+        // The empty sample is still a document rather than a cleared page: it opens, exports and projects one empty
+        // paragraph, which is what the product owner needs in order to type into a new document at all.
+        await sampleOk(page, 'empty');
+        const canonical = JSON.parse(await downloadedText(page)) as { sections: { blocks: { type: string; content?: unknown[] }[] }[] };
+        expect(canonical.sections[0].blocks.map((block) => block.type)).toEqual(['paragraph']);
+        expect(canonical.sections[0].blocks[0].content).toBeUndefined();
+        expect((await stageCounts(page)).classes['we-flow']).toBe(1);
+    });
+
+    test('no document, sample or developer control sits inside the projection (WP1/WP2/WP3 isolation)', async ({ page }) => {
+        await ensureDeveloperTools(page);
+        await sampleOk(page, 'flow-basic');
+
+        const counts = await page.evaluate(() => {
+            const stage = document.querySelector('#we-playground-stage');
+            if (stage === null) throw new Error('no stage');
+            return {
+                controls: document.querySelectorAll('[data-role="playground-command"]').length,
+                editModes: document.querySelectorAll('[data-role="playground-edit-mode"]').length,
+                sampleOptions: document.querySelectorAll('#we-playground-sample option').length,
+                insideStage: stage.querySelectorAll('[data-role="playground-command"], [data-role="playground-edit-mode"], [data-role="playground-sample-select"], input[type="file"], textarea').length,
+            };
+        });
+        // The controls the R1 toolbar and developer panel add are all outside the projected document, so none of them can
+        // be mistaken for document content or become a command target.
+        expect(counts.controls).toBeGreaterThan(0);
+        expect(counts.editModes).toBe(2);
+        expect(counts.sampleOptions).toBe(5);
+        expect(counts.insideStage).toBe(0);
     });
 });

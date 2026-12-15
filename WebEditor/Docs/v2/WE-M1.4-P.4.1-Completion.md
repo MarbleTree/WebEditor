@@ -1,11 +1,18 @@
 # WE-M1.4-P.4.1 — Playground Organization and Editing UI: completion record
 
-**Status:** **implementation complete, locally verified and Linux CI green on the delivered head.** The reorganised Playground preserves every accepted P.3
+**Status:** **implementation complete, locally verified and Linux CI green on both delivered heads.** The reorganised Playground preserves every accepted P.3
 behaviour: the full inherited verification baseline is green, the canonical engine artifact is byte-identical, and the
 Playground browser suite has grown from 114 to 133 cases with no behavioural assertion removed or weakened. **Product-owner
-usability verification remains pending** — see §10 and §12.
-**Date:** 2026-12-16
-**Revision:** 1.2 (1.0 recorded the delivery with Linux CI pending; 1.1 records the green runs 123 and 124 on both delivered heads; 1.2 corrects §14's reconciliation table to the final delivered revision numbers)
+usability verification has since been performed** — its five observations and their dispositions are recorded in §15, and
+**WE-M1.4-P.4.1-R1** resolves two of them and supersedes this record's document-toolbar and editing-mode sections (§5, §7,
+§12) where it does.
+**Date:** 2026-12-15 — the delivery commits (`dd56b44e…` and `f4a017a8…`) and both Linux CI runs are dated 2026-12-15; an
+earlier revision of this record carried 2026-12-16, corrected here per P.4.1-R1 WP4
+**Revision:** 1.3 (1.0 recorded the delivery with Linux CI pending; 1.1 records the green runs 123 and 124 on both delivered
+heads; 1.2 corrects §14's reconciliation table to the final delivered revision numbers; **1.3 applies the WE-M1.4-P.4.1-R1
+WP4 corrections** — the duplicated baseline row, the report date, the two statements that still described Linux CI as pending,
+the §4 layout dimensions re-measured against the implemented CSS, and the §12 launch command — **and adds §15**, the product-owner
+feedback register and the acceptance-status distinction)
 **Directive:** `milestones/WE-M1.4-P.4.1-Directive.md` revision 1.0, preserved verbatim by this checkpoint's WP0.
 **Prerequisite:** WE-M1.4-P.3 architectural acceptance at `9c349547c3b8ffa67baba07a5488a5a8edbba7d2` (Linux CI run 121).
 
@@ -13,7 +20,6 @@ usability verification remains pending** — see §10 and §12.
 
 | Role | Commit |
 |---|---|
-| Baseline | `b2da4b7f4ed5aecb3c473fd2a8f0ec2ff9edd12a` — `master`, clean working tree, the head the directive names, recorded green by baseline Linux CI run 122 (`49459843098`) |
 | Baseline | `b2da4b7f4ed5aecb3c473fd2a8f0ec2ff9edd12a` — `master`, clean working tree, the head the directive names, recorded green by baseline Linux CI run 122 (`49459843098`) |
 | Implementation head | `dd56b44e35a8e7ce18357d6a89d49d8da8e644be` — the Playground page reorganisation, the four e2e harness adjustments and the new `layout.spec.ts`; **Linux CI run 123 (`49522352020`)** is green on it, recorded in §10 |
 | Documentation head | `f4a017a8a1eb25692ca01628598be72d55465376` — the following commit in the same push, containing the directive preserved verbatim, this record, the three screenshots and the four reconciled governance documents; **Linux CI run 124 (`49524774090`)** is green on it, recorded in §10 |
@@ -34,7 +40,7 @@ written.
 | WP3 formatting toolbar | **Complete.** Three logical groups, glyph affordances with tooltips and accessible names, canonical state readout, undo/redo shown as explicitly unavailable. See §6. |
 | WP4 developer tools | **Complete.** One collapsible panel, closed by default, grouped into inspection / coordinate-and-selection / diagnostics-and-lifecycle. See §7. |
 | WP5 interaction and usability verification | **Complete** for the 13 required scenarios, verified in a real browser. See §8. |
-| WP6 regression verification | **Complete locally.** Full baseline green, engine artifact byte-identical, 19 new focused regression cases added. **Linux CI on the delivered head remains pending** — see §10. |
+| WP6 regression verification | **Complete.** Full baseline green, engine artifact byte-identical, 19 new focused regression cases added, and **Linux CI green on both delivered heads** — runs 123 (`49522352020`) and 124 (`49524774090`), recorded in §10. |
 
 No canonical capability gap and no contract conflict blocked implementation, so WP1–WP6 proceeded as the directive directed
 and **no architectural checkpoint was created**.
@@ -111,10 +117,16 @@ The page body is now six regions, in the order the directive gives them:
 | 5 | Compact status bar | `[data-role="playground-statusbar"]` |
 | 6 | Collapsible developer tools | `[data-role="playground-devtools"]`, body `[data-role="playground-devtools-body"]`, toggle `[data-role="playground-devtools-toggle"]` |
 
-The editing surface is a neutral workspace (`rgb(232,235,239)`) around a white document (`rgb(255,255,255)`) with 24 px
-horizontal and 16 px vertical padding, a 240 px minimum height, `max-width: 100%` and no fixed paper dimension. Neither
-the surface nor the stage scrolls on its own (`overflow-y: visible` on both), so ordinary editing scrolls the page rather
-than a nested pane — directive §4.2's "avoid unnecessary nested scrolling containers".
+The editing surface is a neutral workspace (`.we-playground-surface`, `background: #e8ebef` = `rgb(232,235,239)`, `border: 1px
+solid #c9ced6`, `border-radius: 8px`) around a white document (`.we-playground-stage`, `background: #ffffff`, `border: 1px
+solid #c9ced6`, `border-radius: 4px`, `box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08)`). The **implemented** metrics are surface
+`padding: 14px` and stage `min-height: 340px` with `padding: 22px 26px`, `max-width: 74em` and `margin: 0 auto`; under
+`@media (max-width: 900px)` they become surface `padding: 8px` and stage `min-height: 260px` with `padding: 14px`. There is
+**no fixed paper dimension** and no pagination. Neither the surface nor the stage scrolls on its own (`overflow-y: visible`
+on both), so ordinary editing scrolls the page rather than a nested pane — directive §4.2's "avoid unnecessary nested
+scrolling containers". (An earlier revision of this record quoted 24 px / 16 px padding, a 240 px minimum height and
+`max-width: 100%`; those were the design intent rather than the shipped rules, and are reconciled to the CSS above per P.4.1-R1
+WP4.)
 
 Measured after the change (viewport 1440×1000, `flow-basic` open):
 
@@ -142,6 +154,11 @@ The five separate `Load <sample>` buttons are replaced by one grouped menu, popu
 `empty`, `flow-basic`, `flow-structure`, `unicode-boundaries`, `hostile-content`. All five samples and both import and
 export routes are preserved. Raw JSON import stays available as the developer panel's *"Canonical DJSON to open"* textarea.
 No persistence service, automatic saving or format conversion was introduced.
+
+**Superseded by WE-M1.4-P.4.1-R1 (WP1 and WP3).** The `Open file…` button and the grouped sample menu above are the P.4.1
+arrangement, which the product owner found unusable (observation 5, F-P41-02). R1 replaces them with a single **Open** control
+that *is* the browser's own file picker, and with a compact `<select>` sample selector, and labels the raw-JSON action **Open
+pasted DJSON** beside the textarea. See `WE-M1.4-P.4.1-R1-Completion.md` §3 and §5.
 
 ## 6. WP3 — formatting toolbar
 
@@ -179,6 +196,10 @@ Every diagnostic capability, the bounded output rules and the automated verifica
 in the document whether the panel is open or closed, so the existing specs reach them by pressing the page's own toggle.
 The panel is a sibling of the editing surface, never inside it — `layout.spec.ts` asserts that no command button, toolbar,
 `input`, `textarea` or `button` is a descendant of `#we-playground-stage`, and that the projection root is.
+
+**Superseded by WE-M1.4-P.4.1-R1 (WP2).** The **Editing on / off** controls move from the document toolbar into this panel,
+and the native file chooser moves out of the panel into the document toolbar as the **Open** control. The panel's grouping
+after R1 is recorded in `WE-M1.4-P.4.1-R1-Completion.md` §4 and §6.
 
 ## 8. WP5 — scenario verification
 
@@ -293,7 +314,7 @@ already-resolved item, and the register's §32 says so explicitly so the record 
 
 ## 12. Manual usability verification instructions
 
-1. `npm run publish:playground` in `WebEditor/EditorEngine`, then `dotnet run --project WebEditor/WebEditor.csproj --profile http --property:WebEditorDevTooling=true`.
+1. `npm run publish:playground` in `WebEditor/EditorEngine`, then `dotnet run --project WebEditor/WebEditor.csproj --launch-profile http --property:WebEditorDevTooling=true` — `--launch-profile` (short form `-lp`) is the option `dotnet run --help` documents; an earlier revision of this record wrote `--profile http`, which is not the documented spelling and is corrected here per P.4.1-R1 WP4.
 2. Open `http://localhost:5190/playground`. Confirm: a one-line header with a *"development only"* badge; a document toolbar; a formatting toolbar; a white document region inside a grey workspace; a one-line status bar; a closed developer panel at the bottom.
 3. Press **Sample selector → flow-basic**. The sample's text must appear **inside the white region**, not beside or below the controls.
 4. Press **Editing on**. Click into the text. The caret must be visible inside the white region; drag to select and confirm the selection is visible.
@@ -301,6 +322,10 @@ already-resolved item, and the register's §32 says so explicitly so the record 
 6. Scroll a long document. The page must scroll; the white region must not scroll inside itself.
 7. Press the developer-panel toggle at the bottom. The panel opens below the status bar. Open it, note the caret and selection are unchanged, close it, and press **Export DJSON** — the export must be the same text as before the toggle.
 8. Resize the browser to ~720 px. Nothing may require sideways scrolling; the white region must stay inside the window and keep a usable height.
+
+**Steps 3 and 4 describe the P.4.1 arrangement** and are superseded by **WE-M1.4-P.4.1-R1**: the sample menu becomes a
+dropdown, `Open file…` becomes the **Open** file picker in the document toolbar, and editing is enabled on attach so **Editing
+on** no longer has to be pressed. The current steps are §12 of `WE-M1.4-P.4.1-R1-Completion.md`.
 
 ## 13. Deviations, blockers and deferred items
 
@@ -331,3 +356,30 @@ integration, DJSON schema changes. **P.4.2, P.4.3, M1.5, M1.6 and M2 are not sta
 | `milestones/WE-M1.4-P.4.1-Directive.md`, `WE-M1.4-P.3-Completion.md`, `WE-M1.4-P-InteractionContract.md`, `WE-FUNCTIONAL-PARITY.md` | untouched | P.4.1 changes no interaction contract clause, no P.3 record and no parity row — no new canonical capability was introduced |
 
 **No capability row moves in `WE-FUNCTIONAL-PARITY.md`**: the milestone reorganizes existing P.3 capabilities and adds none.
+
+## 15. Product-owner feedback register (recorded by WE-M1.4-P.4.1-R1 WP4)
+
+Product-owner usability verification of the reorganised Playground was performed after this delivery. It produced five
+observations. They are recorded here because they are feedback **on the P.4.1 delivery**; their dispositions belong to
+**WE-M1.4-P.4.1-R1** and are given in full in that record's §2.
+
+| # | Observation | Disposition |
+|---|---|---|
+| 1 | Korean keyboard input is unsupported | **Deferred to P.4.2b**, promoted by the product owner to an essential P.4 requirement. Out of scope for P.4.1 and for R1 (directive §9 excludes IME composition) |
+| 2 | Edit on/off controls should not appear in the production editor | **Resolved in R1 (WP2)** — editing is enabled on attach and the two controls move into developer tools; the M1.6 production-integration requirement is recorded without implementing production integration |
+| 3 | Up/down arrow keys do not move the caret | **Deferred to P.4.2a** (keyboard and visual-line navigation, a browser-layer responsibility). Excluded from R1 by directive §9 |
+| 4 | Highlight cannot be applied to text that already has character color | **Deferred to the DJSON formatting interoperability workstream** — a specification and validator question shared with DocumentPlatform, not a Playground presentation defect. The WebEditor validator is not independently relaxed |
+| 5 | Open and Open File do not provide a usable document-opening workflow | **Resolved in R1 (WP1)** as F-P41-01 — one **Open** control that is the browser's own file picker |
+
+**Architectural acceptance and product-owner usability acceptance are different gates, and this record keeps them apart.**
+WE-M1.4-P.3 is **architecturally accepted** (run 121, `9c349547…`); WE-M1.4-P.4.1 was **authorized on that acceptance** and
+is **delivered and CI-verified**, which is not the same as being accepted. The usability verification above is the product-owner
+gate on P.4.1, and it is what produced the five observations; **WE-M1.4-P.4.1-R1** is the authorized response to the two of
+them that are presentation and document-management issues. **No observation above is evidence of a P.3 architectural defect**, and
+none reopened an accepted contract.
+
+| Register | P.4.1 state after R1 WP4 |
+|---|---|
+| Architectural acceptance | **unchanged** — P.3 remains architecturally accepted; P.4.1 introduced no contract, engine, allowance or bound change and requested no architectural review |
+| Product-owner usability acceptance | **performed**; two observations resolved by R1, three deferred to the product-owner-approved follow-ups in R1 directive §8 |
+| Linux CI | **green on both delivered heads** (runs 123 and 124); no statement in this record now describes CI as pending |

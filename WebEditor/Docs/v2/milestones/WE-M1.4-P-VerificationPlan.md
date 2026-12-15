@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.16 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**; **1.18 records the Linux CI evidence for both P.4.1 delivered heads in §18.6**)
+**Revision:** 1.16 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**; **1.18 records the Linux CI evidence for both P.4.1 delivered heads in §18.6**; **1.19 records the WE-M1.4-P.4.1-R1 document-management and editing-mode evidence in §19, which preserves the §17.12 accepted baseline, records the one authorized Playground artifact identity change and adds 10 cases taking the Playground browser suite to 143**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -1266,4 +1266,62 @@ and **Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** steps gree
 `npm run test:playground` runner unchanged, the local port-5191 workaround in §18.4's harness note did not change what CI
 verified. The §17.12 accepted baseline remains the baseline this milestone inherits; the Playground browser figure a later P
 milestone must inherit becomes **133**. **Product-owner usability verification remains pending**, and **WE-M1.4-P.4.2, WE-M1.4-P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized**; the §17.10 colour-plus-highlight interoperability requirement remains open and unmet.
+
+## 19. WE-M1.4-P.4.1-R1 document management and UI refinement evidence
+
+**Baseline:** the §17.12 accepted baseline remains inherited, and the refinement's own named baseline is **`116dc81a9cc544874dab681f027deef4a9b7c47f`**, confirmed green by Linux CI run **126 (`49528700417`)**. **Scope:** presentation and document management only — the accepted P.3 architecture, the P.4.1 six-region layout and every interaction contract are unchanged.
+
+### 19.1 Suites re-produced at the R1 head
+
+| Gate | Result |
+|---|---|
+| TypeScript unit | **2 653 passed across 111 files**, 0 failures — unchanged |
+| .NET tests | **130**, exit 0 — unchanged |
+| Pinned upstream fixtures | **53** (19 accept, 34 refuse) with `PROVENANCE.json` hashes verified — unchanged |
+| Engine browser tests | **4**, exit 0 — unchanged |
+| Live Blazor integration tests | **9**, exit 0 — unchanged |
+| Playground browser tests | **143** — the inherited **133** all green, **10** new cases added, **none removed or weakened** |
+| Strict type check | `npm run typecheck` exit 0 |
+| Default-production isolation | exit 0 — `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` HTTP 404 while `/js/engine/index.mjs` is served |
+| Served artifact identity | engine, browser and Playground served bytes identical to the on-disk published artifacts |
+
+The figure a later P milestone must inherit becomes **143**.
+
+### 19.2 Artifact identity — one authorized change
+
+| Artifact | Bytes | SHA-256 | Change |
+|---|---:|---|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **unchanged**, exactly the identity the directive requires |
+| `wwwroot/js/browser/index.mjs` | **164 036** | `baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5` | **unchanged** — the shared browser editing layer needed no correction |
+| `wwwroot/js/playground/index.mjs` | **47 453** | `ddfd5a6915e603514c318239298dc972dac067140cc5769efaa5847adaf500b1` | **changed** from **46 935** / `757511bc…56404` (**+518 bytes**) |
+| `wwwroot/js/engine-interop/verification.mjs` | **14 568** | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
+
+The single change is confined to the **Playground-specific runtime**, which directive §7 authorizes for document management: the picker selection read from the control in `openFile`, the new `releaseFileControl()`, the selector read in `openSample`, `setEditing(true)` at the end of `PlaygroundHost.attach()`, and the `sample` command case. The engine and shared browser layer being byte-identical is the **proof** that no canonical or browser-layer behaviour moved, rather than a claim. Shared browser-module runtime identity (the Playground artifact imports the browser layer exactly once and carries no browser-layer payload) and default-production isolation were **re-verified on the served page**, not inherited.
+
+### 19.3 New verification cases (10)
+
+| Property | Cases |
+|---|---|
+| **Default editing state** (`editing.spec.ts`, 6) | the Playground attaches as a controlled editing host **without an Edit on press**; ordinary typing works without pressing Edit on; the developer controls disable and re-enable editing around an unchanged document; a read-only Playground still refuses every mutation; opening a file through the picker retires the command target it captured; document replacement respects the explicitly selected editing mode |
+| **Document opening workflow** (`playground.spec.ts`, 4) | a real click on the document toolbar's **Open** control produces a native `filechooser` event and the toolbar holds no second Open button; choosing the same file again opens it again and leaves the control holding no selection; pasted DJSON still opens through the named developer-panel action; every sample document is reachable through the sample selector |
+| **Isolation** | the §18 containment case is extended with `fileInDevTools: false` and `fileInDocToolbar: true`, so the picker control is proved to sit in the document toolbar and never inside the developer panel or the projection |
+
+The document-opening workflow is verified in **real Chromium** using Playwright's `filechooser` interception against the served page — not through a simulated interop call — which is what proves the picker is invoked inside browser-local user activation.
+
+### 19.4 Mechanical adjustments to inherited cases — no assertion weakened
+
+| Adjustment | Effect |
+|---|---|
+| Read-only initial state | three inherited cases asserted behaviour that requires a **read-only** Playground and inherited it from the old default. Each now establishes that state explicitly through a `disableEditing(page)` helper that presses **Edit off** inside the developer panel, then runs the **original** assertions unchanged |
+| Sample loading | 45 call sites switched from the removed per-sample buttons to a `loadSample(page, name)` helper that chooses through the dropdown; the interaction is still a real control selection and the assertions are unchanged |
+| Superseded cases | two P.4.1 cases written for the old button-plus-textarea flow are replaced by picker-as-control cases carrying the same guarantees (cancel preserves the document, invalid and oversized files are refused without replacement). **No behavioural guarantee was dropped** |
+| One expected value corrected | the read-only refusal case asserted the wrong sample text; it now asserts the sample's actual text, which makes the case **strictly more accurate** |
+
+### 19.5 Document-opening disposition (F-P41-01)
+
+**Closed.** The old flow required the user to press a button, then locate a textarea, then paste — and its button-driven picker lost browser user activation across the server round trip. The correction makes the **Open control itself the browser's own `<input type="file">`**, so the click *is* the user activation and no round trip can consume it; the Playground browser layer reads the chosen file from the control, so **no file contents and no document ever travel through C# interop**. Cancel fires no `change` and therefore runs nothing, leaving the document and session state untouched; invalid and oversized files are refused through the unchanged size, lifecycle, candidate-preparation, validation and atomic-replacement path; and the selection is spent after every attempt so choosing the same file again works. Raw JSON import remains available inside the developer panel behind the explicitly named **Open pasted DJSON** action.
+
+### 19.6 Governance
+
+**WE-M1.4-P.4.1-R1 is delivered and locally verified; its delivered-head Linux CI evidence is recorded in §18 of `WE-M1.4-P.4.1-R1-Completion.md`.** The §17.12 accepted baseline remains the baseline this refinement inherits, and the Playground browser figure a later P milestone must inherit is **143**. **Product-owner usability verification remains pending.** Product-owner observations **1** (Korean input), **3** (up/down caret movement) and **4** (highlight over character colour) are **recorded and deferred** to the product-owner-approved **P.4.2b**, **P.4.2a** and the **DJSON formatting interoperability** workstream respectively; **P.4.2a, P.4.2b, DJSON formatting interoperability, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized**, and the §17.10 colour-plus-highlight interoperability requirement remains open and unmet.
 

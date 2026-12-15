@@ -70,6 +70,25 @@ async function clickCommand(
     return JSON.parse(await reportText(page)) as never;
 }
 
+/**
+ * WE-M1.4-P.4.1-R1 (WP2): turn controlled editing off through the developer panel's own Edit off control.
+ *
+ * The Playground enables editing when it attaches, so a case that needs a projection which is not an editing host has
+ * to establish that state rather than inherit it. The edit-mode controls are not document commands, so they are addressed
+ * by their own role; pressing one programmatically keeps Chromium's caret where the case left it.
+ */
+async function disableEditing(page: import('@playwright/test').Page): Promise<void> {
+    const before = await reportText(page);
+    await page.evaluate(() => {
+        const button = document.querySelector<HTMLElement>('[data-role="playground-edit-mode"][data-command="editOff"]');
+        if (button === null) throw new Error('no edit off control');
+        button.click();
+    });
+    await expect.poll(() => reportText(page), { timeout: 20_000 }).not.toBe(before);
+    expect(outcomeOf(JSON.parse(await reportText(page)) as never)).toMatchObject({ ok: true });
+    expect(await page.evaluate(() => document.querySelectorAll('[contenteditable]').length)).toBe(0);
+}
+
 function outcomeOf(envelope: Record<string, unknown>): Record<string, unknown> {
     expect(envelope.kind).toBe('outcome');
     return envelope.outcome as Record<string, unknown>;
@@ -1035,6 +1054,10 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
 
     test('read-only interaction leaves the canonical bytes unchanged', async ({ page }) => {
         await openDocument(page, flowDocument());
+        // WE-M1.4-P.4.1-R1 (WP2): editing is enabled when the Playground attaches, so the read-only state this case
+        // pins is now asked for through the page's own Edit off control. The behavioral assertion - that selection
+        // interaction alone never mutates the canonical document and never creates an editing surface - is unchanged.
+        await disableEditing(page);
         const before = await downloadedText(page);
 
         await clickCaret(page, [0, 0, 0, 0], 3);

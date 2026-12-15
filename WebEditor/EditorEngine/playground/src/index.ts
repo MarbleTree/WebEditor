@@ -374,11 +374,11 @@ export async function wePlaygroundCommand(
             return { kind: 'outcome', outcome: host.openText(argument) };
         case 'openSupplied':
             return { kind: 'outcome', outcome: host.openSuppliedText() };
+        // WE-M1.4-P.4.1-R1 (WP3): the page's sample control is a dropdown, and C# never learns which option was chosen,
+        // so a missing name is not an error - it means "open whatever the dropdown currently holds". host.openSample
+        // reads the selector for the empty name and refuses if it holds nothing.
         case 'sample':
-            if (argument === null) {
-                return refusal('sampleRefused', 'sample needs a name');
-            }
-            return { kind: 'outcome', outcome: host.openSample(argument) };
+            return { kind: 'outcome', outcome: host.openSample(argument ?? '') };
         case 'refresh':
             return { kind: 'outcome', outcome: host.refresh() };
         case 'export': {

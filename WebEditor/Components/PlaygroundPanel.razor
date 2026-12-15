@@ -88,7 +88,8 @@
             padding: 8px 10px;
         }
 
-            .we-playground-docbar .we-playground-sample-menu,
+            .we-playground-docbar .we-playground-open-file,
+            .we-playground-docbar .we-playground-sample-select,
             .we-playground-toolbar .we-playground-color,
             .we-playground-toolbar .we-playground-highlight,
             .we-playground-toolbar .we-playground-link {
@@ -116,28 +117,30 @@
             color: #3b4250;
         }
 
-        /* The sample menu replaces the separate per-sample "Load" buttons that used to sit among the document
-           controls. One grouped control, one entry per built-in sample. Razor reads a bracketed word inside a style
-           block as a tag, so no placeholder is bracketed here. */
-        .we-playground-sample-menu {
-            display: inline-flex;
-            align-items: center;
-            gap: 2px;
-            padding: 3px 4px;
+        /* R1 F04 (WP1): the Open control is the browser's own file picker, kept compact so it sits in the toolbar row
+           instead of reading as a form field. The picker's own button is left to the browser, because clicking that
+           control is the user activation the directive requires for opening the picker. */
+        .we-playground-open-file {
+            min-width: 0;
+            height: 28px;
+            padding: 0 4px;
             border: 1px solid #c9ced6;
             border-radius: 6px;
             background: #ffffff;
         }
 
-            .we-playground-sample-menu .we-playground-sample-entry {
-                min-width: 0;
-                height: 26px;
-                padding: 0 7px;
-                font-size: 11px;
-                border-color: #e3e7ee;
-                background: #f7f8fa;
-                border-radius: 4px;
-            }
+        /* R1 F04 (WP3): one dropdown replaces the row of per-sample buttons. Its options are the sample names the
+           browser layer reports, so the list cannot drift from the sample set. Razor reads a bracketed word inside a
+           style block as a tag, so no placeholder is bracketed here. */
+        .we-playground-sample-select {
+            min-width: 12em;
+            height: 28px;
+            padding: 0 4px;
+            border: 1px solid #c9ced6;
+            border-radius: 6px;
+            background: #ffffff;
+            font-size: 11px;
+        }
 
         /* A control the Playground shows but does not implement. It is never clickable and carries no command. */
         .we-playground-future {
@@ -394,17 +397,15 @@
                     title="New empty document" aria-label="New empty document"
                     disabled="@(_playground is null)" @onclick="NewAsync">New</button>
 
-            @* "Open" opens the canonical DJSON in the developer panel's import control. The text itself is read by the
-               browser layer from that control (OPEN_INPUT_ID), exactly as it always was: no document crosses into C#. *@
-            <button type="button" class="toolbar-text" data-role="playground-command" data-command="openSupplied"
-                    title="Open the canonical DJSON in the developer import control" aria-label="Open document"
-                    disabled="@(_playground is null)" @onclick="OpenAsync">Open</button>
-
-            @* R1 F04: the file chooser is the browser's own. This control only asks the browser layer to open the file
-               the chooser currently holds, so no file contents and no document ever travel through C#. *@
-            <button type="button" class="toolbar-text" data-role="playground-command" data-command="openFile"
-                    title="Open the file the browser's chooser is holding" aria-label="Open selected file"
-                    disabled="@(_playground is null)" @onclick="OpenFileAsync">Open file</button>
+            @* R1 F04 (WP1): the Open control is the browser's own file picker. A button cannot open a picker, and a
+               picker opened after a server round trip has no user activation left to open it with, so the control the
+               person clicks is the picker itself. The chosen file is read by the browser layer from this control
+               (FILE_INPUT_ID) once the picker has closed, so no file contents and no document ever travel through C#.
+               Choosing nothing leaves the current document untouched, and the control is cleared after every attempt so
+               choosing the same file a second time is a real selection rather than a silent no-op. *@
+            <label class="we-playground-field-label" for="@FileInputId">Open</label>
+            <input type="file" class="we-playground-open-file" id="@FileInputId" data-role="playground-file"
+                   accept=".json,application/json" disabled="@(_playground is null)" @onchange="OpenChosenAsync" />
 
             <button type="button" class="toolbar-text" data-role="playground-command" data-command="export"
                     title="Export canonical DJSON" aria-label="Export canonical DJSON"
@@ -422,25 +423,17 @@
             <span class="we-playground-separator"></span>
             <span class="we-playground-group">Sample</span>
 
-            <div class="we-playground-sample-menu" data-role="playground-sample-menu">
+            @* R1 F04 (WP3): one dropdown replaces the row of per-sample buttons. The options are the sample names the
+               browser layer reports, so the list cannot drift from the sample set, and which sample was chosen is read
+               from the selector by the browser layer rather than passed through C#. *@
+            <select class="we-playground-sample-select" id="@SampleSelectId"
+                    data-role="playground-sample-select"
+                    disabled="@(_playground is null)" @onchange="SampleChosenAsync">
                 @foreach (var sampleName in _sampleNames)
                 {
-                    <button type="button" class="we-playground-sample-entry" data-role="playground-command"
-                            data-command="sample" data-argument="@sampleName"
-                            title="Load the @sampleName sample document" aria-label="Load sample @sampleName"
-                            disabled="@(_playground is null)" @onclick="() => SampleAsync(sampleName)">@sampleName</button>
+                    <option value="@sampleName">@sampleName</option>
                 }
-            </div>
-
-            <span class="we-playground-separator"></span>
-            <span class="we-playground-group">Editing</span>
-
-            <button type="button" class="toolbar-text" data-role="playground-edit-mode" data-command="editOn"
-                    title="Turn controlled editing on" aria-label="Enable editing"
-                    disabled="@(_playground is null)" @onclick="EditOnAsync">Edit on</button>
-            <button type="button" class="toolbar-text" data-role="playground-edit-mode" data-command="editOff"
-                    title="Turn controlled editing off" aria-label="Disable editing"
-                    disabled="@(_playground is null)" @onclick="EditOffAsync">Edit off</button>
+            </select>
         </div>
 
         @* P.3 WP5: the editing toolbar, deliberately a separate group from the diagnostic controls, which now live in
@@ -616,10 +609,12 @@
                         <textarea id="we-playground-open" class="we-playground-open" data-role="playground-open"
                                   rows="6" spellcheck="false"></textarea>
 
-                        @* R1 F04: a native file chooser. The browser layer binds its change event and reads File.size before
-                           reading the file, so an oversized document costs a stat rather than a decode. *@
-                        <label class="we-playground-field-label" for="@FileInputId">Canonical DJSON file to open</label>
-                        <input type="file" id="@FileInputId" class="we-playground-file" data-role="playground-file" />
+                        @* R1 F04 (WP1): the raw import path stays a developer tool, and it now carries an explicit name
+                           instead of the ambiguous "Open" the document toolbar used to show. The document is still read
+                           from the textarea by the browser layer, exactly as before. *@
+                        <button type="button" class="toolbar-text" data-role="playground-command" data-command="openSupplied"
+                                title="Open the canonical DJSON pasted into the control above" aria-label="Open pasted DJSON"
+                                disabled="@(_playground is null)" @onclick="OpenAsync">Open pasted DJSON</button>
 
                         <button type="button" class="toolbar-text" data-role="playground-command" data-command="inspect"
                                 title="Inspect the canonical JSON of the current document" aria-label="Inspect canonical JSON"
@@ -674,6 +669,16 @@
                         <button type="button" class="toolbar-text" data-role="playground-editing-state" data-command="editing"
                                 title="Read the controlled editing host's own state" aria-label="Show editing state"
                                 disabled="@(_playground is null)" @onclick="EditingAsync">Editing state</button>
+                        @* R1 F04 (WP2): the Playground enables editing during attachment, so the on/off controls are
+                           developer tools rather than document-toolbar affordances. They still run through the same
+                           authorization gate, and the reusable production editor is expected to carry no such control
+                           at all (recorded for M1.6). *@
+                        <button type="button" class="toolbar-text" data-role="playground-edit-mode" data-command="editOn"
+                                title="Turn controlled editing on" aria-label="Enable editing"
+                                disabled="@(_playground is null)" @onclick="EditOnAsync">Edit on</button>
+                        <button type="button" class="toolbar-text" data-role="playground-edit-mode" data-command="editOff"
+                                title="Turn controlled editing off" aria-label="Disable editing"
+                                disabled="@(_playground is null)" @onclick="EditOffAsync">Edit off</button>
                         <button type="button" class="toolbar-text" data-role="playground-clipboard-state" data-command="clipboard"
                                 title="Read the clipboard controller's state" aria-label="Show clipboard state"
                                 disabled="@(_playground is null)" @onclick="ClipboardAsync">Clipboard state</button>
@@ -707,8 +712,14 @@
     // ownership with the page.
     private const string ContainerId = "we-playground-stage";
 
-    // R1 F04: the file chooser this page offers, named here and handed to the browser layer so the id has one owner.
+    // R1 F04: the Open control, which is the browser's own file picker. Named here and handed to the browser layer so
+    // the id has one owner; the chosen file is read from the element in the browser layer, never here.
     private const string FileInputId = "we-playground-file";
+
+    // R1 F04 (WP3): the sample dropdown. Named here for the same reason as the file control - one owner for the id -
+    // and never passed anywhere: the browser layer reads the selector's own value, which is what keeps the chosen
+    // sample from crossing the interop boundary.
+    private const string SampleSelectId = "we-playground-sample";
 
     // P.2b: the coordinate-probe request control. Named here for the same reason as the file chooser - one owner for
     // the id - but unlike the file control this page never passes it anywhere: the browser layer reads the element
@@ -890,9 +901,9 @@
     }
 
     private async Task NewAsync() => await RunAsync("new", null);
+    private async Task OpenChosenAsync() => await RunAsync("openFile", null);
+    private async Task SampleChosenAsync() => await RunAsync("sample", null);
     private async Task OpenAsync() => await RunAsync("openSupplied", null);
-    private async Task OpenFileAsync() => await RunAsync("openFile", null);
-    private async Task SampleAsync(string sampleName) => await RunAsync("sample", sampleName);
     private async Task RefreshCommandAsync() => await RunAsync("refresh", null);
     private async Task InspectAsync() => await RunAsync("inspect", null);
     private async Task ProbeAsync() => await RunAsync("probe", null);

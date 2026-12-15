@@ -57,6 +57,14 @@ export const OPEN_INPUT_ID = 'we-playground-open';
 export const FILE_INPUT_ID = 'we-playground-file';
 
 /**
+ * WE-M1.4-P.4.1-R1 (WP3): the page's sample selector.
+ *
+ * Read here for the same reason as the open and file controls: which sample to open is a document choice, so the
+ * selector's value stays browser-local and the page only reports that the person made a selection.
+ */
+export const SAMPLE_SELECT_ID = 'we-playground-sample';
+
+/**
  * P.2b: the page's coordinate-probe control.
  *
  * Named here for the same reason as the other two controls this layer reads: the request is a coordinate, and reading
@@ -593,6 +601,13 @@ export class PlaygroundHost {
         // P.3 WP5: the toolbar's command-target capture, bound to the page's toolbar group by id the way the probe and
         // selection controls are read by id, and released by detach (F05).
         this.bindToolbar();
+        // WE-M1.4-P.4.1-R1 (WP2): the Playground opens in the editing state. This is the same authorization call the
+        // developer tools' "Edit on" control makes - `session.setEditing` is the only route to the controlled editing
+        // host, and it still decides for itself whether the projection carries the attribute - so the default is asked
+        // for through the accepted gate rather than around it. With no snapshot yet in force the session records the
+        // request without projecting anything, and every later document commit applies it, which is what makes a
+        // document replacement respect the mode the person has in force.
+        this.session.setEditing(true);
         return true;
     }
 
@@ -671,70 +686,116 @@ export class PlaygroundHost {
     }
 
     /**
-     * Open the file the page's control currently has selected (R1 F04).
+     * Open the file the page's Open control currently has selected (R1 F04, WE-M1.4-P.4.1-R1 WP1).
      *
      * The import allowance is checked against `File.size` before a single byte is read, so an oversized file costs a
      * stat rather than a decode. The read is then re-checked against the host's own lifecycle: a newer selection, a
      * newer document or a disposal that happened while the read was in flight all supersede it, and in every one of
      * those cases the current document is left exactly as it was. A failed read - a file the browser will no longer
      * hand over - is an ordinary refusal.
+     *
+     * P.4.1-R1 changes how the selection is found and what happens to it afterwards. The Open control is the picker
+     * itself, so the page's own change handler can reach this command before the host's listener does; the file is
+     * therefore read from the control rather than from a listener-cached reference. And the selection is released once
+     * the attempt completes, because a control still holding the same file makes a second pick of that file something
+     * the browser reports no change for - and the directive requires that picking the same file again works.
      */
     async openFile(): Promise<HostOutcome> {
         if (this.container === null) {
             return this.note(false, 'the Playground is not attached', 'notAttached');
         }
-        const file = this.selectedFile;
-        if (file === null) {
-            return this.note(false, 'no file is selected; the current document is unchanged', 'documentRefused');
-        }
-
-        const allowance = this.session.presentationAllowances().maxImportBytes;
-        if (file.size > allowance) {
-            return this.note(false,
-                file.size + ' bytes exceed the import allowance of ' + allowance
-                    + '; the file was not read and the current document is unchanged',
-                'oversizeImport');
-        }
-
-        const attempt = this.importSequence + 1;
-        this.importSequence = attempt;
-        const generationBefore = this.session.summary().snapshotGeneration;
-
-        let text: string;
+        const control = document.getElementById(FILE_INPUT_ID) as HTMLInputElement | null;
         try {
-            text = await file.text();
-        } catch {
-            return this.note(false, 'the selected file could not be read; the current document is unchanged',
-                'documentRefused');
-        }
+            const file = control !== null && control.files !== null && control.files.length > 0
+                ? control.files[0]
+                : null;
+            // Recording the handle here is what lets the checks below tell whether a newer picker selection landed
+            // while the read was in flight.
+            this.selectedFile = file;
+            if (file === null) {
+                return this.note(false, 'no file is selected; the current document is unchanged', 'documentRefused');
+            }
 
-        if (this.container === null || this.session.summary().disposed) {
-            return this.note(false, 'the Playground was disposed during the read; the current document is unchanged',
-                'sessionDisposed');
-        }
-        if (attempt !== this.importSequence) {
-            return this.note(false, 'a newer file selection superseded this read; the current document is unchanged',
-                'documentRefused');
-        }
-        if (this.selectedFile !== file) {
-            return this.note(false, 'the file selection changed during the read; the current document is unchanged',
-                'documentRefused');
-        }
-        if (this.session.summary().snapshotGeneration !== generationBefore) {
-            return this.note(false, 'a newer document replaced the one this read started against; the current document is unchanged',
-                'documentRefused');
-        }
+            const allowance = this.session.presentationAllowances().maxImportBytes;
+            if (file.size > allowance) {
+                return this.note(false,
+                    file.size + ' bytes exceed the import allowance of ' + allowance
+                        + '; the file was not read and the current document is unchanged',
+                    'oversizeImport');
+            }
 
-        return this.publish(this.session.open(text), 'opened the selected file');
+            const attempt = this.importSequence + 1;
+            this.importSequence = attempt;
+            const generationBefore = this.session.summary().snapshotGeneration;
+
+            let text: string;
+            try {
+                text = await file.text();
+            } catch {
+                return this.note(false, 'the selected file could not be read; the current document is unchanged',
+                    'documentRefused');
+            }
+
+            if (this.container === null || this.session.summary().disposed) {
+                return this.note(false, 'the Playground was disposed during the read; the current document is unchanged',
+                    'sessionDisposed');
+            }
+            if (attempt !== this.importSequence) {
+                return this.note(false, 'a newer file selection superseded this read; the current document is unchanged',
+                    'documentRefused');
+            }
+            if (this.selectedFile !== file) {
+                return this.note(false, 'the file selection changed during the read; the current document is unchanged',
+                    'documentRefused');
+            }
+            if (this.session.summary().snapshotGeneration !== generationBefore) {
+                return this.note(false, 'a newer document replaced the one this read started against; the current document is unchanged',
+                    'documentRefused');
+            }
+
+            return this.publish(this.session.open(text), 'opened the selected file');
+        } finally {
+            this.releaseFileControl(control);
+        }
     }
 
-    /** Open one of the built-in sample documents by name. */
-    openSample(name: string): HostOutcome {
-        const text = sampleText(name);
-        if (text === null) {
-            return this.refuse('sampleRefused', 'no built-in sample named ' + name);
+    /**
+     * Spend the picker's selection once an open attempt has completed (WE-M1.4-P.4.1-R1 WP1).
+     *
+     * A file input reports a change only when its value differs, so a control left holding the file that was just
+     * opened would make choosing that same file again a silent no-op. Resetting the value is a programmatic change,
+     * so it does not itself fire the change event the page listens for.
+     */
+    private releaseFileControl(control: HTMLInputElement | null): void {
+        this.selectedFile = null;
+        if (control === null || control.files === null || control.files.length === 0) {
+            return;
         }
-        return this.publish(this.session.open(text), 'loaded the ' + name + ' sample');
+        control.value = '';
+    }
+
+    /**
+     * Open one of the built-in sample documents.
+     *
+     * WE-M1.4-P.4.1-R1 (WP3): the page's sample selector is a dropdown rather than a row of per-sample buttons, and
+     * C# never learns which option the person chose, so an empty name means "read the selector". A name is still
+     * accepted for a caller that has one. Either way the choice goes through the same canonical open as every other
+     * document, and a name the sample set does not contain is an ordinary refusal that leaves the document in force
+     * untouched.
+     */
+    openSample(name: string): HostOutcome {
+        const chosen = name === ''
+            ? (() => {
+                const control = document.getElementById(SAMPLE_SELECT_ID) as HTMLSelectElement | null;
+                return control === null ? '' : control.value;
+            })()
+            : name;
+        const text = sampleText(chosen);
+        if (text === null) {
+            return this.refuse('sampleRefused',
+                chosen === '' ? 'the sample selector holds no selection' : 'no built-in sample named ' + chosen);
+        }
+        return this.publish(this.session.open(text), 'loaded the ' + chosen + ' sample');
     }
 
     /** The names the Samples control can offer. */

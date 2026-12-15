@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.45 | Date: 2026-12-16 | Scope: WebEditor v2
+Revision: 1.46 | Date: 2026-12-16 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -640,3 +640,39 @@ remain unauthorized.** The requirement that simultaneous foreground colour and h
 **Governance.** **WE-M1.4-P.4.1 is delivered, with Linux CI green at runs 123 (`49522352020`) and 124 (`49524774090`) on the implementation and documentation heads `dd56b44e35a8e7ce18357d6a89d49d8da8e644be` and
 `f4a017a8a1eb25692ca01628598be72d55465376`, and awaiting product-owner usability verification.** **WE-M1.4-P.4.2,
 WE-M1.4-P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.** **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged.
+
+## 33. WE-M1.4-P.4.1-R1 document management and UI refinement — no new item (2026-12-16)
+
+**No new debt item is opened by this refinement.** It changes no allowance, no bound, no refusal code and no shared-layer
+artifact. The only artifact that moves is the **Playground-specific runtime** (**46 935 → 47 453 bytes**), which is an
+authorized implementation change rather than debt, and it is recorded as an artifact identity in
+`WE-M1.4-P.4.1-R1-Completion.md` §9 and `WE-M1.4-P-VerificationPlan.md` §19.2 instead.
+
+**Disposition of the five product-owner observations.** Items **2** and **5** are **closed**, not deferred: the Edit on/off
+controls now live inside the developer panel with editing established through the existing `session.setEditing` authorization
+gate at `PlaygroundHost.attach()`, and the document-opening workflow is a single **Open** control that *is* the browser's own
+file picker. Items **1**, **3** and **4** are **deferred capability, not debt**, and the register keeps the two apart by rule 6:
+
+| Observation | Disposition | Where it is tracked |
+|---|---|---|
+| 1 — Korean keyboard input is unsupported | **Deferred capability**, promoted by the product owner to an essential P.4 requirement | **WE-M1.4-P.4.2b** (IME composition), authorized only by a separate directive |
+| 3 — up/down arrow keys do not move the caret | **Deferred capability** — visual navigation remains a browser-layer responsibility | **WE-M1.4-P.4.2a** (keyboard navigation), authorized only by a separate directive |
+| 4 — highlight cannot be applied over existing character colour | **Not WebEditor debt** — a canonical formatting interoperability restriction shared with DocumentPlatform | the coordinated **DJSON formatting interoperability** workstream; the WebEditor validator is deliberately **not** relaxed independently |
+
+**TD-69 remains open and unchanged.** The refinement introduces no icon asset and no new icon need: the Open control and the
+sample selector are **native browser controls** (`<input type="file">` and `<select>`), which take their accessible names from
+their own `<label>` markup rather than from a glyph. The `e2e/playground/layout.spec.ts` assertion that every control carries an
+accessible name and a tooltip is extended rather than weakened, so a future icon swap must still preserve those names.
+
+**TD-68 is neither reopened nor credited.** The refinement changes no stage, surface or projection CSS, so the empty-paragraph
+caret affordance is unchanged from the P.4.1 measurement (**8 × 19 px**, hit-testable at both the P.4 baseline and the P.4.1
+layout); re-measuring it here would add cost without adding evidence, and the §32 disposition stands.
+
+**TD-67 remains closed** on the default-production isolation evidence, which was **re-run rather than inherited** at this head
+(`/playground` and the three development modules HTTP 404 while `/js/engine/index.mjs` is served unchanged).
+
+**Governance.** **WE-M1.4-P.4.1-R1 is delivered and locally verified, with the baseline head `116dc81a9cc544874dab681f027deef4a9b7c47f`
+confirmed green by Linux CI run 126 (`49528700417`), and awaiting product-owner usability verification.** **P.4.2a, P.4.2b,
+the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.** **TD-42, TD-52, TD-62,
+TD-63, TD-65, TD-66 and TD-69 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are
+otherwise carried forward unchanged.

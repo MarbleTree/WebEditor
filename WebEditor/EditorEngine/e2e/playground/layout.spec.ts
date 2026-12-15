@@ -277,7 +277,8 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
         const inside = await page.evaluate(() => {
             const surface = document.querySelector('[data-role="playground-surface"]');
             const body = document.querySelector('[data-role="playground-devtools-body"]');
-            if (surface === null || body === null) throw new Error('the surface or the developer panel is missing');
+            const toolbar = document.querySelector('[data-role="playground-doc-toolbar"]');
+            if (surface === null || body === null || toolbar === null) throw new Error('the surface, the developer panel or the document toolbar is missing');
             const open = document.querySelector('#we-playground-open');
             const file = document.querySelector('#we-playground-file');
             const report = document.querySelector('[data-role="playground-report"]');
@@ -287,12 +288,18 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
                 fileInSurface: surface.contains(file),
                 reportInSurface: surface.contains(report),
                 openInDevTools: body.contains(open),
+                // WE-M1.4-P.4.1-R1 (WP1): the picker is a document command, so it belongs to the document toolbar - and
+                // it is no longer a developer tool, which is what keeps it out of the surface as well.
+                fileInDevTools: body.contains(file),
+                fileInDocToolbar: toolbar.contains(file),
             };
         });
         expect(inside.openInSurface).toBe(false);
         expect(inside.fileInSurface).toBe(false);
         expect(inside.reportInSurface).toBe(false);
         expect(inside.openInDevTools).toBe(true);
+        expect(inside.fileInDevTools).toBe(false);
+        expect(inside.fileInDocToolbar).toBe(true);
     });
 
     // ------------------------------------------------------------------------ developer panel isolation
@@ -368,20 +375,41 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
 
     // ------------------------------------------------------------------------ toolbar organisation
 
-    test('the document toolbar holds the document management controls and the grouped sample menu', async ({ page }) => {
-        const names = await page.evaluate(() => {
-            const bar = document.querySelector('[data-role="playground-doc-toolbar"]');
-            if (bar === null) throw new Error('no document toolbar');
-            return Array.from(bar.querySelectorAll('[data-command]:not([data-command="sample"])')).map((control) => control.getAttribute('data-command'));
+    test('the document toolbar holds the document management controls and the sample selector', async ({ page }) => {
+        const bar = await page.evaluate(() => {
+            const toolbar = document.querySelector('[data-role="playground-doc-toolbar"]');
+            if (toolbar === null) throw new Error('no document toolbar');
+            return {
+                commands: Array.from(toolbar.querySelectorAll('[data-command]')).map((c) => c.getAttribute('data-command')),
+                open: Array.from(toolbar.querySelectorAll('input[type="file"]')).map((c) => c.getAttribute('data-role')),
+                samples: Array.from(toolbar.querySelectorAll('select[data-role="playground-sample-select"] option')).map((o) => o.getAttribute('value')),
+                editModes: toolbar.querySelectorAll('[data-role="playground-edit-mode"]').length,
+            };
         });
-        expect(names).toEqual(['new', 'openSupplied', 'openFile', 'export', 'editOn', 'editOff']);
+        // WE-M1.4-P.4.1-R1 (WP1 and WP3): the row is New, Open, Export and one sample dropdown. Open is the browser's
+        // own picker rather than a button, so it carries no data-command of its own - the command it triggers is openFile,
+        // which the browser layer issues itself once the picker has closed - and the editing controls have moved out of
+        // this row into the developer panel (WP2), because the reusable editor must not offer an end-user Edit on/off
+        // toggle.
+        expect(bar.commands).toEqual(['new', 'export']);
+        expect(bar.open).toEqual(['playground-file']);
+        expect(bar.samples).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        expect(bar.editModes).toBe(0);
 
-        const samples = await page.evaluate(() => {
-            const menu = document.querySelector('[data-role="playground-sample-menu"]');
-            if (menu === null) throw new Error('no grouped sample menu');
-            return Array.from(menu.querySelectorAll('[data-command="sample"]')).map((entry) => entry.getAttribute('data-argument'));
+        const devTools = await page.evaluate(() => {
+            const body = document.querySelector('[data-role="playground-devtools-body"]');
+            if (body === null) throw new Error('no developer panel body');
+            return {
+                editModes: Array.from(body.querySelectorAll('[data-role="playground-edit-mode"]')).map((b) => b.getAttribute('data-command')),
+                rawImport: body.querySelectorAll('[data-command="openSupplied"]').length,
+                fileInputs: body.querySelectorAll('input[type="file"]').length,
+            };
         });
-        expect(samples).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        expect(devTools.editModes).toEqual(['editOn', 'editOff']);
+        // Raw import stays a developer tool, and it is the only place a file control is no longer needed: the picker
+        // belongs to the document toolbar now.
+        expect(devTools.rawImport).toBe(1);
+        expect(devTools.fileInputs).toBe(0);
     });
 
     test('the formatting toolbar groups the accepted controls and names each one accessibly', async ({ page }) => {

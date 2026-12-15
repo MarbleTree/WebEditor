@@ -185,13 +185,26 @@ async function openDocument(page: import('@playwright/test').Page, text: string)
 /**
  * Turn controlled editing on (directive §3.1).
  *
- * The Playground starts read-only, so every editing case has to ask for the editing host first. The published root
- * carries `contenteditable="true"` once it is in force, which is asserted here rather than assumed: it is the visible
- * half of the controlled-editing contract, and the page's own markup never declares it.
+ * WE-M1.4-P.4.1-R1 (WP2) enables editing when the Playground attaches, so this is no longer a step every editing case
+ * needs; it stays here because it is still the page's own Edit on control, and because the published root carrying
+ * `contenteditable="true"` is the visible half of the controlled-editing contract and is asserted rather than assumed.
+ * A case that calls it is therefore also showing that re-authorising an already editable session is accepted.
  */
 async function enableEditing(page: import('@playwright/test').Page): Promise<void> {
     expect(envelopeOf(await clickCommand(page, 'editOn'), 'outcome')).toMatchObject({ ok: true });
     expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
+}
+
+/**
+ * WE-M1.4-P.4.1-R1 (WP2): put the page back into a read-only state through its own Edit off control.
+ *
+ * Editing is now enabled when the Playground attaches, so a case that needs a projection which is not an editing host
+ * has to establish that state instead of assuming it. The behavioral assertion is unchanged - only the state it depends
+ * on is now set up explicitly, through the developer panel control the directive moved these controls into.
+ */
+async function disableEditing(page: import('@playwright/test').Page): Promise<void> {
+    expect(envelopeOf(await clickCommand(page, 'editOff'), 'outcome')).toMatchObject({ ok: true });
+    expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe(null);
 }
 
 /**
@@ -1779,7 +1792,10 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
     // ---------------------------------------------------------------------- 10.2 case 29
     test('events outside the editor are left entirely alone', async ({ page }) => {
         await openDocument(page, flowDocument());
-        // Editing stays off, so this page owns no keyboard, navigation or clipboard intent at all (directive 2.2).
+        // WE-M1.4-P.4.1-R1 (WP2): editing is on by default now, so the read-only state this case is about has to be
+        // asked for rather than inherited. With it off, the page owns no keyboard, navigation or clipboard intent at all
+        // (directive 2.2).
+        await disableEditing(page);
         expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe(null);
 
         const untouched = await page.evaluate(() => {
@@ -2119,5 +2135,182 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         // The toolbar state after the press is the ordinary report again: no invalidation was recorded on the way.
         const report = envelopeOf(await clickCommand(page, 'toolbar'), 'toolbar');
         expect(report.detail, JSON.stringify(report)).toBe('');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// WE-M1.4-P.4.1-R1 (WP2): the Playground enables editing when it attaches, and the Edit on/off controls move into
+// developer tools.
+//
+// Nothing about authorization changes: the same session call the toolbar control used is the only thing that can put
+// the projection into or out of the editing state, and a read-only Playground still refuses every mutation. What these
+// cases pin is the default, the recovery through the developer control, and that a document replacement honours whichever
+// editing state the developer explicitly selected.
+// ---------------------------------------------------------------------------
+
+const FILE_INPUT = '#we-playground-file';
+
+/**
+ * Open a document through the page's Open control, which is the browser's own file picker (R1 WP1).
+ *
+ * The press is a real pointer press because the native picker needs the browser-local user activation the page gets
+ * from it, and Playwright's filechooser event is how the suite answers that picker the way a person would. The page's
+ * own change handler then issues the open, so what is waited for is the page's report rather than a result asked for.
+ */
+async function openThroughPicker(
+    page: import('@playwright/test').Page,
+    text: string,
+): Promise<Record<string, unknown>> {
+    const before = await reportText(page);
+    const chooserRequest = page.waitForEvent('filechooser');
+    await page.locator(FILE_INPUT).first().click();
+    const chooser = await chooserRequest;
+    await chooser.setFiles([{ name: 'document.djson', mimeType: 'application/json', buffer: Buffer.from(text, 'utf8') }]);
+    await expect.poll(() => reportText(page), { timeout: 20_000 }).not.toBe(before);
+    return JSON.parse(await reportText(page)) as never;
+}
+
+test.describe('WE-M1.4-P.4.1-R1 editing default (WP2)', () => {
+    // A fresh page per case, and deliberately no developer panel press in beforeEach: the point of WP2 is that ordinary
+    // editing needs no developer interaction at all.
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+    });
+
+    test('the Playground attaches as a controlled editing host without an Edit on press', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({
+            enabled: true,
+            events: 0,
+            dispatched: 0,
+        });
+
+        // The controls still exist - they are how a developer suspends editing - but they are developer tools now, not
+        // document commands. A reusable production editor must not offer an end-user Edit on/off toggle (M1.6), and the
+        // Playground keeps the authorization path rather than removing it.
+        const placement = await page.evaluate(() => ({
+            inDevTools: document.querySelector(
+                '[data-role="playground-devtools-body"] [data-role="playground-edit-mode"][data-command="editOn"]') !== null
+                && document.querySelector(
+                    '[data-role="playground-devtools-body"] [data-role="playground-edit-mode"][data-command="editOff"]') !== null,
+            inDocToolbar: document.querySelectorAll('[data-role="playground-doc-toolbar"] [data-role="playground-edit-mode"]').length,
+        }));
+        expect(placement).toEqual({ inDevTools: true, inDocToolbar: 0 });
+    });
+
+    test('ordinary typing works without pressing Edit on', async ({ page }) => {
+        await openDocument(page, flowDocument());
+
+        // A caret three code points into 'alpha' placed with a real pointer, then one real keystroke - the whole workflow
+        // the product owner tried and found missing.
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.type('X');
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(texts(blocks)).toEqual(['alpXhabeta', 'gamma', '']);
+        expect(markedRuns(blocks)).toEqual([{ text: 'beta', kinds: ['bold'] }]);
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({
+            enabled: true,
+            dispatched: 1,
+            refused: 0,
+            lastGesture: 'insertText',
+        });
+    });
+
+    test('the developer controls disable and re-enable editing around an unchanged document', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        const before = JSON.stringify(await exportedDocument(page));
+
+        await disableEditing(page);
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe(null);
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({ enabled: false });
+
+        await enableEditing(page);
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({ enabled: true });
+
+        // Suspension and recovery are an editing-state change, not a document change: the canonical bytes never moved.
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+    });
+
+    test('a read-only Playground still refuses every mutation', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await disableEditing(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        // The developer still has a caret and can still select - read-only is not the same as inert - but no keystroke
+        // may reach the canonical document while the projection is not an editing host.
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        await page.keyboard.type('X');
+        await page.keyboard.press('Backspace');
+        await page.keyboard.press('Enter');
+
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+        // The projection still shows exactly what the document declares - 'alphabeta', 'gamma' and an empty paragraph -
+        // with nothing inserted, deleted or split by the keystrokes above.
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('alphabetagamma');
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({
+            enabled: false,
+            events: 0,
+            dispatched: 0,
+            cancelled: 0,
+        });
+    });
+
+    test('a document replacement honours the explicitly selected editing mode', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await disableEditing(page);
+
+        // Replacing the document while editing is off must not silently re-authorize the new projection.
+        await openDocument(page, singleParagraph('replacement'));
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe(null);
+        expect(envelopeOf(await clickCommand(page, 'editing'), 'editing')).toMatchObject({ enabled: false });
+
+        // And replacing it while editing is on must not silently drop the editing host either.
+        await enableEditing(page);
+        await openDocument(page, singleParagraph('editable again'));
+        expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['editable again']);
+    });
+
+    test('opening a file through the picker retires the command target it captured (WP1 with the P.3 lifecycle)', async ({ page }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+
+        // Selection A over the first two characters, retained as this control's command target. Editing is on by default
+        // now, so no Edit on press is needed to make the target retainable.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 2 });
+        await settle(page);
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+
+        // The new document arrives through the workflow R1 replaced the old buttons with: the browser's own picker.
+        const opened = await openThroughPicker(page, singleParagraph('second'));
+        expect(envelopeOf(opened, 'outcome')).toMatchObject({
+            ok: true,
+            detail: 'opened the selected file',
+            code: null,
+        });
+
+        // Selection B, established after the replacement: what an ordinary request would have used.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 6 });
+        await settle(page);
+
+        // The replacement retired selection A and recorded that fact, exactly as an open through the textarea does.
+        const report = envelopeOf(await clickCommand(page, 'toolbar'), 'toolbar');
+        expect(report.selection, JSON.stringify(report)).toBe('unavailable');
+        expect(String(report.detail)).toContain('command target');
+
+        const before = JSON.stringify(await exportedDocument(page));
+        const refused = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+            ok: false,
+            code: 'playground.selectionStale',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        // Neither selection A (gone with its document) nor selection B is modified.
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
     });
 });
