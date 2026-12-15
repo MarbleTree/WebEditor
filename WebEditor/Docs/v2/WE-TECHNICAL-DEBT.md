@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.41 | Date: 2026-12-14 | Scope: WebEditor v2
+Revision: 1.42 | Date: 2026-12-14 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -71,6 +71,8 @@ Revision 1.38 records the **WE-M1.4-P.3 Linux CI follow-up corrections**. **TD-6
 Revision 1.39 records the **WE-M1.4-P.3 architectural-review correction delivery** at commit `95ef68fe3ccff1373700226d0bd6e8cf029e8abc`, following the owner's acceptance of the CI corrections at head `9f7fb5f32292b935479e5db6e89c1cffbf5a1b06` with Linux CI runs 110 (`49219630073`) and 111 (`49222787647`) independently confirmed and **F-P3-05 formally closed with no product implementation correction required**. **No new debt item is introduced and none is closed.** The two code corrections close defects in this milestone's own new browser layer rather than standing debt: a refused formatting request previously retained its transient command target, where InteractionContract §22.6 releases it on cancellation, and the session dispatcher did not hold the collapsed-selection mark-command backstop §22.6 requires of it, so such a command reached `applyTransaction` and was answered by an engine refusal instead. Both are **closed, not deferred**, and are covered by ten new unit cases — the suite is **2 616 TypeScript unit tests across 110 files** and the **103 Playground browser tests are unchanged**. **TD-67 remains closed** and its isolation evidence was **re-verified an eleventh time**, because the shared browser artifact grew again — **154 533 → 154 751 bytes**, SHA-256 `2e7b6de4949e5e4e5cce91524004170f5d3a2473e0f84fe9631826dd69cf861a` → **`859abe478d67be9fed50e7b536e65d52774411fa1d22484b2067f2b44d55fbbe`** — while the accepted production engine bundle stays fixed at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` and the Playground artifact stays at **46 935 bytes** `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`; the default-production isolation check was re-run rather than inherited, and confirms the Playground, browser layer and verification harness unpublished and unserved with the engine asset unchanged. **No allowance, bound or canonical transaction budget was widened.** **F-P3-10** is a documentation correction to VerificationPlan §17.5 and registers nothing. **F-P3-06** (secondary event ownership) and **F-P3-09** (payload-bearing formatting semantics) are **not implemented and are not register items**: the architectural review directive that states them has not been delivered to the repository, so their required behaviour cannot be authored without inventing a requirement, and the candidate sites are recorded as open review agenda items in `WE-M1.4-P.3-Completion.md` §19 instead. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged. **P.3 formal acceptance remains pending; P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
 
 Revision 1.41 records the **WE-M1.4-P.3 final review confirmation** (§29 addendum) at repository head `6bb092e936fc5ea0f6fb098ca91ecd476a1604f9`, whose Linux CI run **116 (`49387674519`)** the owner independently confirmed successful and which accepts **F-P3-06** and **F-P3-09**. **No new debt item is introduced and none is closed**: the three source corrections — a document replacement now invalidates rather than releases a toolbar control's transient command target, the dispatcher requires a current canonical selection the session owns before an ordinary intent may dispatch, and the dispatcher consults the projection's own integrity verdict before a canonical transaction — close defects inside this milestone's own browser layer, and the only state added anywhere is one transient boolean consumed by the next request. The suite is **2 647 TypeScript unit tests across 111 files** and **111 Playground browser tests**, none removed or weakened. **TD-67 remains closed** and its isolation evidence was **re-verified a twelfth time**, because the shared browser artifact grew again — **160 290 → 161 653 bytes**, SHA-256 `fb9f1de9…` → **`5aaef0b749839c9249df997afbda1cc174676131cae284020e072f224aee3c21`** — while the accepted production engine bundle stays fixed at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` and the Playground artifact stays at **46 935 bytes** `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`. **No allowance, bound or canonical transaction budget was widened, and no refusal code was added.** The requirement that simultaneous foreground colour and highlighting be representable on one text run is recorded as a **requirement on future DJSON formatting interoperability**, not as P.3 debt and not as a reopening of a closed item. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged. **P.3 formal acceptance remains pending; P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+
+Revision 1.42 records the **WE-M1.4-P.3 ownership lifecycle closure** (§30) at baseline `a3607f363e33acedec725147451161e0ff639239`, whose Linux CI run **118 (`49417388343`)** the owner independently confirmed successful, and whose delivery is `f9ad12fc9897076d128511615621841f0722d575`. **No new debt item is introduced and none is closed**: the two corrections close ownership defects inside this milestone's own browser layer — reading a toolbar control's state used to consume the evidence that its command target had been invalidated, and a retained canonical selection used to authorize an ordinary intent after the browser's own selection had been removed, moved outside the editor or replaced — and **no new retained state is introduced at all**: the toolbar's bounded state stays one target plus one boolean, and the native proof allocates a result it discards. The suite is **2 653 TypeScript unit tests across 111 files** and **114 Playground browser tests**, none removed or weakened. **TD-67 remains closed** and its isolation evidence was **re-verified a thirteenth time**, because the shared browser artifact grew again — **161 653 → 164 036 bytes**, SHA-256 `5aaef0b7…` → **`baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5`** — while the accepted production engine bundle stays fixed at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` and the Playground artifact stays at **46 935 bytes** `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`. **No allowance, bound or canonical transaction budget was widened, and no refusal code was added** — both properties refuse with the existing `playground.selectionStale`. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged. **P.3 formal acceptance remains pending; P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
 
 ## 1. Debt items
 
@@ -558,3 +560,41 @@ than reconciles, and no browser-side approximation of the pair is introduced in 
 requirement on future DJSON formatting interoperability** — it belongs to a milestone that may change the canonical mark
 schema, which P.3 does not — and is recorded in the roadmap's future-milestone text alongside WE-M1.4-P.3 formal acceptance
 remaining pending. **WE-M1.4-P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+
+## 30. WE-M1.4-P.3 ownership lifecycle closure — no new item (2026-12-14)
+
+The ownership lifecycle closure directive (baseline `a3607f363e33acedec725147451161e0ff639239`, Linux CI run **118
+(`49417388343`)** independently confirmed successful, delivery `f9ad12fc9897076d128511615621841f0722d575`) asks two further
+ownership properties of the same browser layer to be closed. **Neither is a debt item, and no existing item is closed or
+reopened**: both corrections fix defects in code this milestone itself introduced, they publish no capability and no new API,
+they reuse the existing `playground.selectionStale` refusal, and they retain nothing new.
+
+**What was corrected, and why it is not debt.** `browser/src/formatting.ts` now separates *observing* a retained command target
+from *consuming* it: one resolution behind `currentTarget()` (the request) and `peekTarget()` (the toolbar's state report), with
+every state transition gated on the caller being the request the evidence was gathered for. The same method now also compares
+the retained target with the session's current canonical selection exactly, so an unrelated selection change inside one pair of
+generations invalidates it, while a null current selection — the ordinary focus transition a command target exists to survive —
+deliberately does not. `browser/src/selection.ts` gains `rederiveNativeSelection()`, a non-mutating re-derivation of the browser's
+selection through the existing read-site qualification, caret ownership gate and coordinate bridge, and `browser/src/session.ts`
+consults it in the ordinary-intent branch before `applyTransaction()`, leaving the independently attested command-target route
+exempt as InteractionContract §25.2 requires. Retained state is unchanged everywhere: at most one command target and one
+transient boolean, and the native proof's result is discarded after the comparison.
+
+**TD-67 remains closed** on re-run rather than inherited evidence — re-verified a **thirteenth** time because the shared browser
+artifact grows from 161 653 to **164 036 bytes** (`baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5`) while the
+accepted production engine stays fixed at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`
+and the Playground artifact stays at 46 935 bytes `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`; the
+default-production publication again reports `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs`
+and `/js/engine-interop/verification.mjs` as HTTP 404 with `/js/engine/index.mjs` served unchanged.
+
+**Cost, bounded.** An ordinary dispatch now performs the coordinate conversions a capture performs — charged per conversion
+against `maxConversionSteps`, exactly as §13's conversion-accounting rule already requires — and no allowance, bound or canonical
+transaction budget was widened to accommodate it. The suites are **2 653 TypeScript unit tests across 111 files** and **114
+Playground browser tests**, none removed or weakened, with the engine invocation counter proving that the refused ordinary
+requests reach `applyTransaction()` zero times.
+
+**TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34
+… TD-67 are otherwise carried forward unchanged, and the requirement that simultaneous foreground colour and highlighting be
+representable on one text run **remains a requirement on future DJSON formatting interoperability**, not P.3 debt.
+**WE-M1.4-P.3 formal acceptance remains pending** final architectural closure and product-owner usability verification; **P.4,
+WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
