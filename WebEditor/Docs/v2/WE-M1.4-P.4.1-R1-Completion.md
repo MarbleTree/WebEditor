@@ -383,6 +383,7 @@ implementation directives.
 |---|---|---|
 | Baseline `116dc81a9cc544874dab681f027deef4a9b7c47f` | **126** (`49528700417`) | **success** — started 2026-12-15T11:23:25Z, completed **11:31:55Z**; the run the directive names as the inherited green baseline |
 | Delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` | **127** (`49654652171`) | **success** — started 2026-12-15T21:42:50Z, completed **21:50:20Z** |
+| CI-evidence head `ff038a02c2c6e8ef963b8ce78627faad76223748` | **128** (`49657632100`) | **success** — started 2026-12-15T21:58:11Z, completed **22:04:55Z**; documentation-only, so it re-confirms the same gates rather than adding new ones |
 
 **Run 127 step evidence.** In the `engine` job, *TypeScript strict type check*, *Editor engine build (publishes the Blazor
 asset)*, *Verify upstream fixture provenance*, *Vitest unit tests*, *Playwright browser smoke tests* and *Live Blazor host
