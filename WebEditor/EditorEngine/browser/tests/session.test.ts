@@ -1123,6 +1123,100 @@ describe('central transaction validation (F-P3-08)', () => {
         expect(applied.status).toBe('applied');
         expect(fixture.invocations()).toBe(1);
     });
+
+    // ------------------------------------------------------------------ the native selection has to be in force at dispatch
+
+    test('an intent whose native selection has been removed cannot reach the engine', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        expect(s.currentSelection()).not.toBe(null);
+
+        // The browser's selection is gone - focus left the editor, or the page collapsed it - and the `selectionchange`
+        // event that would retire the session's retained selection has not been delivered yet. Every part of the contract
+        // the dispatcher used to check is still current: the generations, the coordinates, the command, the authorization.
+        document.getSelection()!.removeAllRanges();
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.detail).toContain('no longer the selection the browser is showing');
+        expect(fixture.invocations()).toBe(0);
+        expect(s.summary().snapshotIdentity).toBe(identity);
+    });
+
+    test('an intent whose native selection has moved outside the editor cannot reach the engine', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        expect(s.currentSelection()).not.toBe(null);
+
+        // The caret the developer is looking at is now in another control entirely. The session's retained selection is
+        // still generation-current, so only the native proof can refuse this request.
+        const outside = document.createElement('p');
+        outside.textContent = 'elsewhere';
+        document.body.appendChild(outside);
+        document.getSelection()!.setBaseAndExtent(outside.firstChild!, 0, outside.firstChild!, 3);
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.detail).toContain('no longer the selection the browser is showing');
+        expect(fixture.invocations()).toBe(0);
+        outside.remove();
+    });
+
+    test('an intent whose native selection has become a different selection cannot reach the engine', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        expect(s.currentSelection()).not.toBe(null);
+
+        // A drag in the second paragraph whose event has not been delivered: the retained selection is a different
+        // range of the same document at the same generations, which is exactly what generation checks cannot see.
+        const runs = fixture.container.querySelectorAll('span');
+        expect(runs.length).toBeGreaterThan(1);
+        document.getSelection()!.setBaseAndExtent(runs[1].firstChild!, 0, runs[1].firstChild!, 2);
+
+        const refused = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
+
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.detail).toContain('no longer the selection the browser is showing');
+        expect(fixture.invocations()).toBe(0);
+
+        // The same request with the native selection back on the selection this session owns does reach the engine, so
+        // the refusal above is the native proof rather than a blanket refusal of the ordinary path.
+        const run = fixture.container.querySelector('span');
+        document.getSelection()!.setBaseAndExtent(run!.firstChild!, 0, run!.firstChild!, 3);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        const applied = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(applied.ok).toBe(true);
+        expect(fixture.invocations()).toBe(1);
+    });
 });
 
 describe('command-target ownership at the dispatch boundary (F-P3-08)', () => {
@@ -1194,5 +1288,28 @@ describe('command-target ownership at the dispatch boundary (F-P3-08)', () => {
         expect(refused.ok).toBe(false);
         expect(refused.code).toBe('selectionStale');
         expect(fixture.invocations()).toBe(0);
+    });
+
+    test('the attested command-target path still dispatches once the native selection is gone', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const identity = s.summary().snapshotIdentity!;
+        expect(s.captureCommandTarget()).toBe(true);
+
+        // The control took focus and the browser discarded the native selection. This is the state the command target
+        // exists for, and it is the only state in which a request may act without a native selection: the session's own
+        // record of the target is what authorizes it, so the native proof stays an exception rather than a rule.
+        document.getSelection()!.removeAllRanges();
+
+        const applied = s.transact({
+            commands: markCommands(identity, 'setMarks', 0, 3),
+            gesture: 'format-mark',
+            selection: s.currentSelection()!,
+            origin: 'command-target',
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(fixture.invocations()).toBe(1);
     });
 });

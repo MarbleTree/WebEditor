@@ -23,7 +23,7 @@
 import type { ColorValue } from '../../src/model/kinds';
 import type { Snapshot } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress } from '../../src/traversal/types';
-import type { DocumentSelection, SelectionContentResult } from '../../src/selection/types';
+import type { DocumentPosition, DocumentSelection, SelectionContentResult } from '../../src/selection/types';
 import type { MarkRequest, TransactionCommand } from '../../src/transactions/types';
 import {
     CLEAR_FORMATTING_MARKS, COLOR_PALETTE, HIGHLIGHT_PALETTE, P3_MARK_CONTROLS,
@@ -227,6 +227,27 @@ export interface TargetResolution {
     selection: CanonicalSelection | null;
 }
 
+/**
+ * Whether two canonical selections are the same selection, compared exactly.
+ *
+ * Used by the F-P3-07 superseded-target rule: a retained target that is not the selection the session currently owns
+ * is a selection the developer no longer has. Nothing is normalised or relocated - the generations, the direction,
+ * the collapsed flag and both qualified endpoints have to agree, which is the same comparison the session's dispatcher
+ * makes when it checks an intent against the selection it owns.
+ */
+function selectionEqual(a: CanonicalSelection, b: CanonicalSelection): boolean {
+    if (a.snapshotGeneration !== b.snapshotGeneration
+        || a.projectionGeneration !== b.projectionGeneration
+        || a.collapsed !== b.collapsed || a.direction !== b.direction) {
+        return false;
+    }
+    return positionEqual(a.anchor, b.anchor) && positionEqual(a.focus, b.focus);
+}
+
+function positionEqual(a: DocumentPosition, b: DocumentPosition): boolean {
+    return a.offset === b.offset && a.affinity === b.affinity && addressEqual(a.container, b.container);
+}
+
 export class FormattingController {
     private readonly context: FormattingContext;
 
@@ -280,24 +301,49 @@ export class FormattingController {
     }
 
     /**
-     * The retained target, revalidated, and reported as one of the three states F-P3-07 names.
+     * The retained target as a formatting request sees it: the invalidation evidence is consumed, and a stale target is
+     * retired, so the next independent request is an ordinary one.
      *
      * Revalidation is more than the generation pair: the target's own qualification is compared with the session's,
      * a projection has to be in force at all, and both endpoints have to name the snapshot this session currently owns
-     * rather than a superseded one. A stale target is retired here and reported as `stale` rather than `none`, because
-     * the caller has to refuse instead of formatting a different selection (directive §7.2).
+     * rather than a superseded one. A stale target is reported as `stale` rather than `none`, because the caller has to
+     * refuse instead of formatting a different selection (directive §7.2).
      */
     currentTarget(): TargetResolution {
+        return this.resolveTarget(true);
+    }
+
+    /**
+     * The retained target as the toolbar's state report sees it (F-P3-07).
+     *
+     * The report is read whenever the page is redrawn, so it must not be the thing that decides what a later formatting
+     * request may use: reading it used to consume the invalidation evidence, which let a stale request through as soon as
+     * the evidence had been looked at. This read answers the same question and mutates nothing - no marker consumed, no
+     * target retired, no counter moved, no diagnostic recorded - so any number of reads leaves the request path exactly
+     * as it was.
+     */
+    peekTarget(): TargetResolution {
+        return this.resolveTarget(false);
+    }
+
+    /**
+     * The one command-target resolution, with `consume` saying whether the caller is the request the evidence was
+     * gathered for.
+     */
+    private resolveTarget(consume: boolean): TargetResolution {
         const target = this.target;
         if (target === null) {
             // The retirement came from outside a request, so this request is the invalidated one: it is reported as
-            // `stale` and refused, not treated as an ordinary request that may take the selection now in force. The
-            // fact is consumed here, which is what lets the next independent request operate normally.
+            // `stale` and refused, not treated as an ordinary request that may take the selection now in force. Only
+            // the request consumes the fact, which is what lets the next independent request operate normally while
+            // repeated inspection keeps reporting the invalidation.
             if (this.targetInvalidated) {
-                this.targetInvalidated = false;
-                this.targetRejections += 1;
-                this.context.record('selectionStale',
-                    'the toolbar command target this request would have used was retired by a document replacement');
+                if (consume) {
+                    this.targetInvalidated = false;
+                    this.targetRejections += 1;
+                    this.context.record('selectionStale',
+                        'the toolbar command target this request would have used was retired by a document replacement');
+                }
                 return { state: TARGET_STATE.stale, selection: null };
             }
             return { state: TARGET_STATE.none, selection: null };
@@ -315,12 +361,30 @@ export class FormattingController {
             || target.selection.snapshotGeneration !== snapshotGeneration
             || target.selection.projectionGeneration !== projectionGeneration
             || !coordinatesCurrent) {
-            this.targetRejections += 1;
-            this.target = null;
-            this.context.record('selectionStale',
-                snapshot === null || !coordinatesCurrent
-                    ? 'a retained toolbar command target named a snapshot this session no longer owns'
-                    : 'a retained toolbar command target was qualified by a superseded generation');
+            if (consume) {
+                this.targetRejections += 1;
+                this.target = null;
+                this.context.record('selectionStale',
+                    snapshot === null || !coordinatesCurrent
+                        ? 'a retained toolbar command target named a snapshot this session no longer owns'
+                        : 'a retained toolbar command target was qualified by a superseded generation');
+            }
+            return { state: TARGET_STATE.stale, selection: null };
+        }
+        // F-P3-07: a target is also invalidated by an unrelated selection change *within* the same pair of generations -
+        // a drag or a caret elsewhere in a document that has not otherwise moved. The session's current canonical selection
+        // is the only evidence of that change, and the comparison is exact: a target that is not the selection the session
+        // currently owns is no longer the selection the developer has. A null current selection is deliberately not a
+        // change - that is the native selection having been collapsed or discarded by the control taking focus, which is
+        // the ordinary toolbar transition the retained target exists to survive.
+        const current = this.context.currentSelection();
+        if (current !== null && !selectionEqual(current, target.selection)) {
+            if (consume) {
+                this.targetRejections += 1;
+                this.target = null;
+                this.context.record('selectionStale',
+                    'the retained toolbar command target was replaced by an unrelated selection change');
+            }
             return { state: TARGET_STATE.stale, selection: null };
         }
         return { state: TARGET_STATE.valid, selection: target.selection };
@@ -364,9 +428,15 @@ export class FormattingController {
      * in force is *not* substituted for it, which is the F-P3-07 property. Only a request that captured no target at
      * all takes the active canonical selection. Directive §7.2 forbids unrelated keyboard events from consuming a
      * retained target - the editing host never calls this method, so only a formatting request can.
+     *
+     * `observe` marks a read that is not a request (F-P3-07 review closure): the toolbar state report resolves the
+     * selection it can describe without consuming the command target's invalidation evidence, so reading the toolbar
+     * repeatedly cannot turn an invalidated request into an ordinary one.
      */
-    private selectionForRequest(): { selection: CanonicalSelection | null; usedTarget: boolean; invalidated: boolean } {
-        const resolved = this.currentTarget();
+    private selectionForRequest(observe: boolean = false): {
+        selection: CanonicalSelection | null; usedTarget: boolean; invalidated: boolean;
+    } {
+        const resolved = this.resolveTarget(!observe);
         if (resolved.state === TARGET_STATE.stale) {
             return { selection: null, usedTarget: false, invalidated: true };
         }
@@ -658,7 +728,8 @@ export class FormattingController {
      * is the observed mark state, and `unavailable` is reported when the inspection could not complete.
      */
     toolbarSummary(): ToolbarSummary {
-        const resolved = this.selectionForRequest();
+        // F-P3-07: the toolbar reads state rather than making a request, so it takes the observational resolution.
+        const resolved = this.selectionForRequest(true);
         const selection = resolved.selection;
         if (selection === null) {
             // F-P3-07: an invalidated request shows as unavailable rather than as the state of a selection the developer

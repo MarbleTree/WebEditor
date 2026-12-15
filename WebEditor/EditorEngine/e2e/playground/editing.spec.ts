@@ -105,6 +105,28 @@ async function clickCommand(
 }
 
 /**
+ * Press the same control several times in a row, then wait for the page's latest report.
+ *
+ * The page publishes only its most recent envelope, so a case that wants to show a control is safe to press repeatedly
+ * cannot wait between presses: two identical reports are indistinguishable and the wait would never resolve. The presses
+ * are issued together instead, and the case inspects the report the last one produced - if any earlier press had
+ * consumed the state the case is watching for, the report after it would describe something else.
+ */
+async function clickCommandTimes(
+    page: import('@playwright/test').Page,
+    command: string,
+    times: number,
+): Promise<Record<string, unknown>> {
+    const before = await reportText(page);
+    await page.evaluate((press: { target: string; times: number }) => {
+        const button = document.querySelector<HTMLElement>(press.target);
+        if (button === null) throw new Error(`no ${press.target} command button`);
+        for (let index = 0; index < press.times; index += 1) button.click();
+    }, { target: `[data-command="${command}"]`, times });
+    return JSON.parse(await awaitReportChange(page, before)) as never;
+}
+
+/**
  * Press a toolbar control with a real mouse pointer (directive §7.4).
  *
  * The pointer click is the point of the assertion: it is what makes focus move, `selectionchange` fire and the
@@ -1981,5 +2003,107 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         const applied = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
         expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, status: 'applied', commandsApplied: 1 });
         expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([{ text: 'ab', kinds: ['bold'] }]);
+    });
+
+    // ---------------------------------------------------------------------- F-P3-07 ownership lifecycle closure
+    //
+    // Directive 1 asks that reading the toolbar's state must never consume the evidence that a control's command target
+    // was invalidated. The page redraws its toolbar whenever it likes, and before the correction the first such read
+    // cleared the invalidation marker: the formatting request that followed then looked like an ordinary request that
+    // captured no target, free to format whatever selection the replacement document happened to carry.
+    test('reading the toolbar state cannot authorize an invalidated command target', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // Selection A in the first document, retained as this control's command target.
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+
+        // A replacement document retires the retained target and records that it was invalidated.
+        await openDocument(page, singleParagraph('second'));
+
+        // Selection B, established after the replacement: what an ordinary request would have used.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 6 });
+        await settle(page);
+
+        // The page may redraw its toolbar as often as it likes. Every read reports the invalidation, and none of them
+        // consumes it, so the request below is still the invalidated one.
+        const report = envelopeOf(await clickCommandTimes(page, 'toolbar', 3), 'toolbar');
+        expect(report.selection, JSON.stringify(report)).toBe('unavailable');
+        expect(String(report.detail)).toContain('command target');
+
+        const before = JSON.stringify(await exportedDocument(page));
+        const refused = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+            ok: false,
+            code: 'playground.selectionStale',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        // Neither selection A (gone with its document) nor selection B is modified.
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+
+        // The request consumed the evidence, so the next independent request is ordinary again.
+        const applied = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, status: 'applied', commandsApplied: 1 });
+        expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([{ text: 'second', kinds: ['bold'] }]);
+    });
+
+    // Directive 1 also requires a retained target to be invalidated by an unrelated selection change *within* the same
+    // snapshot and projection generation - a drag elsewhere in a document that has not otherwise moved. The generation
+    // pair still matches, so only an exact comparison with the selection this session currently owns can see it.
+    test('an unrelated selection change in the same generation pair invalidates the retained target', async ({ page }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+
+        // Selection A over the first two characters, retained as this control's command target.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 2 });
+        await settle(page);
+        expect(envelopeOf(await clickCommand(page, 'captureTarget'), 'outcome')).toMatchObject({ ok: true });
+
+        // The developer drags selection B elsewhere in the same document. No document replacement and no re-projection
+        // happens between the two, which is the case the generation checks alone cannot distinguish.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 3 }, { path: [0, 0, 0, 0], offset: 6 });
+        await settle(page);
+
+        const report = envelopeOf(await clickCommand(page, 'toolbar'), 'toolbar');
+        expect(report.selection, JSON.stringify(report)).toBe('unavailable');
+
+        const before = JSON.stringify(await exportedDocument(page));
+        const refused = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+            ok: false,
+            code: 'playground.selectionStale',
+            commandsApplied: 0,
+            canonicalAdvanced: false,
+        });
+        // Neither selection A nor selection B was formatted.
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+
+        // The invalidated request is bounded to itself: the next independent request acts on the selection actually
+        // in force.
+        const applied = envelopeOf(await clickCommand(page, 'format', 'bold'), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, status: 'applied', commandsApplied: 1 });
+        expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([{ text: 'def', kinds: ['bold'] }]);
+    });
+
+    // Directive 1 also demands the converse: the focus transition a toolbar control is expected to make must not
+    // invalidate the target it captured. A real pointer press captures on `mousedown`, then takes focus, and the
+    // formatting still has to land on the selection the developer had.
+    test('the expected toolbar focus transition keeps the intended command target', async ({ page }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 2 });
+        await settle(page);
+
+        const applied = envelopeOf(await pressToolbar(page, formatButton('bold')), 'format');
+        expect(applied, JSON.stringify(applied)).toMatchObject({ ok: true, status: 'applied', commandsApplied: 1 });
+        expect(markedRuns(paragraphs(await exportedDocument(page)))).toEqual([{ text: 'ab', kinds: ['bold'] }]);
+
+        // The toolbar state after the press is the ordinary report again: no invalidation was recorded on the way.
+        const report = envelopeOf(await clickCommand(page, 'toolbar'), 'toolbar');
+        expect(report.detail, JSON.stringify(report)).toBe('');
     });
 });

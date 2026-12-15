@@ -427,6 +427,63 @@ export class SelectionController {
         return this.current;
     }
 
+    /**
+     * F-P3-08: the browser's current selection re-derived at the generations now in force.
+     *
+     * `currentSelection()` is generation-qualified, which is not the same thing as native-qualified: a selection captured
+     * a moment ago stays current across a native selection that has since been removed, moved outside the editor or
+     * replaced by another selection, right up until the `selectionchange` event for that change is delivered. The
+     * dispatch boundary cannot wait for that event, so it re-derives the browser's selection the way a capture does -
+     * ownership gate on both endpoints, then the bridge conversion of each, then the engine's own pair - and hands the
+     * result back for the caller to compare with the selection it was about to act on.
+     *
+     * This is a read, not a capture: nothing is retained, cleared, counted or recorded, and the capture ledger and the
+     * ownership token are untouched. The check can therefore be repeated, and it cannot itself invalidate the selection
+     * it is checking. The reason it reports is diagnostic only; the caller decides what a refusal costs.
+     */
+    rederiveNativeSelection(): { ok: boolean; reason: string; selection: CanonicalSelection | null } {
+        const authority = this.authority();
+        if (authority === null) {
+            return { ok: false, reason: 'noProjection', selection: null };
+        }
+        const native = this.readNative();
+        if (native === null) {
+            return { ok: false, reason: 'removed', selection: null };
+        }
+        // The same pair-level ownership gate a capture runs, so a selection that has left the editor - or straddles its
+        // boundary, or was stamped by a superseded projection - is reported as a whole rather than half-converted.
+        const anchorOwnership = this.context.ownershipOf(native.anchorNode);
+        const focusOwnership = this.context.ownershipOf(native.focusNode);
+        if (anchorOwnership !== 'owned' || focusOwnership !== 'owned') {
+            return { ok: false, reason: anchorOwnership === 'stale' || focusOwnership === 'stale'
+                ? 'staleEndpoint'
+                : 'outsideEditor', selection: null };
+        }
+        const anchor = this.context.mapDomPosition(native.anchorNode, native.anchorOffset,
+            this.affinityFor(native.anchorNode, native.anchorOffset));
+        const focus = this.context.mapDomPosition(native.focusNode, native.focusOffset,
+            this.affinityFor(native.focusNode, native.focusOffset));
+        if (!anchor.ok || !focus.ok) {
+            return { ok: false, reason: 'unmappable', selection: null };
+        }
+        const created = this.engine.createSelection(authority.snapshot, this.positionOf(anchor), this.positionOf(focus));
+        if (created.status !== 'ok' || created.selection === null) {
+            return { ok: false, reason: 'positionUnmappable', selection: null };
+        }
+        return {
+            ok: true,
+            reason: '',
+            selection: {
+                snapshotGeneration: authority.snapshotGeneration,
+                projectionGeneration: authority.projectionGeneration,
+                anchor: created.selection.anchor,
+                focus: created.selection.focus,
+                direction: created.direction,
+                collapsed: created.collapsed,
+            },
+        };
+    }
+
     // ------------------------------------------------------------- WP3 capture
 
     /**

@@ -188,10 +188,10 @@ describe('the formatting command shape (contract §22.6)', () => {
  * this layer may use. `dispatched` records every command that reached the session's transaction path, so "no canonical
  * transaction executed" is something these tests can prove rather than infer from a refusal code.
  */
-function recording(options: { selection: CanonicalSelection; carried?: MarkRequest[][] }): {
+function recording(options: { selection: CanonicalSelection | null; carried?: MarkRequest[][] }): {
     readonly context: FormattingContext;
     readonly dispatched: TransactionCommand[];
-    setSelection: (selection: CanonicalSelection) => void;
+    setSelection: (selection: CanonicalSelection | null) => void;
     setCarried: (spans: MarkRequest[][]) => void;
     advance: () => void;
 } {
@@ -331,18 +331,88 @@ describe('a stale command target is not replaced by another selection (F-P3-07)'
         expect(invalidated.code).toBe('selectionStale');
         expect(fixture.dispatched.length).toBe(0);
 
-        // The toolbar report for the same invalidated request says why nothing is enabled...
+        // F-P3-07 ownership lifecycle closure: the toolbar report reads the same state, and reading it consumes nothing.
+        // The invalidation is still there however many times the page has been redrawn, so a stale request cannot be
+        // turned into an ordinary one by inspection.
         const fixture2 = recording({ selection: selectionOf(0, 3) });
         const formatting2 = new FormattingController(fixture2.context);
         expect(formatting2.captureTarget()).toBe(true);
         fixture2.advance();
-        const summary = formatting2.toolbarSummary();
-        expect(summary.selection).toBe('unavailable');
-        expect(summary.diagnostics.length).toBe(1);
+        for (let read = 0; read < 3; read += 1) {
+            const summary = formatting2.toolbarSummary();
+            expect(summary.selection).toBe('unavailable');
+            expect(summary.diagnostics.length).toBe(1);
+        }
+        expect(formatting2.peekTarget().state).toBe('stale');
+        expect(formatting2.countersSummary().targetRejections).toBe(0);
 
-        // ...and a report after the target has been retired is the ordinary one, which is the distinction F-P3-07 keeps.
+        // The request that follows is the one that consumes the evidence, and it is refused on its own terms.
+        const refused = formatting2.format('bold', null);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.transaction).toBe(null);
+        expect(fixture2.dispatched.length).toBe(0);
+        expect(formatting2.countersSummary().targetRejections).toBe(1);
+
+        // Only after the request consumed it does the state become the ordinary one.
+        expect(formatting2.currentTarget().state).toBe('none');
         expect(formatting2.toolbarSummary().selection).toBe('available');
         expect(formatting2.toolbarSummary().diagnostics.length).toBe(0);
+    });
+
+    test('an unrelated selection change inside the same generation pair invalidates the retained target', () => {
+        const fixture = recording({ selection: selectionOf(0, 3) });
+        const formatting = new FormattingController(fixture.context);
+
+        // The control captures selection A while it takes focus. Nothing about the document or the projection moves,
+        // so the generation pair still matches and the generation checks alone would let the target through.
+        expect(formatting.captureTarget()).toBe(true);
+        expect(formatting.peekTarget().state).toBe('valid');
+
+        // The developer drags a different selection B elsewhere in the same document.
+        fixture.setSelection(selectionOf(5, 8));
+
+        // Repeated toolbar inspection reports the invalidation without authorising anything...
+        for (let read = 0; read < 3; read += 1) {
+            expect(formatting.toolbarSummary().selection).toBe('unavailable');
+        }
+        expect(formatting.peekTarget().state).toBe('stale');
+
+        // ...and the original request is refused rather than re-pointed at selection B.
+        const refused = formatting.format('bold', null);
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('selectionStale');
+        expect(refused.action).toBe('');
+        expect(refused.transaction).toBe(null);
+        expect(fixture.dispatched.length).toBe(0);
+        expect(formatting.countersSummary().targetRejections).toBe(1);
+        expect(formatting.countersSummary().dispatches).toBe(0);
+
+        // A subsequent independent request is ordinary and acts on the selection actually in force.
+        const second = formatting.format('bold', null);
+        expect(second.ok).toBe(true);
+        expect(second.action).toBe('setMarks');
+        expect(fixture.dispatched.length).toBe(1);
+        expect(markCommand(fixture.dispatched[0]).selection.anchor.offset).toBe(5);
+    });
+
+    test('the toolbar focus transition the target exists for does not invalidate it', () => {
+        const fixture = recording({ selection: selectionOf(0, 3) });
+        const formatting = new FormattingController(fixture.context);
+        expect(formatting.captureTarget()).toBe(true);
+
+        // The control takes focus and the browser discards the native selection, so the session owns no current
+        // selection. That is the ordinary transition the retained target exists to survive: it is not an unrelated
+        // selection change, and invalidating here would break every pointer-operated formatting control.
+        fixture.setSelection(null);
+        expect(formatting.peekTarget().state).toBe('valid');
+        expect(formatting.toolbarSummary().selection).toBe('available');
+        expect(formatting.countersSummary().targetRejections).toBe(0);
+
+        const applied = formatting.format('bold', null);
+        expect(applied.ok).toBe(true);
+        expect(applied.action).toBe('setMarks');
+        expect(markCommand(fixture.dispatched[0]).selection.anchor.offset).toBe(0);
     });
 
     test('a document replacement retires the target without downgrading the request that follows it', () => {

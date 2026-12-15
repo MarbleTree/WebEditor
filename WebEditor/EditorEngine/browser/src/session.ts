@@ -1019,16 +1019,29 @@ export class EditorSession {
            // for it, so a session holding no current canonical selection carries no ownership evidence for this request
            // and cannot dispatch it. The command-target path above is the only route that may operate without an active
            // native selection, and only against this session's own revalidated record of that target.
-           const current = this.selection.currentSelection();
-           if (current === null) {
-               return this.transactionRefusal('selectionStale',
-                   'this intent carries no selection this session currently owns', empty, started);
+               const current = this.selection.currentSelection();
+               if (current === null) {
+                   return this.transactionRefusal('selectionStale',
+                       'this intent carries no selection this session currently owns', empty, started);
+               }
+               if (!sameSelection(current, pre)) {
+                   return this.transactionRefusal('selectionStale',
+                       'the selection this intent dispatches is not the selection this session currently owns', empty, started);
+               }
+               // F-P3-08 ownership lifecycle closure: what the two checks above establish is that this session *retains*
+               // this selection. Retention is generation-qualified, not native-qualified, so a native selection that has
+               // since been removed, moved outside the editor or replaced by another selection still reads as current until
+               // the `selectionchange` event for that change is delivered - and an intent must not mutate a range nobody is
+               // looking at in the meantime. The browser's selection is therefore re-derived through the same ownership gate
+               // and coordinate resolution a capture uses, and compared exactly with the selection this request dispatches.
+               // The command-target path above stays exempt: it is the independently attested route, and it is revalidated
+               // against this session's own record rather than against the native selection.
+               const native = this.selection.rederiveNativeSelection();
+               if (!native.ok || native.selection === null || !sameSelection(native.selection, pre)) {
+                   return this.transactionRefusal('selectionStale',
+                       'the selection this intent dispatches is no longer the selection the browser is showing', empty, started);
+               }
            }
-           if (!sameSelection(current, pre)) {
-               return this.transactionRefusal('selectionStale',
-                   'the selection this intent dispatches is not the selection this session currently owns', empty, started);
-           }
-       }
        // Contract §22.6 keeps the collapsed-selection formatting refusal in the dispatcher as a backstop, even when a
        // toolbar control should have disabled itself. The backstop is command-scoped rather than global: a collapsed
        // selection is the ordinary state for a caret insertion, so only a mark command is refused here.
