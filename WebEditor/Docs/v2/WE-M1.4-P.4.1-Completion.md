@@ -5,7 +5,7 @@ behaviour: the full inherited verification baseline is green, the canonical engi
 Playground browser suite has grown from 114 to 133 cases with no behavioural assertion removed or weakened. **Product-owner
 usability verification remains pending** — see §10 and §12.
 **Date:** 2026-12-16
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 recorded the delivery with Linux CI pending; 1.1 records the green runs 123 and 124 on both delivered heads)
 **Directive:** `milestones/WE-M1.4-P.4.1-Directive.md` revision 1.0, preserved verbatim by this checkpoint's WP0.
 **Prerequisite:** WE-M1.4-P.3 architectural acceptance at `9c349547c3b8ffa67baba07a5488a5a8edbba7d2` (Linux CI run 121).
 
@@ -16,7 +16,7 @@ usability verification remains pending** — see §10 and §12.
 | Baseline | `b2da4b7f4ed5aecb3c473fd2a8f0ec2ff9edd12a` — `master`, clean working tree, the head the directive names, recorded green by baseline Linux CI run 122 (`49459843098`) |
 | Baseline | `b2da4b7f4ed5aecb3c473fd2a8f0ec2ff9edd12a` — `master`, clean working tree, the head the directive names, recorded green by baseline Linux CI run 122 (`49459843098`) |
 | Implementation head | `dd56b44e35a8e7ce18357d6a89d49d8da8e644be` — the Playground page reorganisation, the four e2e harness adjustments and the new `layout.spec.ts`; **Linux CI run 123 (`49522352020`)** is green on it, recorded in §10 |
-| Documentation head | the following commit in the same push, containing the directive preserved verbatim, this record, the three screenshots and the four reconciled governance documents; its own run is confirmed green out-of-band rather than transcribed as a further entry, following the P.3 precedent |
+| Documentation head | `f4a017a8a1eb25692ca01628598be72d55465376` — the following commit in the same push, containing the directive preserved verbatim, this record, the three screenshots and the four reconciled governance documents; **Linux CI run 124 (`49524774090`)** is green on it, recorded in §10 |
 
 The baseline was re-verified before any edit: the tree was clean at `b2da4b7f…`, the canonical engine artifact already
 measured **389 556 bytes / SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the inherited
@@ -263,6 +263,10 @@ workflow *WE-M1 toolchain verification*, `ubuntu-24.04` attempt 1, started 2026-
 The *Playground browser integration tests* step runs the documented `npm run test:playground` command unchanged, so
 **D-P41-01 is confirmed a local environment constraint rather than a change in what was verified** — CI exercised the
 canonical runner, including its served-artifact identity check, on the delivered head.
+
+**The documentation head is green too:** run **124 (`49524774090`)** on `f4a017a8a1eb25692ca01628598be72d55465376`,
+`ubuntu-24.04` attempt 1, started 2026-12-15T11:01:21Z and completed **11:09:13Z** with conclusion **success**. Both heads
+of the delivery are therefore CI-verified; no further transcription follows, per the P.3 precedent.
 
 ## 11. Reused v1 presentation components
 
