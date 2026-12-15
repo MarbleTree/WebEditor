@@ -5,7 +5,7 @@ behaviour: the full inherited verification baseline is green, the canonical engi
 Playground browser suite has grown from 114 to 133 cases with no behavioural assertion removed or weakened. **Product-owner
 usability verification remains pending** — see §10 and §12.
 **Date:** 2026-12-16
-**Revision:** 1.1 (1.0 recorded the delivery with Linux CI pending; 1.1 records the green runs 123 and 124 on both delivered heads)
+**Revision:** 1.2 (1.0 recorded the delivery with Linux CI pending; 1.1 records the green runs 123 and 124 on both delivered heads; 1.2 corrects §14's reconciliation table to the final delivered revision numbers)
 **Directive:** `milestones/WE-M1.4-P.4.1-Directive.md` revision 1.0, preserved verbatim by this checkpoint's WP0.
 **Prerequisite:** WE-M1.4-P.3 architectural acceptance at `9c349547c3b8ffa67baba07a5488a5a8edbba7d2` (Linux CI run 121).
 
@@ -324,10 +324,10 @@ integration, DJSON schema changes. **P.4.2, P.4.3, M1.5, M1.6 and M2 are not sta
 |---|---:|---|
 | `milestones/WE-M1.4-P.4.1-Directive.md` | **new** | the directive preserved verbatim |
 | `WE-M1.4-P.4.1-Completion.md` | **new** | this record |
-| `ROADMAP.md` | **1.37 → 1.38** | the revision sentence and a new P-arc bullet for P.4.1. Historical statements that *"P.4 … remain unauthorized"* are **not rewritten** — the header paragraph is a running record and the new sentence supersedes them |
-| `migration-log-v2.md` | **1.44 → 1.45** | one appended entry; the log's own rule is that historical entries are never edited retroactively |
-| `milestones/WE-M1.4-P-VerificationPlan.md` | **1.16 → 1.17** | new **§18** recording the P.4.1 evidence: the preserved §17.12 gates, the unchanged artifact identities, the 19 new cases, the mechanical harness adjustments, and the placement disposition. The Playground browser figure a later P milestone must inherit becomes **133** |
-| `WE-TECHNICAL-DEBT.md` | **1.43 → 1.44** | new **§32** opening **TD-69** (no reusable icon asset) and recording that **TD-68 is re-measured but neither reopened nor credited to P.4.1** |
+| `ROADMAP.md` | **1.37 → 1.39** | the revision sentence and a new P-arc bullet for P.4.1 (1.38), then the Linux CI evidence for both delivered heads (1.39). Historical statements that *"P.4 … remain unauthorized"* are **not rewritten** — the header paragraph is a running record and the new sentences supersede them |
+| `migration-log-v2.md` | **1.44 → 1.47** | one appended entry (1.45), its CI-evidence completion (1.46) and the revision-reference correction (1.47); the log's own rule is that historical entries are never edited retroactively |
+| `milestones/WE-M1.4-P-VerificationPlan.md` | **1.16 → 1.18** | new **§18** recording the P.4.1 evidence — the preserved §17.12 gates, the unchanged artifact identities, the 19 new cases, the mechanical harness adjustments and the placement disposition — with **§18.6** carrying the CI evidence (1.18). The Playground browser figure a later P milestone must inherit becomes **133** |
+| `WE-TECHNICAL-DEBT.md` | **1.43 → 1.45** | new **§32** opening **TD-69** (no reusable icon asset) and recording that **TD-68 is re-measured but neither reopened nor credited to P.4.1** (1.44), then the CI evidence paragraph (1.45) |
 | `milestones/WE-M1.4-P.4.1-Directive.md`, `WE-M1.4-P.3-Completion.md`, `WE-M1.4-P-InteractionContract.md`, `WE-FUNCTIONAL-PARITY.md` | untouched | P.4.1 changes no interaction contract clause, no P.3 record and no parity row — no new canonical capability was introduced |
 
 **No capability row moves in `WE-FUNCTIONAL-PARITY.md`**: the milestone reorganizes existing P.3 capabilities and adds none.
