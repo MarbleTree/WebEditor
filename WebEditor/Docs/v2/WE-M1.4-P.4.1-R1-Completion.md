@@ -1,12 +1,12 @@
 # WE-M1.4-P.4.1-R1 — Document Management and UI Refinement: completion record
 
-**Status:** **implementation complete and fully verified locally; the delivered head's Linux CI evidence is recorded in §18.** The two product-owner
+**Status:** **implementation complete, fully verified locally and Linux CI green on the delivery head** `bccd8163ed712ebc1b230685125e2912c39f3f7f` **(run 127, `49654652171`)**, recorded in §18. The two product-owner
 items this refinement authorizes are resolved: the Playground has **one Open control that is the browser's own file picker**,
 and it **attaches in the editing state** with the on/off controls moved into developer tools. The accepted P.3 architecture
 and the accepted P.4.1 layout are preserved unchanged; the inherited verification baseline is green and the Playground browser
 suite has grown from **133 to 143** cases with no behavioural assertion removed or weakened.
 **Date:** 2026-12-16
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 recorded the delivery with Linux CI pending on the delivery head; **1.1 records the green run 127 (`49654652171`) on the delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` in §18**)
 **Directive:** `milestones/WE-M1.4-P.4.1-R1-Directive.md` revision 1.0, preserved verbatim by this delivery.
 **Prerequisite:** WE-M1.4-P.3 architectural acceptance, and WE-M1.4-P.4.1 delivered and Linux CI green at runs 123 and 124.
 
@@ -15,7 +15,8 @@ suite has grown from **133 to 143** cases with no behavioural assertion removed 
 | Role | Commit |
 |---|---|
 | Baseline | `116dc81a9cc544874dab681f027deef4a9b7c47f` — `master`, clean working tree, the head the directive names, recorded green by baseline Linux CI run 126 (`49528700417`) |
-| Delivery head | the single commit this record is delivered in — the Playground browser layer, the Razor panel, the .NET panel test, the four e2e specs, the two screenshots, this record, the preserved directive and the four reconciled governance documents; **Linux CI on it is recorded in §18** |
+| Delivery head | **`bccd8163ed712ebc1b230685125e2912c39f3f7f`** — the single commit carrying the Playground browser layer, the Razor panel, the .NET panel test, the four e2e specs, the two screenshots, this record, the preserved directive and the four reconciled governance documents; **Linux CI is green on it**, recorded in §18 |
+| CI-evidence commit | this record's revision 1.1, which appends §18 and updates the four registers' CI statements; it changes no source, artifact, allowance or bound |
 
 The baseline was re-verified before any edit: the tree was clean at `116dc81a…`, the canonical engine artifact already
 measured **389 556 bytes / SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the inherited
@@ -345,10 +346,10 @@ presentation and document management only.
 | `milestones/WE-M1.4-P.4.1-R1-Directive.md` | **new** | the directive preserved verbatim |
 | `WE-M1.4-P.4.1-R1-Completion.md` | **new** | this record |
 | `WE-M1.4-P.4.1-Completion.md` | **1.2 → 1.3** | **F-P41-03 (WP4)**: the duplicated baseline row removed, the report date corrected to 2026-12-15, the two statements that still described Linux CI as pending reconciled with the completed verification, the §4 layout dimensions reconciled to the implemented CSS (surface `padding: 14px`; stage `min-height: 340px`, `padding: 22px 26px`, `max-width: 74em`; and the `@media (max-width: 900px)` values), the §12 launch command corrected to `--launch-profile http`, supersede notes added where R1 changes §5/§7/§12, and a new **§15** recording all five product-owner observations with dispositions and the architectural-versus-product-owner acceptance distinction |
-| `ROADMAP.md` | **1.39 → 1.40** | a new P-arc bullet for **WE-M1.4-P.4.1-R1** and the revision sentence, including the product-owner-approved follow-ups |
-| `migration-log-v2.md` | **1.47 → 1.48** | one appended entry for R1, with its own CI-evidence bullet |
-| `milestones/WE-M1.4-P-VerificationPlan.md` | **1.18 → 1.19** | new **§19** recording the R1 evidence: the preserved §17.12 gates, the changed Playground artifact identity and its justification, the 10 new cases, the mechanical adjustments, and the Playground browser figure a later P milestone must inherit, which becomes **143** |
-| `WE-TECHNICAL-DEBT.md` | **1.45 → 1.46** | new **§33**: no new debt item, with the R1 dispositions and the P.4.2a / P.4.2b / DJSON interoperability deferrals recorded as deferred capability rather than debt |
+| `ROADMAP.md` | **1.39 → 1.41** | a new P-arc bullet for **WE-M1.4-P.4.1-R1** and the revision sentence, including the product-owner-approved follow-ups; **revision 1.41 adds only the delivery-head CI evidence** |
+| `migration-log-v2.md` | **1.47 → 1.49** | one appended entry for R1, with its own CI-evidence bullet |
+| `milestones/WE-M1.4-P-VerificationPlan.md` | **1.18 → 1.20** | new **§19** recording the R1 evidence: the preserved §17.12 gates, the changed Playground artifact identity and its justification, the 10 new cases, the mechanical adjustments, and the Playground browser figure a later P milestone must inherit, which becomes **143**; **§19.6 carries the delivery-head CI evidence at revision 1.20** |
+| `WE-TECHNICAL-DEBT.md` | **1.45 → 1.47** | new **§33**: no new debt item, with the R1 dispositions and the P.4.2a / P.4.2b / DJSON interoperability deferrals recorded as deferred capability rather than debt |
 | `WE-M1.4-P.3-Completion.md`, `milestones/WE-M1.4-P-InteractionContract.md`, `WE-FUNCTIONAL-PARITY.md` | untouched | R1 changes no interaction-contract clause, no P.3 record and no parity row — no new canonical capability was introduced |
 
 **No capability row moves in `WE-FUNCTIONAL-PARITY.md`**: the refinement reorganizes existing P.3 and P.4.1 capabilities and
@@ -366,10 +367,35 @@ No blocker required architectural guidance.
 
 ## 17. Governance
 
-**WE-M1.4-P.4.1-R1 is delivered and locally verified.** **Linux CI on the delivery head is observed after the push; the
-evidence is recorded in §18 by revision 1.1 of this record.** **Architectural acceptance and product-owner usability
+**WE-M1.4-P.4.1-R1 is delivered, locally verified and Linux CI green on the delivery head** `bccd8163ed712ebc1b230685125e2912c39f3f7f`
+**(run 127, `49654652171`)**, recorded in §18. **Architectural acceptance and product-owner usability
 acceptance remain distinct gates:** P.3 stays architecturally accepted, P.4.1 and R1 are delivered and CI-verified, and
 **product-owner usability verification of the R1 Playground is what gates this refinement's acceptance.**
 
 **P.4.2a, P.4.2b, DJSON formatting interoperability, P.4.3, M1.5, M1.6 and M2 are not started** and require separate
 implementation directives.
+
+## 18. Linux CI evidence
+
+**Workflow:** *WE-M1 toolchain verification* (`.github/workflows/we-m1-toolchain.yml`), runner **`ubuntu-24.04`**, attempt 1.
+
+| Head | Run | Result |
+|---|---|---|
+| Baseline `116dc81a9cc544874dab681f027deef4a9b7c47f` | **126** (`49528700417`) | **success** — started 2026-12-15T11:23:25Z, completed **11:31:55Z**; the run the directive names as the inherited green baseline |
+| Delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` | **127** (`49654652171`) | **success** — started 2026-12-15T21:42:50Z, completed **21:50:20Z** |
+
+**Run 127 step evidence.** In the `engine` job, *TypeScript strict type check*, *Editor engine build (publishes the Blazor
+asset)*, *Verify upstream fixture provenance*, *Vitest unit tests*, *Playwright browser smoke tests* and *Live Blazor host
+browser interop test* are all **success** (job complete 21:44:58Z). In the `host` job, *Publish the development-only browser
+and Playground artifacts*, *Build .NET host with the development tooling enabled*, *.NET tests (xUnit, bUnit, Blazor JS interop)*
+(21:46:05 → 21:46:24), **Playground browser integration tests** (21:46:55 → **21:50:15**) and **Default-production isolation
+(WE-M1.4-P.1, WP1, Q-P04, TD-67)** (→ 21:50:17) are all **success**, and the job completed **21:50:19Z**.
+
+**Why this confirms the local result rather than merely matching it.** The *Playground browser integration tests* step invokes
+the documented `npm run test:playground` runner unchanged, and the *Default-production isolation* step is the same check that
+proves TD-67 closed, so **D-R1-01 and D-R1-02 — the alternate build output and the port-5191 host — are confirmed local
+environment constraints rather than a change in what CI verified.** The *Publish the development-only browser and Playground
+artifacts* step is also the step that would have failed had the Playground artifact change leaked into the production asset root.
+
+**No measure was inherited here:** run 127 is the delivery head's own execution, and the baseline run 126 is cited as the run
+the directive names, not as evidence for this delivery.

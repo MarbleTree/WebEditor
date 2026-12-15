@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.46 | Date: 2026-12-16 | Scope: WebEditor v2
+Revision: 1.47 | Date: 2026-12-16 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -671,7 +671,7 @@ layout); re-measuring it here would add cost without adding evidence, and the §
 **TD-67 remains closed** on the default-production isolation evidence, which was **re-run rather than inherited** at this head
 (`/playground` and the three development modules HTTP 404 while `/js/engine/index.mjs` is served unchanged).
 
-**Governance.** **WE-M1.4-P.4.1-R1 is delivered and locally verified, with the baseline head `116dc81a9cc544874dab681f027deef4a9b7c47f`
+**Governance.** **WE-M1.4-P.4.1-R1 is delivered, locally verified and Linux CI green on the delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` at run 127 (`49654652171`), with the baseline head `116dc81a9cc544874dab681f027deef4a9b7c47f`
 confirmed green by Linux CI run 126 (`49528700417`), and awaiting product-owner usability verification.** **P.4.2a, P.4.2b,
 the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.** **TD-42, TD-52, TD-62,
 TD-63, TD-65, TD-66 and TD-69 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are
