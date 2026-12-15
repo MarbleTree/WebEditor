@@ -7,13 +7,13 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.10 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+**Revision:** 1.11 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
 status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
 at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR; 1.7 records the WE-M1.4-P.2c
 implementation status at the end of this ADR; 1.8 records the WE-M1.4-P.2c-R1 status at the end of this ADR, which supersedes
 CP0's per-operation verification memo and P.2c's single-slot memo; 1.9 records the formal architectural acceptance of P.2c
 and P.2c-R1 at the end of this ADR, which turns R1's pending-review governance note into an accepted one and records the four
-findings P.3 planning must carry; 1.10 records the WE-M1.4-P.3 implementation status at the end of this ADR, which closes findings F-P3-01 and F-P3-02 in this ADR terms and makes mutation dispatch, clipboard and identity authorship actual rather than proposed)
+findings P.3 planning must carry; 1.10 records the WE-M1.4-P.3 implementation status at the end of this ADR, which closes findings F-P3-01 and F-P3-02 in this ADR terms and makes mutation dispatch, clipboard and identity authorship actual rather than proposed; 1.11 records the formal architectural acceptance of P.3 at the end of this ADR, which turns the pending-review governance note into an accepted one and records the distinction between architectural acceptance and product-owner usability acceptance)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -476,3 +476,21 @@ here because it is a session-lifecycle matter, not an interaction detail.
 review and product-owner usability verification rather than accepted in advance. **P.4, WE-M1.5, WE-M1.6 and M2 remain
 unauthorized.** The canonical engine artifact is unchanged at 389 556 bytes, SHA-256
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
+
+### Status after WE-M1.4-P.3 acceptance (2026-12-14)
+
+The owner accepted WE-M1.4-P.3 and its subsequent corrections at repository head `9c349547c3b8ffa67baba07a5488a5a8edbba7d2`
+on Linux CI run **121 (`49442362391`)**, with the implementation closure at `f9ad12fc9897076d128511615621841f0722d575`. All
+ten review findings **F-P3-01 … F-P3-10** are closed and **no further corrective milestone is required**.
+
+**The decision is unchanged.** AD-P01 … AD-P08 stand as written, and the acceptance confirms the browser-layer mechanisms this
+ADR records — projection integrity checked before dispatch, the consumed command-target record as the sole attested route that
+may operate without an active native selection, and synchronous native-selection proof before an ordinary transaction — are the
+shape the ADR intends rather than an interaction-layer accident. **No source change was requested by the acceptance, and none
+was made.**
+
+**Governance after acceptance.** WE-M1.4-P.3 is **architecturally accepted**; **product-owner usability verification of the
+Playground remains pending**, and that verification — not architectural review — is what gates **P.4**. **WE-M1.4-P.4, WE-M1.5,
+WE-M1.6 and M2 remain unauthorized.** The canonical engine artifact remains **389 556 bytes
+`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the requirement that a future milestone define the
+interoperability of simultaneous foreground colour and highlighting remains open.

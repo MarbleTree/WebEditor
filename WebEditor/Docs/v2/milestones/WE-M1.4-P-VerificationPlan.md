@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.13 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head**)
+**Revision:** 1.16 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -1163,3 +1163,22 @@ steps and the `host` job's .NET tests, **Playground browser integration tests** 
 **Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** steps green. **Authorization is unchanged by §17.11:**
 P.3 remains submitted for final architectural closure and product-owner usability verification, and **P.4, WE-M1.5,
 WE-M1.6 and M2 remain unauthorized.**
+
+### 17.12 Acceptance — the §17.11 baseline becomes the accepted baseline
+
+The owner accepted P.3 at repository head `9c349547c3b8ffa67baba07a5488a5a8edbba7d2` on Linux CI run **121
+(`49442362391`)**, with the implementation closure at `f9ad12fc9897076d128511615621841f0722d575`. **No verification case is
+added, removed or weakened** by the acceptance, and no measure is re-run: no artifact changed, so the §17.11 figures are
+adopted as the **accepted baseline** — **2 653** unit tests across **111** files, **130** .NET tests, **53** pinned upstream
+fixtures, **4** engine browser tests, **9** live Blazor integration tests, **114** Playground browser tests, Linux CI green,
+shared runtime identity confirmed, default-production isolation confirmed, and the artifact identities engine
+**389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, browser runtime
+**164 036 bytes `baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5`** and Playground runtime
+**46 935 bytes `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`**.
+
+Any later milestone must **inherit** these gates rather than re-derive them, and must **re-run** rather than inherit the
+evidence wherever its own artifact changes. **Architectural acceptance is not product acceptance:** the owner's usability
+verification of the Playground remains pending, and **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized** until that verification
+and the next implementation directive are issued. The §17.10 requirement that a future milestone define the interoperability of
+simultaneous foreground colour and highlighting remains open and unmet.
+

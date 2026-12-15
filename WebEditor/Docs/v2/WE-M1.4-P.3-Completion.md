@@ -1,8 +1,10 @@
 # WE-M1.4-P.3 — Interactive Editing and Basic Formatting: completion record
 
-**Status:** **implementation complete and verified; submitted for architectural review and product-owner usability
-verification.** No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7 proceeded as the
-directive directed and **no architectural checkpoint was created** (directive §2.4).
+**Status:** **implementation complete, verified and architecturally accepted** at repository head
+`9c349547c3b8ffa67baba07a5488a5a8edbba7d2` on Linux CI run **121 (`49442362391`)**, with all ten review findings
+**F-P3-01 … F-P3-10** closed and **no further corrective milestone required**; **product-owner usability verification
+remains pending** — see §23. No canonical capability gap and no contract conflict blocked implementation, so WP1–WP7
+proceeded as the directive directed and **no architectural checkpoint was created** (directive §2.4).
 **Date:** 2026-12-14
 **Revision:** 1.6 — revision 1.0 was written before the delivery was pushed; revision 1.1 records the two Linux CI
 failures on the delivered head, the verification-harness corrections that close them, and the green run, in §18; revision 1.2
@@ -10,7 +12,9 @@ records the owner's acceptance of those corrections and the architectural-review
 records, in §19, the candidate sites for the two findings that remain open pending the review directive; revision 1.4 records
 the final architectural correction directive and the four findings it closes, in §20; revision 1.5 records the final review
 confirmation and the three properties it asked to be proved at source level, in §21; revision 1.6 records the ownership
-lifecycle closure directive and the two properties it asks to be proved at source level, in §22.
+lifecycle closure directive and the two properties it asks to be proved at source level, in §22; revision 1.7 records
+the architectural acceptance of P.3 at head `9c349547c3b8ffa67baba07a5488a5a8edbba7d2`, the closure of all ten findings and
+the distinction between architectural acceptance and product-owner usability acceptance, in §23.
 **Directive:** `milestones/WE-M1.4-P.3-Directive.md` revision 1.0, preserved verbatim in the repository by this checkpoint's
 WP0.
 **Plan:** `WE-M1.4-P.3-ImplementationPlan.md` revision 1.0.
@@ -1223,3 +1227,33 @@ boolean, and the native proof allocates a result it discards. **TD-67 remains cl
 evidence, re-verified because the shared browser artifact grew again. **WE-M1.4-P.3 formal acceptance remains pending** on
 final architectural closure and product-owner usability verification; **WE-M1.4-P.4, WE-M1.5, WE-M1.6 and M2 remain
 unauthorized.**
+
+## 23. Architectural acceptance
+
+The owner accepted the P.3 implementation and its subsequent corrections. The acceptance instruction is preserved verbatim
+in [`milestones/WE-M1.4-P.3-Acceptance.md`](milestones/WE-M1.4-P.3-Acceptance.md).
+
+| Item | Value |
+| --- | --- |
+| Accepted repository head | `9c349547c3b8ffa67baba07a5488a5a8edbba7d2` |
+| Implementation closure commit | `f9ad12fc9897076d128511615621841f0722d575` |
+| Verified Linux CI | run **121** (`49442362391`), successful |
+| Findings closed | **F-P3-01 … F-P3-10**, all ten |
+| Further corrective milestone | **none required** |
+
+The ownership lifecycle closure is accepted in full: non-consuming toolbar-state inspection, stale command-target refusal,
+same-generation selection supersession, preservation of expected toolbar focus transitions, synchronous native-selection
+verification before ordinary transaction dispatch, independently attested toolbar command-target authorization, and
+projection-integrity verification before canonical mutation.
+
+**Architectural acceptance is not product acceptance.** The owner's usability verification of the Playground — whether the
+editing experience is genuinely usable for its intended development purpose — remains **pending**, and **P.4 remains
+unauthorized** until that verification and the next implementation directive are issued. WE-M1.5, WE-M1.6 and M2 likewise
+remain unauthorized.
+
+**No source change was requested by the acceptance instruction, and none was made** — the acceptance checkpoint touches
+documentation only. The limitations in §14 (L-P3-01 … L-P3-07), the inherited limitations L-P2c-03 and L-P2c-06, the history
+boundary, the non-support of native `formatText*`/`insertLink` input, the layout scope and hyperlink inertness in the editor
+are all **preserved as accepted limitations**, and the colour-plus-highlight interoperability requirement recorded in §21.1
+remains open for a future milestone.
+
