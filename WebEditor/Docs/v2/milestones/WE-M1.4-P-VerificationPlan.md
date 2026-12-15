@@ -1156,5 +1156,10 @@ The full chain was re-run at the resulting head rather than inherited: `npm run 
 byte-identical to the artifact on disk — engine `ab2cf4e5…`, browser `baeb99bd…`, playground `757511bc…`) and
 `npm run test:production-isolation` (404 on `/playground`, `/engine-interop`, `/js/browser`, `/js/playground` and
 `/js/engine-interop/verification.mjs`, engine served 200). `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` reports
-130 passed. **Authorization is unchanged by §17.11:** P.3 remains submitted for final architectural closure and product-owner
-usability verification, and **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+130 passed. **Linux CI** is green on both pushed heads: run **119 (`49440325526`)** on the source head
+**`f9ad12fc9897076d128511615621841f0722d575`** and run **120 (`49440612278`)** on the documentation head
+**`0b7c904882eb332369df41ee3c3a68e7f784b839`**, both on `ubuntu-24.04` attempt 1, with the `engine` job's unit and browser
+steps and the `host` job's .NET tests, **Playground browser integration tests** and
+**Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** steps green. **Authorization is unchanged by §17.11:**
+P.3 remains submitted for final architectural closure and product-owner usability verification, and **P.4, WE-M1.5,
+WE-M1.6 and M2 remain unauthorized.**

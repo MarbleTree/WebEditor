@@ -1204,8 +1204,13 @@ and the artifact identities after this section are:
 | `wwwroot/js/playground/index.mjs` | **46 935 bytes `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404`** — unchanged, because no Playground source changed |
 
 Shared browser-module runtime identity was re-verified on the served page rather than inherited: the Playground artifact still
-imports the browser layer exactly once and carries no browser-layer payload. Linux CI is recorded in the migration log entry
-for this delivery, since the run belongs to the pushed head rather than to the source commit above.
+imports the browser layer exactly once and carries no browser-layer payload. **Linux CI** confirms both pushed heads on
+`ubuntu-24.04`, attempt 1: run **119 (`49440325526`)** on the source head **`f9ad12fc9897076d128511615621841f0722d575`**
+(started 2026-12-15T01:40:50Z, completed 01:47:02Z) and run **120 (`49440612278`)** on this record's head
+**`0b7c904882eb332369df41ee3c3a68e7f784b839`** (started 01:42:53Z, completed 01:49:45Z) are both **success**, with the
+`engine` job's strict type check, fixture provenance, Vitest unit tests, Playwright smoke tests and live Blazor interop
+steps green, and the `host` job's .NET tests, **Playground browser integration tests** and
+**Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** steps green.
 
 ### 22.4 Governance
 
