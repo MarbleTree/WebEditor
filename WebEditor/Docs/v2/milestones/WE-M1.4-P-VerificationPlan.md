@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.16 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**)
+**Revision:** 1.16 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**)
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -1181,4 +1181,89 @@ evidence wherever its own artifact changes. **Architectural acceptance is not pr
 verification of the Playground remains pending, and **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized** until that verification
 and the next implementation directive are issued. The §17.10 requirement that a future milestone define the interoperability of
 simultaneous foreground colour and highlighting remains open and unmet.
+
+## 18. WE-M1.4-P.4.1 Playground organization and editing UI evidence (2026-12-16)
+
+**Baseline:** `b2da4b7f4ed5aecb3c473fd2a8f0ec2ff9edd12a`, whose Linux CI run **122 (`49459843098`)** is the inherited green
+baseline. **Scope:** presentation and control organization only — the directive authorizes no new canonical editing capability,
+no engine change, no DJSON change and no production v1 change.
+
+### 18.1 The accepted §17.12 baseline is preserved, not re-derived
+
+Every gate the §17.12 acceptance adopted is **re-run** rather than inherited, because this milestone changes Razor markup and
+e2e specs — files that are part of the measured surface — and the plan's own rule is that a milestone re-runs wherever its own
+artifact changes:
+
+| Gate | Result at the P.4.1 head |
+|---|---|
+| TypeScript unit tests | **2 653 across 111 files**, exit 0 — unchanged |
+| .NET tests | **130**, exit 0 — unchanged |
+| Pinned upstream fixtures | **53** (19 accept, 34 refuse) with `PROVENANCE.json` hashes verified — unchanged |
+| Engine browser tests | **4**, exit 0 — unchanged |
+| Live Blazor integration tests | **9**, exit 0 — unchanged |
+| Playground browser tests | **133** — the inherited **114** all green, **19** new cases added, **none removed or weakened** |
+| Strict type check | `npm run typecheck` exit 0 |
+| Default-production isolation | exit 0 — `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` HTTP 404 while `/js/engine/index.mjs` is served |
+| Served artifact identity | engine, browser and Playground served bytes identical to the on-disk published artifacts |
+
+### 18.2 Artifact identity — nothing in the canonical or shared layer moved
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` |
+| `wwwroot/js/browser/index.mjs` | **164 036** | `baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5` |
+| `wwwroot/js/playground/index.mjs` | **46 935** | `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404` |
+| `wwwroot/js/engine-interop/verification.mjs` | **14 568** | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` |
+
+All four are **byte-identical to the §17.12 accepted baseline**. The engine identity is the value the directive requires
+(**389 556 bytes**, `ab2cf4e5…57c2d`), and shared browser-module runtime identity and default-production isolation are
+re-confirmed rather than asserted from history. This is the expected result: the milestone touched only Razor presentation
+markup and e2e specs, and the Playground module's published bytes are produced from the browser layer's unchanged exports.
+
+### 18.3 New verification cases (`e2e/playground/layout.spec.ts`, 19)
+
+The directive requires focused regression coverage for projection containment, toolbar interaction, developer-panel isolation,
+responsive layout and any confirmed placement or focus defect. Each case is listed against the property it proves:
+
+| Property | Cases |
+|---|---|
+| **Projection containment** | the editing surface contains the projected document box; the canonical-JSON textarea is **not** inside the editing surface; the developer panel is **not** inside the editing surface; a caret placed by a real click lands inside the surface; an empty paragraph remains clickable inside the surface |
+| **Region order and compactness** | the six regions appear in the directive's order; the header is compact and carries the development-only indicator; the status bar is one line |
+| **Toolbar interaction** | every formatting control carries an accessible name and a tooltip; the disabled future controls carry **no** `data-command`; a real mouse press of a formatting control preserves the in-editor selection; the state chips are refreshed only from the browser layer's report and read `unavailable` at a caret even with a formatted run on screen, proving the readout is **not** DOM-derived |
+| **Developer-panel isolation** | the panel is closed by default; opening it does not move the caret or change the document; pressing a developer control leaves the canonical document text unchanged; closing it restores the pre-open document and selection state |
+| **Responsive layout** | at 1440, 1100 and 720 px the editing surface remains inside the page, remains wider than tall, and the document box stays inside the surface box |
+| **Confirmed placement defect** | the editing surface is a real painted region with a distinct background, padding and a minimum height, and the projected document box sits inside it — the exact symptom the product owner reported |
+
+### 18.4 Mechanical adjustments to inherited cases — no assertion weakened
+
+Twenty-nine inherited Playground cases pressed controls that are now inside the closed-by-default developer panel. They are
+corrected by opening the panel first through a shared `openDeveloperTools(page)` helper in each affected `beforeEach`, which
+preserves the original `fill()`/`click()` interaction and the original assertion. One case asserted a hard-coded
+`http://localhost:5190/` origin prefix; it now derives the origin from `PAGE_URL`, which is **strictly stronger** — it asserts
+the resource URL belongs to whatever origin actually served the page rather than to a literal. No behavioural assertion was
+removed, relaxed or replaced with a weaker one.
+
+### 18.5 Placement investigation disposition
+
+The reported "document content appears in an unexpected location" symptom is **closed as a presentation defect**, not deferred
+and not masked. At the baseline head, `.we-playground-stage` has **no CSS rule anywhere in the repository** — not in the page's
+own `<style>` block, not in `wwwroot/app.css`, not in `wwwroot/css/editor.css` — so the projection host painted no box and
+measured **x282 y336 w1134 h137**, identical to the projected `div.we-flow` box, while the canonical-JSON textarea
+(`#we-playground-open`, **x470 y699 w181 h150**) was the only visually boxed element on the page. Projection attachment,
+focus behaviour and layout widening were each measured and **ruled out**; **no genuine browser interaction defect was found**, and
+no CSS was added to mask a caret or focus problem. After the change the stage measures **x297 y334 w1104 h340** with the flow
+inset at **x324 y357 w1050**. **TD-68 is re-measured but neither reopened nor credited to P.4.1**: the empty-paragraph caret
+affordance measures **8 × 19 px** and is hit-testable at **both** the baseline and the P.4.1 layout, and was resolved by
+**WE-M1.4-P.2c-R1 R1-06**.
+
+### 18.6 Governance
+
+**WE-M1.4-P.4.1 is delivered, locally verified and Linux CI green on the delivered implementation head**
+**`dd56b44e35a8e7ce18357d6a89d49d8da8e644be`** at run **123 (`49522352020`)** — `ubuntu-24.04` attempt 1, conclusion
+**success**, with the `host` job's **Playground browser integration tests** and **Default-production isolation (WE-M1.4-P.1,
+WP1, Q-P04, TD-67)** steps green. Because that step invokes the documented `npm run test:playground` runner unchanged, the
+local port-5191 workaround in §18.4's harness note did not change what CI verified. The §17.12 accepted baseline remains the
+baseline this milestone inherits; the Playground browser figure a later P milestone must inherit becomes **133**.
+**Product-owner usability verification remains pending**, and **WE-M1.4-P.4.2, WE-M1.4-P.4.3, WE-M1.5, WE-M1.6 and M2 remain
+unauthorized**; the §17.10 colour-plus-highlight interoperability requirement remains open and unmet.
 
