@@ -5,7 +5,7 @@ editing layer, the canonical engine is byte-identical to the accepted baseline, 
 canonical document mutation, resource use is explicitly bounded, and the complete inherited regression baseline is
 satisfied. **Product-owner usability verification remains a separate gate and is pending.**
 **Date:** 2026-12-16
-**Revision:** 1.1 (1.0 is the delivery record; **1.1 records the corrected head's green Linux CI run 134**, following the P.4.1 and R1 precedent of appending CI evidence to the same record rather than transcribing a further one)
+**Revision:** 1.2 (1.0 is the delivery record; **1.1 records the corrected head's green Linux CI run 134**; **1.2 records run 135, green on the CI-evidence head**, following the P.4.1 and R1 precedent of appending CI evidence to the same record rather than transcribing a further one)
 **Directive:** `milestones/WE-M1.4-P.4.2a-Directive.md`, revision 1.0, preserved verbatim by this milestone.
 **Contract:** `milestones/WE-M1.4-P.4.2a-NavigationContract.md` revision 1.0, with the normative amendments recorded in
 `milestones/WE-M1.4-P-InteractionContract.md` §27.
@@ -17,7 +17,7 @@ satisfied. **Product-owner usability verification remains a separate gate and is
 | Baseline | `b826eece79c3aa3322621d829f81be60536d7e1d` | The accepted P.3 / P.4.1-R1 closure head named by the directive; Linux CI run **132 (`49691327745`)** successful |
 | Implementation head | `6a50bac77980da0681b99783eaf15a6ac571b5c5` | Source, tests, the preserved directive, the navigation contract and the register reconciliations; Linux CI run **133 (`49850545023`)** concluded **failure** on a test fixture guard, analysed in §21 |
 | Corrected and documentation head | `2b6de942f2c5dcc3ed3c140cabfa14065bb72476` | Lengthens the CJK soft-wrap fixture, carries this completion record and the migration-log entry, and corrects the record dates from 2026-12-19 to the actual delivery date 2026-12-16; Linux CI run **134 (`49863446507`)** **successful** |
-| CI-evidence head | this commit | Documentation-only: records run 134's step evidence. Its own run is named here rather than transcribed, following the precedent that a record does not start an endless transcription sequence |
+| CI-evidence head | `5244b251d00bf3aa123f07d16af824ecdce2c15e` | Documentation-only: records run 134's step evidence; Linux CI run **135 (`49870666720`)** is **successful** on it |
 
 No file outside `WebEditor/EditorEngine/**` and `WebEditor/Docs/v2/**` changed. `WebEditor/wwwroot/**` is git-ignored;
 the served artifacts are published by `npm run publish:playground` and their identities are recorded in §14.
@@ -427,9 +427,9 @@ started.
 | `milestones/WE-M1.4-P-VerificationPlan.md` | 1.22 → 1.23 | new **§20** with the gate table, artifact table, cross-browser coverage, navigation coverage, independence evidence, the measured workload table and the Linux CI evidence; the inheritable figures are restated as 185 / 2 718 / 112 |
 | `WE-FUNCTIONAL-PARITY.md` | 1.0 → 1.1 | the visual-line / vertical / word navigation row moves from "refused by name, target P.4" to the delivered P.4.2a state, with the remaining gaps named |
 | `WE-TECHNICAL-DEBT.md` | 1.49 → 1.51 | new **§35** with **TD-70** and **TD-71**, the rule-6 statement that the deferred navigation capabilities are not debt, and the disposition of every inherited item; revision 1.51 adds the observed Razor-markup masking evidence to TD-71 |
-| `ROADMAP.md` | 1.43 → 1.44 | the P.4.2a bullet: authorized, implemented and verified, pending product-owner usability verification |
+| `ROADMAP.md` | 1.43 → 1.45 | the P.4.2a bullet: authorized, implemented and verified, pending product-owner usability verification; revision 1.45 adds only the P.4.2a Linux CI evidence |
 | `ARCHITECTURE.md` | 1.1 → 1.2 | a navigation paragraph fixing the boundary: navigation is browser-layer, never canonical, and refuses rather than fabricates |
-| `migration-log-v2.md` | 1.51 → 1.52 | the P.4.2a entry, appended by the documentation head; this CI-evidence head adds the run 133 failure and the run 134 conclusion to that entry's Linux CI bullet |
+| `migration-log-v2.md` | 1.51 → 1.53 | the P.4.2a entry, appended by the documentation head; this CI-evidence head adds the run 133 failure and the run 134 and run 135 conclusions to that entry's Linux CI bullet |
 
 **Date correction.** The P.4.2a records were first written with the date 2026-12-19, which is not the delivery date. They
 are corrected to **2026-12-16** by the documentation head `2b6de942f2c5dcc3ed3c140cabfa14065bb72476`, following the
@@ -483,4 +483,6 @@ Head **`2b6de942f2c5dcc3ed3c140cabfa14065bb72476`**, workflow **WE-M1 toolchain 
 
 The step that failed on run 133 — **Playground browser integration tests** — is green on run 134, and **Default-production isolation** therefore ran rather than being skipped: the log closes it with `the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the accepted engine asset`, with `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` each served **404** and `/js/engine/index.mjs` served **200**.
 
-The baseline run **132 (`49691327745`)** named by the directive is confirmed green. This record's own head is a documentation-only CI-evidence head; its run is named in §1 rather than transcribed, following the precedent that a record does not start an endless transcription sequence.
+The baseline run **132 (`49691327745`)** named by the directive is confirmed green.
+
+**Run 135 (`49870666720`) — the CI-evidence head `5244b251d00bf3aa123f07d16af824ecdce2c15e` — is also green.** Workflow **WE-M1 toolchain verification**, `master` push event, attempt 1, runner **ubuntu-24.04**, started **2026-12-16T18:21:07Z**, completed **2026-12-16T18:29:24Z**, conclusion **success**. The `engine` job is green end to end, and the `host` job is green end to end including **Playground browser integration tests** (18:24:05 → 18:29:18) and **Default-production isolation** (→ 18:29:21). The repository head therefore carries green CI. The documentation-only follow-up that adds this paragraph is not itself transcribed, following the precedent that a record does not start an endless transcription sequence.
