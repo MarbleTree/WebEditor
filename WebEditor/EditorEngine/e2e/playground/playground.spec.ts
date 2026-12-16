@@ -280,7 +280,9 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
         // option is the neutral placeholder the page shows when no sample choice is pending (F-P41R1-02).
         const names = await page.locator('#we-playground-sample option')
             .evaluateAll((options: HTMLOptionElement[]) => options.map((option) => option.getAttribute('value') ?? ''));
-        expect(names).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        // P.4.2a adds the `navigation-verification` sample; the list is an inventory, so it grows by that one name and
+        // every sample in it is still loaded and opened below.
+        expect(names).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content', 'navigation-verification']);
 
         for (const name of names.filter((option) => option !== '')) {
             const result = await loadSample(page, name);
@@ -1923,9 +1925,9 @@ test.describe('WE-M1.4-P.4.1-R1 document management toolbar', () => {
     test('every sample document is reachable through the sample selector (WP3)', async ({ page }) => {
         const options = await page.evaluate((selector: string) => Array.from(document.querySelectorAll(selector + ' option'))
             .map((option) => option.getAttribute('value') ?? ''), SAMPLE_SELECT);
-        // The first entry is the neutral placeholder the dropdown shows when no sample is in force; the five samples follow
-        // it in the order the page publishes them.
-        expect(options).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        // The first entry is the neutral placeholder the dropdown shows when no sample is in force; the samples follow
+        // it in the order the page publishes them. P.4.2a adds `navigation-verification` to that published order.
+        expect(options).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content', 'navigation-verification']);
 
         for (const name of options.filter((option) => option !== '')) {
             const envelope = await loadSample(page, name);
@@ -1965,7 +1967,10 @@ test.describe('WE-M1.4-P.4.1-R1 document management toolbar', () => {
         // be mistaken for document content or become a command target.
         expect(counts.controls).toBeGreaterThan(0);
         expect(counts.editModes).toBe(2);
-        expect(counts.sampleOptions).toBe(6);
+        // P.4.2a adds the 'navigation-verification' sample, so the dropdown now carries its neutral placeholder plus
+        // seven samples. The count is still an exact one, which is the point of the case: no control option is ever
+        // rendered inside the projection.
+        expect(counts.sampleOptions).toBe(7);
         expect(counts.insideStage).toBe(0);
     });
 });

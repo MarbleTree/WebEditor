@@ -790,11 +790,27 @@ describe('WE-M1.4-P.2c WP5 keyboard caret navigation', () => {
         native().setBaseAndExtent(text, 2, text, 2);
         expect(session.selectionCapture().ok).toBe(true);
 
-        for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+        // P.4.2a supersedes this assertion for ArrowUp/ArrowDown/Home/End: they are authorized navigation intents now, so
+        // the probe answers them instead of declaring them unsupported. The keys with no destination mechanism at all are
+        // kept here, unchanged, because that is what the assertion is about: a key whose movement semantics no milestone
+        // has established.
+        for (const key of ['PageUp', 'PageDown']) {
             const refused = session.selectionNavigate(key, false);
             expect(refused.ok).toBe(false);
             expect(refused.diagnostic!.code).toBe('navigationUnsupported');
         }
+
+        // The newly authorized intents are refused here for a different, typed reason. This synthetic host exposes no
+        // layout geometry at all, so the navigator cannot prove a visual-line destination and says so rather than
+        // inventing one (directive §2.1: no fabricated canonical coordinates).
+        for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+            const refused = session.selectionNavigate(key, false);
+            expect(refused.ok).toBe(false);
+            expect(refused.diagnostic!.code).toBe('navigationCapabilityUnavailable');
+            expect(refused.navigationStatus).toBe('refused');
+        }
+        expect(session.selectionSummary().anchorOffset).toBe(2);
+        expect(native().anchorOffset).toBe(2);
 
         // A real keydown is cancelable, so these dispatches report whether this layer called preventDefault. The page
         // keeps its native behaviour for a key this milestone has not established...
@@ -819,14 +835,28 @@ describe('WE-M1.4-P.2c WP5 keyboard caret navigation', () => {
         native().setBaseAndExtent(text, 2, text, 2);
         expect(session.selectionCapture().ok).toBe(true);
 
-        for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+        for (const key of ['PageUp', 'PageDown']) {
             // Cancelled rather than ignored: letting the browser move a caret this layer owns is the desync F-P3-02
-            // refuses, and no visual-line or page-boundary approximation is introduced in its place.
+            // refuses, and no visual-line or page-boundary approximation is introduced in its place. Page Up/Down stays
+            // unauthorized under P.4.2a (directive §17), so this is the same posture the assertion has always described.
             expect(document.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }))).toBe(false);
         }
 
-        expect(session.selectionCounters().unsupportedNavigation).toBe(4);
+        expect(session.selectionCounters().unsupportedNavigation).toBe(2);
         expect(session.selectionSummary().code).toBe('navigationUnsupported');
+
+        // P.4.2a: the keys this milestone gives destinations to are cancelled on exactly the same ownership grounds -
+        // the editing context keeps its native behaviour out of a caret it owns - but they are answered rather than
+        // declared unsupported. This synthetic host exposes no layout geometry, so the navigator proves no destination
+        // and returns a typed capability refusal; the refusal is counted separately from an unsupported-navigation
+        // cancellation, which is the distinction directive §10 asks the diagnostics to preserve.
+        for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End']) {
+            expect(document.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }))).toBe(false);
+        }
+
+        expect(session.selectionCounters().unsupportedNavigation).toBe(2);
+        expect(session.selectionCounters().navigationRefusals).toBe(4);
+        expect(session.selectionSummary().code).toBe('navigationCapabilityUnavailable');
         // Neither caret moved, and the document did not change.
         expect(session.selectionSummary().anchorOffset).toBe(2);
         expect(native().anchorOffset).toBe(2);
@@ -920,7 +950,9 @@ describe('WE-M1.4-P.2c WP1 projection integrity through interaction', () => {
         // P.3 adds two bounded scalars to this record (ownershipRefusals, unsupportedNavigation), so the pinned shape
         // count moves 11 -> 13. Both are plain counters: neither retains a node, a snapshot, an index or a handle, so
         // the property this test exists to protect - that repeated interaction retains nothing but scalars - is unchanged.
-        expect(Object.keys(counters).length).toBe(13);
+        // P.4.2a adds one bounded scalar to the inventory: `navigationNoChanges`, the count of navigation keypresses that
+        // reached a deterministic document-boundary no-change result (directive §6.3) instead of moving or refusing.
+        expect(Object.keys(counters).length).toBe(14);
         expect(counters.ownershipRefusals).toBe(0);
         expect(counters.unsupportedNavigation).toBe(0);
         // Read-only interaction: the canonical bytes never moved.

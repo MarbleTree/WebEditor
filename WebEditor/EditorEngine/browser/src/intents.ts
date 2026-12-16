@@ -99,6 +99,79 @@ function hasPlatformModifier(event: KeyboardEvent): boolean {
 }
 
 /**
+ * The navigation gestures P.4.2a recognizes (directive §1 table).
+ *
+ * `caretBackward`/`caretForward` are the accepted P.3 logical grapheme movements and keep their existing engine-cursor
+ * path. The remaining gestures are the newly authorized visual-line, word and document-boundary movements, and their
+ * names are the `NavigationIntent` values `navigation.ts` consumes - one vocabulary for one gesture, so the keyboard
+ * table and the navigator cannot drift apart.
+ *
+ * `pageNavigation` and `unsupportedNavigation` are recognized and owned but have no destination: Page Up/Down and
+ * Ctrl+Up/Down are excluded by the P.4.2a directive, and any other key in the navigation family stays refused.
+ */
+export const NAVIGATION_GESTURE = {
+    caretBackward: 'caretBackward',
+    caretForward: 'caretForward',
+    lineBackward: 'lineBackward',
+    lineForward: 'lineForward',
+    lineStart: 'lineStart',
+    lineEnd: 'lineEnd',
+    wordBackward: 'wordBackward',
+    wordForward: 'wordForward',
+    documentStart: 'documentStart',
+    documentEnd: 'documentEnd',
+    pageNavigation: 'pageNavigation',
+    unsupportedNavigation: 'unsupportedNavigation',
+} as const;
+
+/**
+ * The navigation gesture for a `(key, platform modifier)` pair.
+ *
+ * `keyIntentOf` and the Playground navigation probe both answer through this one function, so the synthetic probe
+ * cannot classify a gesture the real keyboard handler would not classify, or vice versa (directive §2.3: navigation must
+ * not be Playground-specific behaviour).
+ *
+ * | Key | Modifier | Gesture |
+ * |---|---|---|
+ * | Left / Right | none | logical grapheme movement |
+ * | Left / Right | Ctrl | word boundary |
+ * | Up / Down | none | visual line |
+ * | Up / Down | Ctrl | page movement - excluded |
+ * | Home / End | none | visual-line boundary |
+ * | Home / End | Ctrl | document boundary |
+ * | PageUp / PageDown | any | page movement - excluded |
+ *
+ * `Shift` is deliberately absent: it never changes which gesture a key carries, only whether the focus endpoint or the
+ * caret moves. That is the caller's business, and folding it in here would make the table 2x larger for no distinction.
+ */
+export function navigationGestureOf(key: string, control: boolean): string {
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        if (control) {
+            return key === 'ArrowLeft' ? NAVIGATION_GESTURE.wordBackward : NAVIGATION_GESTURE.wordForward;
+        }
+        return key === 'ArrowLeft' ? NAVIGATION_GESTURE.caretBackward : NAVIGATION_GESTURE.caretForward;
+    }
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+        // Ctrl+Up/Down is page or scroll movement, which the P.4.2a directive excludes ("Page Up/Down navigation ... remain
+        // deferred"). It stays owned by navigation so it is cancelled and diagnosed rather than left to the browser.
+        if (control) {
+            return NAVIGATION_GESTURE.pageNavigation;
+        }
+        return key === 'ArrowUp' ? NAVIGATION_GESTURE.lineBackward : NAVIGATION_GESTURE.lineForward;
+    }
+    if (key === 'Home' || key === 'End') {
+        if (control) {
+            return key === 'Home' ? NAVIGATION_GESTURE.documentStart : NAVIGATION_GESTURE.documentEnd;
+        }
+        return key === 'Home' ? NAVIGATION_GESTURE.lineStart : NAVIGATION_GESTURE.lineEnd;
+    }
+    if (key === 'PageUp' || key === 'PageDown') {
+        return NAVIGATION_GESTURE.pageNavigation;
+    }
+    return NAVIGATION_GESTURE.unsupportedNavigation;
+}
+
+/**
  * The `keydown` authority table (directive §2.2, contract §3.3 as amended by P.3).
  *
  * | Intent | Primary authority |
@@ -138,22 +211,25 @@ export function keyIntentOf(event: KeyboardEvent): KeyIntent {
             'native browser history has no canonical transaction representation in this milestone');
     }
 
-    // Navigation. Left and Right are the accepted cursor path; every other navigation key is recognized, owned,
-    // cancelled inside the editing context and diagnosed as unsupported rather than approximated from logical offsets.
+    // Navigation. Every key in this family is owned by the navigation handler, so it is cancelled inside the editing
+    // context and diagnosed rather than left to uncontrolled native navigation (P.3 contract §3.3, preserved by the P.4.2a
+    // directive). Which of them now has a destination is P.4.2a's question, answered by `navigationGestureOf`.
     if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown'
         || key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') {
-        if (modifier || event.altKey) {
-            return answer(INTENT_OWNER.navigation, 'wordOrPageNavigation', INTENT_SUPPORT.refused,
-                'word and page navigation require a segmentation or layout model this milestone does not introduce');
+        if (event.altKey) {
+            return answer(INTENT_OWNER.navigation, NAVIGATION_GESTURE.unsupportedNavigation, INTENT_SUPPORT.refused,
+                'an Alt combination is composition-adjacent and carries no navigation intent');
         }
-        if (key === 'ArrowLeft') {
-            return answer(INTENT_OWNER.navigation, 'caretBackward', INTENT_SUPPORT.supported, '');
+        const gesture = navigationGestureOf(key, modifier);
+        if (gesture === NAVIGATION_GESTURE.pageNavigation) {
+            return answer(INTENT_OWNER.navigation, gesture, INTENT_SUPPORT.refused,
+                'page navigation is not authorized by this milestone');
         }
-        if (key === 'ArrowRight') {
-            return answer(INTENT_OWNER.navigation, 'caretForward', INTENT_SUPPORT.supported, '');
+        if (gesture === NAVIGATION_GESTURE.unsupportedNavigation) {
+            return answer(INTENT_OWNER.navigation, gesture, INTENT_SUPPORT.refused,
+                'the ' + key + ' key\'s movement semantics are not established by the engine\'s published cursor API');
         }
-        return answer(INTENT_OWNER.navigation, 'unsupportedNavigation', INTENT_SUPPORT.refused,
-            'the ' + key + ' key\'s movement semantics are not established by the engine\'s published cursor API');
+        return answer(INTENT_OWNER.navigation, gesture, INTENT_SUPPORT.supported, '');
     }
 
     if (key === 'Enter') {

@@ -1,12 +1,12 @@
 # WE-FUNCTIONAL-PARITY — v1 capability tracking
 
-**Status:** **revision 1.0 — created by WE-M1.4-P.3 (WP7, directive §11).** This matrix is the single place the repository
+**Status:** **revision 1.1 — created by WE-M1.4-P.3 (WP7, directive §11); 1.1 records the WE-M1.4-P.4.2a navigation row.** This matrix is the single place the repository
 tracks how far the v2 editor has to go before it can replace the v1 production editor. It is maintained by every subsequent
 milestone that closes a gap.
-**Date:** 2026-12-18
-**Revision:** 1.0
+**Date:** 2026-12-19
+**Revision:** 1.1
 **Baseline recorded:** `822c8c0d6b61d3673f4a89a3cdda7055ee90a383` (P.3 entry state, baseline CI run 107 `49086291862`).
-**State recorded:** the WE-M1.4-P.3 completion checkpoint.
+**State recorded:** the WE-M1.4-P.3 completion checkpoint, with the WE-M1.4-P.4.2a navigation row updated to its delivered state.
 
 ## 1. Why this matrix exists
 
@@ -73,7 +73,7 @@ appears in the matrix below, and it does not create urgency on its own.
 | **Image insertion** | **present, user-confirmed** | no — no image inline coverage in the m1-flow profile | no | no | n/a | n/a | **M2, image and table authoring** | |
 | **Table editing** | **present, user-confirmed** | no — no table block coverage in the m1-flow profile | no | no | n/a | n/a | **M2, image and table authoring** | |
 | IME composition (Korean / Japanese / Chinese) | present, unconfirmed | partial — ordinary Unicode editing works, composition does not | refused safely | no | yes — case 27 | n/a | **post-P.3, unauthorized** | ordinary Unicode editing support does **not** imply IME support |
-| Visual-line / vertical / word navigation | present, unconfirmed | no — requires layout-aware navigation | refused by name | no | yes — P.2c and case 27 | n/a | **P.4** | Home/End are deferred, not approximated |
+| Visual-line / vertical / word navigation | present, unconfirmed | no — the canonical engine is unchanged and holds no visual-line concept | P.4.2a — Up/Down, Home/End, Ctrl+Left/Right and Ctrl+Home/End with Shift extension, each destination resolved through the coordinate bridge | yes — Playground keyboard navigation | yes — 41 real-browser cases on Chromium and Firefox plus 60 unit cases | no — pending product-owner usability verification | **P.4.2a** | Page Up/Down, table-specific navigation, bidirectional and vertical-writing navigation remain deferred; word segmentation depends on the host browser's `Intl.Segmenter` locale |
 | Rich-text clipboard (HTML in, HTML out) | present, unconfirmed | no — needs canonical insertion of converted content | refused | no | yes — case 26 | n/a | **M2, rich-text clipboard interoperability** | see §5 |
 | Font family / font size | present, unconfirmed | yes — `font`/`fontSize` marks are stored and preserved | no authoring path | no | n/a | n/a | **M2, extended formatting** | readable and preserved, not editable |
 

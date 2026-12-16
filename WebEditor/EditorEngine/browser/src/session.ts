@@ -41,8 +41,9 @@ import type { FormatOutcome, ToolbarSummary } from './formatting';
 import { ClipboardController } from './clipboard';
 import type { ClipboardReport } from './clipboard';
 import { SelectionController } from './selection';
-import type { CanonicalSelection, CaretOwnership, InteractionOutcome, SelectionCounters,
+import type { CanonicalSelection, CaretOwnership, InteractionOutcome, NavigationReport, SelectionCounters,
     SelectionSummary } from './selection';
+import { VisualNavigator } from './navigation';
 
 /**
  * P.3 §5.1: the bound on `newId` candidate attempts (contract §7).
@@ -228,6 +229,17 @@ export class EditorSession {
     private readonly bridge: CoordinateBridge;
 
     /**
+     * P.4.2a: the browser-local visual navigation mechanism.
+     *
+     * Owned by the session because the state it holds - the preferred horizontal caret position - is qualified by the
+     * snapshot and projection generations this session is presenting, and because the occasions that invalidate it
+     * (canonical mutation, document replacement, projection replacement, layout change, loss of ownership, disposal) are
+     * all session events. It holds no snapshot, no projection and no DOM reference, so releasing it is a matter of
+     * dropping five numbers rather than running a release protocol.
+     */
+    private readonly navigator: VisualNavigator;
+
+    /**
      * P.2c WP2: the canonical selection owner. The session owns it, so there is exactly one authoritative interaction
      * selection per browser session, qualified by the snapshot and projection generations this session is presenting.
      */
@@ -329,6 +341,21 @@ export class EditorSession {
         this.diagnostics = new DiagnosticsCollector(this.allowances);
         this.renderer = new FlowRenderer(this.allowances);
         this.bridge = new CoordinateBridge(this.engine, this.renderer, this.allowances);
+        // P.4.2a: the browser-local visual navigation mechanism. It is given the same resolved allowance record the
+        // bridge and renderer enforce, so a navigation gate cannot be widened for one layer and not another, and it is
+        // given the session as its context: the navigator may ask who owns a node and where the projected root is, and
+        // may not ask for a provenance record, a snapshot handle or an index.
+        this.navigator = new VisualNavigator(this.engine, {
+            snapshot: () => this.snapshot,
+            snapshotGeneration: () => this.snapshotGeneration,
+            projectionGeneration: () => this.renderer.projectionId(),
+            projectedRoot: () => this.projectedRoot(),
+            nodeOwnershipOf: (node) => this.nodeOwnershipOf(node),
+            mapDomPosition: (node, domOffset, affinity) =>
+                this.domPositionForSelection(node, domOffset, affinity),
+            mapLogicalPosition: (container, offset, affinity) =>
+                this.logicalPositionForSelection(container, offset, affinity),
+        }, this.allowances);
         this.selection = new SelectionController(this.engine, {
             snapshot: () => this.snapshot,
             snapshotGeneration: () => this.snapshotGeneration,
@@ -341,7 +368,7 @@ export class EditorSession {
             mapLogicalPosition: (container, offset, affinity) =>
                 this.logicalPositionForSelection(container, offset, affinity),
             recoverProjection: () => this.recoverProjection(),
-        });
+        }, this.navigator);
         this.editingHost = new EditingHost(this.engine, {
             snapshot: () => this.snapshot,
             snapshotGeneration: () => this.snapshotGeneration,
@@ -1115,6 +1142,11 @@ export class EditorSession {
 
         this.snapshot = applied;
         this.snapshotGeneration += 1;
+        // P.4.2a §6.2: a canonical mutation is one of the occasions that invalidates the preferred horizontal caret
+        // position. The stored position is already generation-qualified, so a stale aim could never be *used*; it is
+        // dropped here as well so the state a host can observe after a mutation is "no preferred position" rather than
+        // "a position that happens not to match".
+        this.navigator.releasePreferred();
 
         const projectionStarted = Date.now();
         const outcome = this.renderer.render(applied);
@@ -1332,9 +1364,29 @@ export class EditorSession {
         return this.selection.restore();
     }
 
-    /** P.2c WP5: one keyboard caret navigation. */
-    selectionNavigate(key: string, shift: boolean): InteractionOutcome {
-        return this.selection.navigate(key, shift);
+    /**
+     * P.2c WP5 / P.4.2a WP1: one keyboard caret navigation.
+     *
+     * `control` says whether a platform word/page modifier was held, which is what separates Ctrl+Left from Left and
+     * Ctrl+Home from Home. The gesture is then decided by the same authority table the `keydown` handler consults, so
+     * the Playground probe cannot drive a navigation the real keyboard would not drive (directive §2.3).
+     *
+     * Directive §10.5: a navigation that moved the caret leaves a formatting command target pointing at a position that
+     * no longer exists. The target is released here rather than in the controller, because the target is the session's
+     * to hold and the accepted P.3 ownership, invalidation and consumption rules are the session's to enforce. A
+     * no-change result moves nothing and so retires nothing.
+     */
+    selectionNavigate(key: string, shift: boolean, control?: boolean): InteractionOutcome {
+        const outcome = this.selection.navigate(key, shift, control === true);
+        if (outcome.ok && outcome.navigationStatus === 'moved' && this.commandTarget !== null) {
+            this.releaseCommandTarget();
+        }
+        return outcome;
+    }
+
+    /** P.4.2a §14: the most recent navigation, as a bounded scalar record. */
+    selectionNavigation(): NavigationReport | null {
+        return this.selection.navigationSummary();
     }
 
     /** P.2c WP6: the bounded selection inspector record. */

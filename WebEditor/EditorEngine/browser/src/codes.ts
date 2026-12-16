@@ -107,6 +107,23 @@ export const PLAYGROUND_CODES = [
     // intent slot rather than by a boolean guard (contract §2, §3.2; directive §9.4). `checkpointReadOnly` stays
     // absent: no read-only checkpoint is reachable through the Playground projection, so no path emits it.
     'reentrant',
+    // P.4.2a: a browser geometry capability the navigation contract needs is absent - no caret hit-test entry point,
+    // or no `Intl.Segmenter` for the word-granularity policy this milestone selected (directive §4, §9). The navigation
+    // is refused by name; no logical-offset approximation is substituted for it.
+    'navigationCapabilityUnavailable',
+    // P.4.2a: a visual line was found but no eligible caret destination on it passed the coordinate bridge - the line
+    // belongs to an unsupported or read-only structural projection, or every candidate resolves to an invalid canonical
+    // boundary (directive §6.2). The adjacent-block policy is followed a bounded number of times and then reported;
+    // nothing is silently relocated to an unrelated document position.
+    'navigationLineUnavailable',
+    // P.4.2a: a navigation allowance was exhausted - geometry queries, candidate caret positions, inspected text or
+    // structural traversal (directive §12). Canonical content and the prior selection are untouched, and the refusal
+    // names the gate that was hit.
+    'navigationBudgetExceeded',
+    // P.4.2a: the first or last eligible caret destination of the active story could not be established through the
+    // published engine cursor within the traversal allowance (directive §10). Reported rather than answered by inventing
+    // a new canonical traversal contract.
+    'navigationBoundaryUnresolved',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

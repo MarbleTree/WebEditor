@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.15 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary; 1.14 records the WE-M1.4-P.3 ownership lifecycle closure in §25, which narrows §24.1 and §24.2 and adds no code to §10's vocabulary; 1.15 records the formal architectural acceptance of P.3 in §26, which changes no rule and records only the accepted governance state)**
+**Revision:** 1.15 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary; 1.14 records the WE-M1.4-P.3 ownership lifecycle closure in §25, which narrows §24.1 and §24.2 and adds no code to §10's vocabulary;  1.15 records the formal architectural acceptance of P.3 in §26, which changes no rule and records only the accepted governance state; 1.16 records the WE-M1.4-P.4.2a keyboard and visual-line navigation contract in §27, which supersedes the §22.3 Up/Down, word, page and visual-line row and the §22.3 `Home` / `End` deferral, adds four codes to §10's vocabulary and changes no rule in §§1–26)**
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -1165,3 +1165,76 @@ simultaneous foreground colour and highlighting remains open and unmet.
 
 **Architectural acceptance is not product acceptance.** The owner's usability verification of the Playground remains pending;
 **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized** until that verification and the next implementation directive are issued.
+
+## 27. WE-M1.4-P.4.2a keyboard and visual-line navigation contract (2026-12-19)
+
+`milestones/WE-M1.4-P.4.2a-Directive.md` authorizes navigation in the shared browser editing layer only. The full normative
+statement, including the browser-API evaluation and the word-boundary policy, is `milestones/WE-M1.4-P.4.2a-NavigationContract.md`;
+this section records what changes **inside the interaction contract** and nothing else.
+
+**No rule in §§1–26 is withdrawn.** Two rows of §22.3's cancellation table are superseded in place, and both were already
+*owned and cancelled* rather than passed through, so the event-ownership rules they depend on are unchanged:
+
+| §22.3 row | Superseded by this section |
+|---|---|
+| "Up / Down, word and page navigation, visual-line movement — refused by name" | Up/Down, word and visual-line movement are **supported**; `PageUp`/`PageDown` and `Ctrl`+Up/Down remain **refused by name** as `pageNavigation` |
+| "`Home` / `End` — deferred for P.3, refused by name" | **supported** as visual-line boundaries (§27.3 below); the P.3 refusal of a *logical container* approximation stands unchanged as history |
+
+### 27.1 Navigation is not mutation (normative)
+
+A navigation may change the canonical selection, the native selection, bounded browser-local navigation state, scroll position
+and bounded diagnostics. It **must not** call `applyTransaction`, create a snapshot, increment a snapshot or projection
+generation, rebuild a projection, create history or modify authored DOM content. Every case asserts serialized canonical bytes,
+snapshot identity and generation, projection identity and generation, authored DOM text and the transaction invocation count
+unchanged. This is a new obligation on any future navigation-capable layer, not a P.3 relaxation.
+
+### 27.2 Destination authority
+
+The §5 read-site qualification, the caret ownership gate on **both** endpoints, the bridge's exact coordinate conversion with
+the caller's affinity and the engine's own selection construction remain the only route from a browser observation to a
+canonical coordinate. A hit-test result, a line box or a segmentation boundary is a **candidate** and nothing more; a candidate
+the bridge refuses is discarded, never clamped, snapped or normalized. **No native selection navigation facility may act as an
+authority**: the browser's `Selection` is only ever written by the selection controller after validation.
+
+### 27.3 Cancellation policy for the navigation key group, as amended
+
+| Input | Disposition |
+|---|---|
+| Left / Right and Shift variants | unchanged P.3 behaviour, including its documented limitations and its accepted cancel-then-refuse exception |
+| Up / Down, Home / End, Ctrl+Left/Right, Ctrl+Home/End and every Shift variant | **supported**; native default cancelled, and cancelled **also when the navigation is then refused** |
+| `PageUp` / `PageDown`, `Ctrl`/`Meta` + Up/Down | refused by name with `playground.navigationUnsupported` and cancelled |
+| `Alt` + any navigation key | refused by name as composition-adjacent |
+| Any key outside the editor's owned context | untouched (§22.1 and §24 unchanged) |
+
+### 27.4 Vocabulary added to §10
+
+`playground.navigationCapabilityUnavailable`, `playground.navigationLineUnavailable`, `playground.navigationBudgetExceeded`,
+`playground.navigationBoundaryUnresolved`. The pre-existing `selectionStale`, `outsideProjection`, `positionUnmappable`,
+`snapshotStale`, `projectionStale`, `staleNode` and `navigationUnsupported` codes are reused, not redefined.
+
+### 27.5 Selection semantics navigation must obey
+
+- **Collapsed:** the destination becomes both anchor and focus; the result stays collapsed.
+- **Noncollapsed, unshifted:** the reference endpoint is the current **focus**; the collapse and the move are **one** operation,
+  never a collapse followed by an independent movement.
+- **Shift:** the canonical anchor is preserved, only the focus moves, and the pair is re-created through the engine so direction,
+  extension, reduction, anchor crossing and reversal are recomputed rather than inferred. The native write is `setBaseAndExtent`
+  in anchor/focus order; a selection is never rebuilt from an unordered DOM Range.
+- **Restoration failure:** the previous selection survives only while independently valid; otherwise the selection is reported
+  unavailable. No caret is fabricated and nothing is relocated (§25.1 and R1-04 unchanged).
+- **No-change is a third outcome**, distinct from both moved and refused: at a line or document boundary the selection is left
+  exactly as it was and **no native write is made**, so a key that moved nothing cannot provoke a delayed `selectionchange`.
+
+### 27.6 Resource accounting
+
+Five new browser-local allowances — `maxNavigationGeometryQueries` 96/1 024, `maxNavigationCandidates` 48/512,
+`maxNavigationTextChars` 8 192/65 536, `maxNavigationTraversal` 4 096/65 536, `maxNavigationScrollQueries` 2/32 — join §12's
+inventory. **No existing engine or bridge allowance was widened.** Exhaustion is a typed refusal that preserves canonical content
+and leaves the selection valid or explicitly unavailable.
+
+### 27.7 Accepted limitations carried forward
+
+macOS modifier behaviour is classified identically to Windows Ctrl but **not verified**; segmentation is locale-dependent because
+the segmenter's locale is the runtime default; table-specific keyboard navigation, bidirectional and vertical-writing visual
+navigation, Page Up/Down and comprehensive horizontal scrolling remain out of scope. None of these is presented as supported.
+

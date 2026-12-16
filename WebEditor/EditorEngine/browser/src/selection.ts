@@ -32,7 +32,9 @@ import { engineCapabilityFault } from './engine';
 import type { EngineModule } from './engine';
 import type { BridgeBoundScale, BridgeCoordinate, BridgeRefusal } from './bridge';
 import type { PlaygroundCode } from './codes';
-import { INTENT_OWNER, keyIntentOf } from './intents';
+import { INTENT_OWNER, keyIntentOf, NAVIGATION_GESTURE, navigationGestureOf } from './intents';
+import { NAVIGATION_STATUS } from './navigation';
+import type { NavigationIntent, NavigationOutcome, VisualNavigator } from './navigation';
 
 /**
  * The engine vocabularies this module uses, restated as local literal sets rather than imported as values, for the same
@@ -92,6 +94,8 @@ export interface SelectionCounters {
     restoreRefusals: number;
     navigations: number;
     navigationRefusals: number;
+    /** P.4.2a: authorized navigation intents that resolved to a deterministic boundary no-change result. */
+    navigationNoChanges: number;
     /** Controlled projection recoveries caused (WP1: ordinary selection changes must keep this at 0). */
     recoveries: number;
     /** P.3 F-P3-01: events the ownership gate declined to intercept, so the page kept its own behaviour. */
@@ -136,6 +140,8 @@ export interface SelectionSummary {
     lowerBound: number | null;
     upperBound: number | null;
     boundScale: BridgeBoundScale | null;
+    /** P.4.2a: the most recent navigation, or null when no navigation has been attempted. */
+    navigation: NavigationReport | null;
     counters: SelectionCounters;
 }
 
@@ -160,6 +166,59 @@ export interface InteractionOutcome {
     /** The canonical selection now held, when the operation succeeded. */
     selection: CanonicalSelection | null;
     diagnostic: InteractionDiagnostic | null;
+    /**
+     * P.4.2a: for a navigation, whether the caret actually moved. A boundary no-change result is `ok` and leaves the
+     * selection exactly as it was, so `ok` alone cannot distinguish "moved" from "already there". Absent for capture
+     * and restoration, which have no such third outcome.
+     */
+    navigationStatus?: string;
+}
+
+/**
+ * The bounded navigation report (P.4.2a directive §14).
+ *
+ * Scalars, engine addresses and counts only - no DOM node, no snapshot, no geometry collection, no document text. It
+ * records what the intent was, where the caret went, and how much work the visual mechanism did, which is what the
+ * directive asks diagnostics to identify.
+ */
+export interface NavigationReport {
+    /** The `KeyboardEvent.key` the report was produced for. */
+    key: string;
+    gesture: string;
+    /** `moved` / `no-change` / `refused`. */
+    status: string;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    sourceContainer: SnapshotAddress | null;
+    sourceOffset: number;
+    destinationContainer: SnapshotAddress | null;
+    destinationOffset: number;
+    destinationAffinity: string;
+    /** The preferred horizontal caret position in force afterwards, in CSS px from the projection root's left edge. */
+    preferredX: number | null;
+    /** True when this operation established the preferred position rather than carrying one forward. */
+    preferredEstablished: boolean;
+    geometryQueries: number;
+    hitTests: number;
+    candidates: number;
+    lineSteps: number;
+    blockSteps: number;
+    bridgeConversions: number;
+    delegatedCalls: number;
+    textCharsInspected: number;
+    segments: number;
+    traversal: number;
+    /** P.4.2a §12: visual-line measurements answered from the navigator's one-entry line cache. */
+    lineCacheHits: number;
+    /** The refusal, when the status is `refused`. */
+    code: PlaygroundCode | null;
+    reason: string;
+    limit: number | null;
+    counted: number | null;
+    /** P.4.2a §11: `visible` / `scrolled` / `no-box` / `budget` / `unsupported` / `no-caret` / `no-viewport`. */
+    scrollStatus: string;
+    /** Layout queries the caret-visibility check used, charged against `maxNavigationScrollQueries`. */
+    scrollQueries: number;
 }
 
 /**
@@ -262,13 +321,25 @@ export class SelectionController {
     /** The engine calls the collapse-and-move step of one navigation delegated. */
     private moveEngineCalls = 0;
 
+    /**
+     * P.4.2a: the browser-local visual mechanism, injected by the session.
+     *
+     * Null when the host has no visual mechanism at all, in which case every newly authorized navigation intent is
+     * refused with `navigationCapabilityUnavailable` rather than approximated from logical offsets - the P.3 refusal
+     * posture, kept for a mechanism that is absent rather than for a gesture that is unsupported.
+     */
+    private readonly navigator: VisualNavigator | null;
+
+    /** The most recent navigation report, bounded to one slot (directive §14). */
+    private lastNavigation: NavigationReport | null = null;
+
     /** P.3 F-P3-02: set by the session when the projection becomes a controlled editing host. */
     private inEditingContext = false;
 
     private counters: SelectionCounters = {
         eventsSeen: 0, selfEvents: 0, staleSelfEvents: 0, externalEvents: 0,
         captures: 0, captureRefusals: 0, restores: 0, restoreRefusals: 0,
-        navigations: 0, navigationRefusals: 0, recoveries: 0,
+        navigations: 0, navigationRefusals: 0, navigationNoChanges: 0, recoveries: 0,
         ownershipRefusals: 0, unsupportedNavigation: 0,
     };
 
@@ -276,15 +347,21 @@ export class SelectionController {
      * The engine is injected, as it is for the session, so the controller and the session resolve to one module instance
      * (Q-P05). The capability proof is the same one the session makes, so an engine that predates the selection and
      * navigation APIs is refused at construction naming the entry point it lacks rather than failing later (PR-01).
+     *
+     * P.4.2a adds the optional visual navigator. It is injected rather than constructed here because the mechanism needs
+     * the renderer's node provenance and the session's effective allowance record, neither of which belongs to this
+     * controller; and it is optional so a host that supplies no visual mechanism still gets the accepted P.3 behaviour.
      */
     constructor(
         private readonly engine: EngineModule,
         private readonly context: SelectionContext,
+        navigator?: VisualNavigator | null,
     ) {
         const missing = engineCapabilityFault(this.engine);
         if (missing !== '') {
             throw new TypeError(missing);
         }
+        this.navigator = navigator ?? null;
     }
 
     // ------------------------------------------------------------- lifecycle
@@ -309,6 +386,9 @@ export class SelectionController {
      * Release everything the controller holds, including the generation qualification. Used on disposal and by the
      * session's snapshot-replacement path, which drops the obsolete selection *before* the new generation is published
      * (WP2 lifecycle: a successful replacement releases obsolete selection state).
+     *
+     * P.4.2a: the preferred horizontal caret position goes with it. Directive §6.2 lists document replacement, projection
+     * replacement, loss of ownership and disposal among the occasions that invalidate it, and all three route here.
      */
     release(): void {
         this.current = null;
@@ -316,6 +396,8 @@ export class SelectionController {
         this.captureStatus = 'none';
         this.restoreStatus = 'none';
         this.last = null;
+        this.lastNavigation = null;
+        this.navigator?.releasePreferred();
     }
 
     /**
@@ -335,6 +417,9 @@ export class SelectionController {
     requalifyForProjection(): void {
         const previous = this.current;
         this.current = null;
+        // P.4.2a §6.2: a rebuilt projection is a layout change, so any measured horizontal caret aim is obsolete even
+        // where the logical selection survives the revalidation below.
+        this.navigator?.releasePreferred();
         if (previous === null) {
             return;
         }
@@ -365,6 +450,8 @@ export class SelectionController {
      */
     private clearActiveSelection(): void {
         this.current = null;
+        // P.4.2a §6.2: loss of selection ownership invalidates the preferred horizontal caret position.
+        this.navigator?.releasePreferred();
     }
 
     /**
@@ -833,31 +920,48 @@ export class SelectionController {
     clearSelection(): void {
         this.current = null;
         this.captureStatus = 'none';
+        // P.4.2a §6.2: the caret this layer no longer owns has no measured aim either.
+        this.navigator?.releasePreferred();
     }
 
     // ------------------------------------------------------------- WP5 navigation
 
     /**
-     * Apply one caret-navigation key. The engine's cursor is the only segmentation (WP5: no second Unicode algorithm),
-     * and no document mutation command is dispatched.
+     * Apply one caret-navigation key (P.4.2a directive §4-§10).
      *
-     * `key` is the browser's `KeyboardEvent.key`; the mapping below is the plan's §5.3 table. Anything outside it is
-     * refused as unsupported rather than approximated. The new canonical value is validated against the current projection
-     * before it is published or written to the browser, so a failed navigation leaves both the canonical selection and the
-     * native selection untouched.
+     * `key` is the browser's `KeyboardEvent.key` and `control` says whether a platform word/page modifier was held. The
+     * gesture is decided by `navigationGestureOf`, the same function the `keydown` authority table uses, so the synthetic
+     * Playground probe and a real keyboard cannot classify one gesture differently (directive §2.3).
+     *
+     * Two mechanisms answer, and which one answers belongs to the gesture rather than the caller:
+     *   - `caretBackward`/`caretForward` move one grapheme through the engine's cursor, exactly as P.3 accepted;
+     *   - every other authorized gesture resolves through the injected visual navigator, and every destination it
+     *     produces is a coordinate the coordinate bridge proved before it was used.
+     *
+     * Collapse-and-move policy (directive §10.2). For the newly authorized gestures the reference endpoint is always the
+     * current *focus*: an unshifted operation on a noncollapsed selection collapses to the focus and moves from there
+     * in one step, so collapsing never costs an extra grapheme or line movement. Shift keeps the anchor and moves only
+     * the focus, which is what makes extension, reduction and anchor-crossing reversal fall out of the engine's own
+     * `createSelection` rather than from any reordering of a DOM Range. Left/Right keep their accepted P.3
+     * collapse-to-ordered-endpoint behaviour unchanged.
+     *
+     * No document mutation command is dispatched, and no projection is rebuilt: navigation publishes a selection and
+     * writes the native selection, nothing else.
      */
-    navigate(key: string, shift: boolean): InteractionOutcome {
+    navigate(key: string, shift: boolean, control?: boolean): InteractionOutcome {
         const authority = this.authority();
         if (authority === null) {
             this.counters.navigationRefusals += 1;
-            return this.fail('navigate', 'both', 'selectionStale', 'there is no projection in force to navigate');
+            return this.refusedNavigation(this.fail('navigate', 'both', 'selectionStale',
+                'there is no projection in force to navigate'));
         }
-        if (key !== 'ArrowLeft' && key !== 'ArrowRight') {
+        const gesture = navigationGestureOf(key, control === true);
+        if (gesture === NAVIGATION_GESTURE.unsupportedNavigation
+            || gesture === NAVIGATION_GESTURE.pageNavigation) {
             this.counters.navigationRefusals += 1;
-            return this.fail('navigate', 'both', 'navigationUnsupported',
-                'the ' + key + ' key\'s movement semantics are not established by the engine\'s published cursor API');
+            return this.refusedNavigation(this.fail('navigate', 'both', 'navigationUnsupported',
+                'the ' + key + ' key\'s movement semantics are not established by this milestone'));
         }
-        const direction = key === 'ArrowRight' ? 'forward' : 'backward';
 
         let selection = this.currentSelection();
         if (selection === null) {
@@ -868,28 +972,76 @@ export class SelectionController {
             const captured = this.captureOnce();
             if (!captured.ok || captured.selection === null) {
                 this.counters.navigationRefusals += 1;
-                return this.fail('navigate', 'both', 'selectionStale',
-                    'there is no current selection to navigate and the browser exposes no selection inside the editor to derive one from');
+                return this.refusedNavigation(this.fail('navigate', 'both', 'selectionStale',
+                    'there is no current selection to navigate and the browser exposes no selection inside the editor '
+                    + 'to derive one from'));
             }
             selection = captured.selection;
         }
 
-        const moved = this.moveEndpoint(selection, direction, !shift);
-        if (moved === null) {
-            this.counters.navigationRefusals += 1;
-            // R1-03: the previous selection survives a refused navigation only while its generation and its native
-            // representation are still valid.
-            this.retainPreviousSelection();
-            return this.outcome(false);
+        const logical = gesture === NAVIGATION_GESTURE.caretBackward || gesture === NAVIGATION_GESTURE.caretForward;
+        let anchor: DocumentPosition;
+        let focus: DocumentPosition;
+        if (logical) {
+            const direction = gesture === NAVIGATION_GESTURE.caretForward ? 'forward' : 'backward';
+            const moved = this.moveEndpoint(selection, direction, !shift);
+            if (moved === null) {
+                this.counters.navigationRefusals += 1;
+                // R1-03: the previous selection survives a refused navigation only while its generation and its native
+                // representation are still valid.
+                this.retainPreviousSelection();
+                return this.refusedNavigation(this.outcome(false));
+            }
+            anchor = shift ? selection.anchor : moved;
+            focus = moved;
+        } else {
+            const navigator = this.navigator;
+            if (navigator === null) {
+                this.counters.navigationRefusals += 1;
+                this.retainPreviousSelection();
+                return this.refusedNavigation(this.fail('navigate', 'focus', 'navigationCapabilityUnavailable',
+                    'this session supplies no visual navigation mechanism, so the ' + key + ' key has no destination'));
+            }
+            const result = navigator.navigate(gesture as NavigationIntent, selection.focus);
+            this.lastNavigation = this.reportOf(key, gesture, authority, selection.focus, result);
+            if (result.status === NAVIGATION_STATUS.refused) {
+                this.counters.navigationRefusals += 1;
+                this.retainPreviousSelection();
+                return this.refusedNavigation(this.fail('navigate', 'focus', result.code ?? 'positionUnmappable', result.reason,
+                    result.metrics.bridgeConversions, result.metrics.delegatedCalls + result.metrics.candidates));
+            }
+            if (result.status === NAVIGATION_STATUS.noChange) {
+                // Directive §6.3: a deterministic boundary result. The selection is left exactly as it was - not
+                // republished, not collapsed, not relocated - and no native write is made, so a delayed
+                // `selectionchange` cannot be provoked by a key that moved nothing.
+                this.counters.navigationNoChanges += 1;
+                this.recordWork(result.metrics.bridgeConversions, result.metrics.delegatedCalls);
+                this.last = null;
+                return { ok: true, selection, diagnostic: null, navigationStatus: NAVIGATION_STATUS.noChange };
+            }
+            anchor = shift ? selection.anchor : (result.destination as DocumentPosition);
+            focus = result.destination as DocumentPosition;
         }
 
-        const anchor = shift ? selection.anchor : moved;
-        const created = this.engine.createSelection(authority.snapshot, anchor, moved);
+        return this.publishNavigation(authority, anchor, focus);
+    }
+
+    /**
+     * Validate and publish the pair a navigation produced.
+     *
+     * Both endpoints go through the engine and then the bridge *before* anything is written, and the native write is
+     * verified: this is the accepted P.3 restoration path (R1-04), reused rather than duplicated, so a navigation that
+     * the browser refuses leaves the previous selection in force where it is still independently valid and reports
+     * selection-unavailable where it does not (directive §10.4).
+     */
+    private publishNavigation(authority: { snapshot: Snapshot; snapshotGeneration: number; projectionGeneration: number },
+        anchor: DocumentPosition, focus: DocumentPosition): InteractionOutcome {
+        const created = this.engine.createSelection(authority.snapshot, anchor, focus);
         if (created.status !== 'ok' || created.selection === null) {
             this.counters.navigationRefusals += 1;
             this.retainPreviousSelection();
-            return this.fail('navigate', 'focus', 'positionUnmappable',
-                'the engine refused the navigated pair: ' + (created.diagnostics[0]?.code ?? created.status));
+            return this.refusedNavigation(this.fail('navigate', 'focus', 'positionUnmappable',
+                'the engine refused the navigated pair: ' + (created.diagnostics[0]?.code ?? created.status)));
         }
 
         const next: CanonicalSelection = {
@@ -905,47 +1057,98 @@ export class SelectionController {
         if (!anchorDom.ok) {
             this.counters.navigationRefusals += 1;
             this.retainPreviousSelection();
-            return this.failFromBridge('navigate', 'anchor', anchorDom);
+            return this.refusedNavigation(this.failFromBridge('navigate', 'anchor', anchorDom));
         }
         const focusDom = this.context.mapLogicalPosition(next.focus.container, next.focus.offset, next.focus.affinity);
         if (!focusDom.ok) {
             this.counters.navigationRefusals += 1;
             this.retainPreviousSelection();
-            return this.failFromBridge('navigate', 'focus', focusDom,
-                anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls);
+            return this.refusedNavigation(this.failFromBridge('navigate', 'focus', focusDom,
+                anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls));
         }
         const view = this.document?.defaultView ?? null;
         const native = view?.getSelection() ?? null;
         if (native === null) {
             this.counters.navigationRefusals += 1;
             this.retainPreviousSelection();
-            return this.fail('navigate', 'both', 'staleNode', 'the projection document exposes no selection to write the caret into');
+            return this.refusedNavigation(this.fail('navigate', 'both', 'staleNode',
+                'the projection document exposes no selection to write the caret into'));
         }
         try {
-            // R1-04: `setBaseAndExtent` after both endpoints are validated; no unconditional `removeAllRanges`.
+            // R1-04: `setBaseAndExtent` after both endpoints are validated; no unconditional `removeAllRanges`. The
+            // base/extent order is the anchor/focus order, so the direction the user had is the direction the browser
+            // is left with (directive §10.3).
             native.setBaseAndExtent(anchorDom.node, anchorDom.domOffset, focusDom.node, focusDom.domOffset);
         } catch {
             this.counters.navigationRefusals += 1;
             // R1-04: verify the native selection the browser is left with before publishing canonical state.
             if (!this.retainPreviousSelection()) {
-                return this.fail('navigate', 'both', 'selectionStale',
+                return this.refusedNavigation(this.fail('navigate', 'both', 'selectionStale',
                     'the browser rejected the navigated endpoints and no valid selection remains: selection unavailable',
-                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls);
+                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls));
             }
-            return this.fail('navigate', 'both', 'positionUnmappable',
+            return this.refusedNavigation(this.fail('navigate', 'both', 'positionUnmappable',
                 'the browser rejected the navigated endpoints; the previous selection remains valid and is retained',
-                anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls);
+                anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls));
         }
         this.writeToken(anchorDom, focusDom);
         this.current = next;
         this.restoreStatus = 'restored';
+        // P.4.2a directive §11: the caret this navigation just established is the caret the user is looking at. The
+        // scroll runs only after both the canonical and the native selection are written and verified, and its outcome
+        // cannot change the navigation's - a skipped scroll is never a failed navigation.
+        const scroll = this.navigator === null
+            ? { status: 'no-navigator', queries: 0 }
+            : this.navigator.ensureCaretVisible(focusDom.node, focusDom.domOffset);
+        if (this.lastNavigation !== null) {
+            this.lastNavigation.scrollStatus = scroll.status;
+            this.lastNavigation.scrollQueries = scroll.queries;
+        }
         // The cursor work is the engine's own: the collapse and move calls, the pair the engine was asked to create, and
         // the two conversions that mapped the result back onto the projection.
         this.recordWork(anchorDom.steps + focusDom.steps,
             anchorDom.delegatedCalls + focusDom.delegatedCalls + this.moveEngineCalls + 1);
         this.last = null;
         this.counters.navigations += 1;
-        return { ok: true, selection: next, diagnostic: null };
+        return { ok: true, selection: next, diagnostic: null, navigationStatus: NAVIGATION_STATUS.moved };
+    }
+
+    /** The bounded report for one visual navigation (directive §14). */
+    private reportOf(key: string, gesture: string,
+        authority: { snapshotGeneration: number; projectionGeneration: number },
+        from: DocumentPosition, result: NavigationOutcome): NavigationReport {
+        const destination = result.destination;
+        return {
+            key,
+            gesture,
+            status: result.status,
+            snapshotGeneration: authority.snapshotGeneration,
+            projectionGeneration: authority.projectionGeneration,
+            sourceContainer: from.container,
+            sourceOffset: from.offset,
+            destinationContainer: destination === null ? null : destination.container,
+            destinationOffset: destination === null ? 0 : destination.offset,
+            destinationAffinity: destination === null ? '' : destination.affinity,
+            preferredX: result.preferredX,
+            preferredEstablished: result.preferredEstablished,
+            geometryQueries: result.metrics.geometryQueries,
+            hitTests: result.metrics.hitTests,
+            candidates: result.metrics.candidates,
+            lineSteps: result.metrics.lineSteps,
+            blockSteps: result.metrics.blockSteps,
+            bridgeConversions: result.metrics.bridgeConversions,
+            delegatedCalls: result.metrics.delegatedCalls,
+            textCharsInspected: result.metrics.textCharsInspected,
+            segments: result.metrics.segments,
+            traversal: result.metrics.traversal,
+            lineCacheHits: result.metrics.lineCacheHits,
+            code: result.code,
+            reason: result.reason,
+            limit: result.limit,
+            counted: result.counted,
+            scrollStatus: '',
+            scrollQueries: 0,
+        };
     }
 
     /**
@@ -1046,6 +1249,8 @@ export class SelectionController {
             // restoration or projection recovery.
             this.token = null;
             this.counters.staleSelfEvents += 1;
+            // P.4.2a §6.2: the projection changed underneath the caret, so a measured horizontal aim is obsolete.
+            this.navigator?.releasePreferred();
             this.capture();
             return;
         }
@@ -1055,12 +1260,20 @@ export class SelectionController {
             && native.focusNode === token.focusNode && native.focusOffset === token.focusOffset) {
             // The event this controller's own write caused. The token is single-use, so a second delivery of the same
             // event is not mistaken for a browser-authored change.
+            //
+            // P.4.2a §6.2: and this is precisely the case that must NOT reset the preferred horizontal caret position.
+            // A vertical navigation writes the native selection, so the `selectionchange` it causes arrives here as a
+            // self event; treating it as a user-driven caret change would drop the aim the user was holding every time
+            // they moved down onto a shorter line.
             this.token = null;
             this.counters.selfEvents += 1;
             return;
         }
+        // A browser-authored caret change - a click, a drag, another script's write. P.4.2a §6.2: the caret moved for a
+        // reason this layer did not measure, so the preferred horizontal position is invalidated with it.
         this.token = null;
         this.counters.externalEvents += 1;
+        this.navigator?.releasePreferred();
         this.capture();
     };
 
@@ -1091,6 +1304,14 @@ export class SelectionController {
      *     the projection is a controlled editing host. Outside it the root is not contenteditable, no native caret
      *     movement can desync a canonical selection from an editing surface, and swallowing Up or Home would take away
      *     page keyboard behaviour the editor has no claim on - the P.2 posture the inherited coverage pins.
+     *
+     * P.4.2a supersedes the "remain deferred as behaviour" half of that last bullet, and the supersession is recorded
+     * rather than silently applied: Up/Down, Home/End, Ctrl+Left/Right and Ctrl+Home/End now have destinations, produced
+     * by the visual navigator and proved by the coordinate bridge. Nothing else about the paragraph above changes. The
+     * editing-context scoping is kept literally for every navigation key except the accepted logical Left/Right pair,
+     * so a projection the host has deliberately made non-editable is not claimed for keyboard navigation either, and
+     * the keys that still have no destination - Page Up/Down, Ctrl+Up/Down and any other key in the navigation family
+     * - are cancelled and diagnosed exactly as they were in P.3.
      */
     private readonly onKeyDown = (event: KeyboardEvent): void => {
         if (this.authority() === null) return;
@@ -1099,7 +1320,14 @@ export class SelectionController {
         // it.
         const intent = keyIntentOf(event);
         if (intent.owner !== INTENT_OWNER.navigation) return;
-        const caretOwned = intent.gesture === 'caretBackward' || intent.gesture === 'caretForward';
+        // P.4.2a keeps the F-P3-02 scoping exactly as it was. Only the accepted logical Left/Right path is intercepted
+        // whenever the caret is owned; every other navigation key - including the ones P.4.2a now gives destinations
+        // to - is intercepted only while the projection is a controlled editing host, because outside it swallowing Up
+        // or Home would take away page keyboard behaviour the editor has no claim on. This is also how navigation
+        // respects the editing-disabled policy: a projection the host has deliberately made non-editable is not claimed
+        // for keyboard navigation either.
+        const caretOwned = intent.gesture === NAVIGATION_GESTURE.caretBackward
+            || intent.gesture === NAVIGATION_GESTURE.caretForward;
         if (!caretOwned && !this.inEditingContext) return;
         if (!this.establishCaret(event).ok) {
             this.counters.ownershipRefusals += 1;
@@ -1110,10 +1338,20 @@ export class SelectionController {
             this.navigate(intent.key, event.shiftKey);
             return;
         }
-        // Owned, cancelled and diagnosed: the editing context keeps its native behaviour out of a caret it owns.
+        // Owned and cancelled: the editing context keeps its native behaviour out of a caret it owns, whether or not
+        // this layer can then find a destination for the key. A key with no destination mechanism at all - Page Up/Down,
+        // Ctrl+Up/Down, and the rest of the navigation family - is diagnosed as unsupported navigation, exactly as in
+        // P.3. A key that does have one is answered by the controller, which records its own moved / no-change / refused
+        // outcome; the two are counted separately because the distinction the directive asks diagnostics to preserve is
+        // between "no mechanism for this key" and "mechanism refused".
         event.preventDefault();
-        this.counters.unsupportedNavigation += 1;
-        this.fail('navigate', 'both', 'navigationUnsupported', intent.reason);
+        if (intent.gesture === NAVIGATION_GESTURE.pageNavigation
+            || intent.gesture === NAVIGATION_GESTURE.unsupportedNavigation) {
+            this.counters.unsupportedNavigation += 1;
+            this.fail('navigate', 'both', 'navigationUnsupported', intent.reason);
+            return;
+        }
+        this.navigate(intent.key, event.shiftKey, event.ctrlKey || event.metaKey);
     };
 
     /**
@@ -1347,6 +1585,7 @@ export class SelectionController {
             lowerBound: diagnostic === null ? null : diagnostic.lowerBound,
             upperBound: diagnostic === null ? null : diagnostic.upperBound,
             boundScale: diagnostic === null ? null : diagnostic.boundScale,
+            navigation: this.lastNavigation,
             counters: { ...this.counters },
         };
     }
@@ -1354,6 +1593,14 @@ export class SelectionController {
     /** The counters on their own, for a host that reports them without the selection itself. */
     countersSummary(): SelectionCounters {
         return { ...this.counters };
+    }
+
+    /**
+     * P.4.2a: the most recent navigation on its own, for the Playground's bounded navigation report (directive §14).
+     * One slot, scalars and engine addresses only, so this cannot grow and cannot retain a DOM node.
+     */
+    navigationSummary(): NavigationReport | null {
+        return this.lastNavigation;
     }
 
     private outcome(ok: boolean): InteractionOutcome {
@@ -1382,5 +1629,16 @@ export class SelectionController {
         };
         this.recordWork(steps, delegatedCalls);
         return { ok: false, selection: null, diagnostic: this.last };
+    }
+
+    /**
+     * Directive §10: a navigation outcome names its own disposition. `navigationStatus` is set on every navigation
+     * result - moved, no-change or refused - so a diagnostic can tell "no mechanism exists for this key" apart from
+     * "a mechanism exists and refused", which is the distinction the navigation contract asks the diagnostics to preserve
+     * and which the refusal code alone does not carry.
+     */
+    private refusedNavigation(outcome: InteractionOutcome): InteractionOutcome {
+        outcome.navigationStatus = NAVIGATION_STATUS.refused;
+        return outcome;
     }
 }

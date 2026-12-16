@@ -36,6 +36,16 @@ export interface PresentationAllowances {
     readonly maxBridgeIndexEntries: number;
     /** P.2a Q-P2-06 - comparison work permitted for one coordinate conversion (plan §7.1). */
     readonly maxConversionSteps: number;
+    /** P.4.2a WP9 - layout queries one visual navigation may issue before it must refuse. */
+    readonly maxNavigationGeometryQueries: number;
+    /** P.4.2a WP9 - candidate caret destinations one visual navigation may examine before it must refuse. */
+    readonly maxNavigationCandidates: number;
+    /** P.4.2a WP9 - projected text units one word-navigation may inspect before it must refuse. */
+    readonly maxNavigationTextChars: number;
+    /** P.4.2a WP9 - projected nodes or engine cursor steps one navigation may traverse before it must refuse. */
+    readonly maxNavigationTraversal: number;
+    /** P.4.2a WP11 - layout queries one navigation may issue for caret-visibility scrolling before it gives up. */
+    readonly maxNavigationScrollQueries: number;
 }
 
 /** The complete allowance inventory, in the order the resolver walks it. */
@@ -50,6 +60,15 @@ export const PRESENTATION_ALLOWANCE_KEYS: readonly (keyof PresentationAllowances
     'maxInteropResponseBytes',
     'maxBridgeIndexEntries',
     'maxConversionSteps',
+    // P.4.2a WP9: the four browser-local navigation gates. They bound the *new* resource class - layout work, hit-tests,
+    // inspected text and structural traversal - and deliberately do not touch the bridge or engine allowances, which
+    // stay exactly as P.2b and P.3 reviewed them (directive §12: "Existing engine and coordinate-bridge allowances must
+    // not be increased to conceal inefficient navigation").
+    'maxNavigationGeometryQueries',
+    'maxNavigationCandidates',
+    'maxNavigationTextChars',
+    'maxNavigationTraversal',
+    'maxNavigationScrollQueries',
 ]);
 
 export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
@@ -78,6 +97,28 @@ export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
     // ceiling-sized index needs 17 comparisons, so the default leaves an enormous margin for one click while still
     // bounding the work a pathological projection can demand from a single interaction (plan RA-04).
     maxConversionSteps: 4_096,
+    // P.4.2a WP9. A geometry query is one `Range.getClientRects()` or `getBoundingClientRect()` call. One navigation
+    // reads the current caret's box, the target block's line boxes and the target line's caret box, plus a bounded
+    // number of retries when a line has no eligible caret: 96 is far past the ~6 a successful vertical move costs and
+    // still bounds the pathological case, which is what makes the exhaustion path reachable in a test.
+    maxNavigationGeometryQueries: 96,
+    // A candidate is one caret destination the navigation examined through the bridge - a hit-test result or a line
+    // endpoint it tried. A successful move accepts the first or second candidate; 48 bounds the search along a line
+    // without letting a keypress turn into a per-character scan of a long document.
+    maxNavigationCandidates: 48,
+    // The UTF-16 code units of projected text one word navigation may concatenate and segment. A 20 000-character
+    // paragraph is above this figure, so word navigation in it is refused by name rather than costing a full-document
+    // segmentation on every Ctrl+Right; the Playground's 5 000-character measurement case sits inside it.
+    maxNavigationTextChars: 8_192,
+    // The projected nodes or engine cursor steps one navigation may traverse for structural or document-boundary
+    // discovery. A document inside `maxProjectedNodes` can be walked once by a Ctrl+End, which is the only operation
+    // charged against it; visual moves are charged against the two smaller gates instead.
+    maxNavigationTraversal: 4_096,
+    // P.4.2a WP11. Keeping the caret the navigation just moved visible costs one collapsed-range box query, plus one
+    // spare for the case where the first read returns an empty box. Scrolling is a presentation nicety rather than a
+    // navigation result, so exhausting this gate is not an error: the navigation still succeeded and the scroll is
+    // simply skipped and reported.
+    maxNavigationScrollQueries: 2,
 });
 
 /**
@@ -96,6 +137,13 @@ export const PRESENTATION_CEILINGS: PresentationAllowances = Object.freeze({
     maxInteropResponseBytes: 128 * 1024,
     maxBridgeIndexEntries: 100_000,
     maxConversionSteps: 65_536,
+    // The ceilings are a small multiple of the reviewed defaults, as they are for every other gate: a development host
+    // may tighten a navigation gate, and no host may loosen one past the reviewed policy.
+    maxNavigationGeometryQueries: 1_024,
+    maxNavigationCandidates: 512,
+    maxNavigationTextChars: 65_536,
+    maxNavigationTraversal: 65_536,
+    maxNavigationScrollQueries: 32,
 });
 
 /**

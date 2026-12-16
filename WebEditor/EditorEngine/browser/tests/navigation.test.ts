@@ -1,0 +1,1854 @@
+// @vitest-environment jsdom
+// WE-M1.4-P.4.2a (WP1-WP9): the keyboard navigation contract, its bounded resources and its lifecycle.
+//
+// Two kinds of evidence live in this file, and they answer different questions.
+//
+// The first kind is the *intent table*: which key combination means which navigation gesture. That is pure and needs no
+// page at all, so it is tested against the published table directly - the same table the real keyboard dispatcher and
+// the Playground probe both consult, which is what makes a single authority checkable rather than assumed.
+//
+// The second kind drives the real session, the real renderer and the real coordinate bridge, and supplies the projection
+// with a *hand-authored layout model* in place of a browser's. The model is written from the fixture text and nothing
+// else: 10 px per character, 20 px per line, a 300 px content width, so 30 characters per visual line. Every expected
+// destination below is a canonical code-point offset counted by hand from the same fixture, never a value read back from
+// the implementation (directive §14.3: "Tests must not derive their expected destinations exclusively from the
+// implementation under test"). The layout model is the controlled fixture the directive asks for; the real-browser
+// coverage in `e2e/playground/navigation.spec.ts` is what shows the model matches what Chromium actually renders.
+//
+// What this file deliberately does *not* claim: that jsdom lays anything out. It does not, which is why the unpatched
+// path refuses with `navigationCapabilityUnavailable` rather than inventing a caret - and why that refusal is itself
+// tested.
+//
+// New tests are additive: nothing in this file replaces an inherited assertion.
+
+import { describe, test, expect, beforeEach, afterEach } from 'vitest';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
+    createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
+    findById, getSiblingAddresses } from '../../src/index';
+import { EditorSession, EngineModule, BridgeAffinity } from '../src/index';
+import { NAVIGATION_GESTURE, navigationGestureOf, keyIntentOf, INTENT_OWNER } from '../src/intents';
+import type { NavigationReport } from '../src/selection';
+import { SnapshotAddress } from '../../src/traversal/types';
+import type { DeleteSelectionCommand, InsertTextCommand } from '../../src/transactions/types';
+
+// Transaction invocations are counted by wrapping the published engine, so "navigation is not mutation" is a measured
+// fact about this layer rather than a reading of its source (directive §14.3).
+let transactionInvocations = 0;
+
+const ENGINE: EngineModule = {
+    loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
+    moveCursor, createSelection, collapseSelection,
+    applyTransaction: (snapshot, commands, options) => {
+        transactionInvocations += 1;
+        return applyTransaction(snapshot, commands, options);
+    },
+    mapPosition, mapSelection,
+    selectRange, findById, getSiblingAddresses,
+};
+
+function flowDocument(blocks: object[]): string {
+    return JSON.stringify({
+        schema: 'djson',
+        version: 2,
+        minor: 0,
+        layoutMode: 'flow',
+        features: ['styles', 'sections'],
+        sections: [{ id: 's1', blocks }],
+    });
+}
+
+function paragraph(id: string, content: object[]): object {
+    return { id, type: 'paragraph', content };
+}
+
+function run(text: string, marks?: string[]): object {
+    return marks === undefined ? { text } : { text, marks };
+}
+
+// The fixture the layout model is authored against. `LONG` is 66 characters, so it occupies three visual lines: 30,
+// 30 and 6. Its offsets at the soft-wrap boundaries are 30 and 60, which is what makes "end of the rendered line"
+// distinguishable from "end of the paragraph" without a shadow of doubt.
+const ALPHA = 'abcdefghijklmnopqrstuvwxyz';
+const TAIL = 'ABCDEFGHIJKLMN';
+const LONG = ALPHA + ALPHA + TAIL; // 26 + 26 + 14 = 66 characters
+const WRAPPED = flowDocument([paragraph('p1', [run(LONG)])]);
+
+// Three paragraphs: a wrapped one, a short one, another wrapped one. The short middle paragraph is 5 characters wide
+// (50 px), which is narrower than the preferred horizontal position the vertical sequence starts from.
+const SHORT = 'Short';
+const THREE = flowDocument([
+    paragraph('p1', [run(LONG)]),
+    paragraph('p2', [run(SHORT)]),
+    paragraph('p3', [run(LONG)]),
+]);
+
+// A document tall enough that its last visual line falls below the 768 px jsdom viewport, which is what makes the
+// caret-visibility scroll observable rather than merely plausible. 23 copies of `LONG` is 1518 characters, so 51
+// visual lines at 30 characters per line.
+const TALL = LONG.repeat(23); // 23 * 66 = 1518 characters
+const TALL_DOC = flowDocument([paragraph('p1', [run(TALL)])]);
+
+const HELLO = flowDocument([paragraph('p1', [run('Hello')])]);
+
+// An empty flow block followed by a short one: the empty block projects only the renderer's caret affordance, which is
+// the box a vertical sequence has to aim at on its way in and out.
+const EMPTY_THEN = flowDocument([paragraph('p1', []), paragraph('p2', [run('ab')])]);
+
+// The word-navigation fixtures. `WORDS` is 19 UTF-16 units: `hello`(0-5) ` `(5-6) `world`(6-11) ` `(11-12)
+// `foo`(12-15) ` `(15-16) `bar`(16-19). Every expected offset below is counted by hand from that spelling.
+const WORDS_DOC = flowDocument([paragraph('p1', [run('hello world foo bar')])]);
+// One word split across two formatting runs: the run boundary must not become a word boundary (directive §9).
+const SPLIT_WORD = flowDocument([paragraph('p1', [run('ab', ['bold']), run('cd')])]);
+// Punctuation and whitespace: `a`(0-1) `,`(1-2) ` `(2-3) `b`(3-4) `.`(4-5).
+const PUNCT_DOC = flowDocument([paragraph('p1', [run('a, b.')])]);
+// 'A' + U+1F60D (two UTF-16 units) + ' ' + 'B': offsets 0,1,3,4.
+const EMOJI_DOC = flowDocument([paragraph('p1', [run('A\ud83d\ude0d B')])]);
+// 'e' + U+0300 is one grapheme cluster spanning offsets 0-2, then 'x'(2-3), ' '(3-4), 'y'(4-5).
+const COMBINING_DOC = flowDocument([paragraph('p1', [run('e\u0300x y')])]);
+// Korean then a space then Japanese. The offsets are asserted; the *word* segmentation of CJK is the browser's own
+// and locale-dependent, so only the invariants below are claimed (directive §9).
+const CJK_DOC = flowDocument([paragraph('p1', [run('\uAC02\uAC02\uAC03 \u4E3C\u4E3D')])]);
+
+// ------------------------------------------------------------------ the layout model
+
+const CHAR_W = 10;
+const LINE_H = 20;
+/** The modelled content width. `relayout` changes it to model a viewport resize (directive §14.2 item 10). */
+let rootWidth = 300;
+let charsPerLine = rootWidth / CHAR_W; // 30
+
+interface Cell { x: number; y: number; }
+
+const cells = new Map<Text, Cell[]>();
+const elementBoxes = new Map<Element, { left: number; top: number; right: number; bottom: number }>();
+/** The caret affordance of an empty flow block, as a hit-testable site. */
+const affordanceSites: { node: Element; left: number; top: number; right: number; bottom: number }[] = [];
+
+/**
+ * The projection's flow blocks, in document order. The renderer's published stylesheet names the three flow-block
+ * classes (`.we-paragraph`, `.we-heading`, `.we-code`) and the section wrapper is not one of them, which is what lets
+ * the model address blocks without reaching into the renderer's internals.
+ */
+const FLOW_BLOCK_SELECTOR = '.we-paragraph, .we-heading, .we-code';
+
+function textDescendants(node: Node): Text[] {
+    const out: Text[] = [];
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+        if (child.nodeType === 3) {
+            out.push(child as Text);
+        } else if (child.nodeType === 1) {
+            out.push(...textDescendants(child));
+        }
+    }
+    return out;
+}
+
+function box(left: number, top: number, right: number, bottom: number): DOMRect {
+    return {
+        x: left, y: top, left, top, right, bottom,
+        width: right - left, height: bottom - top,
+    } as DOMRect;
+}
+
+/**
+ * Lay the projection out by hand.
+ *
+ * Blocks stack vertically; characters inside a block flow left to right and wrap at the content width. A block with no
+ * text still occupies one line, which is the affordance box the renderer publishes for logical offset zero.
+ */
+function layOut(root: HTMLElement): void {
+    cells.clear();
+    elementBoxes.clear();
+    affordanceSites.length = 0;
+    let y = 0;
+    for (const block of Array.from(root.querySelectorAll(FLOW_BLOCK_SELECTOR))) {
+        let col = 0;
+        let line = 0;
+        for (const text of textDescendants(block)) {
+            const placed: Cell[] = [];
+            for (let index = 0; index < text.data.length; index += 1) {
+                placed.push({ x: col * CHAR_W, y: y + line * LINE_H });
+                col += 1;
+                if (col === charsPerLine) {
+                    col = 0;
+                    line += 1;
+                }
+            }
+            cells.set(text, placed);
+        }
+        const own = textDescendants(block);
+        const lines = own.length === 0 ? 1 : line + 1;
+        elementBoxes.set(block, { left: 0, top: y, right: rootWidth, bottom: y + lines * LINE_H });
+        if (own.length === 0) {
+            // The renderer publishes one caret affordance for an empty block's logical offset zero. The model gives it a
+            // box of its own so a caret there is measurable and hit-testable, as it is in a real browser.
+            const only = Array.from(block.children);
+            if (only.length === 1) {
+                affordanceSites.push({ node: only[0], left: 0, top: y, right: CHAR_W, bottom: y + LINE_H });
+            }
+        }
+        for (const text of own) {
+            const placed = cells.get(text)!;
+            if (placed.length === 0) {
+                continue;
+            }
+            const parent = text.parentElement;
+            if (parent !== null && !elementBoxes.has(parent)) {
+                elementBoxes.set(parent, {
+                    left: placed[0].x,
+                    top: placed[0].y,
+                    right: placed[placed.length - 1].x + CHAR_W,
+                    bottom: placed[placed.length - 1].y + LINE_H,
+                });
+            }
+        }
+        y += lines * LINE_H;
+    }
+    elementBoxes.set(root, { left: 0, top: 0, right: rootWidth, bottom: y });
+    for (const block of Array.from(root.querySelectorAll(FLOW_BLOCK_SELECTOR))) {
+        for (const child of Array.from(block.children)) {
+            if (!elementBoxes.has(child)) {
+                // An affordance span in an empty paragraph: one line at the block's own origin.
+                const own = elementBoxes.get(block)!;
+                elementBoxes.set(child, {
+                    left: own.left, top: own.top, right: own.left + CHAR_W, bottom: own.top + LINE_H,
+                });
+            }
+        }
+    }
+}
+
+const patchedElements: { node: Element; descriptor: PropertyDescriptor | undefined }[] = [];
+let originalGetClientRects: PropertyDescriptor | undefined;
+let originalGetBoundingClientRect: PropertyDescriptor | undefined;
+let originalCaretPositionFromPoint: PropertyDescriptor | undefined;
+let originalScrollTo: PropertyDescriptor | undefined;
+let rootOwnerWindow: (Window & { scrollTo?: (o: { left: number; top: number; behavior?: string }) => void }) | null = null;
+
+const scrolls: { left: number; top: number; behavior: string }[] = [];
+
+function installLayout(root: HTMLElement): void {
+    layOut(root);
+    for (const element of Array.from(root.querySelectorAll('*')).concat([root])) {
+        const found = elementBoxes.get(element);
+        if (found === undefined) {
+            continue;
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(element, 'getBoundingClientRect');
+        patchedElements.push({ node: element, descriptor });
+        Object.defineProperty(element, 'getBoundingClientRect', {
+            configurable: true,
+            value: () => box(found.left, found.top, found.right, found.bottom),
+        });
+    }
+
+    originalGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        value: function getClientRects(this: Range): DOMRect[] {
+            if (this.collapsed) {
+                if (this.startContainer.nodeType === 3) {
+                    const placed = cells.get(this.startContainer as Text);
+                    if (placed === undefined) {
+                        return [];
+                    }
+                    const text = this.startContainer as Text;
+                    const at = this.startOffset >= placed.length
+                        ? { x: placed[placed.length - 1].x + CHAR_W, y: placed[placed.length - 1].y }
+                        : placed[this.startOffset];
+                    const rects: DOMRect[] = [box(at.x, at.y, at.x, at.y + LINE_H)];
+                    // A caret sitting on a soft wrap is two boxes in a real browser: the trailing edge of the line above
+                    // and the leading edge of the line below. The model reports both, which is what makes the production
+                    // layer's affinity-matched choice, and the presentation hint it records from that choice, observable
+                    // rather than merely plausible.
+                    if (this.startOffset > 0 && this.startOffset < placed.length
+                        && placed[this.startOffset].y !== placed[this.startOffset - 1].y) {
+                        const above = placed[this.startOffset - 1];
+                        rects.unshift(box(above.x + CHAR_W, above.y, above.x + CHAR_W, above.y + LINE_H));
+                    }
+                    return rects;
+                }
+                // A collapsed caret at an empty block's caret affordance reports that affordance's own box, which is
+                // what a browser does for the inline caret bar the renderer publishes.
+                for (const site of affordanceSites) {
+                    if (this.startContainer === site.node) {
+                        return [box(site.left, site.top, site.left, site.bottom)];
+                    }
+                }
+                return [];
+            }
+            const rects: DOMRect[] = [];
+            for (const text of textDescendants(this.commonAncestorContainer)) {
+                const placed = cells.get(text);
+                if (placed === undefined || placed.length === 0) {
+                    continue;
+                }
+                const from = text === this.startContainer ? this.startOffset : 0;
+                const to = text === this.endContainer ? this.endOffset : text.data.length;
+                let segmentStart = -1;
+                let segmentY = 0;
+                for (let index = from; index < to; index += 1) {
+                    const cell = placed[index];
+                    if (segmentStart < 0 || cell.y !== segmentY) {
+                        if (segmentStart >= 0) {
+                            rects.push(box(placed[segmentStart].x, segmentY,
+                                placed[index - 1].x + CHAR_W, segmentY + LINE_H));
+                        }
+                        segmentStart = index;
+                        segmentY = cell.y;
+                    }
+                }
+                if (segmentStart >= 0) {
+                    rects.push(box(placed[segmentStart].x, segmentY,
+                        placed[to - 1].x + CHAR_W, segmentY + LINE_H));
+                }
+            }
+            return rects;
+        },
+    });
+
+    originalGetBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect');
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value: function getBoundingClientRect(this: Range): DOMRect {
+            const rects = (this.getClientRects() as unknown as DOMRect[]);
+            return rects.length > 0 ? rects[0] : box(0, 0, 0, 0);
+        },
+    });
+
+    originalCaretPositionFromPoint = Object.getOwnPropertyDescriptor(Document.prototype, 'caretPositionFromPoint');
+    Object.defineProperty(Document.prototype, 'caretPositionFromPoint', {
+        configurable: true,
+        value: function caretPositionFromPoint(this: Document, x: number, y: number): {
+            offsetNode: Node; offset: number;
+        } | null {
+            for (const [text, placed] of cells) {
+                for (let index = 0; index < placed.length; index += 1) {
+                    const cell = placed[index];
+                    if (x >= cell.x && x < cell.x + CHAR_W && y >= cell.y && y < cell.y + LINE_H) {
+                        return { offsetNode: text, offset: x < cell.x + CHAR_W / 2 ? index : index + 1 };
+                    }
+                }
+            }
+            for (const site of affordanceSites) {
+                if (x >= site.left && x < site.right && y >= site.top && y < site.bottom) {
+                    return { offsetNode: site.node, offset: 0 };
+                }
+            }
+            return null;
+        },
+    });
+
+    const view = root.ownerDocument.defaultView!;
+    rootOwnerWindow = view as Window & { scrollTo?: (o: { left: number; top: number; behavior?: string }) => void };
+    originalScrollTo = Object.getOwnPropertyDescriptor(view, 'scrollTo');
+    Object.defineProperty(view, 'scrollTo', {
+        configurable: true,
+        value: (options: { left: number; top: number; behavior?: string }) => {
+            scrolls.push({ left: options.left, top: options.top, behavior: options.behavior ?? '' });
+        },
+    });
+}
+
+function removeLayout(): void {
+    for (const entry of patchedElements) {
+        if (entry.descriptor === undefined) {
+            delete (entry.node as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+        } else {
+            Object.defineProperty(entry.node, 'getBoundingClientRect', entry.descriptor);
+        }
+    }
+    patchedElements.length = 0;
+    if (originalGetClientRects !== undefined) {
+        Object.defineProperty(Range.prototype, 'getClientRects', originalGetClientRects);
+    }
+    if (originalGetBoundingClientRect !== undefined) {
+        Object.defineProperty(Range.prototype, 'getBoundingClientRect', originalGetBoundingClientRect);
+    }
+    if (originalCaretPositionFromPoint !== undefined) {
+        Object.defineProperty(Document.prototype, 'caretPositionFromPoint', originalCaretPositionFromPoint);
+    }
+    if (originalScrollTo !== undefined) {
+        Object.defineProperty(rootOwnerWindow!, 'scrollTo', originalScrollTo);
+    } else if (rootOwnerWindow !== null) {
+        Reflect.deleteProperty(rootOwnerWindow, 'scrollTo');
+    }
+    rootOwnerWindow = null;
+    originalScrollTo = undefined;
+    originalGetClientRects = undefined;
+    originalGetBoundingClientRect = undefined;
+    originalCaretPositionFromPoint = undefined;
+}
+
+// ------------------------------------------------------------------ staging
+
+const live: EditorSession[] = [];
+const staged: HTMLElement[] = [];
+
+function paint(container: HTMLElement, root: HTMLElement | null): void {
+    while (container.firstChild !== null) {
+        container.removeChild(container.firstChild);
+    }
+    if (root !== null) {
+        container.appendChild(root);
+    }
+}
+
+function at(root: Node, path: number[]): Node {
+    let current: Node = root;
+    for (const index of path) {
+        const next: Node | undefined = current.childNodes[index];
+        if (next === undefined) {
+            throw new Error('the projection has no child at path index ' + index);
+        }
+        current = next;
+    }
+    return current;
+}
+
+const SECTION0 = [{ container: 'sections', index: 0 }];
+
+function containerOf(session: EditorSession, blockIndex: number): SnapshotAddress {
+    const identity = session.summary().snapshotIdentity;
+    if (identity === null) {
+        throw new Error('the session must hold a document');
+    }
+    return {
+        snapshotId: identity,
+        path: [...SECTION0, { container: 'blocks', index: blockIndex }] as SnapshotAddress['path'],
+    };
+}
+
+/**
+ * Open one document through the real session, paint it, attach the selection listeners, and - when `withGeometry` is
+ * requested - lay it out by hand.
+ */
+function stage(documentText: string, withGeometry: boolean, allowances?: Record<string, number>): {
+    session: EditorSession;
+    container: HTMLElement;
+} {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    staged.push(container);
+
+    const session = new EditorSession(ENGINE, allowances ?? null);
+    live.push(session);
+    session.initialize();
+    session.setProjectionPainter((root) => { paint(container, root); });
+
+    const opened = session.open(documentText);
+    if (!opened.ok || opened.render === null || opened.render.root === null) {
+        throw new Error('the fixture must open: ' + opened.code);
+    }
+    const root = opened.render.root;
+    paint(container, root);
+    if (!session.attachSelection(document)) {
+        throw new Error('the selection listeners must attach');
+    }
+    if (withGeometry) {
+        installLayout(root);
+    }
+    return { session, container };
+}
+
+function native(): Selection {
+    const selection = document.getSelection();
+    if (selection === null) {
+        throw new Error('the test document exposes no selection');
+    }
+    return selection;
+}
+
+/**
+ * Re-run the hand-authored layout over the projection currently on the page.
+ *
+ * A canonical mutation, a document replacement or an editing-mode change rebuilds the projection, so the elements the
+ * model measured are gone with it. Re-laying out is what a browser does after a re-render or a viewport resize, and
+ * it is also how the resize case is produced (directive §14.2 item 10).
+ */
+function relayout(session: EditorSession, width?: number): void {
+    if (width !== undefined) {
+        rootWidth = width;
+        charsPerLine = rootWidth / CHAR_W;
+    }
+    const root = session.projectedRoot();
+    if (root === null) {
+        throw new Error('the session must hold a projection to lay out');
+    }
+    layOut(root);
+    installLayout(root);
+}
+
+/** Put a collapsed caret at a DOM coordinate and let the session adopt it, exactly as a click would. */
+function caretAt(session: EditorSession, node: Node, offset: number): void {
+    native().setBaseAndExtent(node, offset, node, offset);
+    expect(session.selectionCapture().ok).toBe(true);
+}
+
+/** Put a noncollapsed native selection on the page and let the session adopt it, as a drag would. */
+function selectAt(session: EditorSession, node: Node, from: number, to: number): void {
+    native().setBaseAndExtent(node, from, node, to);
+    expect(session.selectionCapture().ok).toBe(true);
+}
+
+function navigation(session: EditorSession, key: string, shift: boolean, control = false): NavigationReport | null {
+    session.selectionNavigate(key, shift, control);
+    return session.selectionNavigation();
+}
+
+function addressOf(container: SnapshotAddress | null): string {
+    return container === null ? '' : container.path.map((step) => step.container + '[' + step.index + ']').join('/');
+}
+
+/** One text insertion at a caret, in the shape the accepted engine takes. */
+function insertAt(session: EditorSession, blockIndex: number, offset: number, text: string): InsertTextCommand[] {
+    return [{ kind: 'insertText', container: containerOf(session, blockIndex), offset, affinity: 'downstream', text }];
+}
+
+/** One deletion over a logical range inside one block, in the shape the accepted engine takes. */
+function deleteOver(session: EditorSession, blockIndex: number, from: number, to: number): DeleteSelectionCommand[] {
+    const container = containerOf(session, blockIndex);
+    return [{
+        kind: 'deleteSelection',
+        selection: {
+            anchor: { container, offset: from, affinity: 'downstream' },
+            focus: { container, offset: to, affinity: 'downstream' },
+        },
+    }];
+}
+
+/** The canonical caret the session currently holds, spelled out for the assertions below. */
+function caret(session: EditorSession): {
+    anchor: string; focus: string; anchorOffset: number; focusOffset: number;
+    direction: string; collapsed: boolean;
+} {
+    const summary = session.selectionSummary();
+    return {
+        anchor: addressOf(summary.anchorContainer),
+        focus: addressOf(summary.focusContainer),
+        anchorOffset: summary.anchorOffset,
+        focusOffset: summary.focusOffset,
+        direction: summary.direction,
+        collapsed: summary.collapsed,
+    };
+}
+
+/**
+ * Everything a navigation is forbidden to change, measured before and after it.
+ *
+ * `transactions` is counted by the wrapped engine, so it is an observation rather than a reading of the source. The
+ * snapshot *identity* is compared, not merely its generation, so a navigation that quietly rebuilt a snapshot would
+ * show up even if it kept the counter where it was (directive §14.3).
+ */
+function invariants(session: EditorSession): {
+    bytes: string; identity: string; snapshotGeneration: number; projectionGeneration: number;
+    dom: string; transactions: number;
+} {
+    const summary = session.summary();
+    const root = session.projectedRoot();
+    const exported = session.exportCanonical();
+    return {
+        bytes: exported.ok ? exported.text : '',
+        identity: summary.snapshotIdentity ?? '',
+        snapshotGeneration: summary.snapshotGeneration,
+        projectionGeneration: summary.projectionGeneration,
+        dom: root === null ? '' : root.outerHTML,
+        transactions: transactionInvocations,
+    };
+}
+
+// ------------------------------------------------------------------ WP1: keyboard intent classification
+
+describe('P.4.2a WP1: the keyboard intent table', () => {
+    test('every authorized key combination names exactly one navigation gesture', () => {
+        // The directive's §1 table, read straight off the published function. `shift` is absent because Shift never
+        // changes which gesture a key carries - only whether the caret or the focus endpoint moves.
+        const cases: [string, boolean, string][] = [
+            ['ArrowLeft', false, 'caretBackward'],
+            ['ArrowRight', false, 'caretForward'],
+            ['ArrowLeft', true, 'wordBackward'],
+            ['ArrowRight', true, 'wordForward'],
+            ['ArrowUp', false, 'lineBackward'],
+            ['ArrowDown', false, 'lineForward'],
+            ['ArrowUp', true, 'pageNavigation'],
+            ['ArrowDown', true, 'pageNavigation'],
+            ['Home', false, 'lineStart'],
+            ['End', false, 'lineEnd'],
+            ['Home', true, 'documentStart'],
+            ['End', true, 'documentEnd'],
+            ['PageUp', false, 'pageNavigation'],
+            ['PageDown', false, 'pageNavigation'],
+            ['PageUp', true, 'pageNavigation'],
+            ['PageDown', true, 'pageNavigation'],
+            ['Insert', false, 'unsupportedNavigation'],
+            ['F5', false, 'unsupportedNavigation'],
+        ];
+        for (const [key, control, gesture] of cases) {
+            expect(navigationGestureOf(key, control), key + (control ? '+Ctrl' : '')).toBe(gesture);
+        }
+    });
+
+    test('the keydown handler and the navigation probe answer from one table', () => {
+        // Directive §2.3: navigation must not be Playground-specific behaviour. The probe and the real handler agree
+        // because they call the same function, and this is what proves it rather than asserting it.
+        const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+        for (const key of keys) {
+            for (const control of [false, true]) {
+                const event = new KeyboardEvent('keydown', { key, ctrlKey: control });
+                const intent = keyIntentOf(event);
+                expect(intent.owner, key).toBe(INTENT_OWNER.navigation);
+                expect(intent.gesture, key).toBe(navigationGestureOf(key, control));
+                const hasDestination = intent.gesture !== 'pageNavigation'
+                    && intent.gesture !== 'unsupportedNavigation';
+                expect(intent.support, key + (control ? '+Ctrl' : '')).toBe(
+                    hasDestination ? 'supported' : 'refused');
+            }
+        }
+    });
+
+    test('Shift never changes the gesture, and Alt combinations carry none', () => {
+        for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End', 'ArrowLeft', 'ArrowRight']) {
+            const plain = keyIntentOf(new KeyboardEvent('keydown', { key }));
+            const shifted = keyIntentOf(new KeyboardEvent('keydown', { key, shiftKey: true }));
+            expect(shifted.gesture, key).toBe(plain.gesture);
+        }
+        for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+            const alt = keyIntentOf(new KeyboardEvent('keydown', { key, altKey: true }));
+            expect(alt.gesture, key).toBe('unsupportedNavigation');
+            expect(alt.support, key).toBe('refused');
+        }
+    });
+
+    test('a platform modifier is one class, so the same gesture is named on either spelling', () => {
+        // The accepted P.3 rationale is preserved: Ctrl and Meta are one modifier class, because which one carries
+        // word navigation is platform-dependent. This is a statement about the *table*, not a claim that macOS
+        // behaviour has been verified in a macOS browser - that claim is reserved for the completion record.
+        for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+            const byCtrl = keyIntentOf(new KeyboardEvent('keydown', { key, ctrlKey: true }));
+            const byMeta = keyIntentOf(new KeyboardEvent('keydown', { key, metaKey: true }));
+            expect(byMeta.gesture, key).toBe(byCtrl.gesture);
+        }
+    });
+
+    test('keys outside the navigation family are not navigation intents', () => {
+        for (const key of ['a', 'Enter', 'Backspace', 'Delete', 'Tab']) {
+            const intent = keyIntentOf(new KeyboardEvent('keydown', { key }));
+            expect(intent.owner, key).not.toBe(INTENT_OWNER.navigation);
+        }
+    });
+});
+
+beforeEach(() => {
+    // The layout model and the transaction counter are module state, and the model's width is what decides how many
+    // characters fit on a line. A test that resizes the page (WP3 item 10) would otherwise re-shape every later
+    // fixture's line breaks, so each test starts from the same 300px / 30-character page.
+    transactionInvocations = 0;
+    scrolls.length = 0;
+    rootWidth = 300;
+    charsPerLine = 30;
+});
+
+afterEach(() => {
+    removeLayout();
+    for (const session of live) {
+        session.dispose();
+    }
+    live.length = 0;
+    for (const container of staged) {
+        container.remove();
+    }
+    staged.length = 0;
+    native().removeAllRanges();
+});
+
+// ------------------------------------------------------------------ WP3: vertical navigation
+
+describe('P.4.2a WP3: vertical navigation', () => {
+    // Every destination below is a code-point offset counted by hand from the fixture text against the hand-authored
+    // layout model: 30 characters per visual line, so the wrapped 66-character paragraph occupies offsets 0-29, 30-59
+    // and 60-65 on its three lines.
+
+    test('Down moves to the caret nearest the same horizontal position on the next visual line', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+        const before = invariants(session);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report).not.toBeNull();
+        expect(report!.status).toBe('moved');
+        expect(report!.gesture).toBe('lineForward');
+        expect(report!.sourceOffset).toBe(5);
+        // Offset 5 sits at x=50 on line 0; line 1 spans x=0..300, so the nearest caret to x=50 is offset 35.
+        expect(report!.destinationOffset).toBe(35);
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(50);
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 35, focusOffset: 35, direction: 'collapsed', collapsed: true,
+        });
+        // Directive §14.3: navigation is not mutation.
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('Up moves to the caret nearest the same horizontal position on the previous visual line', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        const report = navigation(session, 'ArrowUp', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.gesture).toBe('lineBackward');
+        expect(report!.destinationOffset).toBe(5);
+        expect(report!.preferredX).toBe(50);
+    });
+
+    test('a vertical sequence carries one preferred position across every line it passes', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        let report = navigation(session, 'ArrowDown', false);
+        expect(report!.destinationOffset).toBe(35);
+        expect(report!.preferredEstablished).toBe(true);
+
+        report = navigation(session, 'ArrowDown', false);
+        // Line 2 is only 6 characters wide (x=0..60), so the aim is clamped to that line's own end. The *preferred*
+        // position is still 50: a short line must not overwrite it (directive §6.1).
+        expect(report!.destinationOffset).toBe(65);
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(50);
+
+        report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('no-change');
+        expect(report!.reason).toContain('no following eligible visual line');
+        expect(caret(session).focusOffset).toBe(65);
+    });
+
+    test('the preferred horizontal position survives a shorter paragraph between two longer ones', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, firstText, 25);
+
+        let report = navigation(session, 'ArrowDown', false);
+        expect(report!.destinationOffset).toBe(55);
+        expect(report!.preferredX).toBe(250);
+        expect(report!.preferredEstablished).toBe(true);
+
+        report = navigation(session, 'ArrowDown', false);
+        // The third line of the first paragraph is 60 px wide, so the caret lands at its end rather than at x=250.
+        expect(report!.destinationOffset).toBe(66);
+        expect(report!.preferredX).toBe(250);
+        expect(report!.preferredEstablished).toBe(false);
+
+        report = navigation(session, 'ArrowDown', false);
+        // The short middle paragraph is 50 px wide: the aim clamps to its end, and the preferred position is untouched.
+        expect(report!.status).toBe('moved');
+        expect(addressOf(report!.destinationContainer)).toBe('sections[0]/blocks[1]');
+        expect(report!.destinationOffset).toBe(5);
+        expect(report!.preferredX).toBe(250);
+        expect(report!.blockSteps).toBe(1);
+
+        report = navigation(session, 'ArrowDown', false);
+        // Back into the third paragraph, at the preferred position rather than at the short line's end.
+        expect(addressOf(report!.destinationContainer)).toBe('sections[0]/blocks[2]');
+        expect(report!.destinationOffset).toBe(25);
+        expect(report!.preferredX).toBe(250);
+    });
+
+    test('the first and last visual lines give a deterministic boundary no-change, never a wrap', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, firstText, 0);
+        const nativeBefore = { node: native().focusNode, offset: native().focusOffset };
+        const before = invariants(session);
+
+        const up = navigation(session, 'ArrowUp', false);
+        expect(up!.status).toBe('no-change');
+        expect(up!.destinationContainer).toBeNull();
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 0, focusOffset: 0, direction: 'collapsed', collapsed: true,
+        });
+        // A key that moved nothing must not write the native selection, so no delayed `selectionchange` is provoked.
+        expect(native().focusNode).toBe(nativeBefore.node);
+        expect(native().focusOffset).toBe(nativeBefore.offset);
+        expect(session.selectionCounters().navigationNoChanges).toBe(1);
+
+        const lastText = at(root, [0, 2, 0, 0]) as Text;
+        caretAt(session, lastText, 65);
+        const down = navigation(session, 'ArrowDown', false);
+        expect(down!.status).toBe('no-change');
+        expect(caret(session).focusOffset).toBe(65);
+        expect(invariants(session)).toEqual(before);
+    });
+
+    test('navigation into and out of an empty paragraph uses the renderer\'s caret affordance', () => {
+        const { session } = stage(EMPTY_THEN, true);
+        const root = session.projectedRoot()!;
+        const affordance = at(root, [0, 0, 0]);
+        const secondText = at(root, [0, 1, 0, 0]) as Text;
+
+        caretAt(session, affordance, 0);
+        expect(caret(session).focusOffset).toBe(0);
+        expect(addressOf(session.selectionSummary().focusContainer)).toBe('sections[0]/blocks[0]');
+
+        const down = navigation(session, 'ArrowDown', false);
+        expect(down!.status).toBe('moved');
+        expect(addressOf(down!.destinationContainer)).toBe('sections[0]/blocks[1]');
+        // The caret's preferred position is the affordance's own left edge (x=0), so the next paragraph's start is
+        // the nearest caret to it.
+        expect(down!.destinationOffset).toBe(0);
+        expect(down!.preferredX).toBe(0);
+
+        const up = navigation(session, 'ArrowUp', false);
+        expect(up!.status).toBe('moved');
+        expect(addressOf(up!.destinationContainer)).toBe('sections[0]/blocks[0]');
+        expect(up!.destinationOffset).toBe(0);
+        expect(secondText.data).toBe('ab');
+    });
+
+    test('repeated vertical navigation in a long document stays inside the bounded resource line', () => {
+        const { session } = stage(TALL_DOC, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        // 1518 characters at 30 per line is 51 visual lines. Stepping to the bottom of the document is 50 moves, and
+        // each one is charged against the same allowances a short document uses.
+        const lines = Math.ceil(TALL.length / charsPerLine);
+        expect(lines).toBe(51);
+        let offset = 5;
+        for (let step = 0; step < lines - 1; step += 1) {
+            const report = navigation(session, 'ArrowDown', false);
+            expect(report!.status, 'step ' + step).toBe('moved');
+            offset += 30;
+            expect(report!.destinationOffset, 'step ' + step).toBe(offset);
+            expect(report!.geometryQueries).toBeLessThanOrEqual(96);
+            expect(report!.candidates).toBeLessThanOrEqual(48);
+            expect(report!.bridgeConversions).toBeLessThanOrEqual(48);
+        }
+        expect(offset).toBe(5 + 30 * (lines - 1));
+        expect(navigation(session, 'ArrowDown', false)!.status).toBe('no-change');
+        expect(transactionInvocations).toBe(0);
+    });
+});
+
+// ------------------------------------------------------------------ WP4: visual-line Home and End
+
+describe('P.4.2a WP4: visual-line Home and End', () => {
+    test('End stops at the rendered line\'s end rather than the paragraph\'s', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        const report = navigation(session, 'End', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.gesture).toBe('lineEnd');
+        // Offset 30 is the end of the first rendered line. The paragraph's own end is 66, so 30 cannot be a
+        // paragraph-level answer.
+        expect(report!.destinationOffset).toBe(30);
+        expect(caret(session).focusOffset).toBe(30);
+    });
+
+    test('Home stops at the rendered line\'s start rather than the paragraph\'s', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        const report = navigation(session, 'Home', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.gesture).toBe('lineStart');
+        expect(report!.destinationOffset).toBe(30);
+        expect(caret(session).focusOffset).toBe(30);
+    });
+
+    test('a soft-wrapped boundary keeps the two spellings distinguishable', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+
+        // End of line 0 and Home of line 1 are the same logical offset. The canonical affinity - which this layer uses
+        // and never redefines - is what distinguishes "the caret at the end of the line above" from "the caret at the
+        // start of the line below", which is the presentation information directive §8.2 asks to be preserved.
+        caretAt(session, text, 5);
+        const end = navigation(session, 'End', false);
+        expect(end!.destinationOffset).toBe(30);
+        expect(end!.destinationAffinity).toBe('upstream');
+
+        caretAt(session, text, 35);
+        const home = navigation(session, 'Home', false);
+        expect(home!.destinationOffset).toBe(30);
+        expect(home!.destinationAffinity).toBe('downstream');
+    });
+
+    test('a caret this layer placed on a wrapped line stays on that line for the next key', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+
+        // Offset 30 is both the end of line 0 and the start of line 1, and the browser hands the same canonical caret
+        // back for either: an interior text offset is captured with the `downstream` affinity convention whatever line
+        // the user was looking at. So the only thing that can answer "which line is this caret on" after a move is the
+        // bounded presentation record this layer kept when it placed the caret (directive §8.2). Without it, End
+        // followed by Home would answer that the caret already sits at the start of a line.
+        caretAt(session, text, 5);
+        const end = navigation(session, 'End', false);
+        expect(end!.status).toBe('moved');
+        expect(end!.destinationOffset).toBe(30);
+        expect(end!.destinationAffinity).toBe('upstream');
+
+        const home = navigation(session, 'Home', false);
+        expect(home!.status, 'the caret was attributed to the line below the one it was placed on').toBe('moved');
+        expect(home!.gesture).toBe('lineStart');
+        expect(home!.destinationOffset).toBe(0);
+        expect(caret(session).focusOffset).toBe(0);
+    });
+
+    test('a projection replacement releases the caret-line record', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+        expect(navigation(session, 'End', false)!.destinationOffset).toBe(30);
+        expect(navigation(session, 'Home', false)!.status).toBe('moved');
+
+        // Taking the editing posture rebuilds the projection, which retires the record along with the geometry cache.
+        // The caret the browser now reports is attributed to a line from geometry alone, and the two spellings of the
+        // wrap are indistinguishable again - which is the documented limitation, not a silent guess.
+        expect(session.setEditing(true)).toBe(true);
+        relayout(session);
+        const fresh = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, fresh, 30);
+        const home = navigation(session, 'Home', false);
+        expect(home!.status).toBe('no-change');
+        expect(home!.reason).toContain('already at the start of its visual line');
+    });
+
+    test('Home and End at a line boundary move nothing', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        const home = navigation(session, 'Home', false);
+        expect(home!.status).toBe('no-change');
+        expect(home!.reason).toContain('already at the start of its visual line');
+        expect(caret(session).focusOffset).toBe(0);
+        expect(session.selectionCounters().navigationNoChanges).toBe(1);
+    });
+
+    test('Home and End on an empty paragraph move nothing', () => {
+        const { session } = stage(EMPTY_THEN, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, at(root, [0, 0, 0]), 0);
+
+        expect(navigation(session, 'Home', false)!.status).toBe('no-change');
+        expect(navigation(session, 'End', false)!.status).toBe('no-change');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 0, focusOffset: 0, direction: 'collapsed', collapsed: true,
+        });
+    });
+
+    test('Shift + End and Shift + Home extend to the rendered line boundaries', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+
+        // A forward selection over offsets 5..15, then Shift + End: the anchor stays, only the focus moves.
+        selectAt(session, text, 5, 15);
+        expect(caret(session).direction).toBe('forward');
+        const extended = navigation(session, 'End', true);
+        expect(extended!.status).toBe('moved');
+        expect(extended!.destinationOffset).toBe(30);
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 5, focusOffset: 30, direction: 'forward', collapsed: false,
+        });
+
+        // A backward selection with anchor 35 and focus 25, then Shift + Home: the anchor stays at 35.
+        selectAt(session, text, 35, 25);
+        expect(caret(session).direction).toBe('backward');
+        const backwards = navigation(session, 'Home', true);
+        expect(backwards!.destinationOffset).toBe(0);
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 35, focusOffset: 0, direction: 'backward', collapsed: false,
+        });
+    });
+});
+
+// ------------------------------------------------------------------ WP5: word navigation
+
+describe('P.4.2a WP5: word navigation', () => {
+    test('Ctrl + Right skips whitespace and stops at the end of the next word', () => {
+        const { session } = stage(WORDS_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        // hello(0-5) ' '(5-6) world(6-11) ' '(11-12) foo(12-15) ' '(15-16) bar(16-19)
+        for (const expected of [5, 11, 15, 19]) {
+            const report = navigation(session, 'ArrowRight', false, true);
+            expect(report!.status).toBe('moved');
+            expect(report!.gesture).toBe('wordForward');
+            expect(report!.destinationOffset).toBe(expected);
+        }
+        const atEnd = navigation(session, 'ArrowRight', false, true);
+        expect(atEnd!.status).toBe('no-change');
+        expect(atEnd!.reason).toContain('end of the document story');
+    });
+
+    test('Ctrl + Right from inside a word goes to that word\'s end', () => {
+        const { session } = stage(WORDS_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 2);
+        expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(5);
+    });
+
+    test('Ctrl + Left stops at the start of the previous word', () => {
+        const { session } = stage(WORDS_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 11);
+
+        for (const expected of [6, 0]) {
+            const report = navigation(session, 'ArrowLeft', false, true);
+            expect(report!.status).toBe('moved');
+            expect(report!.gesture).toBe('wordBackward');
+            expect(report!.destinationOffset).toBe(expected);
+        }
+        expect(navigation(session, 'ArrowLeft', false, true)!.status).toBe('no-change');
+    });
+
+    test('a formatting-run boundary is not a word boundary', () => {
+        const { session } = stage(SPLIT_WORD, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        // 'ab' is bold and 'cd' is not, but canonically they are one run of letters. The segmentation sees the
+        // container's concatenated text, so the only word boundary is at 4 - not at the run boundary 2.
+        const report = navigation(session, 'ArrowRight', false, true);
+        expect(report!.destinationOffset).toBe(4);
+        expect(report!.textCharsInspected).toBe(4);
+    });
+
+    test('punctuation and consecutive whitespace follow the published segmentation', () => {
+        const { session } = stage(PUNCT_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        // 'a'(0-1) ','(1-2) ' '(2-3) 'b'(3-4) '.'(4-5): whitespace is stepped over, every other segment is a stop.
+        for (const expected of [1, 2, 4, 5]) {
+            expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(expected);
+        }
+    });
+
+    test('a surrogate pair is one word and is never split', () => {
+        const { session } = stage(EMOJI_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        // 'A' + U+1F60D + ' ' + 'B' is five UTF-16 units but four code points, and the canonical offsets below are
+        // code points: A(0-1) U+1F60D(1-2) ' '(2-3) B(3-4). The segmentation works in UTF-16 and the bridge converts,
+        // so a boundary the segmentation put between the two halves of the pair would be refused rather than adopted.
+        expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(1);
+        expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(2);
+        expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(4);
+    });
+
+    test('a combining sequence is one unit and is never split', () => {
+        const { session } = stage(COMBINING_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        // 'e' + U+0300 + 'x' is one grapheme cluster spanning offsets 0-3, then ' ' at 3-4 and 'y' at 4-5. The first
+        // word boundary is therefore 3. Offset 1 would split the cluster from its combining mark, and the engine's
+        // own caret rules are what make that a refusal rather than a destination the navigator might aim at.
+        expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(3);
+        expect(navigation(session, 'ArrowRight', false, true)!.destinationOffset).toBe(5);
+    });
+
+    test('Korean and Japanese text navigate to valid carets without splitting a character', () => {
+        const { session } = stage(CJK_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+        // '안녕hi' is 6 UTF-16 units and 6 code points. How many word stops ICU reports for Hangul and Kanji is
+        // locale-dependent, so what is asserted is the invariant: every destination is a caret the bridge accepted,
+        // offsets strictly increase, and the walk terminates at the document's end (directive §9: no locale-independent
+        // claim is made).
+        let offset = 0;
+        let steps = 0;
+        for (;;) {
+            const report = navigation(session, 'ArrowRight', false, true);
+            expect(report, 'step ' + steps).not.toBeNull();
+            if (report!.status !== 'moved') {
+                break;
+            }
+            expect(report!.destinationOffset, 'step ' + steps).toBeGreaterThan(offset);
+            offset = report!.destinationOffset;
+            steps += 1;
+            expect(steps).toBeLessThanOrEqual(12);
+        }
+        expect(offset).toBe(6);
+        expect(steps).toBeGreaterThan(0);
+    });
+
+    test('Ctrl + Shift extends and reduces a selection by words', () => {
+        const { session } = stage(WORDS_DOC, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+
+        selectAt(session, text, 0, 5);
+        const extended = navigation(session, 'ArrowRight', true, true);
+        expect(extended!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 0, focusOffset: 11, direction: 'forward', collapsed: false,
+        });
+
+        const reduced = navigation(session, 'ArrowLeft', true, true);
+        expect(reduced!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 0, focusOffset: 6, direction: 'forward', collapsed: false,
+        });
+    });
+});
+
+// ------------------------------------------------------------------ WP6: document-boundary navigation
+
+describe('P.4.2a WP6: document-boundary navigation', () => {
+    test('Ctrl + End lands on the last caret the engine can establish', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, firstText, 5);
+
+        const report = navigation(session, 'End', false, true);
+        expect(report!.status).toBe('moved');
+        expect(report!.gesture).toBe('documentEnd');
+        expect(addressOf(report!.destinationContainer)).toBe('sections[0]/blocks[2]');
+        expect(report!.destinationOffset).toBe(66);
+        // The engine's own cursor is what proves this is the document's end; the DOM order only supplied a candidate.
+        expect(report!.delegatedCalls).toBeGreaterThanOrEqual(1);
+        expect(caret(session).focusOffset).toBe(66);
+    });
+
+    test('Ctrl + Home lands on the first caret the engine can establish', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const lastText = at(root, [0, 2, 0, 0]) as Text;
+        caretAt(session, lastText, 25);
+
+        const report = navigation(session, 'Home', false, true);
+        expect(report!.status).toBe('moved');
+        expect(report!.gesture).toBe('documentStart');
+        expect(addressOf(report!.destinationContainer)).toBe('sections[0]/blocks[0]');
+        expect(report!.destinationOffset).toBe(0);
+    });
+
+    test('Ctrl + Home and Ctrl + End at the document edge move nothing', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, firstText, 0);
+        expect(navigation(session, 'Home', false, true)!.status).toBe('no-change');
+        expect(navigation(session, 'End', false, true)!.destinationOffset).toBe(66);
+        expect(navigation(session, 'End', false, true)!.status).toBe('no-change');
+        expect(caret(session).focusOffset).toBe(66);
+    });
+
+    test('Ctrl + Shift + End and Ctrl + Shift + Home extend across paragraphs', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        selectAt(session, firstText, 5, 15);
+
+        const toEnd = navigation(session, 'End', true, true);
+        expect(toEnd!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[2]',
+            anchorOffset: 5, focusOffset: 66, direction: 'forward', collapsed: false,
+        });
+
+        const middleText = at(root, [0, 1, 0, 0]) as Text;
+        caretAt(session, middleText, 3);
+        const toStart = navigation(session, 'Home', true, true);
+        expect(toStart!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[1]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 3, focusOffset: 0, direction: 'backward', collapsed: false,
+        });
+    });
+});
+
+// ------------------------------------------------------------------ WP7: selection semantics
+
+describe('P.4.2a WP7: selection semantics and restoration', () => {
+    test('an unshifted navigation on a forward selection collapses to the focus and moves in one step', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        selectAt(session, text, 5, 35);
+        expect(caret(session).direction).toBe('forward');
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        // The reference endpoint is the focus (35), and the move is one line: 35 -> 65. Collapsing first and then
+        // moving from the paragraph's start would have given a different destination.
+        expect(report!.sourceOffset).toBe(35);
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 65, focusOffset: 65, direction: 'collapsed', collapsed: true,
+        });
+    });
+
+    test('an unshifted navigation on a backward selection also collapses to the focus', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        selectAt(session, text, 35, 5);
+        expect(caret(session).direction).toBe('backward');
+        expect(caret(session).focusOffset).toBe(5);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.sourceOffset).toBe(5);
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 35, focusOffset: 35, direction: 'collapsed', collapsed: true,
+        });
+    });
+
+    test('Shift + Down extends a vertical selection and Shift + Up reduces it', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        selectAt(session, text, 5, 35);
+
+        const extended = navigation(session, 'ArrowDown', true);
+        expect(extended!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 5, focusOffset: 65, direction: 'forward', collapsed: false,
+        });
+        // The native selection is written base-first in anchor order, so the direction the user had is the direction
+        // the browser is left with (directive §10.3).
+        expect(native().anchorOffset).toBe(5);
+        expect(native().focusOffset).toBe(65);
+
+        const reduced = navigation(session, 'ArrowUp', true);
+        expect(reduced!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 5, focusOffset: 35, direction: 'forward', collapsed: false,
+        });
+
+        // One more reduction takes the focus back onto the anchor, which collapses rather than reversing.
+        expect(navigation(session, 'ArrowUp', true)!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 5, focusOffset: 5, direction: 'collapsed', collapsed: true,
+        });
+    });
+
+    test('Shift navigation crosses the anchor and reverses the selection direction', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        selectAt(session, text, 35, 5);
+        expect(caret(session).direction).toBe('backward');
+
+        // Focus 5 moves down onto the anchor at 35, which collapses the selection rather than reversing it.
+        const onto = navigation(session, 'ArrowDown', true);
+        expect(onto!.status).toBe('moved');
+        expect(caret(session).collapsed).toBe(true);
+        expect(caret(session).focusOffset).toBe(35);
+
+        // The next move takes the focus past the anchor, and the direction the engine publishes flips to forward.
+        const past = navigation(session, 'ArrowDown', true);
+        expect(past!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 35, focusOffset: 65, direction: 'forward', collapsed: false,
+        });
+        expect(native().anchorOffset).toBe(35);
+        expect(native().focusOffset).toBe(65);
+    });
+
+    test('a vertical no-change leaves the native selection exactly where it was', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        selectAt(session, text, 5, 35);
+
+        navigation(session, 'ArrowDown', false);
+        navigation(session, 'ArrowDown', false);
+        expect(caret(session).focusOffset).toBe(65);
+        const anchor = native().anchorOffset;
+        const focus = native().focusOffset;
+
+        const atBottom = navigation(session, 'ArrowDown', false);
+        expect(atBottom!.status).toBe('no-change');
+        expect(native().anchorOffset).toBe(anchor);
+        expect(native().focusOffset).toBe(focus);
+        expect(caret(session).focusOffset).toBe(65);
+    });
+});
+
+// ------------------------------------------------------------------ ownership, refusal and lifecycle
+
+describe('P.4.2a ownership, refusal and lifecycle', () => {
+    test('a caret outside the editor is left untouched', () => {
+        const { session } = stage(HELLO, false);
+        const outside = document.createElement('p');
+        outside.textContent = 'not the editor';
+        document.body.appendChild(outside);
+        const text = outside.firstChild!;
+        native().setBaseAndExtent(text, 2, text, 2);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report).toBeNull();
+        const outcome = session.selectionNavigate('ArrowDown', false);
+        expect(outcome.ok).toBe(false);
+        expect(outcome.diagnostic!.code).toBe('selectionStale');
+        expect(native().focusNode).toBe(text);
+        expect(native().focusOffset).toBe(2);
+        outside.remove();
+    });
+
+    test('a native selection that straddles the projection is refused', () => {
+        const { session } = stage(HELLO, false);
+        const inside = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        const outside = document.createElement('span');
+        outside.textContent = 'outside';
+        document.body.appendChild(outside);
+        native().setBaseAndExtent(inside, 1, outside.firstChild!, 2);
+
+        const outcome = session.selectionNavigate('ArrowDown', false);
+        expect(outcome.ok).toBe(false);
+        // The straddling pair is refused at the capture gate, before any navigation is attempted, so the code is the
+        // capture's own: there is no selection inside the editor for the navigation to derive one from.
+        expect(outcome.diagnostic!.code).toBe('selectionStale');
+        expect(outcome.navigationStatus).toBe('refused');
+        expect(navigation(session, 'ArrowDown', false)).toBeNull();
+        outside.remove();
+    });
+
+    test('a projection changed outside this layer cannot authorize a navigation', () => {
+        const { session } = stage(HELLO, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 2);
+        const before = invariants(session);
+
+        // The page changed in a way this layer did not author. The recovery that follows is the accepted P.3 path;
+        // what matters here is that the tampering never became a navigation and never reached the document.
+        text.nodeValue = 'Hello!';
+        const outcome = session.selectionNavigate('ArrowDown', false);
+        expect(outcome.ok).toBe(false);
+        expect(outcome.navigationStatus).toBe('refused');
+        expect(session.exportCanonical().text).toBe(before.bytes);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('an exhausted navigation allowance produces a bounded, typed refusal', () => {
+        const { session } = stage(WRAPPED, true, { maxNavigationGeometryQueries: 1 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.limit).toBe(1);
+        // The root's origin and the caret's own box are the two queries the press was allowed, and the second one is
+        // where the gate closed.
+        expect(report!.counted).toBe(2);
+        expect(caret(session).focusOffset).toBe(5);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('an exhausted text-inspection allowance refuses word navigation rather than scanning the block', () => {
+        const { session } = stage(WORDS_DOC, false, { maxNavigationTextChars: 4 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        const report = navigation(session, 'ArrowRight', false, true);
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.limit).toBe(4);
+        // The charge is taken before the text is appended, so the count that hit the gate is the block's own length
+        // rather than a partial scan.
+        expect(report!.counted).toBe(19);
+        expect(report!.textCharsInspected).toBe(19);
+    });
+
+    test('a geometry-less host refuses a visual-line destination rather than inventing one', () => {
+        const { session } = stage(WRAPPED, false);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationCapabilityUnavailable');
+        // Word and document-boundary navigation read no geometry at all, so the same host still answers them: the
+        // capability refusal is scoped to the intents that actually need a layout, not applied to navigation as a whole.
+        expect(navigation(session, 'ArrowRight', false, true)!.status).toBe('moved');
+        expect(navigation(session, 'Home', false, true)!.destinationOffset).toBe(0);
+    });
+
+    test('replacing the document releases the preferred horizontal position', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, at(root, [0, 0, 0, 0]) as Text, 25);
+        expect(navigation(session, 'ArrowDown', false)!.preferredEstablished).toBe(true);
+
+        expect(session.open(THREE).ok).toBe(true);
+        const container = staged[staged.length - 1];
+        paint(container, session.projectedRoot()!);
+        relayout(session);
+        caretAt(session, at(session.projectedRoot()!, [0, 0, 0, 0]) as Text, 25);
+
+        const after = navigation(session, 'ArrowDown', false);
+        expect(after!.preferredEstablished).toBe(true);
+    });
+
+    test('a canonical mutation releases the preferred horizontal position', () => {
+        const { session } = stage(HELLO, true);
+        expect(session.setEditing(true)).toBe(true);
+        // Taking the editing posture rebuilds the projection, so the model has to measure the projection in force.
+        relayout(session);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 2);
+        expect(navigation(session, 'ArrowDown', false)!.status).toBe('no-change');
+
+        const applied = session.transact({
+            commands: insertAt(session, 0, 0, 'x'),
+            gesture: 'type',
+            selection: session.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(applied.ok).toBe(true);
+        expect(transactionInvocations).toBe(1);
+        expect(session.summary().snapshotGeneration).toBe(2);
+        relayout(session);
+
+        // The generations moved, so the old aim is obsolete even though the layout looks the same.
+        caretAt(session, at(session.projectedRoot()!, [0, 0, 0, 0]) as Text, 2);
+        expect(navigation(session, 'ArrowDown', false)!.preferredEstablished).toBe(true);
+    });
+
+    test('disposing the session releases navigation state', () => {
+        const session = stage(HELLO, false).session;
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 2);
+        expect(session.dispose()).toBe(true);
+        const outcome = session.selectionNavigate('ArrowDown', false);
+        expect(outcome.ok).toBe(false);
+        expect(session.selectionNavigation()).toBeNull();
+    });
+});
+
+// ------------------------------------------------------------------ WP8: scrolling and caret visibility
+
+describe('P.4.2a WP8: scrolling and caret visibility', () => {
+    test('a caret moved below the viewport scrolls the document, and the scroll is not animated', () => {
+        const { session } = stage(TALL_DOC, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        // The modelled viewport is 768 px tall and each line is 20 px, so the caret leaves the screen around the
+        // 38th line. The assertion is that a scroll happened, not which line it happened on.
+        let scrolled = 0;
+        for (let step = 0; step < 45; step += 1) {
+            const report = navigation(session, 'ArrowDown', false);
+            expect(report!.status, 'step ' + step).toBe('moved');
+            if (report!.scrollStatus === 'scrolled') {
+                scrolled += 1;
+            }
+        }
+        expect(scrolled).toBeGreaterThan(0);
+        const entry = scrolls[0];
+        // `behavior: 'auto'` is explicit: the Playground's reboot sheet sets `scroll-behavior: smooth`, and an
+        // animated scroll started by one keypress would still be in flight when the next one measures its caret.
+        expect(entry.behavior).toBe('auto');
+        expect(entry.top).toBeGreaterThan(0);
+        // A vertical move inside a document narrower than the viewport must never cause a horizontal jump.
+        expect(entry.left).toBe(0);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a caret already on screen costs no scroll', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.scrollStatus).toBe('visible');
+        expect(scrolls.length).toBe(0);
+    });
+
+    test('navigation follows the layout after the content width changes', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+        expect(navigation(session, 'ArrowDown', false)!.destinationOffset).toBe(35);
+
+        // The content width narrows from 300 to 200, so twenty characters now fit a line. The destination is re-measured
+        // from the new geometry rather than carried over from the old one.
+        relayout(session, 200);
+        caretAt(session, text, 5);
+        const after = navigation(session, 'ArrowDown', false);
+        expect(after!.status).toBe('moved');
+        expect(after!.destinationOffset).toBe(25);
+    });
+});
+
+// ------------------------------------------------------------------ editing integration
+
+describe('P.4.2a editing integration', () => {
+    test('typing immediately after a vertical move inserts at the destination', () => {
+        const { session } = stage(THREE, true);
+        expect(session.setEditing(true)).toBe(true);
+        relayout(session);
+        const root = session.projectedRoot()!;
+        caretAt(session, at(root, [0, 0, 0, 0]) as Text, 25);
+
+        const moved = navigation(session, 'ArrowDown', false);
+        expect(moved!.status).toBe('moved');
+        expect(moved!.destinationOffset).toBe(55);
+        relayout(session);
+        expect(caret(session).focusOffset).toBe(55);
+
+        const applied = session.transact({
+            commands: insertAt(session, 0, 55, 'Z'),
+            gesture: 'type',
+            selection: session.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(transactionInvocations).toBe(1);
+
+        const exported = session.exportCanonical();
+        expect(exported.ok).toBe(true);
+        expect(exported.text).toContain('Z');
+    });
+
+    test('deletion immediately after a word move deletes the range the keyboard selected', () => {
+        const { session } = stage(WORDS_DOC, false);
+        expect(session.setEditing(true)).toBe(true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        const extended = navigation(session, 'ArrowRight', true, true);
+        expect(extended!.status).toBe('moved');
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[0]',
+            anchorOffset: 0, focusOffset: 5, direction: 'forward', collapsed: false,
+        });
+
+        const applied = session.transact({
+            commands: deleteOver(session, 0, 0, 5),
+            gesture: 'delete-selection',
+            selection: session.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(applied.ok).toBe(true);
+        expect(transactionInvocations).toBe(1);
+        const exported = session.exportCanonical();
+        expect(exported.ok).toBe(true);
+        expect(exported.text).toContain(' world foo bar');
+        expect(exported.text).not.toContain('hello');
+    });
+
+    test('formatting applies to a selection created by Shift navigation', () => {
+        const { session } = stage(WORDS_DOC, false);
+        expect(session.setEditing(true)).toBe(true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        const extended = navigation(session, 'ArrowRight', true, true);
+        expect(extended!.status).toBe('moved');
+        expect(session.toolbarState().selection).toBe('available');
+
+        const formatted = session.toggleMark('bold');
+        expect(formatted.ok).toBe(true);
+        expect(transactionInvocations).toBe(1);
+        expect(session.formattingCounters().dispatches).toBe(1);
+    });
+
+    test('a navigation that moved the caret retires the retained toolbar command target', () => {
+        const { session } = stage(WORDS_DOC, false);
+        expect(session.setEditing(true)).toBe(true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        selectAt(session, text, 0, 5);
+        expect(session.captureCommandTarget()).toBe(true);
+        expect(session.toolbarState().selection).toBe('available');
+
+        const moved = navigation(session, 'ArrowRight', false, true);
+        expect(moved!.status).toBe('moved');
+        // The toolbar now reads the selection the keyboard actually left behind, not the range the control captured
+        // before the caret moved (directive §10.5: no stale formatting command target).
+        expect(session.toolbarState().selection).toBe('collapsed');
+
+        // A no-change retires nothing, because nothing moved. The selection is spelled backwards so the focus endpoint
+        // is already at the document start and Ctrl+Left can report `no-change` without an intervening caret move - a
+        // caret move would itself invalidate the retained target, which is a different accepted P.3 rule.
+        selectAt(session, text, 5, 0);
+        expect(session.captureCommandTarget()).toBe(true);
+        expect(navigation(session, 'ArrowLeft', false, true)!.status).toBe('no-change');
+        expect(session.toolbarState().selection).toBe('available');
+    });
+
+    test('a navigation key outside the editing context is left to the browser untouched', () => {
+        const { session } = stage(THREE, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 25);
+        const before = invariants(session);
+
+        // The projection was never made an editing host, so this layer owns the caret but not the keystroke.
+        expect(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }))).toBe(true);
+        expect(session.selectionNavigation()).toBeNull();
+        expect(session.selectionCounters().navigations).toBe(0);
+        expect(caret(session).focusOffset).toBe(25);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('navigation is refused while the editing host has withdrawn, and the document is untouched', () => {
+        const { session } = stage(THREE, true);
+        expect(session.setEditing(true)).toBe(true);
+        relayout(session);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 25);
+        // `setEditing` reports whether the request succeeded; the withdrawal itself is read back through `isEditing`.
+        expect(session.setEditing(false)).toBe(true);
+        expect(session.isEditing()).toBe(false);
+
+        // Directive §14.2 item 43. The accepted F-P3-02 scoping is kept literally by P.4.2a: outside the owned editing
+        // context a navigation key is not claimed at all, so the browser keeps its own page behaviour and this layer
+        // records nothing. The caret the editor still owns is where it was, and the document is untouched.
+        const before = invariants(session);
+        expect(document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }))).toBe(true);
+        expect(session.selectionNavigation()).toBeNull();
+        expect(session.selectionCounters().navigations).toBe(0);
+        expect(caret(session).focusOffset).toBe(25);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+});
+
+// ------------------------------------------------------------------ WP9: resource bounds and measured workloads
+
+describe('P.4.2a WP9: bounded resource accounting and measured navigation workloads', () => {
+    // Directive §12 asks for two different things, and this block keeps them apart.
+    //
+    // *Correctness gates* are the resource counts: they are deterministic, they are charged against the published
+    // allowances, and the case below asserts that a single keypress costs the same amount of geometry work in a 5 000
+    // character document as in a 137 character one. That is the property "no unrestricted full-document scan per keypress"
+    // actually means, and it is testable without a stopwatch.
+    //
+    // *Measurements* are the timing columns. They are recorded for the completion record and deliberately not asserted
+    // on, because §12 forbids machine-dependent timing as a correctness gate.
+    const FIVE_K = LONG.repeat(75) + 'abcdefghij'.repeat(5); // 4 950 + 50 = 5 000 characters
+    const TWENTY_K = LONG.repeat(303) + 'xy'; // 19 998 + 2 = 20 000 characters
+    const RUNS_DOC = flowDocument([paragraph('p1', [
+        run('alpha beta '), run('gamma delta ', ['bold']), run('epsilon zeta '),
+        run('theta iota ', ['italic']), run('kappa lambda '),
+    ])]); // 60 characters, five runs, two visual lines
+
+    /** One measured navigation: the report the controller published, plus the wall time it took to produce. */
+    function measure(session: EditorSession, key: string, shift: boolean, control: boolean): {
+        report: NavigationReport; resolutionMs: number; totalMs: number;
+    } {
+        const totalStart = performance.now();
+        session.selectionNavigate(key, shift, control);
+        const resolutionEnd = performance.now();
+        const report = session.selectionNavigation();
+        if (report === null) {
+            throw new Error('the probe must publish a navigation report');
+        }
+        return { report, resolutionMs: resolutionEnd - totalStart, totalMs: performance.now() - totalStart };
+    }
+
+    test('one keypress costs the same caret-discovery work whatever the document length', () => {
+        // The gate. Geometry queries, hit tests, candidate caret destinations, bridge conversions and delegated engine
+        // calls are document-independent: navigation discovers the lines around the current caret rather than scanning
+        // the projection.
+        //
+        // One count does grow with the document, and the honest record matters more than a tidy one. `traversal` counts
+        // the rects a single `getClientRects()` over the *current block* returns, which is one per rendered line of that
+        // block: 3 for the 137-character document, 167 for 5 000 characters, 667 for 20 000. That is bounded by
+        // `maxNavigationTraversal` with typed exhaustion, and the visual-line cache below absorbs it from the second
+        // press in a block onwards.
+        const short = stage(THREE, true);
+        caretAt(short.session, at(short.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        const shortPress = navigation(short.session, 'ArrowDown', false)!;
+
+        const big = stage(flowDocument([paragraph('p1', [run(FIVE_K)])]), true);
+        caretAt(big.session, at(big.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        const bigPress = navigation(big.session, 'ArrowDown', false)!;
+
+        expect(shortPress.status).toBe('moved');
+        expect(bigPress.status).toBe('moved');
+        expect(bigPress.geometryQueries).toBe(shortPress.geometryQueries);
+        expect(bigPress.hitTests).toBe(shortPress.hitTests);
+        expect(bigPress.candidates).toBe(shortPress.candidates);
+        expect(bigPress.bridgeConversions).toBe(shortPress.bridgeConversions);
+        expect(bigPress.delegatedCalls).toBe(shortPress.delegatedCalls);
+        expect(bigPress.traversal).toBeGreaterThan(shortPress.traversal);
+
+        // And every count sits inside the published allowance rather than merely matching each other.
+        const allowances = big.session.presentationAllowances();
+        expect(bigPress.geometryQueries).toBeLessThanOrEqual(allowances.maxNavigationGeometryQueries);
+        expect(bigPress.candidates).toBeLessThanOrEqual(allowances.maxNavigationCandidates);
+        expect(bigPress.traversal).toBeLessThanOrEqual(allowances.maxNavigationTraversal);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('the visual-line cache absorbs the per-block line enumeration, and a layout change invalidates it', () => {
+        // Directive §12: "If caching is introduced, qualify it by the active snapshot and projection, invalidate it when
+        // relevant layout changes occur, account for its retained entries and release obsolete DOM references." A second
+        // press in the same block re-reads one witness box instead of enumerating the block's rendered lines again. A
+        // viewport resize moves neither generation, so the witness box is the only thing that catches it - which is why
+        // the cache is validated rather than merely keyed.
+        const big = stage(flowDocument([paragraph('p1', [run(FIVE_K)])]), true);
+        caretAt(big.session, at(big.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+
+        const first = navigation(big.session, 'ArrowDown', false)!;
+        const second = navigation(big.session, 'ArrowDown', false)!;
+        expect(first.status).toBe('moved');
+        expect(second.status).toBe('moved');
+        expect(first.lineCacheHits).toBe(0);
+        expect(first.traversal).toBeGreaterThan(0);
+        expect(second.lineCacheHits).toBeGreaterThan(0);
+        expect(second.traversal).toBe(0);
+        expect(second.geometryQueries).toBeLessThan(first.geometryQueries);
+
+        // A narrower content width re-wraps the paragraph without touching either generation.
+        relayout(big.session, 200);
+        const third = navigation(big.session, 'ArrowDown', false)!;
+        expect(third.status).toBe('moved');
+        expect(third.lineCacheHits).toBe(0);
+        expect(third.traversal).toBeGreaterThan(0);
+
+        // The cache holds plain numbers, so disposing the session cannot leave geometry or DOM references behind.
+        big.session.dispose();
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('word navigation charges text inspection against the published allowance', () => {
+        // The word mechanism segments the *current block's* projected text, so §12's "keep text inspection within
+        // documented resource limits" is a limit on `textCharsInspected` rather than on the paragraph. A block whose
+        // text is larger than `maxNavigationTextChars` is refused before its text is assembled - the typed exhaustion
+        // §12 requires - rather than silently truncated or segmented whole.
+        const allowances = stage(WORDS_DOC, false).session.presentationAllowances();
+
+        const short = stage(WORDS_DOC, false);
+        caretAt(short.session, at(short.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 0);
+        const shortPress = navigation(short.session, 'ArrowRight', false, true)!;
+        expect(shortPress.status).toBe('moved');
+        expect(shortPress.textCharsInspected).toBeLessThanOrEqual(allowances.maxNavigationTextChars);
+
+        // A 5 000-character paragraph is inside the allowance, so it is segmented and moved.
+        const five = stage(flowDocument([paragraph('p1', [run(FIVE_K)])]), false);
+        caretAt(five.session, at(five.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 0);
+        const fivePress = navigation(five.session, 'ArrowRight', false, true)!;
+        expect(fivePress.status).toBe('moved');
+        expect(fivePress.textCharsInspected).toBe(FIVE_K.length);
+        expect(fivePress.textCharsInspected).toBeLessThanOrEqual(allowances.maxNavigationTextChars);
+
+        // A 20 000-character paragraph is outside it. The refusal names the limit and the amount that would have been
+        // charged, and no segmentation work happens at all.
+        const twenty = stage(flowDocument([paragraph('p1', [run(TWENTY_K)])]), false);
+        caretAt(twenty.session, at(twenty.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 0);
+        const twentyPress = navigation(twenty.session, 'ArrowRight', false, true)!;
+        expect(twentyPress.status).toBe('refused');
+        expect(twentyPress.code).toBe('navigationBudgetExceeded');
+        expect(twentyPress.limit).toBe(allowances.maxNavigationTextChars);
+        expect(twentyPress.counted).toBe(TWENTY_K.length);
+        expect(twentyPress.segments).toBe(0);
+        expect(twentyPress.destinationContainer).toBeNull();
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('the measured workload table for the completion record', () => {
+        // Recorded, not asserted: §12 wants the numbers, and forbids using them as gates. Each row is one press of one
+        // key against one fixture, read from the controller's own single-slot report.
+        const rows: string[] = [];
+        const header = [
+            'workload', 'chars', 'key', 'status', 'geometryQueries', 'hitTests', 'candidates', 'lineSteps',
+            'blockSteps', 'bridgeConversions', 'delegatedCalls', 'textChars', 'segments', 'traversal',
+            'lineCacheHits', 'resolutionMs', 'totalMs',
+        ];
+        rows.push(header.join('\t'));
+
+        const record = (label: string, chars: number, key: string, shift: boolean, control: boolean,
+            session: EditorSession): void => {
+            const measured = measure(session, key, shift, control);
+            const report = measured.report;
+            rows.push([
+                label, String(chars), key, report.status, String(report.geometryQueries), String(report.hitTests),
+                String(report.candidates), String(report.lineSteps), String(report.blockSteps),
+                String(report.bridgeConversions), String(report.delegatedCalls), String(report.textCharsInspected),
+                String(report.segments), String(report.traversal), String(report.lineCacheHits),
+                measured.resolutionMs.toFixed(3), measured.totalMs.toFixed(3),
+            ].join('\t'));
+        };
+
+        // Short paragraphs.
+        const three = stage(THREE, true);
+        caretAt(three.session, at(three.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('short paragraphs, Down', 137, 'ArrowDown', false, false, three.session);
+
+        // 5 000-character wrapped content.
+        const five = stage(flowDocument([paragraph('p1', [run(FIVE_K)])]), true);
+        caretAt(five.session, at(five.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('5 000-character wrapped content, Down', FIVE_K.length, 'ArrowDown', false, false, five.session);
+
+        // 20 000-character wrapped content.
+        const twenty = stage(flowDocument([paragraph('p1', [run(TWENTY_K)])]), true);
+        caretAt(twenty.session, at(twenty.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('20 000-character wrapped content, Down', TWENTY_K.length, 'ArrowDown', false, false, twenty.session);
+
+        // Multiple formatted runs, crossing a run boundary.
+        const runs = stage(RUNS_DOC, true);
+        caretAt(runs.session, at(runs.session.projectedRoot()!, [0, 0, 1, 0]) as Text, 5);
+        record('five formatted runs, Down across a run boundary', 60, 'ArrowDown', false, false, runs.session);
+
+        // Repeated Up/Down navigation in a long document: the preferred position is carried, not re-established.
+        const tall = stage(TALL_DOC, true);
+        caretAt(tall.session, at(tall.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        for (let press = 0; press < 10; press += 1) {
+            record('repeated Down ' + (press + 1), TALL.length, 'ArrowDown', false, false, tall.session);
+        }
+
+        // Repeated word navigation.
+        const words = stage(WORDS_DOC, false);
+        caretAt(words.session, at(words.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 0);
+        for (let press = 0; press < 3; press += 1) {
+            record('repeated Ctrl+Right ' + (press + 1), 19, 'ArrowRight', false, true, words.session);
+        }
+
+        // Repeated Shift selection extension.
+        const extending = stage(THREE, true);
+        caretAt(extending.session, at(extending.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        for (let press = 0; press < 3; press += 1) {
+            record('repeated Shift+Down ' + (press + 1), 137, 'ArrowDown', true, false, extending.session);
+        }
+
+        // Navigation after a viewport resize.
+        const resized = stage(WRAPPED, true);
+        caretAt(resized.session, at(resized.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        relayout(resized.session, 200);
+        caretAt(resized.session, at(resized.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('after a 300px to 200px resize, Down', 66, 'ArrowDown', false, false, resized.session);
+
+        // Navigation-only workloads must not have touched the document at any point in the table.
+        expect(transactionInvocations).toBe(0);
+        process.stdout.write('\n[P.4.2a WP9 measured navigation workloads]\n' + rows.join('\n') + '\n');
+    });
+});
+
+// @@CHUNK2@@

@@ -342,7 +342,43 @@ export interface SelectionReport {
     restoreRefusals: number;
     navigations: number;
     navigationRefusals: number;
+    /** P.4.2a: authorized navigation intents that resolved to a deterministic boundary no-change result. */
+    navigationNoChanges: number;
     recoveries: number;
+    /**
+     * P.4.2a §14: the bounded navigation line for the navigation this request performed, or the neutral values when
+     * the request performed no navigation. Scalars and counts only - no DOM node, no snapshot, no geometry collection
+     * and no document text, so this cannot grow and cannot retain an obsolete projection.
+     */
+    navigationKey: string | null;
+    /** The gesture the keyboard table classified the key as. */
+    navigationGesture: string | null;
+    /** `moved` / `no-change` / `refused`. */
+    navigationStatus: string | null;
+    /** The navigation's own disposition: the boundary it stopped at, or the reason it refused. */
+    navigationCode: string | null;
+    navigationReason: string;
+    /** The canonical code-point offsets the navigation moved between (directive §10 diagnostics). */
+    navigationSourceOffset: number;
+    navigationDestinationOffset: number;
+    navigationDestinationAffinity: string;
+    /** The preferred horizontal caret position in force afterwards, CSS px from the projection root's left edge. */
+    navigationPreferredX: number | null;
+    navigationPreferredEstablished: boolean;
+    navigationGeometryQueries: number;
+    navigationHitTests: number;
+    navigationCandidates: number;
+    navigationLineSteps: number;
+    navigationBlockSteps: number;
+    navigationBridgeConversions: number;
+    navigationDelegatedCalls: number;
+    navigationTextChars: number;
+    navigationSegments: number;
+    navigationTraversal: number;
+    navigationLineCacheHits: number;
+    /** P.4.2a §11: `visible` / `scrolled` / `no-box` / `budget` / `unsupported` / `no-caret` / `no-viewport`. */
+    navigationScrollStatus: string | null;
+    navigationScrollQueries: number;
     /** WP1: the projection-integrity line, reported separately from charged, reserved and delegated work. */
     verificationDrainRecords: number;
     verificationPreparationRuns: number;
@@ -513,7 +549,7 @@ export interface ClipboardReport {
 type SelectionRequest =
     | { ok: false; code: PlaygroundCode; reason: string }
     | { ok: true; action: 'inspect' | 'capture' | 'restore'; }
-    | { ok: true; action: 'navigate'; key: string; shift: boolean };
+    | { ok: true; action: 'navigate'; key: string; shift: boolean; control: boolean };
 
 export class PlaygroundHost {
     private readonly engine: EngineModule;
@@ -1191,6 +1227,30 @@ export class PlaygroundHost {
             restoreRefusals: 0,
             navigations: 0,
             navigationRefusals: 0,
+            navigationNoChanges: 0,
+            navigationKey: null,
+            navigationGesture: null,
+            navigationStatus: null,
+            navigationCode: null,
+            navigationReason: '',
+            navigationSourceOffset: 0,
+            navigationDestinationOffset: 0,
+            navigationDestinationAffinity: '',
+            navigationPreferredX: null,
+            navigationPreferredEstablished: false,
+            navigationGeometryQueries: 0,
+            navigationHitTests: 0,
+            navigationCandidates: 0,
+            navigationLineSteps: 0,
+            navigationBlockSteps: 0,
+            navigationBridgeConversions: 0,
+            navigationDelegatedCalls: 0,
+            navigationTextChars: 0,
+            navigationSegments: 0,
+            navigationTraversal: 0,
+            navigationLineCacheHits: 0,
+            navigationScrollStatus: null,
+            navigationScrollQueries: 0,
             recoveries: 0,
             verificationDrainRecords: 0,
             verificationPreparationRuns: 0,
@@ -1220,7 +1280,7 @@ export class PlaygroundHost {
         } else if (parsed.action === 'restore') {
             this.session.selectionRestore();
         } else if (parsed.action === 'navigate') {
-            this.session.selectionNavigate(parsed.key, parsed.shift);
+            this.session.selectionNavigate(parsed.key, parsed.shift, parsed.control);
         }
 
         // The record is the controller's own answer after the interaction, never a mixture of the interaction's return
@@ -1268,7 +1328,37 @@ export class PlaygroundHost {
         report.restoreRefusals = counters.restoreRefusals;
         report.navigations = counters.navigations;
         report.navigationRefusals = counters.navigationRefusals;
+        report.navigationNoChanges = counters.navigationNoChanges;
         report.recoveries = counters.recoveries;
+        // P.4.2a §14: the navigation line, read from the controller's own single-slot record rather than reconstructed
+        // here. It is reported for the navigation this request performed; a request that performed none leaves the
+        // neutral values, which is what lets a developer tell "no navigation ran" from "a navigation moved nothing".
+        const navigation = this.session.selectionNavigation();
+        if (navigation !== null && parsed.action === 'navigate') {
+            report.navigationKey = navigation.key;
+            report.navigationGesture = navigation.gesture;
+            report.navigationStatus = navigation.status;
+            report.navigationCode = navigation.code === null ? null : codeText(navigation.code);
+            report.navigationReason = navigation.reason;
+            report.navigationSourceOffset = navigation.sourceOffset;
+            report.navigationDestinationOffset = navigation.destinationOffset;
+            report.navigationDestinationAffinity = navigation.destinationAffinity;
+            report.navigationPreferredX = navigation.preferredX;
+            report.navigationPreferredEstablished = navigation.preferredEstablished;
+            report.navigationGeometryQueries = navigation.geometryQueries;
+            report.navigationHitTests = navigation.hitTests;
+            report.navigationCandidates = navigation.candidates;
+            report.navigationLineSteps = navigation.lineSteps;
+            report.navigationBlockSteps = navigation.blockSteps;
+            report.navigationBridgeConversions = navigation.bridgeConversions;
+            report.navigationDelegatedCalls = navigation.delegatedCalls;
+            report.navigationTextChars = navigation.textCharsInspected;
+            report.navigationSegments = navigation.segments;
+            report.navigationTraversal = navigation.traversal;
+            report.navigationLineCacheHits = navigation.lineCacheHits;
+            report.navigationScrollStatus = navigation.scrollStatus === '' ? null : navigation.scrollStatus;
+            report.navigationScrollQueries = navigation.scrollQueries;
+        }
         // WP1's verification line is reported beside the interaction rather than folded into the conversion totals,
         // which is how a developer can see that a long run of caret movements is not re-scanning the whole text.
         const verification = this.session.projectionVerification();
@@ -1334,7 +1424,14 @@ export class PlaygroundHost {
         if (typeof shift !== 'boolean') {
             return { ok: false, code: 'invalidPosition', reason: 'the navigation shift flag must be true or false' };
         }
-        return { ok: true, action: 'navigate', key, shift };
+        // P.4.2a: the platform word/page modifier. It is optional so the accepted P.2c request shape keeps working
+        // unchanged, and it is a boolean rather than a key name because which physical key carries it is platform-
+        // dependent - the same reason the keyboard table treats Ctrl and Command as one class.
+        const control = record.control;
+        if (control !== undefined && typeof control !== 'boolean') {
+            return { ok: false, code: 'invalidPosition', reason: 'the navigation control flag must be true or false' };
+        }
+        return { ok: true, action: 'navigate', key, shift, control: control === true };
     }
 
     /** P.2c WP6: trim an inspector record to the aggregate response budget. */

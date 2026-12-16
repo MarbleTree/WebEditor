@@ -970,8 +970,11 @@ describe('projection-wide resource accounting', () => {
         expect(() => new CoordinateBridge(ENGINE, renderer, resolved)).not.toThrow();
     });
 
-    test('the allowance inventory has ten keys', () => {
-        expect(PRESENTATION_ALLOWANCE_KEYS.length).toBe(10);
+    // P.4.2a WP9: the inventory grows from ten to fifteen because the milestone registers five browser-local navigation
+    // gates. This is a structural fact about the record, not a behavioural figure: no inherited allowance moved, and
+    // the bridge still enforces the same index and conversion gates it did when P.2b closed.
+    test('the allowance inventory has fifteen keys', () => {
+        expect(PRESENTATION_ALLOWANCE_KEYS.length).toBe(15);
     });
 });
 

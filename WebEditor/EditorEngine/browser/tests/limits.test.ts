@@ -48,6 +48,15 @@ const ALL_KEYS = [
     // would be caught.
     'maxBridgeIndexEntries',
     'maxConversionSteps',
+    // P.4.2a WP9 adds these five gates. As with the P.2a pair above, the inventory test asserts the complete key list
+    // by equality, so a navigation gate that was declared but never registered would fail here rather than silently
+    // leaving the navigation unbounded. They are listed here because they are part of the reviewed policy, not because
+    // an existing assertion was weakened: no inherited figure changed.
+    'maxNavigationGeometryQueries',
+    'maxNavigationCandidates',
+    'maxNavigationTextChars',
+    'maxNavigationTraversal',
+    'maxNavigationScrollQueries',
 ];
 
 describe('allowance record ownership (R1 F01)', () => {

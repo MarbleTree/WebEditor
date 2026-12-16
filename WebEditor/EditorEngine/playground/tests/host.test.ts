@@ -452,7 +452,7 @@ function sampleSelect(): HTMLSelectElement {
     placeholder.value = '';
     placeholder.textContent = 'Choose sample...';
     select.appendChild(placeholder);
-    for (const name of ['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']) {
+    for (const name of ['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content', 'navigation-verification']) {
         const option = document.createElement('option');
         option.value = name;
         option.textContent = name;
@@ -1545,16 +1545,33 @@ describe('selection inspector (P.2c WP6)', () => {
         document.getSelection()?.setBaseAndExtent(text, 1, text, 4);
         expect(host.selection().ok).toBe(true);
 
-        control.value = '{"action":"navigate","key":"ArrowUp","shift":false}';
-        const report = host.selection();
-        expect(report.ok).toBe(false);
-        expect(report.code).toBe('playground.navigationUnsupported');
-        expect(report.operation).toBe('navigate');
-        expect(report.navigationRefusals).toBe(1);
+        // P.4.2a supersedes this assertion for ArrowUp: the key now has a destination mechanism, so the host answers it
+        // rather than declaring it unsupported. The key with no mechanism at all is kept here, unchanged, because that is
+        // what the assertion describes - and Page Up/Down remains unauthorized under the P.4.2a exclusions.
+        control.value = '{"action":"navigate","key":"PageUp","shift":false}';
+        const unsupported = host.selection();
+        expect(unsupported.ok).toBe(false);
+        expect(unsupported.code).toBe('playground.navigationUnsupported');
+        expect(unsupported.operation).toBe('navigate');
+        expect(unsupported.navigationRefusals).toBe(1);
         // The refusal is honest about what it left alone: the selection the drag made is still current.
-        expect(report.available).toBe(true);
-        expect(report.anchorOffset).toBe(1);
-        expect(report.focusOffset).toBe(4);
+        expect(unsupported.available).toBe(true);
+        expect(unsupported.anchorOffset).toBe(1);
+        expect(unsupported.focusOffset).toBe(4);
+
+        // The newly authorized intents are refused here too, but for a different typed reason, and the report says so:
+        // this synthetic host exposes no layout geometry, so the navigator proves no visual-line destination and will not
+        // invent one. The refusal is counted as a navigation refusal, and the selection is still left exactly as the drag
+        // made it.
+        control.value = '{"action":"navigate","key":"ArrowUp","shift":false}';
+        const refused = host.selection();
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('playground.navigationCapabilityUnavailable');
+        expect(refused.operation).toBe('navigate');
+        expect(refused.navigationRefusals).toBe(2);
+        expect(refused.available).toBe(true);
+        expect(refused.anchorOffset).toBe(1);
+        expect(refused.focusOffset).toBe(4);
     });
 
     test('the browser firing selectionchange is captured without an explicit action', () => {

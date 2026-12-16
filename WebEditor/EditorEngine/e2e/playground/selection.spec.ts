@@ -639,13 +639,27 @@ test.describe('WE-M1.4-P.2c selection and caret navigation in the served browser
         await page.keyboard.press('ArrowLeft');
         expect((await inspectSelection(page)).anchorOffset).toBe(0);
 
-        // Refused navigation is named rather than approximated. Up is not prevented and not navigated, so the page
-        // keeps its native behaviour and the canonical caret does not move.
+        // P.4.2a updates this assertion (directive §14.1): ArrowUp is no longer an unsupported gesture. At the first
+        // visual line of a single-paragraph document the authorized answer is the deterministic boundary no-change of
+        // directive §6.3 - the controller names the boundary it stopped at, publishes nothing, and leaves the caret
+        // exactly where it was. Nothing wraps to the end of the document.
+        const beforeBoundary = await inspectSelection(page);
+        expect(beforeBoundary.anchorOffset).toBe(0);
         await page.keyboard.press('ArrowUp');
-        expect((await inspectSelection(page)).anchorOffset).toBe(0);
-        const unsupported = await selectionReport(page, '{"action":"navigate","key":"ArrowUp","shift":false}');
-        expect(unsupported.code).toBe('playground.navigationUnsupported');
-        expect(unsupported.reason).toBe('the ArrowUp key\'s movement semantics are not established by the engine\'s published cursor API');
+        const pressed = await inspectSelection(page);
+        expect(pressed.anchorOffset).toBe(0);
+        // The caret is owned and the session is in an editing context, so the real key press is intercepted rather than
+        // left to the browser - and it moves nothing.
+        expect(Number(pressed.navigationNoChanges)).toBe(Number(beforeBoundary.navigationNoChanges) + 1);
+        const boundary = await selectionReport(page, '{"action":"navigate","key":"ArrowUp","shift":false}');
+        expect(boundary.navigationStatus).toBe('no-change');
+        expect(boundary.navigationReason).toBe('there is no preceding eligible visual line');
+        expect(Number(boundary.navigationNoChanges)).toBe(Number(beforeBoundary.navigationNoChanges) + 2);
+        expect(boundary.code).toBe(null);
+        const afterBoundary = await inspectSelection(page);
+        expect(afterBoundary.anchorOffset).toBe(0);
+        expect(afterBoundary.focusOffset).toBe(0);
+        expect(afterBoundary.direction).toBe('collapsed');
     });
 
     // --------------------------------------------------------------------------- 9

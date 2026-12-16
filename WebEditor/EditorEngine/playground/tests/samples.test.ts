@@ -17,6 +17,7 @@ describe('sample selection', () => {
             'flow-structure',
             'unicode-boundaries',
             'hostile-content',
+            'navigation-verification',
         ]);
     });
 
@@ -90,5 +91,41 @@ describe('sample canonicality', () => {
         const parsed = JSON.parse(text) as { sections: { blocks: { content?: unknown[] }[] }[] };
         const serialized = JSON.stringify(parsed);
         expect(serialized).toBe(text);
+    });
+
+    // WE-M1.4-P.4.2a §16: the sample a product owner uses to check keyboard navigation by hand. The shapes below are
+    // what the manual instructions depend on, so they are pinned rather than assumed to stay in the fixture.
+    test('the navigation sample carries every shape the manual verification instructions name', () => {
+        const text = sampleText('navigation-verification') as string;
+        const parsed = JSON.parse(text) as { sections: { blocks: { id: string; type: string; content?: unknown[] }[] }[] };
+        const blocks = parsed.sections[0].blocks;
+
+        // A paragraph long enough to wrap into several visual lines at an ordinary window width.
+        const long = blocks.find((block) => block.id === 'p1');
+        expect(long).toBeDefined();
+        const longText = (long as { content: { text?: string }[] }).content.map((run) => run.text ?? '').join('');
+        expect(longText.length).toBeGreaterThan(300);
+
+        // A paragraph shorter than that, which is what makes the preferred horizontal position observable.
+        const short = blocks.find((block) => block.id === 'p2');
+        const shortText = (short as { content: { text?: string }[] }).content.map((run) => run.text ?? '').join('');
+        expect(shortText.length).toBeLessThan(20);
+
+        // An empty paragraph, a hard line break, and a paragraph with several formatted runs.
+        expect(blocks.some((block) => (block.content ?? []).length === 0)).toBe(true);
+        const runs = (blocks.find((block) => block.id === 'p4') as { content: { marks?: unknown[] }[] }).content;
+        expect(runs.length).toBeGreaterThanOrEqual(4);
+        expect(runs.filter((run) => run.marks !== undefined).length).toBeGreaterThanOrEqual(3);
+        const breakBlock = (blocks.find((block) => block.id === 'p5') as { content: { type?: string }[] }).content;
+        expect(breakBlock.some((inline) => inline.type === 'lineBreak')).toBe(true);
+
+        // Korean, mixed Latin and Korean, a combining character and an emoji above the BMP.
+        expect(text.includes('\uACD1\uACD2\uACD3')).toBe(true);
+        expect(text.includes('mixed with Latin words')).toBe(true);
+        expect(text.includes('caf\u0065\u0301')).toBe(true);
+        expect(text.includes('\uD83D\uDC60')).toBe(true);
+
+        // No block is empty of text except the one that is meant to be, so a caret is visible in every block.
+        expect(blocks.filter((block) => (block.content ?? []).length === 0).length).toBe(1);
     });
 });

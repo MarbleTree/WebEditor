@@ -15,6 +15,7 @@ export const SAMPLE_NAMES = [
     'flow-structure',
     'unicode-boundaries',
     'hostile-content',
+    'navigation-verification',
 ] as const;
 
 /** One-line description shown next to each name in the Playground control. */
@@ -24,6 +25,7 @@ export const SAMPLE_DESCRIPTIONS: Record<string, string> = {
     'flow-structure': 'heading, code, blockquote, list, table, group, image, rule, page break',
     'unicode-boundaries': 'combining marks, family emoji, surrogate pairs, CJK, RTL, ZWJ',
     'hostile-content': 'markup-looking text, control-looking text, inert links',
+    'navigation-verification': 'wrapped and short and empty paragraphs, runs, line break, Korean, emoji',
 };
 
 function document(sections: unknown[], extras?: Record<string, unknown>): Record<string, unknown> {
@@ -210,12 +212,87 @@ const HOSTILE_CONTENT = document([
     },
 });
 
+// WE-M1.4-P.4.2a (directive §16): the sample a product owner uses to check keyboard navigation by hand.
+//
+// Every block below exists to make one navigation behaviour observable without any document mutation, so the shape
+// list is not decoration:
+//
+//   p1  a long paragraph that wraps into several visual lines at any ordinary window width - the preferred
+//       horizontal caret position is only testable against a paragraph taller than one line;
+//   p2  a deliberately short paragraph narrower than that preferred position, which is what proves the position
+//       survives passing through a line shorter than the one it started on;
+//   p3  an empty paragraph, the structural case a vertical sequence has to travel into and back out of;
+//   p4  several formatted runs on one line, so a vertical move can be seen crossing a run boundary rather than
+//       stopping at one;
+//   p5  an explicit line break, the hard-break counterpart of the soft wraps above;
+//   p6  Korean, mixed Latin and Korean, combining characters and emoji, which the word-boundary policy has to
+//       survive even though Korean text entry itself is deferred to P.4.2b.
+//
+// The text is authored so that no block is a single character: a caret has to be visible in every block, and the
+// long paragraph is long enough that the last visual line can fall below the fold, which is what makes the
+// caret-visibility scrolling in directive §11 something a person can actually see happen.
+const NAVIGATION_VERIFICATION = document([
+    {
+        id: 's1',
+        blocks: [
+            {
+                id: 'p1',
+                type: 'paragraph',
+                content: [
+                    {
+                        text: 'Navigation sample. Press the down arrow repeatedly inside this paragraph and watch '
+                            + 'the caret hold its horizontal position as it travels from one rendered line to the next, '
+                            + 'even where a later line is shorter than the line it left behind. Press the up arrow '
+                            + 'again and the caret should return along the same column.',
+                    },
+                ],
+            },
+            { id: 'p2', type: 'paragraph', content: [{ text: 'Short line.' }] },
+            { id: 'p3', type: 'paragraph', content: [] },
+            {
+                id: 'p4',
+                type: 'paragraph',
+                content: [
+                    { text: 'A run in plain text, then a ' },
+                    { text: 'bold run', marks: ['bold'] },
+                    { text: ', then an ' },
+                    { text: 'italic run', marks: ['italic'] },
+                    { text: ', then a run carrying an ' },
+                    { text: 'underline', marks: [{ type: 'underline', style: 'single' }] },
+                    { text: ', and finally a run that wraps onto a second visual line of its own so that a vertical '
+                        + 'move crosses a formatting-run boundary rather than a paragraph boundary.', },
+                ],
+            },
+            {
+                id: 'p5',
+                type: 'paragraph',
+                content: [
+                    { text: 'The line above ends with an explicit break' },
+                    { type: 'lineBreak' },
+                    { text: 'and this one begins after it, which is a hard break rather than a soft wrap.' },
+                ],
+            },
+            {
+                id: 'p6',
+                type: 'paragraph',
+                content: [
+                    { text: 'Korean: \uACD1\uACD2\uACD3 \uACB0\uACB1\uACB2\uACB3 \uAC9E\uAC9F\uACA0' },
+                    { text: ' \uACD1\uACD2\uACD3 mixed with Latin words in one sentence \uACB0\uACB1\uACB2.' },
+                    { text: ' Combining: caf\u0065\u0301 na\u0069\u0377ve.' },
+                    { text: ' Emoji: \uD83D\uDC60\u200D\uD83D\uDC69\u200D\uD83D\uDC66 and \uD83C\uDFE2.' },
+                ],
+            },
+        ],
+    },
+]);
+
 const SAMPLES: Record<string, Record<string, unknown>> = {
     'empty': EMPTY,
     'flow-basic': FLOW_BASIC,
     'flow-structure': FLOW_STRUCTURE,
     'unicode-boundaries': UNICODE_BOUNDARIES,
     'hostile-content': HOSTILE_CONTENT,
+    'navigation-verification': NAVIGATION_VERIFICATION,
 };
 
 /**

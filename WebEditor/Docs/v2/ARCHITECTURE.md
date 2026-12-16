@@ -1,6 +1,6 @@
 # WebEditor v2 architecture
 
-Revision: 1.1 | Date: 2026-11-29 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations)
+Revision: 1.2 | Date: 2026-12-19 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations) and with the WE-M1.4-P.4.2a navigation contract
 
 ## Boundaries
 DocumentPlatform owns canonical DJSON, validation, migration, conversion and document processing. WebEditor owns browser editing and presentation. ArticleService owns lifecycle; StorageService owns persistence/resources. Host applications compose these services. The reusable editor must not depend directly on ArticleService or StorageService clients; adapters belong in the host. No React dependency is proposed.
@@ -35,6 +35,10 @@ Proposed internal position: story identifier, stable node ID, code-point offset 
 
 ## Layout and rendering
 Flow is first. Paged engine derives automatic page boundaries; explicit breaks and page settings are model content. Fixed engine uses canonical page coordinates and invertible viewport transforms; zoom never changes stored geometry. Keep layout caches disposable. Render text as text, sanitize any permitted HTML, allow-list URLs and never execute imported active content. Unknown nodes show safe placeholders/fallbacks and remain preserved. Use semantic DOM, keyboard navigation, accessible toolbar and image/table semantics.
+
+## Keyboard and visual-line navigation (WE-M1.4-P.4.2a)
+
+Navigation is a browser-layer responsibility and is deliberately not a canonical concept. The canonical engine remains the sole authority for position validity, grapheme boundaries, logical document ordering and selection construction; it holds no visual-line, wrap or caret-geometry state and is unchanged by this milestone. The shared browser layer classifies keyboard intent, discovers visual lines from the rendered geometry of the *current* valid projection, keeps a bounded browser-local preferred horizontal caret position, and resolves every candidate destination back through the coordinate bridge before the engine validates it. A navigation operation may change the canonical selection, the native selection, bounded browser-local navigation state, scroll position and bounded diagnostics; it never invokes `applyTransaction`, never creates a snapshot or projection generation, never rebuilds the projection and never authors DOM content. Where geometry, a resource allowance or the existing structural contracts cannot establish a valid destination, the layer returns a typed refusal rather than fabricating a caret, clamping a coordinate or inferring canonical adjacency from visual proximity.
 
 ## Host API (conceptual, not frozen)
 Load(document, revision, capabilityProfile); GetSnapshot(); Execute(command); SetReadOnly(flag); Dispose(). Events: changed(revision, dirty), selectionChanged, diagnostics, resourceRequested. Host supplies resource resolution/upload, save and authorization. Do not expose raw DOM as public document API. Exact C#/JS signatures and package layout require M0 ADR approval. Resource references remain canonical; transient object URLs are not persisted. No remote fetch by default. Do not delete shared resources from editor commands.
