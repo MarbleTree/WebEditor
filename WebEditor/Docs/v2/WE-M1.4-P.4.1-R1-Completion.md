@@ -425,6 +425,7 @@ it completes, so that the evidence in this section is always the head's own exec
 | Head | Run | Result |
 |---|---|---|
 | Closure delivery head `5fb7e5ba2150506f64e4016d25bb45d2474b2bb9` | **130** (`49687022740`) | **success** — `ubuntu-24.04` attempt 1, started 2026-12-16T00:49:26Z, completed **00:56:14Z** |
+| Closure CI-evidence head `66b4f1f0fb20dba3e939f6aa370a9bc126409636` | **131** (`49689577340`) | **success** — `ubuntu-24.04` attempt 1, started 2026-12-16T01:05:46Z, completed **01:12:07Z**; documentation-only, so it re-confirms the same gates rather than adding new ones |
 
 **Run 130 step evidence.** In the `engine` job (00:49:29 → 00:51:03), *TypeScript strict type check*, *Editor engine build
 (publishes the Blazor asset)*, *Verify upstream fixture provenance*, *Vitest unit tests* (00:49:39 → 00:50:10), *Playwright
