@@ -6,11 +6,12 @@ and it **attaches in the editing state** with the on/off controls moved into dev
 and the accepted P.4.1 layout are preserved unchanged; the inherited verification baseline is green and the Playground browser
 suite has grown from **133 to 143** cases with no behavioural assertion removed or weakened. **Revision 1.2 adds the two
 closure findings the follow-up instruction names — F-P41R1-01 (file-selection cleanup ownership) and F-P41R1-02 (repeated
-sample selection) — both resolved and regression-tested, recorded in §19.**
+sample selection) — both resolved and regression-tested, recorded in §19, and revision 1.3 records the closure head's own
+green Linux CI run 130 (`49687022740`) on `5fb7e5ba2150506f64e4016d25bb45d2474b2bb9` in §18.1.**
 **Date:** **2026-12-15** for revisions 1.0 and 1.1 — the delivery commit and its CI-evidence commit were both made on that
 date, and every CI run cited in §18 completed on it; the earlier `2026-12-16` stamp was ahead of its own evidence and is
 corrected here. **This closure revision 1.2 is dated 2026-12-16.**
-**Revision:** 1.2 (1.0 recorded the delivery with Linux CI pending on the delivery head; **1.1 records the green run 127 (`49654652171`) on the delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` in §18**; **1.2 records the closure findings F-P41R1-01 and F-P41R1-02 in §19, the corrected report date, and the run-129 evidence for the closure baseline `c5483d9d4950707110600b8e590d8925bf8b778e`**)
+**Revision:** 1.2 (1.0 recorded the delivery with Linux CI pending on the delivery head; **1.1 records the green run 127 (`49654652171`) on the delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` in §18**; **1.2 records the closure findings F-P41R1-01 and F-P41R1-02 in §19, the corrected report date, and the run-129 evidence for the closure baseline `c5483d9d4950707110600b8e590d8925bf8b778e`; 1.3 records the closure delivery head's own green Linux CI run 130 (`49687022740`) in §18.1**)
 **Directive:** `milestones/WE-M1.4-P.4.1-R1-Directive.md` revision 1.0, preserved verbatim by this delivery.
 **Prerequisite:** WE-M1.4-P.3 architectural acceptance, and WE-M1.4-P.4.1 delivered and Linux CI green at runs 123 and 124.
 
@@ -22,7 +23,7 @@ corrected here. **This closure revision 1.2 is dated 2026-12-16.**
 | Delivery head | **`bccd8163ed712ebc1b230685125e2912c39f3f7f`** — the single commit carrying the Playground browser layer, the Razor panel, the .NET panel test, the four e2e specs, the two screenshots, this record, the preserved directive and the four reconciled governance documents; **Linux CI is green on it**, recorded in §18 |
 | CI-evidence commit | this record's revision 1.1, which appends §18 and updates the four registers' CI statements; it changes no source, artifact, allowance or bound |
 | Closure baseline | **`c5483d9d4950707110600b8e590d8925bf8b778e`** — `master`, the head the closure instruction names, recorded green by Linux CI run 129 (`49662009296`) |
-| Closure delivery head | the single commit carrying the two closure fixes, their unit and browser regressions, this record's §19 and the four reconciled registers; **its Linux CI run is pending at the time of writing and is appended to §18.1 when it completes** |
+| Closure delivery head | **`5fb7e5ba2150506f64e4016d25bb45d2474b2bb9`** — the single commit carrying the two closure fixes, their unit and browser regressions, this record's §19 and the four reconciled registers; **Linux CI is green on it at run 130 (`49687022740`)**, recorded in §18.1 |
 
 The baseline was re-verified before any edit: the tree was clean at `116dc81a…`, the canonical engine artifact already
 measured **389 556 bytes / SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the inherited
@@ -372,8 +373,8 @@ adds none.
 |---|---|
 | D-R1-01 | The .NET build, test and host commands used an **alternate output directory** (`-o D:\we-r1-build` / `-o D:\we-r1-test` for the test run, `-o D:\we-r1-host` for the app) instead of the project's own `bin/`. A development host belonging to another session (PID 41700 at the R1 delivery, PID 13912 at the closure) holds the port and locks `WebEditor/bin/Debug/net10.0/WebEditor.dll` and its app host, and this session cannot stop it (`Stop-Process` returns *access denied*); `-p:UseAppHost=false` does not release the lock. **No product or test source is affected**, and CI builds to the documented output unchanged |
 | D-R1-02 | The Playground and live Blazor suites were run against a host this session started by executing the built `WebEditor.dll` with its working directory set to the project directory (port **5191** at the R1 delivery, port **5193** at the closure), and by pointing the repository's own runners at it through their documented `PLAYGROUND_HOST_URL` / `BLAZOR_INTEROP_URL` overrides. The runners' served-artifact SHA comparison was reproduced by hand in both runs, and **CI runs the documented `npm run test:playground` and `npm run test:blazor` commands unchanged** |
-| D-R1-04 | The closure's real-browser sample case cannot prove the *repeat* choice through Playwright alone, because `selectOption` dispatches `change` itself. The case therefore also asserts that the dropdown's own `value` is back at the empty placeholder after an attempt, which is the state a real user's second pick depends on; the guard was confirmed by reverting `releaseSampleSelect`, which makes the case fail |
 | D-R1-03 | The "same file again" property cannot be proven through Playwright's `setFiles` alone, because that API always fires `change`. The case therefore also asserts the picker holds **no** selection after an attempt (`chosenFileCount(page) === 0`), which is the state a real user's second pick depends on. Recorded here so the assertion is not mistaken for the whole property |
+| D-R1-04 | The closure's real-browser sample case cannot prove the *repeat* choice through Playwright alone, because `selectOption` dispatches `change` itself. The case therefore also asserts that the dropdown's own `value` is back at the empty placeholder after an attempt, which is the state a real user's second pick depends on; the guard was confirmed by reverting `releaseSampleSelect`, which makes the case fail |
 
 No blocker required architectural guidance.
 
@@ -423,7 +424,23 @@ it completes, so that the evidence in this section is always the head's own exec
 
 | Head | Run | Result |
 |---|---|---|
-| Closure delivery head | pending at the time of writing | the run is appended when it completes; the gates it executes are the documented `npm run test:playground`, `npm run test:blazor`, `dotnet test`, `npm run test:unit`, `npm run fixtures:verify` and `npm run test:production-isolation` commands, unchanged |
+| Closure delivery head `5fb7e5ba2150506f64e4016d25bb45d2474b2bb9` | **130** (`49687022740`) | **success** — `ubuntu-24.04` attempt 1, started 2026-12-16T00:49:26Z, completed **00:56:14Z** |
+
+**Run 130 step evidence.** In the `engine` job (00:49:29 → 00:51:03), *TypeScript strict type check*, *Editor engine build
+(publishes the Blazor asset)*, *Verify upstream fixture provenance*, *Vitest unit tests* (00:49:39 → 00:50:10), *Playwright
+browser smoke tests* and *Live Blazor host browser interop test* are all **success**. In the `host` job (00:51:08 → 00:56:13),
+*Publish the development-only browser and Playground artifacts*, *.NET tests (xUnit, bUnit, Blazor JS interop)* (00:52:03 →
+00:52:25), **Playground browser integration tests** (00:52:35 → **00:56:06**) and **Default-production isolation (WE-M1.4-P.1,
+WP1, Q-P04, TD-67)** (→ 00:56:10) are all **success**.
+
+**Why this confirms the closure rather than merely matching it.** The *Playground browser integration tests* step invokes the
+documented `npm run test:playground` runner unchanged, so the **144** cases — including the new repeated-sample case that performs
+no test-side selector clearing — ran under the documented invocation, and the *Vitest unit tests* step is the one that would
+have failed had the four new ownership and selector-retirement cases not passed. The *Default-production isolation* step is the
+same check that proves TD-67 closed. As at the R1 delivery, the local alternate-output and port-5193 host deviations recorded
+in §16 are confirmed local environment constraints rather than a change in what CI verified. **No measure was inherited here:**
+run 130 is the closure head's own execution, and run 129 is cited as the run the closure instruction names, not as evidence
+for this delivery.
 
 ## 19. Closure findings F-P41R1-01 and F-P41R1-02
 

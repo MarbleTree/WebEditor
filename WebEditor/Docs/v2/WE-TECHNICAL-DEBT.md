@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.48 | Date: 2026-12-16 | Scope: WebEditor v2
+Revision: 1.49 | Date: 2026-12-16 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -703,6 +703,9 @@ which was **re-run rather than inherited** at this head.
 
 **Governance.** **WE-M1.4-P.4.1-R1 remains delivered and awaiting product-owner usability verification**, now with its two
 closure findings closed at the closure baseline `c5483d9d4950707110600b8e590d8925bf8b778e`, which is confirmed green by Linux
-CI run **129 (`49662009296`)**. **P.4.2a, P.4.2b, the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6
-and M2 remain unauthorized**, and **TD-42, TD-52, TD-62, TD-63, TD-65, TD-66 and TD-69 are retained unchanged** while
+CI run **129 (`49662009296`)**, and with the closure delivery head `5fb7e5ba2150506f64e4016d25bb45d2474b2bb9` green on Linux
+CI run **130 (`49687022740`)** — `ubuntu-24.04` attempt 1, completed 2026-12-16T00:56:14Z, its **Playground browser integration
+tests** and **Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** steps both success, so **TD-67 remains closed** on
+that head rather than on an inherited result. **P.4.2a, P.4.2b, the DJSON formatting interoperability workstream, P.4.3, WE-M1.5,
+WE-M1.6 and M2 remain unauthorized**, and **TD-42, TD-52, TD-62, TD-63, TD-65, TD-66 and TD-69 are retained unchanged** while
 **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged.
