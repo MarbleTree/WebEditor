@@ -1,6 +1,6 @@
 # WE-M1.4-P.4.2a — Navigation Contract
 
-**Status:** **revision 1.0 — normative contract for WE-M1.4-P.4.2a, delivered 2026-12-19.**
+**Status:** **revision 1.0 — normative contract for WE-M1.4-P.4.2a, delivered 2026-12-16.**
 **Directive:** `milestones/WE-M1.4-P.4.2a-Directive.md` (revision 1.0, baseline `b826eece79c3aa3322621d829f81be60536d7e1d`, baseline Linux CI run 132 `49691327745`).
 **Amends:** `milestones/WE-M1.4-P-InteractionContract.md` §22.3 (the two deferred Home/End rows) and §27 (appended by this milestone). It does **not** amend any P.3 editing, ownership, transaction, clipboard, integrity or lifecycle clause.
 **Authority:** the accepted P.3 interaction contract and ADR-012 remain in force. This contract adds a navigation layer *inside* them.

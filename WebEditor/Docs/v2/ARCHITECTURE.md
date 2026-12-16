@@ -1,6 +1,6 @@
 # WebEditor v2 architecture
 
-Revision: 1.2 | Date: 2026-12-19 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations) and with the WE-M1.4-P.4.2a navigation contract
+Revision: 1.2 | Date: 2026-12-16 | Status: reconciled with ADR-007 (v2-only; no legacy compatibility obligations) and with the WE-M1.4-P.4.2a navigation contract
 
 ## Boundaries
 DocumentPlatform owns canonical DJSON, validation, migration, conversion and document processing. WebEditor owns browser editing and presentation. ArticleService owns lifecycle; StorageService owns persistence/resources. Host applications compose these services. The reusable editor must not depend directly on ArticleService or StorageService clients; adapters belong in the host. No React dependency is proposed.

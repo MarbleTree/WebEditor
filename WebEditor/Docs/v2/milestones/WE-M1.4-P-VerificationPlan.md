@@ -1356,7 +1356,7 @@ The figure a later P milestone must inherit becomes **144** Playground browser t
 
 ---
 
-## 20. WE-M1.4-P.4.2a keyboard and visual-line navigation evidence (2026-12-19)
+## 20. WE-M1.4-P.4.2a keyboard and visual-line navigation evidence (2026-12-16)
 
 The P.4.2a contract is §27 of `WE-M1.4-P-InteractionContract.md`, with its full normative form in `WE-M1.4-P.4.2a-NavigationContract.md`. This section records the evidence that gates it.
 
@@ -1400,6 +1400,8 @@ The P.4.2a contract is §27 of `WE-M1.4-P-InteractionContract.md`, with its full
 | After a 300 px → 200 px resize, Down | 66 | ArrowDown | 4 | 1 | 1 | 2 | 0 | 0 | 0 | 4 | 0.213 | — |
 
 The load-bearing readings are that a vertical move costs **two to four** geometry queries and **two** bridge conversions regardless of document length — the 20 000-character row is identical to the 137-character row in every resource column — and that a repeated vertical sequence drops to **two** geometry queries and **zero** bridge conversions from the second press onward, because the caret-line record and the generation-qualified line cache absorb the work. Word navigation performs **no** geometry query at all. No row approaches an allowance ceiling, and the resize row re-measures rather than scanning the document.
+
+**Linux CI.** The first implementation head's run **133 (`49850545023`)** concluded **failure**: the `engine` job is green end to end and the `host` job is green through the .NET tests, but its Playground browser integration tests step reports **184 passed, 1 failed**, and Default-production isolation is consequently **skipped** rather than re-run. The failure is the CJK soft-wrap fixture guard in real-browser case 21 — 160 code points wrap onto at least three rendered lines on the Windows workstations but only two on the Linux runner, whose CJK font fallback fits roughly twice as many characters per line — and not a navigation behaviour. The fixture is lengthened to 384 code points, no product source, contract, allowance, bound or assertion changes, and the navigation suite is re-run green on both local browsers. The corrected head's own run is recorded in `WE-M1.4-P.4.2a-Completion.md` §21 when it completes.
 
 The figure a later P milestone must inherit becomes **185** Playground browser tests, **2 718** TypeScript unit tests in **112** files, and a shared browser layer of **197 016** bytes.
 

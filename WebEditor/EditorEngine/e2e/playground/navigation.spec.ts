@@ -1062,11 +1062,14 @@ test.describe('WE-M1.4-P.4.2a keyboard and visual-line navigation in the served 
 
     // ------------------------------------------------- 14.2 items 17-22: visual-line Home and End
 
-    // The fixture item 21 needs. `CJK_TEXT` is 160 code points with no whitespace at all, so every rendered line
-    // break inside it is a soft wrap between two characters rather than a break at a space. That is what makes the
-    // end of one rendered line and the start of the next the same canonical position.
+    // The fixture item 21 needs. `CJK_TEXT` has no whitespace at all, so every rendered line break inside it is a soft
+    // wrap between two characters rather than a break at a space. That is what makes the end of one rendered line and
+    // the start of the next the same canonical position. It is deliberately long: the number of code points a rendered
+    // line can hold depends on the host's CJK font fallback, and the Linux Chromium runner fits roughly twice as many
+    // characters per line as the Windows one, so 384 code points keep the guard below this paragraph wrapping onto at
+    // least three rendered lines in every supported environment.
     const CJK_RUN = '日本語中文한자';
-    const CJK_TEXT = CJK_RUN.repeat(20);
+    const CJK_TEXT = CJK_RUN.repeat(48);
 
     function cjkParagraphDocument(): string {
         return JSON.stringify({

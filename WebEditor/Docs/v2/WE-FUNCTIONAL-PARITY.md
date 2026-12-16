@@ -3,7 +3,7 @@
 **Status:** **revision 1.1 — created by WE-M1.4-P.3 (WP7, directive §11); 1.1 records the WE-M1.4-P.4.2a navigation row.** This matrix is the single place the repository
 tracks how far the v2 editor has to go before it can replace the v1 production editor. It is maintained by every subsequent
 milestone that closes a gap.
-**Date:** 2026-12-19
+**Date:** 2026-12-16
 **Revision:** 1.1
 **Baseline recorded:** `822c8c0d6b61d3673f4a89a3cdda7055ee90a383` (P.3 entry state, baseline CI run 107 `49086291862`).
 **State recorded:** the WE-M1.4-P.3 completion checkpoint, with the WE-M1.4-P.4.2a navigation row updated to its delivered state.

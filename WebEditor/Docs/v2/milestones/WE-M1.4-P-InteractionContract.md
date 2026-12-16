@@ -1166,7 +1166,7 @@ simultaneous foreground colour and highlighting remains open and unmet.
 **Architectural acceptance is not product acceptance.** The owner's usability verification of the Playground remains pending;
 **P.4, WE-M1.5, WE-M1.6 and M2 remain unauthorized** until that verification and the next implementation directive are issued.
 
-## 27. WE-M1.4-P.4.2a keyboard and visual-line navigation contract (2026-12-19)
+## 27. WE-M1.4-P.4.2a keyboard and visual-line navigation contract (2026-12-16)
 
 `milestones/WE-M1.4-P.4.2a-Directive.md` authorizes navigation in the shared browser editing layer only. The full normative
 statement, including the browser-API evaluation and the word-boundary policy, is `milestones/WE-M1.4-P.4.2a-NavigationContract.md`;

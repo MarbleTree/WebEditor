@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.50 | Date: 2026-12-19 | Scope: WebEditor v2
+Revision: 1.50 | Date: 2026-12-16 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -710,7 +710,7 @@ that head rather than on an inherited result. **P.4.2a, P.4.2b, the DJSON format
 WE-M1.6 and M2 remain unauthorized**, and **TD-42, TD-52, TD-62, TD-63, TD-65, TD-66 and TD-69 are retained unchanged** while
 **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged.
 
-## 35. WE-M1.4-P.4.2a keyboard and visual-line navigation — two new items (2026-12-19)
+## 35. WE-M1.4-P.4.2a keyboard and visual-line navigation — two new items (2026-12-16)
 
 | ID | Item | Severity | Affected components | Proposed resolution milestone | Verification requirement |
 |---|---|---|---|---|---|
