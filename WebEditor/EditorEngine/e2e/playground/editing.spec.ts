@@ -183,6 +183,19 @@ async function openDocument(page: import('@playwright/test').Page, text: string)
 }
 
 /**
+ * Choose one of the built-in samples from the page's dropdown, the way a developer does (WE-M1.4-P.4.1-R1 WP3).
+ *
+ * The helper writes nothing into the select but the option to pick. It deliberately does not clear the selector first:
+ * once an opening attempt completes the page returns the dropdown to its placeholder, so even a repeat of the sample
+ * already in force is a change the browser reports on its own.
+ */
+async function chooseSample(page: import('@playwright/test').Page, name: string): Promise<Record<string, unknown>> {
+    const before = await reportText(page);
+    await page.locator('#we-playground-sample').selectOption(name);
+    return JSON.parse(await awaitReportChange(page, before)) as never;
+}
+
+/**
  * Turn controlled editing on (directive §3.1).
  *
  * WE-M1.4-P.4.1-R1 (WP2) enables editing when the Playground attaches, so this is no longer a step every editing case
@@ -2312,5 +2325,39 @@ test.describe('WE-M1.4-P.4.1-R1 editing default (WP2)', () => {
         });
         // Neither selection A (gone with its document) nor selection B is modified.
         expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+    });
+
+    test('the same sample can be chosen again after editing its contents (WP3 with R1 F-P41R1-02)', async ({ page }) => {
+        // A <select> reports a change only when its value differs, so a user who picks the same option twice would be
+        // silently ignored unless the page returns the dropdown to its placeholder once an opening attempt completes. Nothing
+        // below touches the selector on the user's behalf: the reset has to be the page's own doing, which is what lets
+        // the product owner reload a sample they have been editing.
+        // A <select> reports a change only when its value differs, so a user who picks the same option twice would be
+        // silently ignored unless the page returns the dropdown to its placeholder once an opening attempt completes. Nothing
+        // below touches the selector on the user's behalf: the reset has to be the page's own doing, which is what lets the
+        // product owner reload a sample they have been editing.
+        expect(envelopeOf(await chooseSample(page, 'flow-basic'), 'outcome')).toMatchObject({ ok: true });
+        // The same sample chosen straight again, before anything else has happened: this is the repeated pick the closure
+        // finding is about, and the page can act on it only because it retired its own choice.
+        expect(envelopeOf(await chooseSample(page, 'flow-basic'), 'outcome')).toMatchObject({ ok: true });
+        const pristine = JSON.stringify(await exportedDocument(page));
+        expect(pristine).toContain('quick brown fox');
+
+        // Edit the sample's contents with a real pointer caret and real keystrokes, so the document the second pick has
+        // to replace is recognisably the edited one rather than the sample.
+        await clickCaret(page, [0, 0, 0, 0], 0);
+        await page.keyboard.type('edited by hand ');
+        const edited = JSON.stringify(await exportedDocument(page));
+        expect(edited).toContain('edited by hand');
+        expect(edited).not.toBe(pristine);
+
+        // The dropdown is showing its placeholder again, so choosing the same sample is a change the browser reports.
+        expect(await page.evaluate(() => (document.querySelector('#we-playground-sample') as HTMLSelectElement | null)?.value ?? '')).toBe('');
+        expect(envelopeOf(await chooseSample(page, 'flow-basic'), 'outcome')).toMatchObject({ ok: true });
+
+        // The sample is reloaded whole: the hand edit is gone and the canonical document is the sample's own bytes again.
+        const reopened = JSON.stringify(await exportedDocument(page));
+        expect(reopened).not.toContain('edited by hand');
+        expect(reopened).toBe(pristine);
     });
 });

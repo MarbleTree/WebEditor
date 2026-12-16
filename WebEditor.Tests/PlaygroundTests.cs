@@ -26,7 +26,7 @@ public class PlaygroundTests
     private const string PlaygroundModuleUrl = "http://localhost/js/playground/index.mjs";
 
     // The commands the panel offers before the Playground module has answered anything. The sample selector is
-    // additional: its options are generated from the sample list the module reports, so a first render has none of them.
+    // additional: its sample options are generated from the sample list the module reports, so a first render has none
     // R1 F04 adds openFile, which asks the browser layer to open the file the native chooser is holding; P.4.1-R1 (WP1)
     // then moves that command behind the chooser itself, so it is no longer a button of its own. P.2b adds
     // probe, which asks the browser layer to convert one coordinate; it is a verification control, not an editing one.
@@ -123,6 +123,11 @@ public class PlaygroundTests
         // populated in the first render, and it carries no data-command of its own: the choice is read from the selector
         // by the browser layer rather than passed through C# (P.4.1-R1 WP3).
         Assert.DoesNotContain("data-command=\"sample\"", html);
+        // F-P41R1-02: the page itself publishes a neutral placeholder option with an empty value. It is what the dropdown
+        // shows when no sample choice is pending, and it is where the browser layer returns the selector after a sample
+        // opens, which is what makes choosing the same sample twice in a row a real selection rather than a no-op. Razor
+        // writes the empty attribute value in its bare form, which is the same empty string to the parser.
+        Assert.Contains("<option value>Choose sample...</option>", html);
 
         // P.3 §7.1 supersedes the P.1 read-only rule for this page, so this is one of the inherited assertions the
         // directive asks to be recorded as changed. It used to read:

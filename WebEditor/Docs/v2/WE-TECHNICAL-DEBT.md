@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.47 | Date: 2026-12-16 | Scope: WebEditor v2
+Revision: 1.48 | Date: 2026-12-16 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -676,3 +676,33 @@ confirmed green by Linux CI run 126 (`49528700417`), and awaiting product-owner 
 the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.** **TD-42, TD-52, TD-62,
 TD-63, TD-65, TD-66 and TD-69 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are
 otherwise carried forward unchanged.
+
+## 34. WE-M1.4-P.4.1-R1 closure — no new item (2026-12-16)
+
+**No new debt item is opened by the closure.** Both closure findings were defects in the Playground runtime's own
+document-management controls rather than debt: they were shipped behaviour that did not work as intended, and both are now
+**closed** with regression coverage. The closure changes no allowance, no bound, no refusal code and no shared-layer artifact,
+so the register's content is unaffected apart from this disposition.
+
+| Finding | Disposition | Evidence |
+|---|---|---|
+| **F-P41R1-01** — an obsolete asynchronous file-import attempt could clear a newer picker selection or invalidate a newer attempt | **Closed** — cleanup is qualified by the owning import attempt and by file identity, and the attempt is claimed before any await or early return | `playground/tests/host.test.ts` — two deterministic overlapping-selection cases driven through the existing `slowFile` timing helper; **source-level evidence** that `PlaygroundPanel.RunAsync` serializes *commands* through `_commandGate` but not picker *selections*, so the interleaving is reachable rather than assumed |
+| **F-P41R1-02** — the same built-in sample could not be reloaded consecutively | **Closed** — the sample dropdown publishes a neutral **`Choose sample...`** placeholder option and the page returns it to that placeholder after a completed attempt, qualified by the choice that attempt made | `playground/tests/host.test.ts` — two selector-retirement cases; `e2e/playground/editing.spec.ts` — a real-browser case that re-chooses `flow-basic` after editing its contents **with no test-side clearing** |
+
+**Neither finding is recorded as TD debt** because neither leaves a residual limitation: the file-size limit, lifecycle checks,
+atomic document replacement and repeated same-file opening are all preserved and asserted, and all five built-in samples remain
+reachable. The only artifact that moves is the **Playground-specific runtime** (**47 453 → 47 699 bytes**), which is an
+authorized implementation change recorded as an artifact identity in `WE-M1.4-P.4.1-R1-Completion.md` §19 and
+`WE-M1.4-P-VerificationPlan.md` §19.2 rather than as debt. The canonical engine and the shared browser editing layer are
+**byte-identical**, which is the proof that no canonical or browser-layer behaviour moved.
+
+**TD-69 remains open and unchanged** — the closure adds no icon asset and no new icon need, since the placeholder option and
+the picker remain native browser controls taking their accessible names from markup. **TD-68 remains resolved** and unmeasured
+here, as no stage, surface or projection CSS changed. **TD-67 remains closed** on the default-production isolation evidence,
+which was **re-run rather than inherited** at this head.
+
+**Governance.** **WE-M1.4-P.4.1-R1 remains delivered and awaiting product-owner usability verification**, now with its two
+closure findings closed at the closure baseline `c5483d9d4950707110600b8e590d8925bf8b778e`, which is confirmed green by Linux
+CI run **129 (`49662009296`)**. **P.4.2a, P.4.2b, the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6
+and M2 remain unauthorized**, and **TD-42, TD-52, TD-62, TD-63, TD-65, TD-66 and TD-69 are retained unchanged** while
+**TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-67 are otherwise carried forward unchanged.

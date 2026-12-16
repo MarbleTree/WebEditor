@@ -4,9 +4,13 @@
 items this refinement authorizes are resolved: the Playground has **one Open control that is the browser's own file picker**,
 and it **attaches in the editing state** with the on/off controls moved into developer tools. The accepted P.3 architecture
 and the accepted P.4.1 layout are preserved unchanged; the inherited verification baseline is green and the Playground browser
-suite has grown from **133 to 143** cases with no behavioural assertion removed or weakened.
-**Date:** 2026-12-16
-**Revision:** 1.1 (1.0 recorded the delivery with Linux CI pending on the delivery head; **1.1 records the green run 127 (`49654652171`) on the delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` in §18**)
+suite has grown from **133 to 143** cases with no behavioural assertion removed or weakened. **Revision 1.2 adds the two
+closure findings the follow-up instruction names — F-P41R1-01 (file-selection cleanup ownership) and F-P41R1-02 (repeated
+sample selection) — both resolved and regression-tested, recorded in §19.**
+**Date:** **2026-12-15** for revisions 1.0 and 1.1 — the delivery commit and its CI-evidence commit were both made on that
+date, and every CI run cited in §18 completed on it; the earlier `2026-12-16` stamp was ahead of its own evidence and is
+corrected here. **This closure revision 1.2 is dated 2026-12-16.**
+**Revision:** 1.2 (1.0 recorded the delivery with Linux CI pending on the delivery head; **1.1 records the green run 127 (`49654652171`) on the delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` in §18**; **1.2 records the closure findings F-P41R1-01 and F-P41R1-02 in §19, the corrected report date, and the run-129 evidence for the closure baseline `c5483d9d4950707110600b8e590d8925bf8b778e`**)
 **Directive:** `milestones/WE-M1.4-P.4.1-R1-Directive.md` revision 1.0, preserved verbatim by this delivery.
 **Prerequisite:** WE-M1.4-P.3 architectural acceptance, and WE-M1.4-P.4.1 delivered and Linux CI green at runs 123 and 124.
 
@@ -17,6 +21,8 @@ suite has grown from **133 to 143** cases with no behavioural assertion removed 
 | Baseline | `116dc81a9cc544874dab681f027deef4a9b7c47f` — `master`, clean working tree, the head the directive names, recorded green by baseline Linux CI run 126 (`49528700417`) |
 | Delivery head | **`bccd8163ed712ebc1b230685125e2912c39f3f7f`** — the single commit carrying the Playground browser layer, the Razor panel, the .NET panel test, the four e2e specs, the two screenshots, this record, the preserved directive and the four reconciled governance documents; **Linux CI is green on it**, recorded in §18 |
 | CI-evidence commit | this record's revision 1.1, which appends §18 and updates the four registers' CI statements; it changes no source, artifact, allowance or bound |
+| Closure baseline | **`c5483d9d4950707110600b8e590d8925bf8b778e`** — `master`, the head the closure instruction names, recorded green by Linux CI run 129 (`49662009296`) |
+| Closure delivery head | the single commit carrying the two closure fixes, their unit and browser regressions, this record's §19 and the four reconciled registers; **its Linux CI run is pending at the time of writing and is appended to §18.1 when it completes** |
 
 The baseline was re-verified before any edit: the tree was clean at `116dc81a…`, the canonical engine artifact already
 measured **389 556 bytes / SHA-256 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the inherited
@@ -34,7 +40,9 @@ tests, **9** live Blazor integration tests, **133** Playground browser tests) be
 | 5 | Open and Open File do not provide a usable document-opening workflow | **Yes** | **Resolved (WP1)** as **F-P41-01** — one **Open** control that *is* the native picker, with raw JSON import kept as a named developer action |
 
 **F-P41-01 … F-P41-03**, the findings the directive names, are all resolved: **F-P41-01** by §3, **F-P41-02** by §5, and
-**F-P41-03** by §15.
+**F-P41-03** by §15. The two findings the closure instruction adds are resolved in **§19**: **F-P41R1-01** (an obsolete
+file-import attempt could clear a newer picker selection) and **F-P41R1-02** (the same built-in sample could not be chosen
+again while the dropdown still held it).
 
 ## 3. WP1 — the document-opening workflow (F-P41-01)
 
@@ -200,15 +208,15 @@ controls that need no icon.
 | Suite | Command | Result |
 |---|---|---|
 | Strict type check | `npm run typecheck` | exit 0, no diagnostics |
-| TypeScript unit | `npm run test:unit` | **2 653 passed across 111 files**, 0 failures |
+| TypeScript unit | `npm run test:unit` | **2 657 passed across 111 files**, 0 failures — the inherited **2 653** preserved, **4** new closure cases |
 | .NET | `dotnet test WebEditor.Tests/WebEditor.Tests.csproj -p:WebEditorDevTooling=true -o <alternate output>` | **130 passed**, 0 failed |
 | Pinned upstream fixtures | `npm run fixtures:verify` | **53** (19 accept, 34 refuse), *"every committed fixture matches its recorded upstream SHA-256"* |
 | Engine browser | `npm run test:e2e` | **4 passed** |
 | Live Blazor integration | `tools/run-blazor-interop.mjs` with `BLAZOR_HOST_URL` pointed at the live host | **9 passed** |
-| Playground browser | `playwright.playground.config.ts`, chromium headless | **143 passed** — the inherited **133** preserved, **10** new |
+| Playground browser | `playwright.playground.config.ts`, chromium headless | **144 passed** — the inherited **133** preserved, **10** R1 cases and **1** closure case |
 | Default-production isolation | `npm run test:production-isolation` | exit 0 — `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all HTTP 404; `/js/engine/index.mjs` served |
 
-The inherited count is preserved, not replaced: **133 → 143**.
+The inherited count is preserved, not replaced: **133 → 143 → 144** (the closure revision adds one real-browser case).
 
 ### 8.2 The thirteen required scenarios
 
@@ -263,18 +271,20 @@ With a document open and the default mode in force, the `[contenteditable]` coun
 |---|---:|---|---|
 | `WebEditor/wwwroot/js/engine/index.mjs` | **389 556** | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **unchanged**, exactly as the directive requires |
 | `WebEditor/wwwroot/js/browser/index.mjs` | **164 036** | `baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5` | **unchanged** — the shared browser editing layer needed no correction |
-| `WebEditor/wwwroot/js/playground/index.mjs` | **47 453** | `ddfd5a6915e603514c318239298dc972dac067140cc5769efaa5847adaf500b1` | **changed** from **46 935** / `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404` (**+518 bytes**) |
+| `WebEditor/wwwroot/js/playground/index.mjs` | **47 699** | `095c0d5c6abf11806561c14910b435de19759c018990b471e478e282e98a2ce1` | **changed** from **46 935** / `757511bc0fc196d9abf5069926357e6639003964826f2cc0b5ef4a1c2f956404` at P.4.1, then from **47 453** / `ddfd5a6915e603514c318239298dc972dac067140cc5769efaa5847adaf500b1` at the R1 delivery, and again by the closure (**+246 bytes** over the R1 figure) |
 | `WebEditor/wwwroot/js/engine-interop/verification.mjs` | **14 568** | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
 
 **Justification for the Playground artifact change.** The change is confined to the Playground-specific runtime, which
 directive §7 authorizes for document management: `playground/src/host.ts` (the picker selection read from the control,
 `releaseFileControl()`, the selector read in `openSample`, and `setEditing(true)` at the end of `attach()`) and
-`playground/src/index.ts` (`case 'sample'` passing `argument ?? ''`). The engine and the shared browser layer are byte-identical,
-which proves at the byte level that no canonical or browser-layer behaviour moved.
+`playground/src/index.ts` (`case 'sample'` passing `argument ?? ''`). The closure adds a further **246** bytes to the same
+file — the attempt-qualified `releaseFileControl(control, file, attempt)` and the new `releaseSampleSelect(control, chosen)`
+reset — and no other runtime source. The engine and the shared browser layer are byte-identical, which proves at the byte
+level that no canonical or browser-layer behaviour moved.
 
-**Served artifact identity** was re-verified against the live development host rather than inherited: each of the three
-served modules returned HTTP 200 with a body whose byte length and SHA-256 equal the on-disk artifact above —
-**389 556**, **164 036** and **47 453**, all three **IDENTICAL**.
+**Served artifact identity** was re-verified against the live development host rather than inherited, and re-verified again
+after the closure: each of the three served modules returned HTTP 200 with a body whose byte length and SHA-256 equal the
+on-disk artifact above — **389 556**, **164 036** and **47 699**, all three **IDENTICAL**.
 
 **Shared runtime identity** was re-verified on the served page rather than inherited: the Playground artifact still imports
 the browser layer exactly once and carries no browser-layer payload, and the module-sharing cases in
@@ -287,7 +297,8 @@ carry the bridge, and the page loaded the fingerprinted ones"*) are green on the
 
 | File | Adjustment | Why |
 |---|---|---|
-| `playground.spec.ts`, `editing.spec.ts`, `selection.spec.ts`, `layout.spec.ts` | **45** sample call sites rewritten from the per-sample buttons to the sample selector, through a shared `loadSample(page, name)` helper that clears `select.value` first and then chooses the option | The buttons no longer exist; the helper preserves the original interaction shape and the original assertions |
+| `playground.spec.ts`, `editing.spec.ts`, `selection.spec.ts`, `layout.spec.ts` | **45** sample call sites rewritten from the per-sample buttons to the sample selector, through a shared `loadSample(page, name)` helper | The buttons no longer exist; the helper preserves the original interaction shape and the original assertions. **Closure revision:** the helper no longer clears `select.value` itself — the page retires its own choice (F-P41R1-02), so the helper now only picks the option |
+| `playground.spec.ts` sample-name discovery, `layout.spec.ts` toolbar population, `WebEditor.Tests/PlaygroundTests.cs` | the option lists now begin with the neutral placeholder, and the option count in the isolation case is **6** rather than **5** | The page publishes a placeholder option with an empty value so a repeat choice is a real selection (F-P41R1-02); the sample set itself is unchanged at five |
 | `playground.spec.ts`, `editing.spec.ts`, `selection.spec.ts` | a `disableEditing(page)` helper added wherever a case needs a read-only Playground | The default is now editing-on; directive §7 requires such cases to establish the state explicitly |
 | `playground.spec.ts` sample-name discovery | reads `#we-playground-sample option` values instead of scanning for `sample` command buttons | The selector is the control that lists the samples |
 | `playground.spec.ts` *"the page offers a native file chooser beside the paste control (R1 F04)"* | **superseded** by *"the document toolbar opens the browser picker instead of offering a second button"* | The old case asserted the arrangement the product owner rejected. The new case asserts the replacement sits in the **document toolbar** and that **no second Open button exists** — strictly stronger about the observation |
@@ -359,8 +370,9 @@ adds none.
 
 | ID | Deviation |
 |---|---|
-| D-R1-01 | The .NET build, test and host commands used an **alternate output directory** (`-o D:\we-r1-build` for the test run, `-o D:\we-r1-host` for the app) instead of the project's own `bin/`. A development host belonging to another session (PID 41700) holds port 5190 and locks `WebEditor/bin/Debug/net10.0/WebEditor.dll` and its app host, and this session cannot stop it (`Stop-Process` returns *access denied*); `-p:UseAppHost=false` does not release the lock. **No product or test source is affected**, and CI builds to the documented output unchanged |
-| D-R1-02 | The Playground and live Blazor suites were run against a host this session started on port **5191** by executing the built `WebEditor.dll` with its working directory set to the project directory, and by pointing the repository's own runners at it through their documented `PLAYGROUND_HOST_URL` / `BLAZOR_HOST_URL` overrides. The runners' served-artifact SHA comparison therefore still executed, and **CI runs the documented `npm run test:playground` and `npm run test:blazor` commands unchanged** |
+| D-R1-01 | The .NET build, test and host commands used an **alternate output directory** (`-o D:\we-r1-build` / `-o D:\we-r1-test` for the test run, `-o D:\we-r1-host` for the app) instead of the project's own `bin/`. A development host belonging to another session (PID 41700 at the R1 delivery, PID 13912 at the closure) holds the port and locks `WebEditor/bin/Debug/net10.0/WebEditor.dll` and its app host, and this session cannot stop it (`Stop-Process` returns *access denied*); `-p:UseAppHost=false` does not release the lock. **No product or test source is affected**, and CI builds to the documented output unchanged |
+| D-R1-02 | The Playground and live Blazor suites were run against a host this session started by executing the built `WebEditor.dll` with its working directory set to the project directory (port **5191** at the R1 delivery, port **5193** at the closure), and by pointing the repository's own runners at it through their documented `PLAYGROUND_HOST_URL` / `BLAZOR_INTEROP_URL` overrides. The runners' served-artifact SHA comparison was reproduced by hand in both runs, and **CI runs the documented `npm run test:playground` and `npm run test:blazor` commands unchanged** |
+| D-R1-04 | The closure's real-browser sample case cannot prove the *repeat* choice through Playwright alone, because `selectOption` dispatches `change` itself. The case therefore also asserts that the dropdown's own `value` is back at the empty placeholder after an attempt, which is the state a real user's second pick depends on; the guard was confirmed by reverting `releaseSampleSelect`, which makes the case fail |
 | D-R1-03 | The "same file again" property cannot be proven through Playwright's `setFiles` alone, because that API always fires `change`. The case therefore also asserts the picker holds **no** selection after an attempt (`chosenFileCount(page) === 0`), which is the state a real user's second pick depends on. Recorded here so the assertion is not mistaken for the whole property |
 
 No blocker required architectural guidance.
@@ -368,7 +380,8 @@ No blocker required architectural guidance.
 ## 17. Governance
 
 **WE-M1.4-P.4.1-R1 is delivered, locally verified and Linux CI green on the delivery head** `bccd8163ed712ebc1b230685125e2912c39f3f7f`
-**(run 127, `49654652171`)**, recorded in §18. **Architectural acceptance and product-owner usability
+**(run 127, `49654652171`)**, recorded in §18, **and its two closure findings are resolved and regression-tested** (§19).
+**Architectural acceptance and product-owner usability
 acceptance remain distinct gates:** P.3 stays architecturally accepted, P.4.1 and R1 are delivered and CI-verified, and
 **product-owner usability verification of the R1 Playground is what gates this refinement's acceptance.**
 
@@ -384,6 +397,8 @@ implementation directives.
 | Baseline `116dc81a9cc544874dab681f027deef4a9b7c47f` | **126** (`49528700417`) | **success** — started 2026-12-15T11:23:25Z, completed **11:31:55Z**; the run the directive names as the inherited green baseline |
 | Delivery head `bccd8163ed712ebc1b230685125e2912c39f3f7f` | **127** (`49654652171`) | **success** — started 2026-12-15T21:42:50Z, completed **21:50:20Z** |
 | CI-evidence head `ff038a02c2c6e8ef963b8ce78627faad76223748` | **128** (`49657632100`) | **success** — started 2026-12-15T21:58:11Z, completed **22:04:55Z**; documentation-only, so it re-confirms the same gates rather than adding new ones |
+| Closure baseline `c5483d9d4950707110600b8e590d8925bf8b778e` | **129** (`49662009296`) | **success** — completed 2026-12-15T22:27:53Z; the run the closure instruction names as the inherited green baseline, and the head this revision's §19 was written against |
+| Closure delivery head | recorded below once the run completes | see §18.1 |
 
 **Run 127 step evidence.** In the `engine` job, *TypeScript strict type check*, *Editor engine build (publishes the Blazor
 asset)*, *Verify upstream fixture provenance*, *Vitest unit tests*, *Playwright browser smoke tests* and *Live Blazor host
@@ -398,5 +413,75 @@ proves TD-67 closed, so **D-R1-01 and D-R1-02 — the alternate build output and
 environment constraints rather than a change in what CI verified.** The *Publish the development-only browser and Playground
 artifacts* step is also the step that would have failed had the Playground artifact change leaked into the production asset root.
 
-**No measure was inherited here:** run 127 is the delivery head's own execution, and the baseline run 126 is cited as the run
-the directive names, not as evidence for this delivery.
+**No measure was inherited here:** run 127 is the delivery head's own execution, and the baseline runs 126 and 129 are cited
+as the runs the two instructions name, not as evidence for this delivery.
+
+### 18.1 Closure CI evidence
+
+The closure delivery head carries the two §19 fixes, their regressions and this revision. Its own run is recorded here once
+it completes, so that the evidence in this section is always the head's own execution rather than the baseline's:
+
+| Head | Run | Result |
+|---|---|---|
+| Closure delivery head | pending at the time of writing | the run is appended when it completes; the gates it executes are the documented `npm run test:playground`, `npm run test:blazor`, `dotnet test`, `npm run test:unit`, `npm run fixtures:verify` and `npm run test:production-isolation` commands, unchanged |
+
+## 19. Closure findings F-P41R1-01 and F-P41R1-02
+
+**Closure baseline:** `c5483d9d4950707110600b8e590d8925bf8b778e`, green by Linux CI run 129 (`49662009296`). Both findings
+are defects in the Playground runtime's own document-management controls - the ones R1 introduced - and neither touches the
+canonical engine or the shared browser editing layer.
+
+### 19.1 F-P41R1-01 - file-selection cleanup ownership
+
+| Item | Detail |
+|---|---|
+| Defect | `openFile()` finished in an unconditional `finally { this.releaseFileControl(control) }`, which cleared `#we-playground-file` and dropped the cached selection whatever the attempt's outcome was |
+| Why command serialization does not prevent it | `PlaygroundPanel.RunAsync` serializes **commands** through `_commandGate` (a `SemaphoreSlim`, `PlaygroundPanel.razor`), but a picker **selection** is not a command: the browser writes the new `File` into the control and fires `change` - which the browser layer caches in `onFileChange` - while the older read is still in flight and the newer command is still queued behind the gate |
+| Consequence | the obsolete attempt's cleanup erased the newer choice, so the queued command then refused with *"no file is selected"*; with two attempts live, the obsolete cleanup also invalidated the newer attempt, whose `selectedFile !== file` guard then failed |
+| Fix | the attempt is claimed **before any await or early return** (`const attempt = this.importSequence + 1; this.importSequence = attempt; this.selectedFile = file;`), and cleanup is qualified by **both** the owning attempt (`attempt === this.importSequence`) and file identity (`control.files[0] === file`, and `selectedFile === file` before it is nulled) |
+| Preserved | the file-size limit, the disposed and generation lifecycle checks, every refusal message and code in its original order, atomic document replacement, and repeated same-file opening |
+| Regression | `playground/tests/host.test.ts` - *"an obsolete attempt cannot clear a newer picker selection"* and *"an obsolete attempt cannot invalidate a newer attempt that is still reading"*, both deterministic through the `slowFile` timing helper rather than wall-clock sleeps, and both driving the same `openFile()` entry point the page calls |
+
+**Source-level rather than assumed.** The instruction asks that the race not be dismissed as impossible. The two facts above
+- the gate's scope in `PlaygroundPanel.razor`, and the browser's immediate `change` on the picker - are the source-level
+evidence that the interleaving is reachable; the two unit cases then reproduce it deterministically instead of arguing that
+it cannot happen.
+
+**Guard proof.** With `releaseFileControl` reverted to its unconditional form, both new unit cases fail; with the fix in
+place they pass, so the cases are guards rather than restatements of the implementation.
+
+### 19.2 F-P41R1-02 - repeated sample selection
+
+| Item | Detail |
+|---|---|
+| Defect | a `<select>` reports a change only when its value differs, so choosing the sample the dropdown already shows was a silent no-op; the existing e2e helper hid this by clearing the selector on the test's behalf |
+| Fix | the page publishes a neutral **`Choose sample...`** placeholder option with an empty value (`PlaygroundPanel.razor`), and `host.ts` returns the selector to it through `releaseSampleSelect(control, chosen)` on the refusal path and after `publish` - qualified so that an attempt which did not make that choice cannot retire it. Setting the value programmatically does not fire `change`, so the reset cannot re-enter the open command |
+| Preserved | all five built-in samples, the dropdown's accessible name and keyboard operability, and the fact that the chosen name is read from the control by the browser layer rather than passed through C# |
+| Regression | `playground/tests/host.test.ts` - *"a completed sample attempt returns the selector to its placeholder, so the same sample can be chosen again"* and *"a selector holding a different choice is left alone by an attempt that did not make that choice"*; and `editing.spec.ts` - *"the same sample can be chosen again after editing its contents (WP3 with R1 F-P41R1-02)"*, a real-browser case that opens `flow-basic`, types into it with a real caret and real keystrokes, and chooses the same sample again **without any test-side clearing**, asserting the reopened document is byte-identical to the pristine sample |
+
+**Guard proof.** With `releaseSampleSelect` neutered, the real-browser case fails on the placeholder assertion; with the
+reset in place it passes. The `loadSample` helper no longer clears the selector anywhere, so no existing case clears it on
+the user's behalf either.
+
+### 19.3 Closure verification
+
+| Suite | Result |
+|---|---|
+| Strict type check | exit 0, no diagnostics |
+| TypeScript unit | **2 657 passed across 111 files** - the inherited 2 653 plus the 4 closure cases |
+| .NET | **130 passed**, 0 failed |
+| Pinned upstream fixtures | **53** (19 accept, 34 refuse), provenance verified |
+| Engine browser | **4 passed** |
+| Live Blazor integration | **9 passed** |
+| Playground browser | **144 passed** - the inherited 133, the 10 R1 cases and the 1 closure case |
+| Default-production isolation | exit 0, with `/playground`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all HTTP 404 and `/js/engine/index.mjs` served |
+
+**Artifact identities after the closure.** The canonical engine is **389 556 bytes / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`** and the shared browser editing layer is
+**164 036 bytes / `baeb99bd1f87c59564e41dee26b91723c75002aac514e637aa1391c97d6bdfa5`** - both **byte-identical** to the accepted
+R1 figures, which is what the closure instruction requires. The Playground artifact moved to **47 699 bytes /
+`095c0d5c6abf11806561c14910b435de19759c018990b471e478e282e98a2ce1`**, justified by the two Playground-runtime corrections above
+and by no other source change. All three served modules were re-hashed against disk on the live development host and were
+**IDENTICAL**.
+
+**No new capability, milestone, canonical change or production integration** was introduced by the closure: the fixes qualify
+cleanup ownership inside two existing Playground controls.

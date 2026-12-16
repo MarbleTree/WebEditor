@@ -425,10 +425,14 @@
 
             @* R1 F04 (WP3): one dropdown replaces the row of per-sample buttons. The options are the sample names the
                browser layer reports, so the list cannot drift from the sample set, and which sample was chosen is read
-               from the selector by the browser layer rather than passed through C#. *@
+               from the selector by the browser layer rather than passed through C#.
+               F-P41R1-02: the first option is a neutral placeholder with an empty value. It is what the dropdown shows
+               when nothing is pending, and the browser layer returns the selector to it after each sample-opening
+               attempt, so choosing the same sample twice in a row is a real selection rather than a silent no-op. *@
             <select class="we-playground-sample-select" id="@SampleSelectId"
                     data-role="playground-sample-select"
                     disabled="@(_playground is null)" @onchange="SampleChosenAsync">
+                <option value="">Choose sample...</option>
                 @foreach (var sampleName in _sampleNames)
                 {
                     <option value="@sampleName">@sampleName</option>

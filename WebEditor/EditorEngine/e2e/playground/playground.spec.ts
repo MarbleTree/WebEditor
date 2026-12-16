@@ -97,21 +97,15 @@ async function clickCommandAwaitingKind(
  *
  * The row of per-sample buttons is gone, so this is the way a developer now loads a sample: pick the option, and the
  * page's own change handler issues the open command. The chosen name never travels through C# - the browser layer reads
- * the selector's value - so the helper deliberately passes nothing but the option to select. The selector is cleared
- * first because a select reports a change only when its value differs, which would otherwise make a second pick of the
- * same sample a silent no-op.
+ * the selector's value - so the helper deliberately passes nothing but the option to select. It does not clear the
+ * selector first: once an opening attempt completes the page returns the dropdown to its placeholder, which is what makes
+ * a second pick of the sample already in force a change the browser reports on its own (R1 F-P41R1-02).
  */
 async function loadSample(
     page: import('@playwright/test').Page,
     name: string,
 ): Promise<{ kind: string; outcome?: Record<string, unknown>; summary?: Record<string, unknown> } & Record<string, unknown>> {
     const before = await reportText(page);
-    await page.evaluate(() => {
-        const control = document.querySelector('#we-playground-sample') as HTMLSelectElement | null;
-        if (control !== null) {
-            control.value = '';
-        }
-    });
     await page.locator('#we-playground-sample').selectOption(name);
     await expect.poll(() => reportText(page), { timeout: 20_000 }).not.toBe(before);
     return JSON.parse(await reportText(page)) as never;
@@ -282,12 +276,13 @@ test.describe('WE-M1.4-P.1 Playground foundation', () => {
 
     test('every built-in sample loads through the canonical boundary', async ({ page }) => {
         // WE-M1.4-P.4.1-R1 (WP3): the page builds one option per built-in sample inside its sample dropdown rather than
-        // one button per sample, so the options the developer sees are the evidence that the listing works.
+        // one button per sample, so the options the developer sees are the evidence that the listing works. The first
+        // option is the neutral placeholder the page shows when no sample choice is pending (F-P41R1-02).
         const names = await page.locator('#we-playground-sample option')
             .evaluateAll((options: HTMLOptionElement[]) => options.map((option) => option.getAttribute('value') ?? ''));
-        expect(names).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        expect(names).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
 
-        for (const name of names) {
+        for (const name of names.filter((option) => option !== '')) {
             const result = await loadSample(page, name);
             const outcome = result.outcome as Record<string, unknown>;
             expect(outcome.ok, `sample ${name}`).toBe(true);
@@ -1928,14 +1923,17 @@ test.describe('WE-M1.4-P.4.1-R1 document management toolbar', () => {
     test('every sample document is reachable through the sample selector (WP3)', async ({ page }) => {
         const options = await page.evaluate((selector: string) => Array.from(document.querySelectorAll(selector + ' option'))
             .map((option) => option.getAttribute('value') ?? ''), SAMPLE_SELECT);
-        expect(options).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        // The first entry is the neutral placeholder the dropdown shows when no sample is in force; the five samples follow
+        // it in the order the page publishes them.
+        expect(options).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
 
-        for (const name of options) {
+        for (const name of options.filter((option) => option !== '')) {
             const envelope = await loadSample(page, name);
             expect((envelope.outcome as Record<string, unknown>).ok, name + ': ' + JSON.stringify(envelope)).toBe(true);
-            // The dropdown shows the sample that is in force, and the document it opened is the one the page projects.
+            // The opening attempt is over, so the dropdown has returned to its placeholder rather than sitting on the
+            // sample just opened: that is what lets the user choose the same sample again (R1 F-P41R1-02).
             const shown = await page.evaluate((selector: string) => (document.querySelector(selector) as HTMLSelectElement | null)?.value ?? '', SAMPLE_SELECT);
-            expect(shown, name).toBe(name);
+            expect(shown, name).toBe('');
             expect((await stageCounts(page)).classes['we-flow'], name).toBe(1);
             expect(await downloadedText(page), name).toContain('"djson"');
         }
@@ -1967,7 +1965,7 @@ test.describe('WE-M1.4-P.4.1-R1 document management toolbar', () => {
         // be mistaken for document content or become a command target.
         expect(counts.controls).toBeGreaterThan(0);
         expect(counts.editModes).toBe(2);
-        expect(counts.sampleOptions).toBe(5);
+        expect(counts.sampleOptions).toBe(6);
         expect(counts.insideStage).toBe(0);
     });
 });

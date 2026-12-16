@@ -393,7 +393,9 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
         // toggle.
         expect(bar.commands).toEqual(['new', 'export']);
         expect(bar.open).toEqual(['playground-file']);
-        expect(bar.samples).toEqual(['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
+        // The dropdown's first option is the neutral placeholder the page publishes for itself (F-P41R1-02); the five
+        // built-in samples follow it, so the row still lists every sample the browser layer reports.
+        expect(bar.samples).toEqual(['', 'empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']);
         expect(bar.editModes).toBe(0);
 
         const devTools = await page.evaluate(() => {

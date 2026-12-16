@@ -9,7 +9,7 @@ import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition, createPosition,
     normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, applyTransaction, mapPosition,
     mapSelection, selectRange, findById, getSiblingAddresses } from '../../src/index';
-import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, PROBE_INPUT_ID, SELECTION_INPUT_ID, fitFindingsList,
+import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, SAMPLE_SELECT_ID, PROBE_INPUT_ID, SELECTION_INPUT_ID, fitFindingsList,
     fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
 import { MIN_INTEROP_RESPONSE_BYTES, utf8Length } from '../../browser/src/index';
 import { projectInspectorJson } from '../src/inspectorJson';
@@ -161,6 +161,45 @@ describe('document controls', () => {
         expect(refused.ok).toBe(false);
         expect(refused.code).toBe('playground.sampleRefused');
         expect(refused.classification).toBe('playground');
+    });
+
+    // F-P41R1-02: a select reports a change only when its value differs, so a dropdown left showing the sample that was
+    // just opened would make choosing that same sample again - which the product owner does after editing its contents -
+    // a silent no-op before any command is issued.
+    test('a completed sample attempt returns the selector to its placeholder, so the same sample can be chosen again', () => {
+        const { host } = attachedHost();
+        const select = sampleSelect();
+        host.newDocument();
+        const identity = host.summary().snapshotIdentity;
+
+        // The placeholder is what the dropdown shows when no choice is pending, and holding it is an ordinary refusal.
+        expect(select.value).toBe('');
+        expect(host.openSample('').code).toBe('playground.sampleRefused');
+
+        select.value = 'flow-basic';
+        const opened = host.openSample('');
+        expect(opened.ok).toBe(true);
+        expect(opened.detail).toBe('loaded the flow-basic sample');
+        expect(select.value).toBe('');
+
+        // The same choice again is a real selection, and it replaces the edited document through the same boundary.
+        select.value = 'flow-basic';
+        const repeated = host.openSample('');
+        expect(repeated.ok).toBe(true);
+        expect(host.summary().snapshotIdentity).not.toBe(identity);
+        document.body.removeChild(select);
+    });
+
+    test('a selector holding a different choice is left alone by an attempt that did not make that choice', () => {
+        const { host } = attachedHost();
+        const select = sampleSelect();
+
+        // A caller that names a sample while the person has a different option showing: the dropdown belongs to the
+        // person's newer interaction, so the reset must not spend it.
+        select.value = 'empty';
+        expect(host.openSample('flow-basic').ok).toBe(true);
+        expect(select.value).toBe('empty');
+        document.body.removeChild(select);
     });
 
     test('Refresh moves the projection generation without moving the snapshot generation', () => {
@@ -362,6 +401,67 @@ function slowFile(text: string, delay: number): { file: File } {
     return { file };
 }
 
+/**
+ * F-P41R1-01: a file control that behaves the way a browser's picker does when the layer sets its value to the empty
+ * string - the selection is emptied along with it. jsdom keeps `value` and `files` apart, so without this a spent
+ * control would still report the file it held, and an obsolete attempt clearing a newer selection would be invisible.
+ */
+function browserFileControl(): { input: HTMLInputElement; choose: (file: File) => void; held: () => File | null } {
+    const input = document.createElement('input') as HTMLInputElement;
+    input.type = 'file';
+    input.id = FILE_INPUT_ID;
+    let selection: File[] = [];
+    Object.defineProperty(input, 'files', {
+        get: () => selection,
+        set: (next: File[]) => {
+            selection = Array.from(next);
+        },
+        configurable: true,
+    });
+    Object.defineProperty(input, 'value', {
+        get: () => '',
+        set: (next: string) => {
+            if (next === '') {
+                selection = [];
+            }
+        },
+        configurable: true,
+    });
+    document.body.appendChild(input);
+    return {
+        input,
+        // A picker selection is a change event whose target already holds exactly one file.
+        choose: (file: File) => {
+            selection = [file];
+            input.dispatchEvent(new Event('change'));
+        },
+        held: () => (selection.length > 0 ? selection[0] : null),
+    };
+}
+
+/**
+ * F-P41R1-02: the page's sample dropdown - a neutral placeholder option whose value is the empty string, then one
+ * option per built-in sample, which is the markup PlaygroundPanel.razor publishes.
+ */
+function sampleSelect(): HTMLSelectElement {
+    const select = document.createElement('select') as HTMLSelectElement;
+    select.id = SAMPLE_SELECT_ID;
+    const placeholder = document.createElement('option');
+    // The value attribute is set explicitly: an option with no value attribute reports its text instead, which is not
+    // what PlaygroundPanel.razor publishes.
+    placeholder.value = '';
+    placeholder.textContent = 'Choose sample...';
+    select.appendChild(placeholder);
+    for (const name of ['empty', 'flow-basic', 'flow-structure', 'unicode-boundaries', 'hostile-content']) {
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        select.appendChild(option);
+    }
+    document.body.appendChild(select);
+    return select;
+}
+
 describe('browser-local file import (R1 F04)', () => {
     test('binding names a control the page owns, and refuses when that control is not a file input', () => {
         const { host } = attachedHost();
@@ -523,6 +623,70 @@ describe('browser-local file import (R1 F04)', () => {
         expect(outcome.detail).toContain('a newer document replaced the one this read started against');
         expect(host.exportText().text).not.toContain('"second"');
         document.body.removeChild(input);
+    });
+
+    // F-P41R1-01: the page serializes its commands through `PlaygroundPanel`'s gate, but it does not - and cannot -
+    // serialize a picker selection. A newly chosen file is in the control the moment the person picks it, while an
+    // older attempt's read is still in flight and the deferred command for the new file is still queued. These two
+    // cases pin both halves of the closure finding: the newer selection survives, and the newer attempt is not
+    // invalidated by the obsolete one's cleanup.
+    test('an obsolete attempt cannot clear a newer picker selection', async () => {
+        const { host } = attachedHost();
+        const picker = browserFileControl();
+        host.bindFileInput(FILE_INPUT_ID);
+        host.newDocument();
+        const identity = host.summary().snapshotIdentity;
+
+        const first = slowFile(VALID_TWO, 40);
+        const second = slowFile(VALID_EMPTY, 5);
+        picker.choose(first.file);
+        const older = host.openFile();
+
+        // The developer picks a different file while the first read is still in flight.
+        picker.choose(second.file);
+
+        const olderOutcome = await older;
+        expect(olderOutcome.ok).toBe(false);
+        expect(olderOutcome.detail).toContain('the file selection changed during the read');
+        // The obsolete attempt's cleanup left the newer choice in the picker rather than spending it.
+        expect(picker.held()).toBe(second.file);
+
+        // The deferred command runs against the selection that is actually in the picker, and opens it.
+        const newerOutcome = await host.openFile();
+        expect(newerOutcome.ok).toBe(true);
+        expect(newerOutcome.detail).toBe('opened the selected file');
+        expect(host.exportText().text).toContain('"p1"');
+        expect(host.summary().snapshotIdentity).not.toBe(identity);
+        // And the picker is spent afterwards, so choosing the same file again is a real selection.
+        expect(picker.held()).toBe(null);
+        document.body.removeChild(picker.input);
+    });
+
+    test('an obsolete attempt cannot invalidate a newer attempt that is still reading', async () => {
+        const { host } = attachedHost();
+        const picker = browserFileControl();
+        host.bindFileInput(FILE_INPUT_ID);
+        host.newDocument();
+
+        const first = slowFile(VALID_TWO, 20);
+        const second = slowFile(VALID_EMPTY, 60);
+        picker.choose(first.file);
+        const older = host.openFile();
+
+        picker.choose(second.file);
+        const newer = host.openFile();
+
+        // The older read finishes first, while the newer read is still in flight holding this selection.
+        const olderOutcome = await older;
+        expect(olderOutcome.ok).toBe(false);
+        expect(olderOutcome.detail).toContain('a newer file selection superseded this read');
+        expect(picker.held()).toBe(second.file);
+
+        const newerOutcome = await newer;
+        expect(newerOutcome.ok).toBe(true);
+        expect(newerOutcome.detail).toBe('opened the selected file');
+        expect(host.exportText().text).toContain('"p1"');
+        document.body.removeChild(picker.input);
     });
 
     test('a disposal during a read cannot resurrect the host', async () => {

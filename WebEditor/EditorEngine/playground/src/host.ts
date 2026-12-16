@@ -699,19 +699,29 @@ export class PlaygroundHost {
      * therefore read from the control rather than from a listener-cached reference. And the selection is released once
      * the attempt completes, because a control still holding the same file makes a second pick of that file something
      * the browser reports no change for - and the directive requires that picking the same file again works.
+     *
+     * F-P41R1-01: the attempt number and the file handle are claimed together, before anything is awaited, and the
+     * cleanup below is qualified by both. The page serializes its commands, but a picker selection is not a command:
+     * a newer file is already in the control the moment the person picks it while an older read is still in flight and
+     * its deferred command is still queued, so an unqualified reset would erase that newer choice and leave the
+     * deferred command reporting that nothing is selected.
      */
     async openFile(): Promise<HostOutcome> {
         if (this.container === null) {
             return this.note(false, 'the Playground is not attached', 'notAttached');
         }
         const control = document.getElementById(FILE_INPUT_ID) as HTMLInputElement | null;
+        const file = control !== null && control.files !== null && control.files.length > 0
+            ? control.files[0]
+            : null;
+        // Recording the handle here is what lets the checks below tell whether a newer picker selection landed
+        // while the read was in flight.
+        this.selectedFile = file;
+        // Claimed before the first return so every exit - including a refusal that never read a byte - knows which
+        // selection it owns, and can leave a newer one alone.
+        const attempt = this.importSequence + 1;
+        this.importSequence = attempt;
         try {
-            const file = control !== null && control.files !== null && control.files.length > 0
-                ? control.files[0]
-                : null;
-            // Recording the handle here is what lets the checks below tell whether a newer picker selection landed
-            // while the read was in flight.
-            this.selectedFile = file;
             if (file === null) {
                 return this.note(false, 'no file is selected; the current document is unchanged', 'documentRefused');
             }
@@ -724,8 +734,6 @@ export class PlaygroundHost {
                     'oversizeImport');
             }
 
-            const attempt = this.importSequence + 1;
-            this.importSequence = attempt;
             const generationBefore = this.session.summary().snapshotGeneration;
 
             let text: string;
@@ -755,20 +763,36 @@ export class PlaygroundHost {
 
             return this.publish(this.session.open(text), 'opened the selected file');
         } finally {
-            this.releaseFileControl(control);
+            this.releaseFileControl(control, file, attempt);
         }
     }
 
     /**
-     * Spend the picker's selection once an open attempt has completed (WE-M1.4-P.4.1-R1 WP1).
+     * Spend the picker's selection once an open attempt has completed (WE-M1.4-P.4.1-R1 WP1, F-P41R1-01).
      *
      * A file input reports a change only when its value differs, so a control left holding the file that was just
      * opened would make choosing that same file again a silent no-op. Resetting the value is a programmatic change,
      * so it does not itself fire the change event the page listens for.
+     *
+     * The reset belongs to the attempt that still owns the selection. `PlaygroundPanel`'s command gate serializes
+     * commands, not selections: the browser puts a newly chosen file into the control immediately, while the older
+     * attempt's read is still in flight and the deferred command for the new file is still queued. Clearing on every
+     * exit would therefore spend a choice this attempt never made - both clearing the newer file from the picker and
+     * dropping the handle its listener cached - so the sequence number and the file handle are both checked first.
      */
-    private releaseFileControl(control: HTMLInputElement | null): void {
-        this.selectedFile = null;
+    private releaseFileControl(control: HTMLInputElement | null, file: File | null, attempt: number): void {
+        if (attempt !== this.importSequence) {
+            // A newer import attempt owns the sequence now; its selection is not this one's to spend.
+            return;
+        }
+        if (file !== null && this.selectedFile === file) {
+            this.selectedFile = null;
+        }
         if (control === null || control.files === null || control.files.length === 0) {
+            return;
+        }
+        if (control.files[0] !== file) {
+            // The control holds a different file: the person has already chosen again.
             return;
         }
         control.value = '';
@@ -782,20 +806,41 @@ export class PlaygroundHost {
      * accepted for a caller that has one. Either way the choice goes through the same canonical open as every other
      * document, and a name the sample set does not contain is an ordinary refusal that leaves the document in force
      * untouched.
+     *
+     * F-P41R1-02: a select reports a change only when its value differs, so a dropdown left showing the sample that
+     * was just opened would make choosing that same sample again - which the product owner does after editing its
+     * contents - a silent no-op. The selector is therefore returned to its neutral placeholder option once an attempt
+     * completes, and the reset is qualified by identity so a dropdown that already holds a different choice, belonging
+     * to a newer interaction, is left alone.
      */
     openSample(name: string): HostOutcome {
+        const control = document.getElementById(SAMPLE_SELECT_ID) as HTMLSelectElement | null;
         const chosen = name === ''
-            ? (() => {
-                const control = document.getElementById(SAMPLE_SELECT_ID) as HTMLSelectElement | null;
-                return control === null ? '' : control.value;
-            })()
+            ? (control === null ? '' : control.value)
             : name;
         const text = sampleText(chosen);
         if (text === null) {
+            this.releaseSampleSelect(control, chosen);
             return this.refuse('sampleRefused',
                 chosen === '' ? 'the sample selector holds no selection' : 'no built-in sample named ' + chosen);
         }
-        return this.publish(this.session.open(text), 'loaded the ' + chosen + ' sample');
+        const outcome = this.publish(this.session.open(text), 'loaded the ' + chosen + ' sample');
+        this.releaseSampleSelect(control, chosen);
+        return outcome;
+    }
+
+    /**
+     * Return the sample selector to its placeholder once an open attempt has completed (F-P41R1-02).
+     *
+     * The page's dropdown carries a placeholder option whose value is the empty string, so resetting the value both
+     * re-arms the control for a repeat choice of the same sample and leaves a neutral state on the toolbar. Setting
+     * the value programmatically does not fire the change event, so this cannot re-enter the open command.
+     */
+    private releaseSampleSelect(control: HTMLSelectElement | null, chosen: string): void {
+        if (control === null || chosen === '' || control.value !== chosen) {
+            return;
+        }
+        control.value = '';
     }
 
     /** The names the Samples control can offer. */
