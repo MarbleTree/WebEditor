@@ -5,7 +5,7 @@ editing layer, the canonical engine is byte-identical to the accepted baseline, 
 canonical document mutation, resource use is explicitly bounded, and the complete inherited regression baseline is
 satisfied. **Product-owner usability verification remains a separate gate and is pending.**
 **Date:** 2026-12-16
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 is the delivery record; **1.1 records the corrected head's green Linux CI run 134**, following the P.4.1 and R1 precedent of appending CI evidence to the same record rather than transcribing a further one)
 **Directive:** `milestones/WE-M1.4-P.4.2a-Directive.md`, revision 1.0, preserved verbatim by this milestone.
 **Contract:** `milestones/WE-M1.4-P.4.2a-NavigationContract.md` revision 1.0, with the normative amendments recorded in
 `milestones/WE-M1.4-P-InteractionContract.md` §27.
@@ -15,8 +15,9 @@ satisfied. **Product-owner usability verification remains a separate gate and is
 | Role | Commit | Note |
 |---|---|---|
 | Baseline | `b826eece79c3aa3322621d829f81be60536d7e1d` | The accepted P.3 / P.4.1-R1 closure head named by the directive; Linux CI run **132 (`49691327745`)** successful |
-| Implementation head | `6a50bac77980da0681b99783eaf15a6ac571b5c5` | Source, tests, the preserved directive, the navigation contract and the register reconciliations; Linux CI run **133 (`49850545023`)** |
-| Documentation head | this commit | Carries this completion record and the migration-log entry, and corrects the record dates from 2026-12-19 to the actual delivery date 2026-12-16 |
+| Implementation head | `6a50bac77980da0681b99783eaf15a6ac571b5c5` | Source, tests, the preserved directive, the navigation contract and the register reconciliations; Linux CI run **133 (`49850545023`)** concluded **failure** on a test fixture guard, analysed in §21 |
+| Corrected and documentation head | `2b6de942f2c5dcc3ed3c140cabfa14065bb72476` | Lengthens the CJK soft-wrap fixture, carries this completion record and the migration-log entry, and corrects the record dates from 2026-12-19 to the actual delivery date 2026-12-16; Linux CI run **134 (`49863446507`)** **successful** |
+| CI-evidence head | this commit | Documentation-only: records run 134's step evidence. Its own run is named here rather than transcribed, following the precedent that a record does not start an endless transcription sequence |
 
 No file outside `WebEditor/EditorEngine/**` and `WebEditor/Docs/v2/**` changed. `WebEditor/wwwroot/**` is git-ignored;
 the served artifacts are published by `npm run publish:playground` and their identities are recorded in §14.
@@ -413,7 +414,8 @@ started.
 | L-P42a-04 | Table-cell and list-item keyboard navigation is refused where the existing contracts cannot establish a valid structural destination, per directive §6.4. This is a documented refusal, not a silent approximation |
 | L-P42a-05 | Page Up/Down, comprehensive horizontal scrolling and bidirectional visual navigation remain deferred and are refused by name |
 | E-P42a-01 | The .NET suite was run with `--no-build` because a host process belonging to another session (`WebEditor.exe`, PID 13912) holds a lock on `WebEditor/bin` and could not be stopped. No C# changed in this milestone, so the existing build is the correct input; the figure 130 is the same one CI produces from a fresh build |
-| E-P42a-02 | The alternate Playground host used for cross-checking ran on port 5290 because the documented default 5190 was occupied. `tools/run-playground.mjs` reads `PLAYGROUND_HOST_URL` while the specs read `PLAYGROUND_URL`; the runner never inspects the spawned host's exit status, so a stale host can mask a host build failure when the served development artifacts are unchanged. Recorded as **TD-71** |
+| E-P42a-02 | The alternate Playground host used for cross-checking ran on port 5290 because the documented default 5190 was occupied. `tools/run-playground.mjs` reads `PLAYGROUND_HOST_URL` while the specs read `PLAYGROUND_URL`; the runner never inspects the spawned host's exit status, so a stale host can mask a host build failure when the served development artifacts are unchanged. Recorded as **TD-71**, and the hazard was observed directly: the host on 5190 served the current JavaScript but Razor markup predating **F-P41R1-02**, so four inherited sample-inventory assertions failed there and passed against the freshly built host on 5290.
+| E-P42a-03 | Two inherited cases (`layout.spec.ts` developer-panel toggle and `playground.spec.ts` R1 F05 single-host/single-root/single-projection) failed once in a full local suite run under concurrent load and passed in isolation and in a repeat run, and both are green on CI. They are recorded as local load sensitivity, not as regressions, and no assertion was relaxed for them |
 
 ## 19. Documentation reconciliation
 
@@ -422,16 +424,16 @@ started.
 | `milestones/WE-M1.4-P.4.2a-Directive.md` | created | the directive, preserved verbatim |
 | `milestones/WE-M1.4-P.4.2a-NavigationContract.md` | created, 1.0 | deliverables 1, 3, 4, 5, 6 and part of 7: scope, canonical authority, browser API evaluation with the measured engine differences, intent and modifier matrix, visual-line definition, structural support and refusal matrix, vertical navigation and preferred-position lifecycle, Home/End, word policy with the verified example table, document boundary, selection semantics, scrolling, allowance table, diagnostics fields, refusal-code register, browser claims and non-claims, out-of-scope |
 | `milestones/WE-M1.4-P-InteractionContract.md` | 1.15 → 1.16 | new **§27** with 27.1 navigation-is-not-mutation, 27.2 destination authority, 27.3 the amended cancellation policy table (the two P.3 rows that deferred Home/End), 27.4 the four new vocabulary codes, 27.5 selection semantics, 27.6 resource accounting, 27.7 accepted limitations |
-| `milestones/WE-M1.4-P-VerificationPlan.md` | 1.22 → 1.23 | new **§20** with the gate table, artifact table, cross-browser coverage, navigation coverage, independence evidence and the measured workload table; the inheritable figures are restated as 185 / 2 718 / 112 |
+| `milestones/WE-M1.4-P-VerificationPlan.md` | 1.22 → 1.23 | new **§20** with the gate table, artifact table, cross-browser coverage, navigation coverage, independence evidence, the measured workload table and the Linux CI evidence; the inheritable figures are restated as 185 / 2 718 / 112 |
 | `WE-FUNCTIONAL-PARITY.md` | 1.0 → 1.1 | the visual-line / vertical / word navigation row moves from "refused by name, target P.4" to the delivered P.4.2a state, with the remaining gaps named |
-| `WE-TECHNICAL-DEBT.md` | 1.49 → 1.50 | new **§35** with **TD-70** and **TD-71**, the rule-6 statement that the deferred navigation capabilities are not debt, and the disposition of every inherited item |
+| `WE-TECHNICAL-DEBT.md` | 1.49 → 1.51 | new **§35** with **TD-70** and **TD-71**, the rule-6 statement that the deferred navigation capabilities are not debt, and the disposition of every inherited item; revision 1.51 adds the observed Razor-markup masking evidence to TD-71 |
 | `ROADMAP.md` | 1.43 → 1.44 | the P.4.2a bullet: authorized, implemented and verified, pending product-owner usability verification |
 | `ARCHITECTURE.md` | 1.1 → 1.2 | a navigation paragraph fixing the boundary: navigation is browser-layer, never canonical, and refuses rather than fabricates |
-| `migration-log-v2.md` | 1.51 → 1.52 | the P.4.2a entry, appended by this documentation head |
+| `migration-log-v2.md` | 1.51 → 1.52 | the P.4.2a entry, appended by the documentation head; this CI-evidence head adds the run 133 failure and the run 134 conclusion to that entry's Linux CI bullet |
 
 **Date correction.** The P.4.2a records were first written with the date 2026-12-19, which is not the delivery date. They
-are corrected to **2026-12-16** by this documentation head, following the precedent of the P.3 completion record §21.6,
-which corrected the same kind of error against the actual commit dates.
+are corrected to **2026-12-16** by the documentation head `2b6de942f2c5dcc3ed3c140cabfa14065bb72476`, following the
+precedent of the P.3 completion record §21.6, which corrected the same kind of error against the actual commit dates.
 
 ## 20. Governance
 
@@ -439,8 +441,9 @@ P.4.2a meets every acceptance condition the directive states: the authorized nav
 verified; navigation is independent of canonical document mutation and is asserted as such by every navigation case;
 the accepted P.3 ownership, editing-authorization, transaction, clipboard, selection, integrity and lifecycle guarantees
 are intact and none was weakened; the canonical engine is byte-identical; resource use is explicitly bounded with five
-new gates and typed exhaustion; the complete inherited regression baseline is satisfied; and the local verification matrix
-is green.
+new gates and typed exhaustion; the complete inherited regression baseline is satisfied; the local verification matrix
+is green; and **Linux CI run 134 is green on the corrected head**, with run 133's fixture failure and its correction
+recorded in §21 rather than hidden.
 
 **Product-owner usability verification remains a separate acceptance gate and is pending** — §16 is the procedure for it.
 **P.4.2a is not yet architecturally accepted**, and **P.4.2b, the DJSON formatting interoperability workstream, P.4.3,
@@ -469,4 +472,15 @@ The guard asserts that the whitespace-free CJK fixture is long enough to wrap on
 
 **Correction.** The fixture is a test asset, not product behaviour, so the correction lengthens it: `CJK_RUN.repeat(20)` (160 code points) becomes `CJK_RUN.repeat(48)` (384 code points), and the comment beside it records why the length is environment-dependent. No product source, contract, allowance, bound or assertion was changed, and the case still asserts the same canonical positions, affinities and no-change behaviour. The navigation suite was re-run on both local browsers after the change: **63 passed on Chromium and 63 passed on Firefox**.
 
-**The corrected head's own run** is recorded below when it concludes, following the P.4.1 and R1 precedent that CI evidence for a head is appended to this section rather than transcribed as a further completion record. The baseline run **132 (`49691327745`)** named by the directive is confirmed green.
+**Run 134 (`49863446507`) — the corrected head — is green.**
+
+Head **`2b6de942f2c5dcc3ed3c140cabfa14065bb72476`**, workflow **WE-M1 toolchain verification**, `master` push event, attempt 1, runner **ubuntu-24.04**, started **2026-12-16T17:46:56Z**, completed **2026-12-16T17:56:14Z**, conclusion **success**.
+
+| Job | Steps green |
+|---|---|
+| `engine` | Checkout, Node toolchain pin, **TypeScript strict type check**, editor engine build, **upstream fixture provenance**, **Vitest unit tests**, Chromium install, **Playwright browser smoke tests**, **live Blazor host browser interop test** |
+| `host` | Artifact publication into the Blazor asset root, **.NET host build with the development tooling enabled**, publish-and-asset check, **.NET tests (xUnit, bUnit, Blazor JS interop)**, Chromium install, **Playground browser integration tests** (17:50:41 → 17:56:08), **Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** |
+
+The step that failed on run 133 — **Playground browser integration tests** — is green on run 134, and **Default-production isolation** therefore ran rather than being skipped: the log closes it with `the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the accepted engine asset`, with `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` each served **404** and `/js/engine/index.mjs` served **200**.
+
+The baseline run **132 (`49691327745`)** named by the directive is confirmed green. This record's own head is a documentation-only CI-evidence head; its run is named in §1 rather than transcribed, following the precedent that a record does not start an endless transcription sequence.
