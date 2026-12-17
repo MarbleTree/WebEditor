@@ -375,6 +375,7 @@ export interface SelectionReport {
     navigationTextChars: number;
     navigationSegments: number;
     navigationTraversal: number;
+    navigationLineGroupComparisons: number;
     navigationLineCacheHits: number;
     /** P.4.2a §11: `visible` / `scrolled` / `no-box` / `budget` / `unsupported` / `no-caret` / `no-viewport`. */
     navigationScrollStatus: string | null;
@@ -1248,6 +1249,7 @@ export class PlaygroundHost {
             navigationTextChars: 0,
             navigationSegments: 0,
             navigationTraversal: 0,
+            navigationLineGroupComparisons: 0,
             navigationLineCacheHits: 0,
             navigationScrollStatus: null,
             navigationScrollQueries: 0,
@@ -1355,6 +1357,7 @@ export class PlaygroundHost {
             report.navigationTextChars = navigation.textCharsInspected;
             report.navigationSegments = navigation.segments;
             report.navigationTraversal = navigation.traversal;
+            report.navigationLineGroupComparisons = navigation.lineGroupComparisons;
             report.navigationLineCacheHits = navigation.lineCacheHits;
             report.navigationScrollStatus = navigation.scrollStatus === '' ? null : navigation.scrollStatus;
             report.navigationScrollQueries = navigation.scrollQueries;

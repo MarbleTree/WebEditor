@@ -56,6 +56,12 @@ const ALL_KEYS = [
     'maxNavigationCandidates',
     'maxNavigationTextChars',
     'maxNavigationTraversal',
+    // WE-M1.4-P.4.2a-R1 (F-P42a-04) adds this gate. Visual-line grouping was previously work that no allowance covered
+    // at all, so it is a new bounded dimension rather than a changed figure: it has a documented purpose, a default of
+    // twice the traversal default and a ceiling of twice the traversal ceiling, and it is exercised at and beyond its
+    // limit in the navigation suite. As with every key above, the inventory test asserts the complete list by equality,
+    // which is how a declared-but-unregistered gate would be caught.
+    'maxNavigationLineGroupComparisons',
     'maxNavigationScrollQueries',
 ];
 

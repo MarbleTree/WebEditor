@@ -51,6 +51,15 @@
 // block and text node the caret is on with its box measured *relative to that block's own client rect*, and one
 // generation-qualified visual-line cache that lives only for the operation that built it. All three are released on
 // replacement, layout change, ownership loss and disposal (directive §6.2, §12).
+//
+// ## WE-M1.4-P.4.2a-R1: what the corrective milestone adds to this mechanism
+//
+// | Finding | What the mechanism now does |
+// |---|---|
+// | F-P42a-01 | A bridge-valid hit test is still only a *candidate*. Every accepted destination is additionally proved to belong to the intended target visual line and to the block that owns it, independently of the hit test that produced it. A caret that cannot be associated with a source visual line is refused by name (`navigationSourceLineUnavailable`) rather than answered with the block's first or last line. |
+// | F-P42a-03 | `releaseGeometry()` runs at every lifecycle boundary the R1 directive lists, and the cache entry is dropped as soon as its own witness box stops matching, so obsolete projected elements and their line records are actually released rather than merely never selected. |
+// | F-P42a-04 | Every bounded operation is charged *before* it is performed, and exhaustion is reported as `navigationBudgetExceeded` naming the gate - never as a document boundary, a no-change, a capability refusal or an ordinary line refusal. |
+//
 
 import type { Snapshot } from '../../src/snapshot/snapshot';
 import type { SnapshotAddress } from '../../src/traversal/types';
@@ -134,6 +143,13 @@ export interface NavigationMetrics {
     segments: number;
     /** Projected nodes or engine cursor steps traversed. */
     traversal: number;
+    /**
+     * WE-M1.4-P.4.2a-R1 (F-P42a-04): vertical-overlap comparisons performed while grouping a block's rendered rects
+     * into visual lines. Enumerating the rects and deciding which rendered line each one belongs to are two different
+     * kinds of work, and only the first used to be charged; the grouping pass is now visible and bounded in its own
+     * right, against `maxNavigationLineGroupComparisons`.
+     */
+    lineGroupComparisons: number;
     /**
      * Visual-line measurements answered from the cache instead of by enumerating the block's rendered rects.
      *
@@ -267,6 +283,21 @@ interface CaretBox {
     bottom: number;
 }
 
+/** The navigation allowances a visual measurement can stop at. */
+type NavigationLimitKey = 'maxNavigationGeometryQueries' | 'maxNavigationCandidates'
+    | 'maxNavigationTextChars' | 'maxNavigationTraversal' | 'maxNavigationLineGroupComparisons';
+
+/**
+ * The visual lines of one block, plus the allowance that stopped the measurement if one did.
+ *
+ * R1 directive §6.3: an exhausted geometry allowance is a resource condition and must not surface as "this block has
+ * no visual line", which would tell the host its layout is empty rather than that the bounded measurement stopped.
+ */
+interface LineMeasurement {
+    boxes: LineBox[];
+    limit: NavigationLimitKey | null;
+}
+
 export class VisualNavigator {
     private readonly engine: EngineModule;
     private readonly context: NavigationContext;
@@ -363,15 +394,40 @@ export class VisualNavigator {
     }
 
     /**
-     * Drop the cached visual lines.
+     * Drop the cached visual lines and the caret-line record.
      *
-     * The cache is already generation-qualified, so an obsolete entry could never be used; it is released explicitly as
-     * well on the occasions directive §6.2 and §12 name - session disposal and document replacement - so the state a
-     * host can observe afterwards is "nothing retained" rather than "an entry that happens not to match".
+     * The cache is generation-qualified, so an obsolete entry could never be *used*; that alone is not enough, because
+     * an entry that is merely never selected still holds its projected block element and its whole line-box array alive
+     * (WE-M1.4-P.4.2a-R1, F-P42a-03). The entry is therefore released outright at every lifecycle boundary the directive
+     * lists - document replacement, projection replacement, an applied canonical mutation, a layout invalidation, a
+     * projection integrity failure, loss of selection ownership, session disposal and a superseded attachment - and
+     * `lineBoxesOf` drops it as soon as its own witness box stops matching, before it measures anything new.
      */
     releaseGeometry(): void {
         this.lineCache = null;
         this.caretHint = null;
+    }
+
+    /**
+     * The bounded, DOM-free shape of what this module currently retains (R1 directive §5.3).
+     *
+     * The maximum retained state is one cache entry - one projected block element plus that block's line boxes, the
+     * number of which is bounded by `maxNavigationTraversal` - one caret-line record of five numbers, and one preferred
+     * position of two numbers plus two generations. Nothing else is retained, and the ownership boundary is the session
+     * that constructed this navigator: every reference is released by `releaseGeometry()`, which the session calls on
+     * each of the lifecycle events above. These are scalars, so a host can observe "nothing retained" without waiting
+     * on a garbage collector.
+     */
+    geometryRetained(): { cacheEntry: boolean; lineCount: number; blockConnected: boolean; caretHintEntry: boolean;
+        preferredEntry: boolean; } {
+        const cache = this.lineCache;
+        return {
+            cacheEntry: cache !== null,
+            lineCount: cache === null ? 0 : cache.boxes.length,
+            blockConnected: cache === null ? false : cache.block.isConnected,
+            caretHintEntry: this.caretHint !== null,
+            preferredEntry: this.preferred !== null,
+        };
     }
 
     /** The preferred position as a bounded scalar, for the navigation report (directive §14). */
@@ -431,9 +487,15 @@ export class VisualNavigator {
             return { status: 'no-caret', queries: 0 };
         }
 
+        if (metrics.queries >= this.allowances.maxNavigationScrollQueries) {
+            return { status: 'budget', queries: metrics.queries };
+        }
         let box = range.getBoundingClientRect();
         metrics.queries += 1;
         if (box.width === 0 && box.height === 0) {
+            if (metrics.queries >= this.allowances.maxNavigationScrollQueries) {
+                return { status: 'budget', queries: metrics.queries };
+            }
             const rects = range.getClientRects();
             metrics.queries += 1;
             const first = rects.length > 0 ? rects[0] : null;
@@ -442,9 +504,6 @@ export class VisualNavigator {
             } else {
                 return { status: 'no-box', queries: metrics.queries };
             }
-        }
-        if (metrics.queries > this.allowances.maxNavigationScrollQueries) {
-            return { status: 'budget', queries: metrics.queries };
         }
 
         const viewportWidth = view.innerWidth;
@@ -501,15 +560,20 @@ export class VisualNavigator {
             textCharsInspected: 0,
             segments: 0,
             traversal: 0,
+            lineGroupComparisons: 0,
             lineCacheHits: 0,
         };
 
         const snapshot = this.context.snapshot();
         if (snapshot === null) {
+            // A snapshot the session no longer owns is a projection-integrity condition: whatever geometry this
+            // navigator measured belongs to a document that is gone (R1 directive §5.2).
+            this.releaseGeometry();
             return this.refuse('snapshotStale', 'there is no snapshot in force to navigate', metrics, null, null);
         }
         const root = this.context.projectedRoot();
         if (root === null || !root.isConnected) {
+            this.releaseGeometry();
             return this.refuse('projectionStale', 'there is no projected root in force to navigate', metrics, null, null);
         }
 
@@ -798,10 +862,10 @@ export class VisualNavigator {
      * and a line whose text is split across wrapper elements all count as one visual line (directive §6.2). The
      * empty-block case is the renderer's caret affordance, which is a real box a real user can aim at.
      */
-    private lineBoxesOf(block: HTMLElement, metrics: NavigationMetrics): LineBox[] {
+    private lineBoxesOf(block: HTMLElement, metrics: NavigationMetrics): LineMeasurement {
         const document = block.ownerDocument;
         if (document === null) {
-            return [];
+            return { boxes: [], limit: null };
         }
 
         // The cache test. One box read, compared against the witness recorded when these lines were measured. A hit costs
@@ -811,39 +875,56 @@ export class VisualNavigator {
         if (cached !== null && cached.block === block
             && cached.snapshotGeneration === this.context.snapshotGeneration()
             && cached.projectionGeneration === this.context.projectionGeneration()) {
-            metrics.geometryQueries += 1;
-            if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-                return [];
+            if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+                return { boxes: [], limit: 'maxNavigationGeometryQueries' };
             }
+            metrics.geometryQueries += 1;
             const witness = block.getBoundingClientRect();
             if (Math.abs(witness.left - cached.witness.left) <= GEOMETRY_TOLERANCE
                 && Math.abs(witness.top - cached.witness.top) <= GEOMETRY_TOLERANCE
                 && Math.abs(witness.right - cached.witness.right) <= GEOMETRY_TOLERANCE
                 && Math.abs(witness.bottom - cached.witness.bottom) <= GEOMETRY_TOLERANCE) {
                 metrics.lineCacheHits += 1;
-                return cached.boxes;
+                return { boxes: cached.boxes, limit: null };
             }
+            // R1 directive §5.2: a witness mismatch is a relevant layout invalidation, and invalidating means *releasing*
+            // the obsolete entry, not only declining to reuse it. The entry is dropped before anything new is measured,
+            // so the superseded line boxes and the block they were measured in are not kept alive behind a cache slot.
+            this.lineCache = null;
         }
 
         const range = document.createRange();
         range.selectNodeContents(block);
-        metrics.geometryQueries += 1;
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-            return [];
+        if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+            return { boxes: [], limit: 'maxNavigationGeometryQueries' };
         }
+        metrics.geometryQueries += 1;
         const rects = range.getClientRects();
         const boxes: LineBox[] = [];
         for (let index = 0; index < rects.length; index += 1) {
-            metrics.traversal += 1;
-            if (metrics.traversal > this.allowances.maxNavigationTraversal) {
-                return boxes;
+            if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
+                return { boxes, limit: 'maxNavigationTraversal' };
             }
+            metrics.traversal += 1;
             const rect = rects[index];
             if (rect.height <= 0) {
                 continue;
             }
+            // Grouping is charged against its own gate before each comparison is made (R1 directive §6.2: "Visual-line
+            // grouping comparisons" must be charged before the operation, and §6.4: "Visual-line grouping work is
+            // accounted for"). The scan runs from the newest line backwards and stops at the first line that ends above
+            // the rect, which is what keeps the pass proportional to the rendered rect count rather than quadratic in it.
             let placed = false;
-            for (const box of boxes) {
+            for (let candidate = boxes.length - 1; candidate >= 0; candidate -= 1) {
+                if (metrics.lineGroupComparisons >= this.allowances.maxNavigationLineGroupComparisons) {
+                    return { boxes, limit: 'maxNavigationLineGroupComparisons' };
+                }
+                metrics.lineGroupComparisons += 1;
+                const box = boxes[candidate];
+                if (box.bottom <= rect.top + GEOMETRY_TOLERANCE) {
+                    // Every earlier line ends no lower than this one, so none of them can reach this rect either.
+                    break;
+                }
                 if (rect.top < box.bottom - GEOMETRY_TOLERANCE && rect.bottom > box.top + GEOMETRY_TOLERANCE) {
                     box.top = Math.min(box.top, rect.top);
                     box.bottom = Math.max(box.bottom, rect.bottom);
@@ -864,20 +945,22 @@ export class VisualNavigator {
         }
         if (boxes.length > 0) {
             boxes.sort((a, b) => a.top - b.top || a.left - b.left);
-            const witness = block.getBoundingClientRect();
-            metrics.geometryQueries += 1;
-            if (metrics.geometryQueries <= this.allowances.maxNavigationGeometryQueries) {
-                this.lineCache = {
-                    block,
-                    snapshotGeneration: this.context.snapshotGeneration(),
-                    projectionGeneration: this.context.projectionGeneration(),
-                    witness: { left: witness.left, top: witness.top, right: witness.right, bottom: witness.bottom },
-                    boxes,
-                };
-            } else {
-                this.lineCache = null;
+            if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+                // The witness the cache needs could not be charged for, so nothing is retained: an entry without a
+                // witness would be reused on a stale box and then invalidated by a mismatch that is really a missing
+                // measurement. The geometry allowance is exhausted, and that is what is reported.
+                return { boxes, limit: 'maxNavigationGeometryQueries' };
             }
-            return boxes;
+            metrics.geometryQueries += 1;
+            const witness = block.getBoundingClientRect();
+            this.lineCache = {
+                block,
+                snapshotGeneration: this.context.snapshotGeneration(),
+                projectionGeneration: this.context.projectionGeneration(),
+                witness: { left: witness.left, top: witness.top, right: witness.right, bottom: witness.bottom },
+                boxes,
+            };
+            return { boxes, limit: null };
         }
 
         // An empty flow block has no text boxes to group. Its caret affordance is the box the renderer published for
@@ -887,16 +970,16 @@ export class VisualNavigator {
             if (ownership === null || ownership.kind !== NODE_KIND.affordance) {
                 continue;
             }
-            metrics.geometryQueries += 1;
-            if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-                return [];
+            if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+                return { boxes, limit: 'maxNavigationGeometryQueries' };
             }
+            metrics.geometryQueries += 1;
             const box = (child as HTMLElement).getBoundingClientRect();
             if (box.height > 0) {
                 boxes.push({ top: box.top, bottom: box.bottom, left: box.left, right: box.right });
             }
         }
-        return boxes;
+        return { boxes, limit: null };
     }
 
     /** The index of the visual line a caret box sits on, or -1 when the caret is not on any of them. */
@@ -977,20 +1060,86 @@ export class VisualNavigator {
      * tried, because a point on a soft-wrapped boundary is genuinely ambiguous and the two affinities are the
      * existing canonical way to distinguish "end of the line above" from "start of the line below" without inventing
      * a presentation concept in the engine (directive §8.2). A result the bridge refuses is not adopted.
+     *
+     * R1 directive §6.2: the candidate allowance is charged *before* the hit test is issued, so an exhausted search
+     * cannot perform one more browser hit test and a bridge conversion and only then report that it ran out.
      */
     private caretAtPoint(x: number, y: number, affinityFirst: string, metrics: NavigationMetrics): {
         ok: boolean;
         coordinate: BridgeCoordinate | null;
+        exhausted: boolean;
     } {
+        if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
+            return { ok: false, coordinate: null, exhausted: true };
+        }
         const hit = this.hitTest(x, y, metrics);
         if (hit === null) {
-            return { ok: false, coordinate: null };
+            return { ok: false, coordinate: null, exhausted: false };
         }
-        const coordinate = this.positionFromDom(hit, affinityFirst, metrics);
-        if (coordinate === null) {
-            return { ok: false, coordinate: null };
+        const converted = this.positionFromDom(hit, affinityFirst, metrics);
+        return { ok: converted.coordinate !== null, coordinate: converted.coordinate,
+            exhausted: converted.exhausted };
+    }
+
+    /**
+     * Whether a bridge-valid caret is a destination for the visual operation that asked for it.
+     *
+     * Canonical validity says the caret exists; it says nothing about *which* caret. A hit test aimed at one rendered
+     * line can answer with an adjacent line, a neighbouring paragraph, a block this operation was never asked to leave,
+     * or a structural container, and adopting that answer would report a move the user did not make (R1 directive §4.2:
+     * "Validate destination membership independently of the original hit-test result").
+     *
+     * The structural test runs first because it costs nothing and rejects the neighbouring-block case without a
+     * measurement. The vertical test then uses the caret box the coordinate's own affinity selects, which is the accepted
+     * soft-wrap convention from §8.2: at a wrapped boundary one caret has two boxes and its affinity says which line it
+     * belongs to. When that spelling falls outside the target line, the other spelling of the *same* DOM boundary is
+     * offered - the bridge already accepts both, they carry one logical offset, and choosing between them is the existing
+     * disambiguation rather than a new equivalence rule. A genuinely different visual position has a different DOM
+     * boundary, so it is not admitted by this step.
+     */
+    private acceptDestination(found: BridgeCoordinate, line: LineBox, block: HTMLElement,
+        metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean } {
+        if (this.flowBlockOf(found.node) !== block) {
+            return { coordinate: null, exhausted: false };
         }
-        return { ok: true, coordinate };
+        const box = this.caretBox(found.node, found.domOffset, found.affinity, metrics);
+        if (box === null) {
+            return { coordinate: null,
+                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries };
+        }
+        if (this.onLineBand(box, line)) {
+            return { coordinate: found, exhausted: false };
+        }
+        if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
+            return { coordinate: null, exhausted: true };
+        }
+        const other = found.affinity === AFFINITY.upstream ? AFFINITY.downstream : AFFINITY.upstream;
+        const alternate = this.caretAtDom(found.node, found.domOffset, other, metrics);
+        if (alternate.exhausted) {
+            return { coordinate: null, exhausted: true };
+        }
+        // Only the same DOM boundary spelled the other way is considered. A conversion that resolves somewhere else is
+        // a different caret, and a different caret on a different line is exactly the defect this check exists to stop.
+        if (alternate.coordinate === null || alternate.coordinate.node !== found.node
+            || alternate.coordinate.domOffset !== found.domOffset) {
+            return { coordinate: null, exhausted: false };
+        }
+        const alternateBox = this.caretBox(alternate.coordinate.node, alternate.coordinate.domOffset,
+            alternate.coordinate.affinity, metrics);
+        if (alternateBox === null) {
+            return { coordinate: null,
+                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries };
+        }
+        if (!this.onLineBand(alternateBox, line)) {
+            return { coordinate: null, exhausted: false };
+        }
+        return { coordinate: alternate.coordinate, exhausted: false };
+    }
+
+    /** Whether a caret box's own vertical centre falls inside one visual line's band. */
+    private onLineBand(box: CaretBox, line: LineBox): boolean {
+        const centreY = box.top + (box.bottom - box.top) / 2;
+        return !(line.top - GEOMETRY_TOLERANCE > centreY || centreY > line.bottom + GEOMETRY_TOLERANCE);
     }
 
     // ------------------------------------------------------------------ vertical navigation
@@ -1005,28 +1154,34 @@ export class VisualNavigator {
      * no-change, never a wrap (directive §6.3).
      */
     private moveVertically(forward: boolean, caret: BridgeCoordinate, block: HTMLElement,
-       origin: { left: number; width: number }, metrics: NavigationMetrics): NavigationOutcome {
-       const boxes = this.lineBoxesOf(block, metrics);
-       if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-           return this.exhausted('maxNavigationGeometryQueries', metrics);
-       }
-       if (metrics.traversal > this.allowances.maxNavigationTraversal) {
-           return this.exhausted('maxNavigationTraversal', metrics);
-       }
-       if (boxes.length === 0) {
-           return this.refuse('navigationLineUnavailable', 'the current projected block reports no visual line', metrics,
-               null, null);
-       }
-       // The block's lines are measured first because the caret record is expressed relative to the block: the cached
-       // witness is what turns that record back into a viewport position.
-       const caretBox = this.caretBoxFor(caret, block, metrics);
-       if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-           return this.exhausted('maxNavigationGeometryQueries', metrics);
-       }
-       let index = this.lineIndexFor(boxes, caretBox);
-       if (index < 0) {
-           index = forward ? 0 : boxes.length - 1;
-       }
+        origin: { left: number; width: number }, metrics: NavigationMetrics): NavigationOutcome {
+        const measurement = this.lineBoxesOf(block, metrics);
+        if (measurement.limit !== null) {
+            return this.exhausted(measurement.limit, metrics);
+        }
+        const boxes = measurement.boxes;
+        if (boxes.length === 0) {
+            return this.refuse('navigationLineUnavailable', 'the current projected block reports no visual line', metrics,
+                null, null);
+        }
+        // The block's lines are measured first because the caret record is expressed relative to the block: the cached
+        // witness is what turns that record back into a viewport position.
+        const caretBox = this.caretBoxFor(caret, block, metrics);
+        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+            return this.exhausted('maxNavigationGeometryQueries', metrics);
+        }
+        if (caretBox === null) {
+            // R1 directive §4.3: the current caret cannot be associated with a visual line. Substituting the first or
+            // last line the block happens to have would answer a Down or an Up with a destination the user never asked
+            // for, so the operation is refused instead.
+            return this.refuse('navigationSourceLineUnavailable', 'the current caret cannot be associated with a visual '
+                + 'line of its own block, so no vertical destination can be proved', metrics, null, null);
+        }
+        let index = this.lineIndexFor(boxes, caretBox);
+        if (index < 0) {
+            return this.refuse('navigationSourceLineUnavailable', 'the current caret does not sit on any visual line of '
+                + 'its own block, so no vertical destination can be proved', metrics, null, null);
+        }
 
         // The preferred position is established from the caret the user is actually looking at, and only at the
         // start of a sequence. A move that lands on a shorter line never overwrites it with that line's endpoint.
@@ -1047,17 +1202,19 @@ export class VisualNavigator {
                 break;
             }
             const next = this.adjacentFlowBlock(currentBlock, forward, metrics);
-            if (next === null) {
-                break;
-            }
-            currentBlock = next;
-            currentBoxes = this.lineBoxesOf(currentBlock, metrics);
-            if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-                return this.exhausted('maxNavigationGeometryQueries', metrics);
-            }
-            if (metrics.traversal > this.allowances.maxNavigationTraversal) {
+            if (next.exhausted) {
+                // R1 directive §6.4: running out of traversal allowance must never be reported as a document boundary.
                 return this.exhausted('maxNavigationTraversal', metrics);
             }
+            if (next.block === null) {
+                break;
+            }
+            currentBlock = next.block;
+            const nextMeasurement = this.lineBoxesOf(currentBlock, metrics);
+            if (nextMeasurement.limit !== null) {
+                return this.exhausted(nextMeasurement.limit, metrics);
+            }
+            currentBoxes = nextMeasurement.boxes;
             metrics.blockSteps += 1;
             if (currentBoxes.length === 0) {
                 // A block with no measurable line at all - off-page, or collapsed by the browser - is stepped over
@@ -1086,10 +1243,13 @@ export class VisualNavigator {
             };
         }
 
-        const found = this.caretOnLine(target, aim.x, origin, metrics);
-        if (found === null) {
-            return this.refuse('navigationLineUnavailable', 'the target visual line exposes no caret destination the '
-                + 'coordinate bridge accepts', metrics, null, null);
+        const found = this.caretOnLine(target, aim.x, origin, currentBlock, metrics);
+        if (found.exhausted) {
+            return this.exhausted('maxNavigationCandidates', metrics);
+        }
+        if (found.coordinate === null) {
+            return this.refuse('navigationLineUnavailable', 'the target visual line exposes no caret destination that '
+                + 'both the coordinate bridge accepts and the target line itself contains', metrics, null, null);
         }
         this.verticalSequenceActive = true;
         this.rememberCaretLine(found.coordinate, target, found.x, currentBlock, metrics);
@@ -1114,9 +1274,17 @@ export class VisualNavigator {
      * two ends and a bounded set of nudges - never one probe per character (directive §12). A line whose every
      * candidate the bridge refuses produces a typed refusal rather than a jump to some other line: the only
      * cross-block movement this module makes is to the *adjacent* block, and that decision is already made above.
+     *
+     * R1 directive §4.2: a bridge-valid caret is not by itself a destination. Every candidate the bridge accepts is
+     * additionally proved to lie inside the target line and inside the block that owns it, independently of the point
+     * the hit test was aimed at, and a candidate that fails that proof is discarded and the next one tried.
      */
     private caretOnLine(line: LineBox, preferredX: number, origin: { left: number; width: number },
-        metrics: NavigationMetrics): { coordinate: BridgeCoordinate; x: number } | null {
+        block: HTMLElement, metrics: NavigationMetrics): {
+        coordinate: BridgeCoordinate | null;
+        x: number;
+        exhausted: boolean;
+    } {
         const y = line.top + (line.bottom - line.top) / 2;
         const aim = Math.min(Math.max(origin.left + preferredX, line.left + GEOMETRY_TOLERANCE),
             Math.max(line.right - GEOMETRY_TOLERANCE, line.left + GEOMETRY_TOLERANCE));
@@ -1125,14 +1293,25 @@ export class VisualNavigator {
         const xs = [aim, line.left + GEOMETRY_TOLERANCE, line.right - GEOMETRY_TOLERANCE, aim - 2, aim + 2];
         for (const x of xs) {
             if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
-                return null;
+                return { coordinate: null, x, exhausted: true };
             }
             const found = this.caretAtPoint(x, y, AFFINITY.downstream, metrics);
-            if (found.ok && found.coordinate !== null) {
-                return { coordinate: found.coordinate, x };
+            if (found.exhausted) {
+                return { coordinate: null, x, exhausted: true };
             }
+            if (!found.ok || found.coordinate === null) {
+                continue;
+            }
+            const accepted = this.acceptDestination(found.coordinate, line, block, metrics);
+            if (accepted.exhausted) {
+                return { coordinate: null, x, exhausted: true };
+            }
+            if (accepted.coordinate === null) {
+                continue;
+            }
+            return { coordinate: accepted.coordinate, x, exhausted: false };
         }
-        return null;
+        return { coordinate: null, x: 0, exhausted: false };
     }
 
     /**
@@ -1144,10 +1323,13 @@ export class VisualNavigator {
      * structural projection, a placeholder - is stepped over; if the walk reaches the end of the projection the
      * caller reports the boundary rather than inventing a destination.
      */
-    private adjacentFlowBlock(block: HTMLElement, forward: boolean, metrics: NavigationMetrics): HTMLElement | null {
+    private adjacentFlowBlock(block: HTMLElement, forward: boolean, metrics: NavigationMetrics): {
+        block: HTMLElement | null;
+        exhausted: boolean;
+    } {
         const root = this.context.projectedRoot();
         if (root === null) {
-            return null;
+            return { block: null, exhausted: false };
         }
         const walker = forward
             ? (node: Node): Node | null => node.nextSibling
@@ -1166,23 +1348,30 @@ export class VisualNavigator {
 
         let current: Node = block;
         for (let steps = 0; steps < this.allowances.maxNavigationTraversal; steps += 1) {
-            metrics.traversal += 1;
-            if (metrics.traversal > this.allowances.maxNavigationTraversal) {
-                return null;
+            // R1 directive §6.2: the allowance is charged before the step is taken, and an exhausted walk is reported
+            // as exhaustion rather than as "there is nothing on that side", which the caller would read as a document
+            // boundary.
+            if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
+                return { block: null, exhausted: true };
             }
+            metrics.traversal += 1;
             // Step out to the next sibling at some level of the tree. The walk leaves the current subtree rather than
             // the current *line*, which is what keeps "what comes next" a projection-order question.
             let next: Node | null = walker(current);
             while (next === null) {
                 const parent: Node | null = current.parentNode;
                 if (parent === null || parent === root) {
-                    return null;
+                    return { block: null, exhausted: false };
                 }
+                if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
+                    return { block: null, exhausted: true };
+                }
+                metrics.traversal += 1;
                 current = parent;
                 next = walker(current);
             }
             if (next === null) {
-                return null;
+                return { block: null, exhausted: false };
             }
             // Then walk back *down* into that subtree in projection order, taking the first stamped container found.
             // Descending to the deepest node and testing only that node would miss every container whose descendants
@@ -1190,15 +1379,15 @@ export class VisualNavigator {
             let candidate: Node = next;
             for (;;) {
                 if (candidate === block || candidate === root) {
-                    return null;
+                    return { block: null, exhausted: false };
                 }
                 if (isAddressableContainer(candidate)) {
-                    return candidate as HTMLElement;
+                    return { block: candidate as HTMLElement, exhausted: false };
+                }
+                if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
+                    return { block: null, exhausted: true };
                 }
                 metrics.traversal += 1;
-                if (metrics.traversal > this.allowances.maxNavigationTraversal) {
-                    return null;
-                }
                 const child: Node | null = descend(candidate);
                 if (child === null) {
                     break;
@@ -1209,7 +1398,7 @@ export class VisualNavigator {
             // outward from it; the traversal allowance bounds how far that can go.
             current = next;
         }
-        return null;
+        return { block: null, exhausted: true };
     }
 
     // ------------------------------------------------------------------ visual-line Home/End
@@ -1226,13 +1415,11 @@ export class VisualNavigator {
      */
     private moveWithinLine(end: boolean, from: DocumentPosition, caret: BridgeCoordinate, block: HTMLElement,
         origin: { left: number; width: number }, metrics: NavigationMetrics): NavigationOutcome {
-        const boxes = this.lineBoxesOf(block, metrics);
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
-            return this.exhausted('maxNavigationGeometryQueries', metrics);
+        const measurement = this.lineBoxesOf(block, metrics);
+        if (measurement.limit !== null) {
+            return this.exhausted(measurement.limit, metrics);
         }
-        if (metrics.traversal > this.allowances.maxNavigationTraversal) {
-            return this.exhausted('maxNavigationTraversal', metrics);
-        }
+        const boxes = measurement.boxes;
         if (boxes.length === 0) {
             return this.refuse('navigationLineUnavailable', 'the current projected block reports no visual line', metrics,
                 null, null);
@@ -1241,9 +1428,16 @@ export class VisualNavigator {
         if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
             return this.exhausted('maxNavigationGeometryQueries', metrics);
         }
+        if (caretBox === null) {
+            return this.refuse('navigationSourceLineUnavailable', 'the current caret cannot be associated with a visual '
+                + 'line of its own block, so no visual-line edge can be proved', metrics, null, null);
+        }
         let index = this.lineIndexFor(boxes, caretBox);
         if (index < 0) {
-            index = end ? boxes.length - 1 : 0;
+            // R1 directive §4.3: an unresolved source line is refused, not replaced by whichever line the block happens
+            // to have first or last. Home on an unknown line is not a licence to jump to an arbitrary one.
+            return this.refuse('navigationSourceLineUnavailable', 'the current caret does not sit on any visual line of '
+                + 'its own block, so no visual-line edge can be proved', metrics, null, null);
         }
         const line = boxes[index];
         const affinityFirst = end ? AFFINITY.upstream : AFFINITY.downstream;
@@ -1256,19 +1450,41 @@ export class VisualNavigator {
             : [x, line.right - GEOMETRY_TOLERANCE, x - 2, x + 2];
 
         let found: BridgeCoordinate | null = null;
+        let exhausted = false;
         for (const candidate of alternatives) {
             if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
+                exhausted = true;
                 break;
             }
             const probe = this.caretAtPoint(candidate, y, affinityFirst, metrics);
-            if (probe.ok) {
-                found = probe.coordinate;
+            if (probe.exhausted) {
+                exhausted = true;
                 break;
             }
+            if (!probe.ok || probe.coordinate === null) {
+                continue;
+            }
+            // R1 directive §4.2: Home and End must land on the line the caret is on. A hit test aimed at this line's
+            // edge can still answer with the neighbouring line of a wrapped paragraph, and adopting that answer would
+            // move the caret to a line the user was not looking at.
+            const accepted = this.acceptDestination(probe.coordinate, line, block, metrics);
+            if (accepted.exhausted) {
+                exhausted = true;
+                break;
+            }
+            if (accepted.coordinate === null) {
+                continue;
+            }
+            found = accepted.coordinate;
+            break;
+        }
+        if (exhausted) {
+            return this.exhausted('maxNavigationCandidates', metrics);
         }
         if (found === null) {
-            return this.refuse('navigationLineUnavailable', 'the current visual line exposes no caret destination the '
-                + 'coordinate bridge accepts at its ' + (end ? 'end' : 'start'), metrics, null, null);
+            return this.refuse('navigationLineUnavailable', 'the current visual line exposes no caret destination that '
+                + 'both the coordinate bridge accepts and the line itself contains at its ' + (end ? 'end' : 'start'),
+                metrics, null, null);
         }
 
         // Home and End are horizontal operations, so the preferred horizontal position is invalidated rather than
@@ -1322,11 +1538,17 @@ export class VisualNavigator {
             return this.refuse('outsideProjection', 'the current caret does not sit at a position the inspected text '
                 + 'model can address', metrics, null, null);
         }
-        const segments = this.wordSegments(model.text, metrics);
-        if (segments === null) {
+        const segmentation = this.wordSegments(model.text, metrics);
+        if (segmentation.exhausted) {
+            // R1 directive §6.4: running out of word-traversal allowance is a resource condition, not a statement that
+            // this browser lacks `Intl.Segmenter`.
+            return this.exhausted('maxNavigationTraversal', metrics);
+        }
+        if (segmentation.segments === null) {
             return this.refuse('navigationCapabilityUnavailable', 'this browser exposes no Intl.Segmenter at word '
                 + 'granularity, and no ASCII-only substitute is authorized for the word policy', metrics, null, null);
         }
+        const segments = segmentation.segments;
 
         let target: number | null = null;
         if (forward) {
@@ -1391,14 +1613,17 @@ export class VisualNavigator {
         }
         const affinityFirst = forward ? AFFINITY.downstream : AFFINITY.upstream;
         const found = this.positionFromDom(site, affinityFirst, metrics);
-        if (found === null) {
+        if (found.exhausted) {
+            return this.exhausted('maxNavigationCandidates', metrics);
+        }
+        if (found.coordinate === null) {
             return this.refuse('positionUnmappable', 'the word boundary is not a caret the coordinate bridge accepts',
                 metrics, null, null);
         }
 
         // Word navigation is horizontal, so the preferred horizontal position is invalidated (directive §6.2).
         this.releasePreferred();
-        return this.moved(this.positionOf(found), metrics);
+        return this.moved(this.positionOf(found.coordinate), metrics);
     }
 
     /**
@@ -1515,14 +1740,22 @@ export class VisualNavigator {
      * The locale is `undefined`, which means the runtime's default - the reason the contract makes no locale-independent
      * claim (directive §9). The segment count is bounded by the traversal allowance, so segmentation cannot grow past
      * the gate the navigation is already accountable to.
+     *
+     * R1 directive §6.4: an absent segmenter and an exhausted segment budget are different conditions and must not be
+     * reported as each other. A browser that has the capability but ran out of allowance is not missing a capability,
+     * and telling it to add one would be a false diagnosis. The count is charged before the segment is taken.
      */
-    private wordSegments(text: string, metrics: NavigationMetrics): NavigationSegment[] | null {
+    private wordSegments(text: string, metrics: NavigationMetrics): {
+        segments: NavigationSegment[] | null;
+        capabilityMissing: boolean;
+        exhausted: boolean;
+    } {
         const segmenterConstructor = (typeof Intl === 'undefined'
             ? undefined
             : (Intl as { Segmenter?: new (locale?: string, options?: { granularity?: string }) => unknown; })
                 .Segmenter);
         if (typeof segmenterConstructor !== 'function') {
-            return null;
+            return { segments: null, capabilityMissing: true, exhausted: false };
         }
         let segmenter: { segment(input: string): Iterable<unknown> };
         try {
@@ -1530,21 +1763,21 @@ export class VisualNavigator {
                 segment(input: string): Iterable<unknown>;
             };
         } catch {
-            return null;
+            return { segments: null, capabilityMissing: true, exhausted: false };
         }
         const segments: NavigationSegment[] = [];
         for (const entry of segmenter.segment(text)) {
             const part = entry as { index: number; segment: string };
             if (typeof part.index !== 'number' || typeof part.segment !== 'string') {
-                return null;
+                return { segments: null, capabilityMissing: true, exhausted: false };
+            }
+            if (segments.length >= this.allowances.maxNavigationTraversal) {
+                return { segments: null, capabilityMissing: false, exhausted: true };
             }
             metrics.segments += 1;
             segments.push({ start: part.index, end: part.index + part.segment.length, text: part.segment });
-            if (segments.length > this.allowances.maxNavigationTraversal) {
-                return null;
-            }
         }
-        return segments;
+        return { segments, capabilityMissing: false, exhausted: false };
     }
 
     // ------------------------------------------------------------------ document boundaries
@@ -1566,24 +1799,31 @@ export class VisualNavigator {
             return this.refuse('projectionStale', 'there is no projected root to find a document edge in', metrics, null,
                 null);
         }
-        const site = this.edgeAddressableSite(root, end, metrics);
+        const edge = this.edgeAddressableSite(root, end, metrics);
+        if (edge.exhausted) {
+            return this.exhausted('maxNavigationTraversal', metrics);
+        }
+        const site = edge.site;
         if (site === null) {
             return this.refuse('navigationBoundaryUnresolved', 'the projection exposes no addressable caret at its '
                 + (end ? 'last' : 'first') + ' position', metrics, null, null);
         }
         const affinityFirst = end ? AFFINITY.upstream : AFFINITY.downstream;
         const found = this.positionFromDom(site, affinityFirst, metrics);
-        if (found === null) {
+        if (found.exhausted) {
+            return this.exhausted('maxNavigationCandidates', metrics);
+        }
+        if (found.coordinate === null) {
             return this.refuse('navigationBoundaryUnresolved', 'the projected document edge is not a caret the '
                 + 'coordinate bridge accepts', metrics, null, null);
         }
 
-        let current = this.positionOf(found);
+        let current = this.positionOf(found.coordinate);
         for (let steps = 0; steps < this.allowances.maxNavigationTraversal; steps += 1) {
-            metrics.traversal += 1;
-            if (metrics.traversal > this.allowances.maxNavigationTraversal) {
+            if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
                 return this.exhausted('maxNavigationTraversal', metrics);
             }
+            metrics.traversal += 1;
             const moved = this.engine.moveCursor(snapshot, current, end ? 'forward' : 'backward', null);
             metrics.delegatedCalls += 1;
             if (moved.status === 'boundary') {
@@ -1617,9 +1857,9 @@ export class VisualNavigator {
      * charged against the traversal allowance, so the cost of one Ctrl+End is bounded and reported rather than open-ended.
      */
     private edgeAddressableSite(root: HTMLElement, end: boolean, metrics: NavigationMetrics): {
-        node: Node;
-        offset: number;
-    } | null {
+        site: { node: Node; offset: number } | null;
+        exhausted: boolean;
+    } {
         const visit = (node: Node): { node: Node; offset: number } | null => {
             if (node.nodeType !== 1 && node.nodeType !== 3) {
                 return null;
@@ -1648,10 +1888,10 @@ export class VisualNavigator {
             const children = node.childNodes;
             if (!end) {
                 for (let index = 0; index < children.length; index += 1) {
-                    metrics.traversal += 1;
-                    if (metrics.traversal > this.allowances.maxNavigationTraversal) {
+                    if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
                         return null;
                     }
+                    metrics.traversal += 1;
                     const child = children.item(index);
                     if (child === null) {
                         continue;
@@ -1668,10 +1908,10 @@ export class VisualNavigator {
                 return null;
             }
             for (let index = children.length - 1; index >= 0; index -= 1) {
-                metrics.traversal += 1;
-                if (metrics.traversal > this.allowances.maxNavigationTraversal) {
+                if (metrics.traversal >= this.allowances.maxNavigationTraversal) {
                     return null;
                 }
+                metrics.traversal += 1;
                 const child = children.item(index);
                 if (child === null) {
                     continue;
@@ -1687,7 +1927,11 @@ export class VisualNavigator {
             }
             return null;
         };
-        return walk(root);
+        const site = walk(root);
+        // R1 directive §6.4: a walk that ran out of allowance is a resource condition. Reporting it as "the projection
+        // exposes no addressable caret" would tell the host its projection is malformed when the real answer is that
+        // the bounded search stopped early.
+        return { site, exhausted: metrics.traversal > this.allowances.maxNavigationTraversal };
     }
 
     // ------------------------------------------------------------------ shared reporting
@@ -1742,15 +1986,16 @@ export class VisualNavigator {
     }
 
     /** A navigation allowance was exhausted. The gate that was hit is named, and so is the count that hit it. */
-    private exhausted(key: 'maxNavigationGeometryQueries' | 'maxNavigationCandidates' | 'maxNavigationTextChars'
-        | 'maxNavigationTraversal', metrics: NavigationMetrics): NavigationOutcome {
+    private exhausted(key: NavigationLimitKey, metrics: NavigationMetrics): NavigationOutcome {
         const counted = key === 'maxNavigationGeometryQueries'
             ? metrics.geometryQueries
             : key === 'maxNavigationCandidates'
                 ? metrics.candidates
                 : key === 'maxNavigationTextChars'
                     ? metrics.textCharsInspected
-                    : metrics.traversal;
+                    : key === 'maxNavigationLineGroupComparisons'
+                        ? metrics.lineGroupComparisons
+                        : metrics.traversal;
         return {
             ...this.refuse('navigationBudgetExceeded', 'the navigation allowance ' + key + ' was exhausted', metrics,
                 this.allowances[key], counted),
@@ -1775,20 +2020,35 @@ export class VisualNavigator {
      * given or refuses it (directive §2.1: "Do not fabricate, clamp or silently normalize invalid canonical coordinates").
      */
     private positionFromDom(site: { node: Node; offset: number }, affinityFirst: string,
-        metrics: NavigationMetrics): BridgeCoordinate | null {
+        metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean } {
         const other = affinityFirst === AFFINITY.upstream ? AFFINITY.downstream : AFFINITY.upstream;
         for (const affinity of [affinityFirst, other]) {
-            if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
-                return null;
+            const converted = this.caretAtDom(site.node, site.offset, affinity, metrics);
+            if (converted.exhausted) {
+                return converted;
             }
-            metrics.candidates += 1;
-            const converted = this.context.mapDomPosition(site.node, site.offset, affinity);
-            metrics.bridgeConversions += 1;
-            if (converted.ok) {
+            if (converted.coordinate !== null) {
                 return converted;
             }
         }
-        return null;
+        return { coordinate: null, exhausted: false };
+    }
+
+    /**
+     * One bridge conversion of one DOM coordinate at one affinity.
+     *
+     * The candidate allowance is charged before the conversion is issued, so an exhausted search never performs one
+     * more conversion and only then reports that it ran out (R1 directive §6.2).
+     */
+    private caretAtDom(node: Node, offset: number, affinity: string,
+        metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean } {
+        if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
+            return { coordinate: null, exhausted: true };
+        }
+        metrics.candidates += 1;
+        const converted = this.context.mapDomPosition(node, offset, affinity);
+        metrics.bridgeConversions += 1;
+        return { coordinate: converted.ok ? converted : null, exhausted: false };
     }
 
     /**

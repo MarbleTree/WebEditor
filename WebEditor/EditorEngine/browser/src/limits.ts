@@ -44,6 +44,12 @@ export interface PresentationAllowances {
     readonly maxNavigationTextChars: number;
     /** P.4.2a WP9 - projected nodes or engine cursor steps one navigation may traverse before it must refuse. */
     readonly maxNavigationTraversal: number;
+    /**
+     * WE-M1.4-P.4.2a-R1 (F-P42a-04) - vertical-overlap comparisons one navigation may perform while grouping rendered
+     * rects into visual lines. The rect enumeration is already charged against `maxNavigationTraversal`; the grouping
+     * pass over those rects is separate work and was previously unaccounted, so it gets its own gate.
+     */
+    readonly maxNavigationLineGroupComparisons: number;
     /** P.4.2a WP11 - layout queries one navigation may issue for caret-visibility scrolling before it gives up. */
     readonly maxNavigationScrollQueries: number;
 }
@@ -68,6 +74,7 @@ export const PRESENTATION_ALLOWANCE_KEYS: readonly (keyof PresentationAllowances
     'maxNavigationCandidates',
     'maxNavigationTextChars',
     'maxNavigationTraversal',
+    'maxNavigationLineGroupComparisons',
     'maxNavigationScrollQueries',
 ]);
 
@@ -114,6 +121,11 @@ export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
     // discovery. A document inside `maxProjectedNodes` can be walked once by a Ctrl+End, which is the only operation
     // charged against it; visual moves are charged against the two smaller gates instead.
     maxNavigationTraversal: 4_096,
+    // WE-M1.4-P.4.2a-R1 (F-P42a-04). One rendered rect costs one comparison against the visual line it joins, plus one
+    // more per already-open line its box can still reach, so the grouping pass is bounded at roughly twice the rendered
+    // rect count - and the rect count is itself bounded by `maxNavigationTraversal`. Twice that figure is therefore the
+    // derived ceiling of the work, not a widened guess: 8 192 for a default of 4 096 rects.
+    maxNavigationLineGroupComparisons: 8_192,
     // P.4.2a WP11. Keeping the caret the navigation just moved visible costs one collapsed-range box query, plus one
     // spare for the case where the first read returns an empty box. Scrolling is a presentation nicety rather than a
     // navigation result, so exhausting this gate is not an error: the navigation still succeeded and the scroll is
@@ -143,6 +155,9 @@ export const PRESENTATION_CEILINGS: PresentationAllowances = Object.freeze({
     maxNavigationCandidates: 512,
     maxNavigationTextChars: 65_536,
     maxNavigationTraversal: 65_536,
+    // The same derivation as the default: twice the traversal ceiling, so the gate stays proportional to the rect
+    // enumeration it bounds rather than becoming an independent policy knob.
+    maxNavigationLineGroupComparisons: 131_072,
     maxNavigationScrollQueries: 32,
 });
 

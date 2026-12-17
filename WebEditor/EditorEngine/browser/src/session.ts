@@ -1130,8 +1130,10 @@ export class EditorSession {
         // P.4.2a §6.2: a canonical mutation is one of the occasions that invalidates the preferred horizontal caret
         // position. The stored position is already generation-qualified, so a stale aim could never be *used*; it is
         // dropped here as well so the state a host can observe after a mutation is "no preferred position" rather than
-        // "a position that happens not to match".
+        // "a position that happens not to match". R1-03 (F-P42a-03): the geometry measured against the pre-mutation layout
+        // is obsolete for the same reason, so it is released here rather than left for a generation check to reject.
         this.navigator.releasePreferred();
+        this.navigator.releaseGeometry();
 
         const projectionStarted = Date.now();
         const outcome = this.renderer.render(applied);
@@ -1374,6 +1376,18 @@ export class EditorSession {
         return this.selection.navigationSummary();
     }
 
+    /**
+     * R1-03 (F-P42a-03): the bounded, DOM-free shape of the navigation geometry this session currently retains.
+     *
+     * Directive §5.4 asks for deterministic state inspection rather than garbage-collection timing, so a host can observe
+     * "nothing retained" after a release path. The shape is scalars only: the projected element is reported as whether an
+     * entry exists and is still connected, never as a reference.
+     */
+    navigationGeometry(): { cacheEntry: boolean; lineCount: number; blockConnected: boolean; caretHintEntry: boolean;
+        preferredEntry: boolean; } {
+        return this.navigator.geometryRetained();
+    }
+
     /** P.2c WP6: the bounded selection inspector record. */
     selectionSummary(): SelectionSummary {
         return this.selection.summary();
@@ -1475,6 +1489,11 @@ export class EditorSession {
         // P.3 WP6: the clipboard listeners and the last clipboard report go away with the session. The report holds
         // bounded scalars rather than clipboard text, but releasing it keeps disposal free of any retained content.
         this.clipboard.dispose();
+        // R1-03 (F-P42a-03): the navigator is owned by the session rather than by the selection controller, so disposal
+        // releases its retained navigation geometry explicitly. `selection.dispose()` would already route here, but the
+        // session is the ownership boundary the lifecycle table names, and an owned resource must not depend on a
+        // collaborator's disposal order to be released.
+        this.navigator.releaseGeometry();
         this.bridge.detach();
         this.renderer.dispose();
         this.diagnostics.clear();

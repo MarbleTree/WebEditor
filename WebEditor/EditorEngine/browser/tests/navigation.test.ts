@@ -1371,9 +1371,10 @@ describe('P.4.2a ownership, refusal and lifecycle', () => {
         expect(report!.status).toBe('refused');
         expect(report!.code).toBe('navigationBudgetExceeded');
         expect(report!.limit).toBe(1);
-        // The root's origin and the caret's own box are the two queries the press was allowed, and the second one is
-        // where the gate closed.
-        expect(report!.counted).toBe(2);
+        // R1 (F-P42a-04): the allowance is charged *before* the query is issued. The projected root's box is the one
+        // query the press was allowed, and the gate closes on the charge for the next one rather than after performing
+        // it, so the reported count is the work actually done rather than the work that overshot.
+        expect(report!.counted).toBe(1);
         expect(caret(session).focusOffset).toBe(5);
         expect(transactionInvocations).toBe(0);
     });
@@ -1457,6 +1458,163 @@ describe('P.4.2a ownership, refusal and lifecycle', () => {
         const outcome = session.selectionNavigate('ArrowDown', false);
         expect(outcome.ok).toBe(false);
         expect(session.selectionNavigation()).toBeNull();
+    });
+});
+
+// ------------------------------------------------------------------ R1 WP2: geometry cache ownership and release
+
+describe('WE-M1.4-P.4.2a-R1 WP2: navigation geometry ownership and release (F-P42a-03)', () => {
+    // Every case below populates the cache first, then inspects the navigator's published retention shape. Directive §5.4
+    // asks for evidence that the references were *released*, which a "the stale entry was rejected" assertion does not give:
+    // a generation check that merely declines to reuse an entry still keeps the projected element and its line records alive.
+    // `navigationGeometry()` returns scalars only, so the observation is deterministic and never waits on a collector.
+
+    /** Populate the one-entry line cache with the wrapped first paragraph's three visual lines. */
+    function populate(session: EditorSession): void {
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5);
+        expect(navigation(session, 'ArrowDown', false)!.status).toBe('moved');
+        expect(session.navigationGeometry().cacheEntry).toBe(true);
+    }
+
+    test('a warm sequence retains one entry and reuses it rather than clearing it each key', () => {
+        const { session } = stage(THREE, true);
+        expect(session.navigationGeometry().cacheEntry).toBe(false);
+        populate(session);
+
+        const retained = session.navigationGeometry();
+        expect(retained.blockConnected).toBe(true);
+        expect(retained.caretHintEntry).toBe(true);
+        // `LONG` is 66 characters at 30 characters per line, so the block's own record is three lines. §5.3: the maximum
+        // retained state is one block's line records, not a history of blocks.
+        expect(retained.lineCount).toBe(3);
+
+        const second = navigation(session, 'ArrowDown', false);
+        expect(second!.status).toBe('moved');
+        expect(second!.lineCacheHits).toBeGreaterThan(0);
+        expect(session.navigationGeometry().lineCount).toBe(3);
+        expect(session.navigationGeometry().blockConnected).toBe(true);
+    });
+
+    test('replacing the document releases the retained geometry', () => {
+        const { session, container } = stage(THREE, true);
+        populate(session);
+
+        expect(session.open(HELLO).ok).toBe(true);
+        paint(container, session.projectedRoot()!);
+        relayout(session);
+
+        const retained = session.navigationGeometry();
+        expect(retained.cacheEntry).toBe(false);
+        expect(retained.caretHintEntry).toBe(false);
+        expect(retained.preferredEntry).toBe(false);
+        expect(retained.lineCount).toBe(0);
+    });
+
+    test('replacing the document repeatedly does not accumulate line records', () => {
+        const { session, container } = stage(THREE, true);
+        for (let round = 0; round < 4; round += 1) {
+            populate(session);
+            expect(session.open(THREE).ok).toBe(true);
+            paint(container, session.projectedRoot()!);
+            relayout(session);
+            // The count is the current block's own line count, never a running total across the rounds, and after each
+            // replacement nothing at all is retained.
+            expect(session.navigationGeometry().cacheEntry).toBe(false);
+        }
+        populate(session);
+        expect(session.navigationGeometry().lineCount).toBe(3);
+    });
+
+    test('a projection replacement releases the geometry measured against the retired projection', () => {
+        const { session } = stage(THREE, true);
+        populate(session);
+        const before = session.summary().projectionGeneration;
+
+        // Taking the editing posture rebuilds the projection without changing the snapshot, which is the projection-
+        // replacement boundary rather than the document-replacement one.
+        expect(session.setEditing(true)).toBe(true);
+        expect(session.summary().projectionGeneration).toBeGreaterThan(before);
+        expect(session.navigationGeometry().cacheEntry).toBe(false);
+    });
+
+    test('an applied canonical mutation releases the obsolete geometry', () => {
+        const { session } = stage(THREE, true);
+        expect(session.setEditing(true)).toBe(true);
+        relayout(session);
+        populate(session);
+
+        const applied = session.transact({
+            commands: insertAt(session, 0, 0, 'x'),
+            gesture: 'type',
+            selection: session.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(applied.ok).toBe(true);
+        expect(session.summary().snapshotGeneration).toBe(2);
+        expect(session.navigationGeometry().cacheEntry).toBe(false);
+        expect(session.navigationGeometry().caretHintEntry).toBe(false);
+    });
+
+    test('a layout invalidation releases the stale record before a new one is measured', () => {
+        const { session } = stage(THREE, true);
+        populate(session);
+        expect(session.navigationGeometry().lineCount).toBe(3);
+
+        // The modelled viewport narrows from 300px to 200px, so the same paragraph now occupies four visual lines and
+        // every box the cache holds is wrong. The witness mismatch is itself a release, and the re-measured record replaces
+        // it rather than extending it.
+        relayout(session, 200);
+        const after = navigation(session, 'ArrowDown', false);
+        expect(after!.status).toBe('moved');
+        expect(after!.lineCacheHits).toBe(0);
+        expect(session.navigationGeometry().lineCount).toBe(4);
+    });
+
+    test('losing selection ownership releases the navigation-owned geometry', () => {
+        const { session } = stage(THREE, true);
+        populate(session);
+
+        // The browser is left with no selection at all, so this layer no longer owns a caret and the geometry measured
+        // for it is navigation-owned state with no owner.
+        native().removeAllRanges();
+        const captured = session.selectionCapture();
+        expect(captured.ok).toBe(false);
+        expect(session.navigationGeometry().cacheEntry).toBe(false);
+        expect(session.navigationGeometry().caretHintEntry).toBe(false);
+    });
+
+    test('disposing the session after the cache is populated releases everything it retained', () => {
+        const { session } = stage(THREE, true);
+        populate(session);
+        expect(session.navigationGeometry().cacheEntry).toBe(true);
+
+        expect(session.dispose()).toBe(true);
+        const retained = session.navigationGeometry();
+        expect(retained.cacheEntry).toBe(false);
+        expect(retained.caretHintEntry).toBe(false);
+        expect(retained.preferredEntry).toBe(false);
+        expect(retained.lineCount).toBe(0);
+    });
+
+    test('repeated disposal and repeated release leave the same released state', () => {
+        const { session } = stage(THREE, true);
+        populate(session);
+        expect(session.dispose()).toBe(true);
+        // A second disposal is refused, and it must not resurrect or half-release anything.
+        expect(session.dispose()).toBe(false);
+        expect(session.navigationGeometry().cacheEntry).toBe(false);
+
+        const fresh = stage(THREE, true).session;
+        populate(fresh);
+        // Release is idempotent: the lifecycle boundaries fire in sequence, and a boundary that finds nothing retained
+        // is not an error and does not disturb the released state.
+        fresh.open(HELLO);
+        fresh.setEditing(true);
+        native().removeAllRanges();
+        fresh.selectionCapture();
+        expect(fresh.navigationGeometry().cacheEntry).toBe(false);
+        expect(fresh.navigationGeometry().lineCount).toBe(0);
     });
 });
 

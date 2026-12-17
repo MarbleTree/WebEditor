@@ -124,6 +124,12 @@ export const PLAYGROUND_CODES = [
     // published engine cursor within the traversal allowance (directive §10). Reported rather than answered by inventing
     // a new canonical traversal contract.
     'navigationBoundaryUnresolved',
+    // WE-M1.4-P.4.2a-R1 (F-P42a-01): the caret the navigation was asked to move from could not be associated with a
+    // visual line of the block that owns it - its measured box reaches none of that block's rendered lines. The
+    // navigation is refused by name. It is *not* `navigationLineUnavailable`, which says a line was found but no
+    // eligible caret on it: here no source line was found at all, and answering that by picking the block's first or
+    // last line would move the caret to a place the user was not looking at.
+    'navigationSourceLineUnavailable',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

@@ -208,6 +208,8 @@ export interface NavigationReport {
     textCharsInspected: number;
     segments: number;
     traversal: number;
+    /** R1-03 (F-P42a-04): visual-line grouping comparisons, charged against `maxNavigationLineGroupComparisons`. */
+    lineGroupComparisons: number;
     /** P.4.2a §12: visual-line measurements answered from the navigator's one-entry line cache. */
     lineCacheHits: number;
     /** The refusal, when the status is `refused`. */
@@ -456,7 +458,13 @@ export class SelectionController {
         this.restoreStatus = 'none';
         this.last = null;
         this.lastNavigation = null;
+        // R1-03 (F-P42a-03): withdrawing the retained selection also withdraws the navigation geometry that was measured
+        // against it. `releasePreferred()` drops the preferred horizontal position; `releaseGeometry()` drops the measured
+        // line boxes and the projected element they were measured against, so neither can outlive the state that justified
+        // it. Releasing here is what makes document replacement, session disposal and ownership loss actual releases rather
+        // than merely stale-cache rejections.
         this.navigator?.releasePreferred();
+        this.navigator?.releaseGeometry();
     }
 
     /**
@@ -477,8 +485,11 @@ export class SelectionController {
         const previous = this.current;
         this.current = null;
         // P.4.2a §6.2: a rebuilt projection is a layout change, so any measured horizontal caret aim is obsolete even
-        // where the logical selection survives the revalidation below.
+        // where the logical selection survives the revalidation below. R1-03 (F-P42a-03) adds the geometry cache to the
+        // same boundary: it retains a live projected element and the boxes measured inside it, so a superseded projection
+        // must have those references dropped rather than left to be rejected on the next lookup.
         this.navigator?.releasePreferred();
+        this.navigator?.releaseGeometry();
         if (previous === null) {
             return;
         }
@@ -509,8 +520,10 @@ export class SelectionController {
      */
     private clearActiveSelection(): void {
         this.current = null;
-        // P.4.2a §6.2: loss of selection ownership invalidates the preferred horizontal caret position.
+        // P.4.2a §6.2: loss of selection ownership invalidates the preferred horizontal caret position. R1-03 (F-P42a-03)
+        // releases the navigation-owned geometry at the same boundary, per the ownership-loss row of the lifecycle table.
         this.navigator?.releasePreferred();
+        this.navigator?.releaseGeometry();
     }
 
     /**
@@ -988,8 +1001,10 @@ export class SelectionController {
     clearSelection(): void {
         this.current = null;
         this.captureStatus = 'none';
-        // P.4.2a §6.2: the caret this layer no longer owns has no measured aim either.
+        // P.4.2a §6.2: the caret this layer no longer owns has no measured aim either, and R1-03 (F-P42a-03) releases the
+        // navigation geometry with it.
         this.navigator?.releasePreferred();
+        this.navigator?.releaseGeometry();
     }
 
     // ------------------------------------------------------------- WP5 navigation
@@ -1219,6 +1234,7 @@ export class SelectionController {
             textCharsInspected: result.metrics.textCharsInspected,
             segments: result.metrics.segments,
             traversal: result.metrics.traversal,
+            lineGroupComparisons: result.metrics.lineGroupComparisons,
             lineCacheHits: result.metrics.lineCacheHits,
             code: result.code,
             reason: result.reason,
@@ -1327,8 +1343,11 @@ export class SelectionController {
             // restoration or projection recovery.
             this.token = null;
             this.counters.staleSelfEvents += 1;
-            // P.4.2a §6.2: the projection changed underneath the caret, so a measured horizontal aim is obsolete.
+            // P.4.2a §6.2: the projection changed underneath the caret, so a measured horizontal aim is obsolete. R1-03
+            // (F-P42a-03): the same projection-generation change is the projection-replacement boundary for the geometry
+            // cache, so the obsolete measured references are released here as well.
             this.navigator?.releasePreferred();
+            this.navigator?.releaseGeometry();
             this.capture();
             return;
         }
