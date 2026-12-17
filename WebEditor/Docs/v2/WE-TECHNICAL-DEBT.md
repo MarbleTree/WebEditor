@@ -1,6 +1,6 @@
 # WE-TECHNICAL-DEBT — WebEditor v2 technical debt register
 
-Revision: 1.51 | Date: 2026-12-16 | Scope: WebEditor v2
+Revision: 1.52 | Date: 2026-12-16 | Scope: WebEditor v2
 This register records **debt and deferred capability** only. Deferred capability is never presented as debt,
 and debt is never presented as a deferred feature (upstream governance §4, rule 6).
 Authority: `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`.
@@ -724,3 +724,15 @@ WE-M1.6 and M2 remain unauthorized**, and **TD-42, TD-52, TD-62, TD-63, TD-65, T
 **Allowances.** P.4.2a adds five browser-local navigation allowances (`maxNavigationGeometryQueries` 96, `maxNavigationCandidates` 48, `maxNavigationTextChars` 8 192, `maxNavigationTraversal` 4 096, `maxNavigationScrollQueries` 2, with hard ceilings 1 024 / 512 / 65 536 / 65 536 / 32) and four refusal codes. **No existing engine or coordinate-bridge allowance was widened**, and exhaustion produces a typed `navigationBudgetExceeded` refusal that leaves canonical content untouched.
 
 **Governance.** **WE-M1.4-P.4.2a is implemented and locally verified against the accepted P.3 baseline `b826eece79c3aa3322621d829f81be60536d7e1d`, with the canonical engine byte-identical, and is awaiting both Linux CI on its delivery head and product-owner usability verification.** **P.4.2b, the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
+
+## 36. WE-M1.4-P.4.2a-R1 Priority 1 preferred-position correction — no new item (2026-12-16)
+
+This corrective opened **no new debt item**. The defect it fixes was an implementation defect inside the accepted navigation contract, and the fix introduces no new mechanism, allowance, refusal code or dependency; the canonical engine stayed byte-identical at **389 556 bytes** with digest `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
+
+**TD-71's evidence is extended, not reopened.** The same class of harness gap was observed again while this corrective re-ran the inherited gates: `tools/run-blazor-interop.mjs` builds and starts the development host with a hard-coded `--profile http`, which binds port **5190**, so the run cannot be redirected to another already-running host and fails outright while that port is occupied by a host whose `WebEditor/bin` output is locked. The inherited live-Blazor gate was therefore executed by driving `playwright.blazor.config.ts` directly against the responding host with `BLAZOR_INTEROP_URL` set, which is the environment variable the runner itself sets for Playwright; the gate's assertions were unchanged. The missing evidence remains the same as TD-71 records: a host exit-status check, which a future authorized CI or tooling milestone can add and cover by making the host build fail deliberately. **TD-71 stays 🟡 LOW and open.**
+
+**No inherited item is reopened.** **TD-70 remains open and unchanged** — this corrective changes no word-segmentation mechanism. **TD-67 remains closed** on a re-run default-production isolation check at this head. **TD-68 remains resolved** and is not re-measured: no stage, surface or projection CSS changed. **TD-69 remains open and unchanged** — no icon asset and no new icon need. **TD-42, TD-52, TD-62, TD-63, TD-65 and TD-66 are retained unchanged**; **TD-55, TD-61, TD-64 and TD-68 remain resolved**; TD-34 … TD-70 are otherwise carried forward unchanged.
+
+**Allowances.** This corrective adds **no allowance and widens no existing one**: the five browser-local navigation allowances and their hard ceilings recorded in §35 are unchanged, and the two new comparison predicates introduce no resource limit.
+
+**Governance.** **WE-M1.4-P.4.2a-R1 Priority 1 is implemented and locally verified against the P.4.2a delivery head `6bd6fb913c3f4c5ccaf5d3c5f56b4d49f9b45ed0`, with the original product-owner scenario passing on both Chromium and Firefox, and is awaiting Linux CI on its delivery head and product-owner re-verification.** **The remaining P.4.2a-R1 findings stay open**, and **P.4.2b, the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**

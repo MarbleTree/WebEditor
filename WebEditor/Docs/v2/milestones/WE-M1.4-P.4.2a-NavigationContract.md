@@ -1,6 +1,6 @@
 # WE-M1.4-P.4.2a — Navigation Contract
 
-**Status:** **revision 1.0 — normative contract for WE-M1.4-P.4.2a, delivered 2026-12-16.**
+**Status:** **revision 1.1 — normative contract for WE-M1.4-P.4.2a, delivered 2026-12-16.** Revision 1.1 adds the WE-M1.4-P.4.2a-R1 Priority 1 lifecycle rows to §7.2 and the caret-identity rule in §7.5; it changes no other rule.
 **Directive:** `milestones/WE-M1.4-P.4.2a-Directive.md` (revision 1.0, baseline `b826eece79c3aa3322621d829f81be60536d7e1d`, baseline Linux CI run 132 `49691327745`).
 **Amends:** `milestones/WE-M1.4-P-InteractionContract.md` §22.3 (the two deferred Home/End rows) and §27 (appended by this milestone). It does **not** amend any P.3 editing, ownership, transaction, clipboard, integrity or lifecycle clause.
 **Authority:** the accepted P.3 interaction contract and ADR-012 remain in force. This contract adds a navigation layer *inside* them.
@@ -137,8 +137,11 @@ At the start of a vertical sequence the aim is established from the caret the us
 |---|---|
 | Start of a vertical sequence (no aim in force) | established from validated caret geometry |
 | Successive Up/Down | **carried unchanged** |
+| Immediate vertical key after a horizontal caret movement | established from the caret the horizontal move left, not from the previous sequence's aim |
 | Mouse-driven caret or selection change | released |
-| Logical Left/Right | released |
+| External native selection change with **no** restoration token in force | released — the capture that observes it names a caret elsewhere, and that capture is the synchronous invalidation; the implementation does not wait for a further event |
+| Delayed, duplicated or coalesced `selectionchange` for a caret this layer already wrote | **not** released — the capture names the same caret, so the sequence in force is preserved and no obsolete aim is reinstated |
+| Logical Left/Right | released, **synchronously at the publish that established the move** — not left to the `selectionchange` that write causes, which arrives as a self event |
 | Home / End | released |
 | Word navigation | released |
 | Document-boundary navigation | released |
@@ -166,6 +169,28 @@ The record is one entry: `{containerKey, offset, snapshotGeneration, projectionG
 ### 7.4 The generation-qualified visual-line cache
 
 Directive §12 requires that caching be qualified by the active snapshot and projection, invalidated on layout change, accounted for, and free of obsolete DOM references. One `getClientRects()` over a block's contents returns one rect per rendered line, so caching that enumeration is what keeps repeated Up/Down navigation from paying a block-proportional scan per keypress. The cache holds the line boxes of the blocks touched by the current operation, keyed by snapshot and projection generation, and is discarded when either changes or the operation ends. It is reported through `lineCacheHits`.
+
+### 7.5 Caret identity versus endpoint identity (added by WE-M1.4-P.4.2a-R1 Priority 1)
+
+Two different questions are asked of a pair of canonical endpoints, and they take **different** answers:
+
+| Question | Comparison | Owner |
+|---|---|---|
+| "Does this request claim the selection I hold?" | **exact** — offset, affinity, `container.snapshotId` and every path step (`sameEndpoints`) | the session dispatcher, per InteractionContract §22.6: coordinates are compared exactly, and a difference is a difference |
+| "Did the caret move?" | **caret identity** — `container.snapshotId`, each path step and offset, affinity deliberately excluded (`sameCaretEndpoints`) | the selection controller's capture, deciding whether to end a vertical sequence |
+
+**Why they differ.** Affinity records which side of a boundary the coordinate bridge placed the caret on. The same caret is
+legitimately reported with either value: the navigator publishes the caret it chose with the affinity its hit test asked
+for, and reading the browser's own caret back at that same boundary answers with the other. Comparing affinity for the
+second question ends a valid vertical sequence on the second key of every sequence, and the aim is then retaken from the
+caret-line record's stored x — which is the aim **clamped into the target line**, i.e. a shorter line's endpoint. That is
+the R1 defect, and it is observable only in a real browser.
+
+**Normative rule.** Neither predicate may be substituted for the other's question. Exact comparison must not gate navigation
+state invalidation, and caret identity must not be used to validate a request's claimed selection.
+
+**Caveat, stated.** A caret differing from the retained one **only** in affinity at a hard break is the same caret for
+navigation purposes. It is the same canonical position, so the only effect is that a vertical sequence continues.
 
 ## 8. Visual-line Home and End (directive §7, WP4)
 

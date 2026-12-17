@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.15 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary; 1.14 records the WE-M1.4-P.3 ownership lifecycle closure in §25, which narrows §24.1 and §24.2 and adds no code to §10's vocabulary;  1.15 records the formal architectural acceptance of P.3 in §26, which changes no rule and records only the accepted governance state; 1.16 records the WE-M1.4-P.4.2a keyboard and visual-line navigation contract in §27, which supersedes the §22.3 Up/Down, word, page and visual-line row and the §22.3 `Home` / `End` deferral, adds four codes to §10's vocabulary and changes no rule in §§1–26)**
+**Revision:** 1.17 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary; 1.14 records the WE-M1.4-P.3 ownership lifecycle closure in §25, which narrows §24.1 and §24.2 and adds no code to §10's vocabulary;  1.15 records the formal architectural acceptance of P.3 in §26, which changes no rule and records only the accepted governance state; 1.16 records the WE-M1.4-P.4.2a keyboard and visual-line navigation contract in §27, which supersedes the §22.3 Up/Down, word, page and visual-line row and the §22.3 `Home` / `End` deferral, adds four codes to §10's vocabulary and changes no rule in §§1–26; 1.17 records the WE-M1.4-P.4.2a-R1 Priority 1 comparison rule in §27.8, which adds no code, changes no §22.6 rule and states which of the two endpoint comparisons each caller is required to use)**
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -1237,4 +1237,36 @@ and leaves the selection valid or explicitly unavailable.
 macOS modifier behaviour is classified identically to Windows Ctrl but **not verified**; segmentation is locale-dependent because
 the segmenter's locale is the runtime default; table-specific keyboard navigation, bidirectional and vertical-writing visual
 navigation, Page Up/Down and comprehensive horizontal scrolling remain out of scope. None of these is presented as supported.
+
+### 27.8 Endpoint comparison: two questions, two predicates (added by WE-M1.4-P.4.2a-R1 Priority 1)
+
+§22.6's rule that coordinates are compared **exactly** stays in force for the question it answers. Navigation state invalidation
+asks a different question, and answering it with the exact comparison is a defect.
+
+| Question | Required comparison | Caller |
+|---|---|---|
+| Does a request claim the selection this layer holds? | exact: offset, **affinity**, `container.snapshotId` and every path step | the session dispatcher, unchanged from §22.6 |
+| Did the caret move? | caret identity: `container.snapshotId`, each path step and offset — **affinity excluded** | the selection controller's capture, deciding whether a vertical navigation sequence and its preferred horizontal position are still in force |
+
+**Why.** `DocumentPosition.affinity` records which side of a boundary the coordinate bridge placed the caret on, and one caret
+can legitimately be reported with either value: the layer's own write uses the affinity its hit test asked for, and re-reading
+the browser's caret at the same boundary answers with the other. An exact comparison therefore reports a movement that did not
+happen, ends a valid sequence, and lets the aim be retaken from clamped line geometry — a shorter line's endpoint — rather
+than from the user's aim.
+
+**Normative requirements.**
+
+1. A capture that names a caret **elsewhere** than the retained one ends the vertical navigation sequence and releases its
+   preferred horizontal position **synchronously**, without waiting for a further event.
+2. A capture that names the **same** caret is not a movement and may not reset a sequence in force — this covers the recapture
+   an owned navigation key performs, and the delayed, duplicated or coalesced `selectionchange` for a write this layer already
+   token-qualified.
+3. A horizontal caret movement this layer establishes itself (logical Left/Right) releases the sequence at the publish that
+   established it, not through the selection event that write provokes.
+4. Neither predicate may be substituted for the other's question. No delay, debounce or timing-dependent comparison is
+   authorized as a substitute for either rule.
+
+**Stated consequence.** A caret differing from the retained one **only** in affinity at a hard break is the same caret for
+navigation purposes; it is the same canonical position, so the only effect is that a vertical sequence continues. The
+dispatcher still refuses such a request under §22.6.
 
