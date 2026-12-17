@@ -21,7 +21,7 @@ open, and P.4.2a-R1 is not architecturally accepted.**
 | Baseline | `6bd6fb913c3f4c5ccaf5d3c5f56b4d49f9b45ed0` | The P.4.2a delivery head named by the directive; Linux CI run **135 (`49870666720`)** successful |
 | Priority 1 implementation head | `2cc13c68add35eeb5fc882ee1db292b30ae7a816` | The shared browser layer correction, the 14 unit and 9 real-browser regression cases, and the `navigation-verification` sample fixture — **6 files**, no documentation |
 | Priority 1 delivery head | `28707a2b6dd1c87036b23c8b1344029fb966dda1` | The documentation reconciliation listed in §13, carrying this record; green on Linux CI run **137 (`49955933173`)**, recorded in §15 |
-| CI-evidence head | *the commit that added §15* | Evidence only; its own run is not transcribed, following the P.4.1, P.4.1-R1 and P.4.2a precedent |
+| CI-evidence head | `72974a0b067f0fa0e7320ad05068a4a5e43cd25e` | Evidence only — records run 137 and names the delivery head; green on Linux CI run **138 (`49958469016`)**, so the repository head carries green CI |
 
 No file outside `WebEditor/EditorEngine/**` and `WebEditor/Docs/v2/**` changed. `WebEditor/wwwroot/**` is git-ignored;
 the served artifacts are published by `npm run publish:playground` and their identities are recorded in §9.
@@ -307,7 +307,7 @@ architectural redesign. The remaining P.4.2a-R1 findings, P.4.2b, and every subs
 | `WE-FUNCTIONAL-PARITY.md` | 1.1 → 1.2 | the vertical-navigation row's remaining gap is closed: the preferred horizontal position is re-established per sequence rather than persisting per session |
 | `WE-TECHNICAL-DEBT.md` | 1.51 → 1.52 | a new **§36** records that this corrective opens **no** debt item, extends **TD-71**'s evidence with the Blazor interop runner's fixed host profile and the host-lock observation, and reopens nothing |
 | `ROADMAP.md` | 1.45 → 1.46 → 1.47 | revision 1.46 records that P.4.2a's Priority 1 corrective is implemented and verified and that P.4.2a-R1 remains open; revision 1.47 adds only the run 137 CI evidence |
-| `migration-log-v2.md` | 1.53 → 1.54 → 1.55 | the WE-M1.4-P.4.2a-R1 Priority 1 entry appended at 1.54, with its Linux CI bullet filled in at 1.55 |
+| `migration-log-v2.md` | 1.53 → 1.56 | the WE-M1.4-P.4.2a-R1 Priority 1 entry appended at 1.54, its Linux CI bullet filled in at 1.55 and the CI-evidence head's own green run recorded at 1.56 |
 
 ## 14. Governance and stop condition
 
@@ -341,7 +341,7 @@ ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. And because t
 step *ran* rather than being skipped, **TD-67 remains closed** on this head's own evidence rather than on an inherited
 result.
 
-The CI-evidence commit that added this section is evidence-only; its own run is not transcribed, following the P.4.1,
+The CI-evidence commit that added this section is evidence-only; **run 138 (`49958469016`)** on that head **`72974a0b067f0fa0e7320ad05068a4a5e43cd25e`** is also **success** (started 2026-12-17T02:20:40Z, completed **02:30:24Z**, attempt 1, `ubuntu-24.04`), so the repository head carries green CI; that follow-up's own run is not transcribed, following the P.4.1,
 P.4.1-R1 and P.4.2a precedent. The run's UTC timestamps fall on 2026-12-17 while the local delivery date is 2026-12-16
 (`Get-Date` reports 2026-12-16 18:03 local, 2026-12-17 02:03 UTC); the record keeps the 2026-12-16 date used throughout
 the P.4 arc and quotes the runner's UTC timestamps verbatim.
