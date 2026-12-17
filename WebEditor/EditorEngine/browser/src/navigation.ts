@@ -159,6 +159,8 @@ export interface NavigationMetrics {
      * caret" requirement instead of paying that enumeration per keypress (directive §12).
      */
     lineCacheHits: number;
+    /** R1-01 (F-P42a-04) §8.1: line-box measurements that did not come from the cache, counted separately from hits. */
+    lineCacheMisses: number;
 }
 
 /** What one navigation decided: a status, one proven canonical position, and the resource line. */
@@ -562,6 +564,7 @@ export class VisualNavigator {
             traversal: 0,
             lineGroupComparisons: 0,
             lineCacheHits: 0,
+            lineCacheMisses: 0,
         };
 
         const snapshot = this.context.snapshot();
@@ -895,6 +898,10 @@ export class VisualNavigator {
 
         const range = document.createRange();
         range.selectNodeContents(block);
+        // R1 directive §8.1: a measurement that did not come from the cache is counted as a miss, whether there was no
+        // entry for this block or the entry was invalidated. Reporting hits alone let a reader mistake measurement work
+        // for cache reuse.
+        metrics.lineCacheMisses += 1;
         if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
             return { boxes: [], limit: 'maxNavigationGeometryQueries' };
         }

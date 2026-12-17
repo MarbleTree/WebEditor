@@ -220,6 +220,8 @@ export interface NavigationReport {
     lineGroupComparisons: number;
     /** P.4.2a §12: visual-line measurements answered from the navigator's one-entry line cache. */
     lineCacheHits: number;
+    /** R1-01 (F-P42a-04) §8.1: line-box measurements that had to be taken because the cache did not answer. */
+    lineCacheMisses: number;
     /** The refusal, when the status is `refused`. */
     code: PlaygroundCode | null;
     reason: string;
@@ -1441,6 +1443,7 @@ export class SelectionController {
             traversal: result.metrics.traversal,
             lineGroupComparisons: result.metrics.lineGroupComparisons,
             lineCacheHits: result.metrics.lineCacheHits,
+            lineCacheMisses: result.metrics.lineCacheMisses,
             code: result.code,
             reason: result.reason,
             limit: result.limit,

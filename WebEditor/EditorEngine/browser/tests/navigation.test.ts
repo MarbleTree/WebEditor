@@ -27,6 +27,7 @@ import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePositio
     findById, getSiblingAddresses } from '../../src/index';
 import { EditorSession, EngineModule, BridgeAffinity } from '../src/index';
 import { NAVIGATION_GESTURE, navigationGestureOf, keyIntentOf, INTENT_OWNER } from '../src/intents';
+import { DEFAULT_ALLOWANCES } from '../src/limits';
 import type { NavigationReport } from '../src/selection';
 import { SnapshotAddress } from '../../src/traversal/types';
 import type { DeleteSelectionCommand, InsertTextCommand } from '../../src/transactions/types';
@@ -2018,6 +2019,99 @@ describe('P.4.2a WP9: bounded resource accounting and measured navigation worklo
         // Navigation-only workloads must not have touched the document at any point in the table.
         expect(transactionInvocations).toBe(0);
         process.stdout.write('\n[P.4.2a WP9 measured navigation workloads]\n' + rows.join('\n') + '\n');
+    });
+
+    test('the R1 reconciled workload table for the completion record', () => {
+        // R1 directive §8.1: the P.4.2a table let a reader conflate line-box cache reuse with "no work at all". This
+        // table separates the three things that were being mixed - line-box cache hits, line-box cache misses and
+        // structural traversal steps - states the allowance each row was measured under, and adds the native write and
+        // readback work R1-05 introduced. Recorded, not asserted: §12 forbids timing-dependent pass/fail gates.
+        const rows: string[] = [];
+        const header = [
+            'workload', 'chars', 'key', 'status', 'geometryQueries', 'lineGroupComparisons', 'traversal', 'hitTests',
+            'candidates', 'bridgeConversions', 'delegatedCalls', 'lineCacheHits', 'lineCacheMisses', 'nativeWrites',
+            'nativeReadbacks', 'readbackMismatches', 'allowGeometry', 'allowCandidates', 'allowTraversal',
+            'allowGroup', 'resolutionMs', 'totalMs',
+        ];
+        rows.push(header.join('\t'));
+
+        const record = (label: string, chars: number, key: string, shift: boolean, control: boolean,
+            session: EditorSession): void => {
+            const before = session.selectionCounters();
+            const measured = measure(session, key, shift, control);
+            const after = session.selectionCounters();
+            const report = measured.report;
+            rows.push([
+                label, String(chars), key, report.status, String(report.geometryQueries),
+                String(report.lineGroupComparisons), String(report.traversal), String(report.hitTests),
+                String(report.candidates), String(report.bridgeConversions), String(report.delegatedCalls),
+                String(report.lineCacheHits), String(report.lineCacheMisses),
+                String(after.nativeWrites - before.nativeWrites),
+                String(after.nativeReadbacks - before.nativeReadbacks),
+                String(after.readbackMismatches - before.readbackMismatches),
+                String(DEFAULT_ALLOWANCES.maxNavigationGeometryQueries),
+                String(DEFAULT_ALLOWANCES.maxNavigationCandidates),
+                String(DEFAULT_ALLOWANCES.maxNavigationTraversal),
+                String(DEFAULT_ALLOWANCES.maxNavigationLineGroupComparisons),
+                measured.resolutionMs.toFixed(3), measured.totalMs.toFixed(3),
+            ].join('\t'));
+        };
+
+        // A short wrapped paragraph: 66 characters over three rendered lines.
+        const short = stage(WRAPPED, true);
+        caretAt(short.session, at(short.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 35);
+        record('short wrapped paragraph, cold Down', 66, 'ArrowDown', false, false, short.session);
+        record('short wrapped paragraph, warm Down', 66, 'ArrowDown', false, false, short.session);
+
+        // Approximately 5 000 characters of wrapped content.
+        const five = stage(flowDocument([paragraph('p1', [run(FIVE_K)])]), true);
+        caretAt(five.session, at(five.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('5 000-character wrapped paragraph, cold Down', FIVE_K.length, 'ArrowDown', false, false,
+            five.session);
+        record('5 000-character wrapped paragraph, warm Down', FIVE_K.length, 'ArrowDown', false, false,
+            five.session);
+
+        // Approximately 20 000 characters of wrapped content.
+        const twenty = stage(flowDocument([paragraph('p1', [run(TWENTY_K)])]), true);
+        caretAt(twenty.session, at(twenty.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('20 000-character wrapped paragraph, cold Down', TWENTY_K.length, 'ArrowDown', false, false,
+            twenty.session);
+        record('20 000-character wrapped paragraph, warm Down', TWENTY_K.length, 'ArrowDown', false, false,
+            twenty.session);
+
+        // Repeated warm vertical navigation in one tall paragraph: the aim is carried and the line boxes are reused.
+        const tall = stage(TALL_DOC, true);
+        caretAt(tall.session, at(tall.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        for (let press = 0; press < 6; press += 1) {
+            record('repeated warm Down ' + (press + 1), TALL.length, 'ArrowDown', false, false, tall.session);
+        }
+
+        // Shift-modified vertical navigation, which publishes a noncollapsed selection.
+        const shifted = stage(THREE, true);
+        caretAt(shifted.session, at(shifted.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        for (let press = 0; press < 3; press += 1) {
+            record('Shift+Down ' + (press + 1), 137, 'ArrowDown', true, false, shifted.session);
+        }
+
+        // Word navigation, which reads no geometry at all.
+        const words = stage(WORDS_DOC, false);
+        caretAt(words.session, at(words.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 0);
+        for (let press = 0; press < 3; press += 1) {
+            record('Ctrl+Right ' + (press + 1), 19, 'ArrowRight', false, true, words.session);
+        }
+
+        // Layout invalidation followed by navigation: the cached witness stops matching, the entry is released and
+        // re-measured, so the press after the invalidation is a miss rather than a hit.
+        const invalidated = stage(WRAPPED, true);
+        caretAt(invalidated.session, at(invalidated.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 35);
+        record('before invalidation, Down', 66, 'ArrowDown', false, false, invalidated.session);
+        relayout(invalidated.session, 200);
+        caretAt(invalidated.session, at(invalidated.session.projectedRoot()!, [0, 0, 0, 0]) as Text, 5);
+        record('after a 300px to 200px invalidation, Down', 66, 'ArrowDown', false, false,
+            invalidated.session);
+
+        expect(transactionInvocations).toBe(0);
+        process.stdout.write('\n[P.4.2a-R1 reconciled navigation workloads]\n' + rows.join('\n') + '\n');
     });
 });
 
