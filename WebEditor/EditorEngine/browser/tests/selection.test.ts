@@ -952,7 +952,10 @@ describe('WE-M1.4-P.2c WP1 projection integrity through interaction', () => {
         // the property this test exists to protect - that repeated interaction retains nothing but scalars - is unchanged.
         // P.4.2a adds one bounded scalar to the inventory: `navigationNoChanges`, the count of navigation keypresses that
         // reached a deterministic document-boundary no-change result (directive §6.3) instead of moving or refusing.
-        expect(Object.keys(counters).length).toBe(14);
+        // WE-M1.4-P.4.2a-R1 adds three more for the native publication path (F-P42a-05): `nativeWrites`, `nativeReadbacks`
+        // and `readbackMismatches`. All three are plain counters, so the property this test exists to protect - that
+        // repeated interaction retains nothing but scalars - is unchanged; only the pinned shape count moves 14 -> 17.
+        expect(Object.keys(counters).length).toBe(17);
         expect(counters.ownershipRefusals).toBe(0);
         expect(counters.unsupportedNavigation).toBe(0);
         // Read-only interaction: the canonical bytes never moved.
@@ -1187,5 +1190,376 @@ describe('WE-M1.4-P.2c-R1 selection ownership, event ownership and affinity corr
         expect(session.selectionSummary().available).toBe(false);
         expect(native().anchorNode).toBe(outside.firstChild!);
         outside.remove();
+    });
+});
+
+// ------------------------------------------------------------------ WE-M1.4-P.4.2a-R1 WP4 native publication verification
+
+describe('WE-M1.4-P.4.2a-R1 WP4: native selection restoration and publication (F-P42a-05)', () => {
+    /**
+     * Run one controller operation with the browser's own `setBaseAndExtent` replaced. This is the only deterministic way
+     * to observe the three things a real browser can do with a write whose endpoints were already validated: throw, silently
+     * do nothing, or establish endpoints other than the ones it was given. `apply` reaches the real method through the
+     * prototype so a shadow can still perform a genuine write, and the own property is removed again in `finally`, so the
+     * injection cannot leak into a later assertion - the technique the inherited R1-04 tests already use for a throwing
+     * write.
+     */
+    function withShadowedWrite(write: (selection: Selection,
+        apply: (anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) => void) => void,
+        operation: () => InteractionOutcome): InteractionOutcome {
+        const selection = native();
+        const real = (selection as unknown as {
+            setBaseAndExtent: (anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) => void;
+        }).setBaseAndExtent;
+        const apply = (anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number): void => {
+            real.call(selection, anchorNode, anchorOffset, focusNode, focusOffset);
+        };
+        (selection as unknown as { setBaseAndExtent: unknown }).setBaseAndExtent =
+            () => { write(selection, apply); };
+        try {
+            return operation();
+        } finally {
+            delete (selection as unknown as { setBaseAndExtent: unknown }).setBaseAndExtent;
+        }
+    }
+
+    /** The three things a publication must never do, measured before and after it. */
+    function untouched(session: EditorSession): { bytes: string; dom: string; projectionGeneration: number } {
+        const exported = session.exportCanonical();
+        const root = session.projectedRoot();
+        return {
+            bytes: exported.ok ? exported.text : '',
+            dom: root === null ? '' : root.outerHTML,
+            projectionGeneration: session.selectionSummary().projectionGeneration,
+        };
+    }
+
+    test('a successful restoration is proved by an independent readback before it is published', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        // The browser's selection is gone; the canonical selection is still retained against the current generations.
+        native().removeAllRanges();
+        expect(native().anchorNode).toBe(null);
+
+        const restored = session.selectionRestore();
+        expect(restored.ok).toBe(true);
+
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('published');
+        expect(summary.restoreStatus).toBe('restored');
+        expect(summary.counters.nativeWrites).toBe(1);
+        expect(summary.counters.nativeReadbacks).toBe(1);
+        expect(summary.counters.readbackMismatches).toBe(0);
+        expect(native().anchorOffset).toBe(2);
+        expect(native().focusOffset).toBe(2);
+    });
+
+    test('a native write that throws is a write-stage failure, and nothing is published from it', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        const before = untouched(session);
+
+        const refused = withShadowedWrite(() => {
+            throw new DOMException('the browser rejected the endpoints', 'IndexSizeError');
+        }, () => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostic!.code).toBe('positionUnmappable');
+        // §7.5: the reason names the stage that failed, so a write the browser refused is distinguishable from a write
+        // the browser accepted and a readback that then disproved it.
+        expect(refused.diagnostic!.reason).toContain('write:');
+        expect(refused.diagnostic!.reason).toContain('retained');
+
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('restore-failed');
+        expect(summary.restoreStatus).toBe('refused');
+        expect(summary.counters.nativeWrites).toBe(1);
+        expect(summary.counters.nativeReadbacks).toBe(0);
+        expect(summary.counters.readbackMismatches).toBe(0);
+        // The previous selection is still exactly what the browser is showing, so it survives independently (§7.4).
+        expect(summary.available).toBe(true);
+        expect(summary.anchorOffset).toBe(2);
+        expect(untouched(session)).toEqual(before);
+    });
+
+    test('a native write that silently does nothing is caught by the readback, not published', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        const before = untouched(session);
+
+        // The browser accepts the call and changes nothing. The proposed caret is offset 3; the caret in force is still
+        // offset 2, so the readback - and only the readback - can tell the difference.
+        const refused = withShadowedWrite(() => undefined,
+            () => session.selectionNavigate('ArrowRight', false));
+
+        expect(refused.ok).toBe(false);
+        expect(refused.navigationStatus).toBe('refused');
+        expect(refused.diagnostic!.code).toBe('selectionRestoreUnverified');
+        expect(refused.diagnostic!.reason).toContain('readback:');
+
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('restore-failed');
+        expect(summary.counters.nativeWrites).toBe(1);
+        expect(summary.counters.nativeReadbacks).toBe(1);
+        expect(summary.counters.readbackMismatches).toBe(1);
+        expect(summary.counters.navigations).toBe(0);
+        expect(summary.counters.navigationRefusals).toBe(1);
+        // The unverified proposal was never published: the caret is where it was, and it is still independently valid.
+        expect(summary.available).toBe(true);
+        expect(session.currentSelection()!.focus.offset).toBe(2);
+        expect(native().focusOffset).toBe(2);
+        expect(untouched(session)).toEqual(before);
+    });
+
+    test('a native write that establishes other endpoints is refused and clears the selection', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const refused = withShadowedWrite((sel, apply) => { apply(text, 0, text, 0); },
+            () => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostic!.code).toBe('selectionStale');
+        expect(refused.diagnostic!.reason).toContain('readback:');
+        expect(refused.diagnostic!.reason).toContain('selection unavailable');
+
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('restore-failed');
+        expect(summary.counters.readbackMismatches).toBe(1);
+        // The browser is no longer showing the retained selection, so it is not independently valid and is cleared rather
+        // than left published as authoritative state.
+        expect(summary.available).toBe(false);
+        expect(session.currentSelection()).toBe(null);
+        expect(native().anchorOffset).toBe(0);
+    });
+
+    test('a native write that reverses the selection direction is refused', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 1, text, 3);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        // Shift+Right asks for anchor 1 / focus 4. The browser wrote the same pair the other way round, which is a
+        // different selection: the comparison is positional, so an endpoint swap cannot verify.
+        const refused = withShadowedWrite((sel, apply) => { apply(text, 4, text, 1); },
+            () => session.selectionNavigate('ArrowRight', true));
+
+        expect(refused.ok).toBe(false);
+        expect(refused.navigationStatus).toBe('refused');
+        expect(session.selectionSummary().counters.readbackMismatches).toBe(1);
+        expect(session.selectionSummary().publicationStage).toBe('restore-failed');
+        expect(session.currentSelection()).toBe(null);
+    });
+
+    test('an equivalent DOM representation and a legitimate affinity difference both verify', () => {
+        const { session } = stage(ADJACENT);
+        const root = session.projectedRoot()!;
+        const paragraphElement = at(root, [0, 0]);
+        const firstText = at(root, [0, 0, 0, 0]);
+        native().setBaseAndExtent(firstText, 2, firstText, 2);
+        const captured = session.selectionCapture();
+        expect(captured.ok).toBe(true);
+        expect(captured.selection!.anchor.offset).toBe(2);
+        // The end of a nonempty container is upstream (R1-05), so the caret the user had is spelled with upstream affinity.
+        expect(captured.selection!.anchor.affinity).toBe('upstream');
+
+        native().removeAllRanges();
+
+        // The browser writes the same caret at the paragraph's interior boundary instead of inside the run. `affinityFor`
+        // names that boundary downstream, so the read-back position carries a different affinity from the retained one while
+        // naming the same container and the same offset. Container and offset are the caret's identity, so this verifies
+        // (§7.3); the published affinity stays the one the proposal carried, because verification does not re-derive it.
+        const verified = withShadowedWrite((sel, apply) => { apply(paragraphElement, 1, paragraphElement, 1); },
+            () => session.selectionRestore());
+
+        expect(verified.ok).toBe(true);
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('published');
+        expect(summary.counters.readbackMismatches).toBe(0);
+        expect(summary.anchorOffset).toBe(2);
+        expect(summary.focusOffset).toBe(2);
+        expect(summary.anchorAffinity).toBe('upstream');
+        expect(native().anchorNode).toBe(paragraphElement);
+        expect(native().anchorOffset).toBe(1);
+    });
+
+    test('a different block at the same offset is not accepted as equivalent', () => {
+        const { session } = stage(TWO);
+        const root = session.projectedRoot()!;
+        const first = at(root, [0, 0, 0, 0]);
+        const second = at(root, [0, 1, 0, 0]);
+        native().setBaseAndExtent(first, 0, first, 0);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        // Both endpoints are offset 0 and both are inside the projection; only the container differs. Offset alone is
+        // never treated as a caret identity, so a genuinely different position cannot verify as the intended one.
+        const refused = withShadowedWrite((sel, apply) => { apply(second, 0, second, 0); },
+            () => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        expect(session.selectionSummary().counters.readbackMismatches).toBe(1);
+        expect(session.currentSelection()).toBe(null);
+    });
+
+    test('a read-back endpoint outside the projection is refused by the ownership gate', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const outside = document.createElement('p');
+        outside.textContent = 'elsewhere on the page';
+        document.body.appendChild(outside);
+
+        const refused = withShadowedWrite((sel, apply) => {
+            apply(outside.firstChild!, 1, outside.firstChild!, 1);
+        }, () => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('restore-failed');
+        expect(refused.diagnostic!.reason).toContain('not inside the projection');
+        expect(summary.counters.nativeReadbacks).toBe(1);
+        // The bridge was never asked to convert an endpoint it does not own, but the readback still failed and is counted.
+        expect(summary.counters.readbackMismatches).toBe(1);
+        expect(summary.available).toBe(false);
+        outside.remove();
+    });
+
+    test('a refused publication leaves the document, the projection and the transaction count untouched', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const before = untouched(session);
+        const summaryBefore = session.selectionSummary();
+        const restoresBefore = summaryBefore.counters.restores;
+        const navigationsBefore = summaryBefore.counters.navigations;
+
+        for (const _attempt of [0, 1, 2]) {
+            expect(withShadowedWrite(() => undefined,
+                () => session.selectionNavigate('ArrowRight', false)).ok).toBe(false);
+        }
+
+        const after = session.selectionSummary();
+        // §7.4: no unbounded restoration retries - each attempt is one write and one readback, and nothing accumulates.
+        expect(after.counters.nativeWrites).toBe(3);
+        expect(after.counters.nativeReadbacks).toBe(3);
+        expect(after.counters.readbackMismatches).toBe(3);
+        expect(after.counters.restores).toBe(restoresBefore);
+        expect(after.counters.navigations).toBe(navigationsBefore);
+        expect(untouched(session)).toEqual(before);
+    });
+
+    test('a delayed self-generated event after a published navigation neither recaptures nor recovers', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 2, text, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+        expect(session.selectionRestore().ok).toBe(true);
+
+        const before = session.selectionCounters();
+        const publishedStage = session.selectionSummary().publicationStage;
+
+        // The write this controller made may deliver its event late, and the browser may deliver it more than once.
+        for (let index = 0; index < 3; index += 1) {
+            document.dispatchEvent(new Event('selectionchange'));
+        }
+
+        const after = session.selectionCounters();
+        expect(after.selfEvents).toBe(before.selfEvents + 1);
+        // The token covers the write this controller made; the events after it are re-read from the live DOM, and re-reading
+        // the same caret is idempotent - it cannot restore, recover or move anything.
+        expect(after.captures).toBe(before.captures + 2);
+        expect(after.restores).toBe(before.restores);
+        expect(after.recoveries).toBe(0);
+        expect(session.selectionSummary().publicationStage).toBe(publishedStage);
+        expect(session.selectionSummary().focusOffset).toBe(2);
+    });
+
+    test('a refused Shift navigation keeps the anchor the user had', () => {
+        const { session } = stage(HELLO);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 1, text, 3);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const refused = withShadowedWrite(() => undefined, () => session.selectionNavigate('ArrowRight', true));
+        expect(refused.ok).toBe(false);
+
+        const summary = session.selectionSummary();
+        expect(summary.available).toBe(true);
+        expect(summary.anchorOffset).toBe(1);
+        expect(summary.focusOffset).toBe(3);
+        expect(summary.direction).toBe('forward');
+        expect(summary.collapsed).toBe(false);
+        expect(native().anchorOffset).toBe(1);
+        expect(native().focusOffset).toBe(3);
+    });
+
+    test('typing, deletion and formatting act on the caret a verified navigation established', () => {
+        const { session } = stage(HELLO);
+        expect(session.setEditing(true)).toBe(true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]);
+        native().setBaseAndExtent(text, 0, text, 0);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const moved = session.selectionNavigate('ArrowRight', false);
+        expect(moved.ok).toBe(true);
+        expect(session.selectionSummary().publicationStage).toBe('published');
+        expect(session.currentSelection()!.focus.offset).toBe(1);
+        expect(native().focusOffset).toBe(1);
+
+        // Typing at the caret the navigation just verified.
+        const typed = session.transact({
+            commands: [{ kind: 'insertText', container: containerOf(session, 0), offset: 1,
+                affinity: 'downstream', text: 'Z' }],
+            gesture: 'type',
+            selection: session.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(typed.ok).toBe(true);
+        expect(typed.status).toBe('applied');
+        expect(session.selectionSummary().publicationStage).toBe('published');
+        expect(session.currentSelection()!.focus.offset).toBe(2);
+        let exported = session.exportCanonical();
+        expect(exported.ok).toBe(true);
+        expect(exported.text).toContain('HZello');
+
+        // Deletion over the range the caret now selects.
+        const deleted = session.transact({
+            commands: [{ kind: 'deleteSelection', selection: {
+                anchor: { container: containerOf(session, 0), offset: 1, affinity: 'downstream' },
+                focus: { container: containerOf(session, 0), offset: 2, affinity: 'downstream' },
+            } }],
+            gesture: 'delete-selection',
+            selection: session.currentSelection()!,
+            origin: 'intent',
+        });
+        expect(deleted.ok).toBe(true);
+        exported = session.exportCanonical();
+        expect(exported.ok).toBe(true);
+        expect(exported.text).toContain('Hello');
+        expect(exported.text).not.toContain('Z');
+
+        // Formatting over a selection a Shift navigation made from that caret.
+        expect(session.selectionNavigate('ArrowRight', true).ok).toBe(true);
+        expect(session.selectionSummary().collapsed).toBe(false);
+        const marked = session.toggleMark('bold');
+        expect(marked.ok).toBe(true);
+        exported = session.exportCanonical();
+        expect(exported.ok).toBe(true);
+        expect(exported.text).toContain('bold');
+        expect(session.selectionSummary().publicationStage).toBe('published');
+        expect(session.selectionSummary().collapsed).toBe(false);
     });
 });

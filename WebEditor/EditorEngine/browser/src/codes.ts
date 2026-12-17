@@ -130,6 +130,13 @@ export const PLAYGROUND_CODES = [
     // eligible caret on it: here no source line was found at all, and answering that by picking the block's first or
     // last line would move the caret to a place the user was not looking at.
     'navigationSourceLineUnavailable',
+    // WE-M1.4-P.4.2a-R1 (F-P42a-05): the browser was asked for a validated selection pair and the write did not throw,
+    // but reading the native selection back shows endpoints that do not name the intended selection. The proposed
+    // selection is therefore not published as authoritative. It is distinct from `positionUnmappable`, which says the
+    // browser refused the write outright: here the write appeared to succeed and only the independent readback proves
+    // otherwise. Compatibility: a host that only reads `ok` sees the same refusal it always did; a host that switches on
+    // the code gains a third restoration-failure name alongside `positionUnmappable` and `selectionStale`.
+    'selectionRestoreUnverified',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

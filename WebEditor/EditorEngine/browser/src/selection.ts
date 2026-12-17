@@ -102,6 +102,12 @@ export interface SelectionCounters {
     ownershipRefusals: number;
     /** P.3 F-P3-02: navigation keys owned, cancelled and diagnosed inside the editing context. */
     unsupportedNavigation: number;
+    /** R1-04 (F-P42a-05): native selection writes this controller attempted. */
+    nativeWrites: number;
+    /** R1-04: independent native selection reads performed after a write, before any canonical state was published. */
+    nativeReadbacks: number;
+    /** R1-04: writes whose readback did not confirm the intended selection, so nothing was published from them. */
+    readbackMismatches: number;
 }
 
 /** The bounded selection inspector record (WP6). Scalars and engine addresses only - never DOM nodes or snapshots. */
@@ -143,6 +149,8 @@ export interface SelectionSummary {
     /** P.4.2a: the most recent navigation, or null when no navigation has been attempted. */
     navigation: NavigationReport | null;
     counters: SelectionCounters;
+    /** R1-04 (F-P42a-05) §7.5: how far the last publication attempt got - see `publicationStage` on the controller. */
+    publicationStage: string;
 }
 
 /** A refusal, in the bridge's vocabulary, qualified by the endpoint and operation that failed (WP6). */
@@ -317,6 +325,31 @@ interface NativeEndpoints {
 }
 
 /**
+ * R1-04 (F-P42a-05): the result of a native write and its independent readback.
+ *
+ * `stage` names where the attempt stopped, which is what directive §7.5 asks the diagnostics to distinguish: a resolved
+ * and validated candidate is not a written selection, and a written selection is not a published one. A success carries
+ * the endpoints the browser was proved to be showing, so the caller publishes from the verified pair rather than from the
+ * pair it requested.
+ */
+type NativePublication = {
+    ok: true;
+    stage: 'readback';
+    anchor: BridgeCoordinate;
+    focus: BridgeCoordinate;
+    steps: number;
+    delegatedCalls: number;
+} | {
+    ok: false;
+    stage: 'ownership' | 'write' | 'readback';
+    reason: string;
+    /** The bridge's own refusal, when a read-back endpoint could not be mapped. */
+    refusal: BridgeRefusal | null;
+    steps: number;
+    delegatedCalls: number;
+};
+
+/**
  * F-P3-01: the result of the ownership gate an editing or keyboard intent must pass before an event is intercepted.
  *
  * The inherited `ownsCaret()` answered true on a retained canonical selection alone, which let a keyboard event mutate
@@ -394,6 +427,16 @@ export class SelectionController {
     /** The most recent navigation report, bounded to one slot (directive §14). */
     private lastNavigation: NavigationReport | null = null;
 
+    /**
+     * R1-04 (F-P42a-05) §7.5: how far the last selection publication actually got.
+     *
+     * `candidate` means a pair was resolved, `validated` that the bridge accepted both endpoints, `written` that the
+     * browser was asked for them without throwing, `readback` that the native selection was independently read, and
+     * `published` only that the readback confirmed the intended selection and the canonical state was therefore made
+     * authoritative. `restore-failed` names a restoration that stopped before publication.
+     */
+    private publicationStage = '';
+
     /** P.3 F-P3-02: set by the session when the projection becomes a controlled editing host. */
     private inEditingContext = false;
 
@@ -402,6 +445,7 @@ export class SelectionController {
         captures: 0, captureRefusals: 0, restores: 0, restoreRefusals: 0,
         navigations: 0, navigationRefusals: 0, navigationNoChanges: 0, recoveries: 0,
         ownershipRefusals: 0, unsupportedNavigation: 0,
+        nativeWrites: 0, nativeReadbacks: 0, readbackMismatches: 0,
     };
 
     /**
@@ -792,6 +836,158 @@ export class SelectionController {
         return { container: coordinate.container, offset: coordinate.logicalOffset, affinity: coordinate.affinity };
     }
 
+    /**
+     * R1-04 (F-P42a-05): write a validated pair to the browser and prove the browser established it.
+     *
+     * Steps 3 to 7 of the sequence the R1 directive §7.2 requires. Validating the proposed endpoints and mapping them
+     * through the bridge - steps 1 and 2, done by the caller - says what this layer *asked for*; it says nothing about
+     * what the browser did. A native write can throw, do nothing at all, or land on endpoints other than the ones it was
+     * given, and publishing the proposed selection in any of those cases would make an unverified proposal authoritative.
+     * So the current ownership, integrity and generation conditions are confirmed again immediately before the write, the
+     * native selection is then read back independently of the write, both read endpoints are re-mapped through the bridge,
+     * and only a readback that names the intended selection lets the caller publish.
+     *
+     * The equivalence policy (§7.3) is deliberately narrower than an affinity-insensitive comparison and deliberately
+     * wider than `sameEndpoints`. Container and offset are the caret's identity, so a legitimate alternative DOM
+     * representation of the same logical position, and the bridge's own affinity choice at a soft-wrap boundary, both
+     * verify - which is what the accepted P.3 restoration contract requires. Affinity is not compared, because the
+     * browser reports the caret at a DOM boundary and the bridge is free to name either affinity for it. Container and
+     * offset *are* compared, and they are compared positionally - read anchor against proposed anchor, read focus
+     * against proposed focus - so a reversed selection direction and a genuinely different visual-line position are both
+     * refused rather than waved away. A different visual line inside a wrapped paragraph has a different logical offset,
+     * so it cannot pass. The dispatcher's exact comparison of a request's claimed selection (`sameEndpoints`) is
+     * untouched: this looser rule belongs to restoration verification only.
+     */
+    private writeAndVerify(authority: { snapshotGeneration: number; projectionGeneration: number },
+        proposed: CanonicalSelection, anchorDom: BridgeCoordinate, focusDom: BridgeCoordinate): NativePublication {
+        // Step 3: ownership, projection integrity and generations, re-confirmed rather than assumed from the moment the
+        // endpoints were resolved. A pair resolved against a projection that has since been superseded is never written.
+        const current = this.authority();
+        if (current === null
+            || current.snapshotGeneration !== authority.snapshotGeneration
+            || current.projectionGeneration !== authority.projectionGeneration) {
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'ownership', refusal: null, steps: 0, delegatedCalls: 0,
+                reason: 'the generations the endpoints were resolved against are no longer current' };
+        }
+        if (this.context.ownershipOf(anchorDom.node) !== 'owned'
+            || this.context.ownershipOf(focusDom.node) !== 'owned') {
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'ownership', refusal: null, steps: 0, delegatedCalls: 0,
+                reason: 'a resolved endpoint no longer belongs to the projection in force' };
+        }
+
+        // Step 4: the write itself.
+        const view = this.document?.defaultView ?? null;
+        const native = view === null ? null : view.getSelection();
+        if (native === null) {
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'write', refusal: null, steps: 0, delegatedCalls: 0,
+                reason: 'the projection document exposes no selection to write into' };
+        }
+        this.counters.nativeWrites += 1;
+        try {
+            // R1-04: `setBaseAndExtent` after both endpoints are validated; no unconditional `removeAllRanges`. The
+            // base/extent order is the anchor/focus order, so the direction the user had is the direction the browser
+            // is left with (directive §10.3).
+            native.setBaseAndExtent(anchorDom.node, anchorDom.domOffset, focusDom.node, focusDom.domOffset);
+        } catch {
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'write', refusal: null, steps: 0, delegatedCalls: 0,
+                reason: 'the browser threw when the validated endpoints were written' };
+        }
+        this.publicationStage = 'written';
+
+        // Step 5: the native selection is read back independently of the write. A write that silently did nothing is
+        // caught here rather than assumed to have succeeded.
+        this.counters.nativeReadbacks += 1;
+        const read = this.readNative();
+        if (read === null) {
+            this.counters.readbackMismatches += 1;
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'readback', refusal: null, steps: 0, delegatedCalls: 0,
+                reason: 'the browser reports no selection endpoints after the write' };
+        }
+        if (this.context.ownershipOf(read.anchorNode) !== 'owned'
+            || this.context.ownershipOf(read.focusNode) !== 'owned') {
+            this.counters.readbackMismatches += 1;
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'readback', refusal: null, steps: 0, delegatedCalls: 0,
+                reason: 'a read-back endpoint is not inside the projection in force' };
+        }
+
+        // Step 6: both read endpoints are validated through the bridge, on the bridge's own terms.
+        const readAnchor = this.context.mapDomPosition(read.anchorNode, read.anchorOffset,
+            this.affinityFor(read.anchorNode, read.anchorOffset));
+        if (!readAnchor.ok) {
+            this.counters.readbackMismatches += 1;
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'readback', refusal: readAnchor, steps: readAnchor.steps,
+                delegatedCalls: readAnchor.delegatedCalls,
+                reason: 'the read-back anchor is not addressable in the projection' };
+        }
+        const readFocus = this.context.mapDomPosition(read.focusNode, read.focusOffset,
+            this.affinityFor(read.focusNode, read.focusOffset));
+        if (!readFocus.ok) {
+            this.counters.readbackMismatches += 1;
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'readback', refusal: readFocus,
+                steps: readAnchor.steps + readFocus.steps,
+                delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls,
+                reason: 'the read-back focus is not addressable in the projection' };
+        }
+
+        // Step 7: the read-back pair must name the selection that was asked for, endpoint by endpoint.
+        if (!sameCaretPosition(this.positionOf(readAnchor), proposed.anchor)
+            || !sameCaretPosition(this.positionOf(readFocus), proposed.focus)) {
+            this.counters.readbackMismatches += 1;
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'readback', refusal: null,
+                steps: readAnchor.steps + readFocus.steps,
+                delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls,
+                reason: 'the browser established endpoints other than the intended selection' };
+        }
+
+        // Step 8 belongs to the caller: only now may the canonical selection be made authoritative.
+        this.publicationStage = 'readback';
+        return { ok: true, stage: 'readback', anchor: readAnchor, focus: readFocus,
+            steps: readAnchor.steps + readFocus.steps,
+            delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls };
+    }
+
+    /**
+     * R1-04 (F-P42a-05) §7.4: the typed failure for a publication that never reached `published`.
+     *
+     * The code distinguishes the three cases a host can act on differently: nothing valid is left at all, the browser
+     * refused the write outright, or the write appeared to succeed and only the independent readback proves it did not. The
+     * stage is carried in the reason so a resolved candidate, a write and a readback remain distinguishable (§7.5), and the
+     * bridge's own bounds are carried through when a read-back endpoint was the thing that could not be mapped.
+     */
+    private failRestoration(operation: string, written: { stage: string; reason: string; refusal: BridgeRefusal | null; },
+        steps: number, calls: number, retained: boolean): InteractionOutcome {
+        const code: PlaygroundCode = retained
+            ? (written.stage === 'readback' ? 'selectionRestoreUnverified' : 'positionUnmappable')
+            : 'selectionStale';
+        const refusal = written.refusal;
+        this.last = {
+            code,
+            reason: written.stage + ': ' + written.reason + '; '
+                + (retained ? 'the previous selection remains valid and is retained'
+                    : 'no valid selection remains: selection unavailable'),
+            endpoint: 'both',
+            operation,
+            steps,
+            delegatedCalls: calls,
+            limit: refusal === null ? null : refusal.limit,
+            counted: refusal === null ? null : refusal.counted,
+            lowerBound: refusal === null ? null : refusal.lowerBound,
+            upperBound: refusal === null ? null : refusal.upperBound,
+            boundScale: refusal === null ? null : refusal.boundScale,
+        };
+        this.recordWork(steps, calls);
+        return { ok: false, selection: null, diagnostic: this.last };
+    }
+
     // ------------------------------------------------------------- WP4 restoration
 
     /**
@@ -833,30 +1029,41 @@ export class SelectionController {
             this.clearActiveSelection();
             return this.fail('restore', 'both', 'staleNode', 'the projection document exposes no selection to restore into');
         }
-        try {
-            // R1-04: both endpoints are validated before the write, and `setBaseAndExtent` replaces the browser's selection
-            // outright, so `removeAllRanges` is not called first: a restoration the browser rejects must not leave the page
-            // with no selection at all.
-            native.setBaseAndExtent(anchor.node, anchor.domOffset, focus.node, focus.domOffset);
-        } catch {
-            // R1-04: the resulting native selection is verified before any canonical state is published. The previous
-            // selection is retained only while it is still valid; otherwise the controller publishes that no selection is
-            // available, with a typed diagnostic.
+        // R1-04 (F-P42a-05) steps 3-7: the write and its independent readback. The mapped pair says what this layer asked
+        // for; only the readback says the browser established it, and only then is the canonical selection made authoritative.
+        const authority = this.authority();
+        if (authority === null) {
             this.restoreStatus = 'refused';
             this.counters.restoreRefusals += 1;
-            if (!this.retainPreviousSelection()) {
-                return this.fail('restore', 'both', 'selectionStale',
-                    'the browser rejected the mapped endpoints and no valid selection remains: selection unavailable',
-                    anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
-            }
-            return this.fail('restore', 'both', 'positionUnmappable',
-                'the browser rejected the mapped endpoints; the previous selection remains valid and is retained',
-                anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
+            this.clearActiveSelection();
+            return this.fail('restore', 'both', 'projectionStale',
+                'there is no projection in force to restore a selection into');
         }
-        this.writeToken(anchor, focus);
+        const written = this.writeAndVerify(authority, selection, anchor, focus);
+        if (!written.ok) {
+            // §7.4: the unverified proposal is never published. The previous selection survives only while it is
+            // independently valid; otherwise the authoritative selection is cleared and the navigation state is released with
+            // it. The canonical document and the projection are untouched, no transaction is started, and no retry is
+            // attempted.
+            this.restoreStatus = 'refused';
+            this.counters.restoreRefusals += 1;
+            const retained = this.retainPreviousSelection();
+            if (!retained) {
+                this.clearActiveSelection();
+            }
+            return this.failRestoration('restore', written,
+                anchor.steps + focus.steps + written.steps,
+                anchor.delegatedCalls + focus.delegatedCalls + written.delegatedCalls, retained);
+        }
+        // The token records the endpoints the browser was *proved* to be showing rather than the ones that were requested, so
+        // the `selectionchange` this write causes is recognised as this controller's own even where the browser normalised
+        // the DOM representation of the same logical position.
+        this.writeToken(written.anchor, written.focus);
         this.restoreStatus = 'restored';
-        // Both endpoints were mapped through the bridge; the engine itself is not consulted by a restore.
-        this.recordWork(anchor.steps + focus.steps, anchor.delegatedCalls + focus.delegatedCalls);
+        this.publicationStage = 'published';
+        // Both endpoints were mapped through the bridge, and both read endpoints were mapped again to verify the write.
+        this.recordWork(anchor.steps + focus.steps + written.steps,
+            anchor.delegatedCalls + focus.delegatedCalls + written.delegatedCalls);
         this.last = null;
         this.counters.restores += 1;
         return { ok: true, selection, diagnostic: null };
@@ -942,35 +1149,6 @@ export class SelectionController {
                     'the projection document exposes no selection to restore into').diagnostic,
             };
         }
-        try {
-            // R1-04: both endpoints are validated before the write, and `setBaseAndExtent` replaces the browser's
-            // selection outright, so `removeAllRanges` is not called first.
-            native.setBaseAndExtent(anchorDom.node, anchorDom.domOffset, focusDom.node, focusDom.domOffset);
-        } catch {
-            this.counters.restoreRefusals += 1;
-            // R1-04: the native selection the browser is left with is verified before canonical state is published, and
-            // the previous selection survives only while it is still valid.
-            if (!this.retainPreviousSelection()) {
-                return {
-                    ok: false,
-                    status: 'refused',
-                    selection: null,
-                    diagnostic: this.fail('restore', 'both', 'selectionStale',
-                        'the browser rejected the mapped endpoints and no valid selection remains: selection unavailable',
-                        anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls).diagnostic,
-                };
-            }
-            return {
-                ok: false,
-                status: 'refused',
-                selection: null,
-                diagnostic: this.fail('restore', 'both', 'positionUnmappable',
-                    'the browser rejected the mapped endpoints; the previous selection remains valid and is retained',
-                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls).diagnostic,
-            };
-        }
-
-        this.writeToken(anchorDom, focusDom);
         const next: CanonicalSelection = {
             snapshotGeneration: authority.snapshotGeneration,
             projectionGeneration: authority.projectionGeneration,
@@ -979,12 +1157,32 @@ export class SelectionController {
             direction: created.direction,
             collapsed: created.collapsed,
         };
+
+        // R1-04 (F-P42a-05) steps 3-7, shared with `restore` and `publishNavigation`: the write is proved by an independent
+        // readback before the post-transaction selection becomes authoritative.
+        const written = this.writeAndVerify(authority, next, anchorDom, focusDom);
+        if (!written.ok) {
+            this.counters.restoreRefusals += 1;
+            const retained = this.retainPreviousSelection();
+            if (!retained) {
+                this.clearActiveSelection();
+            }
+            const diagnostic = this.failRestoration('restore', written,
+                anchorDom.steps + focusDom.steps + written.steps,
+                anchorDom.delegatedCalls + focusDom.delegatedCalls + 1 + written.delegatedCalls, retained).diagnostic;
+            return { ok: false, status: 'refused', selection: null, diagnostic };
+        }
+
+        // The token records the endpoints the browser was proved to be showing; see `restore`.
+        this.writeToken(written.anchor, written.focus);
         this.current = next;
         this.captureStatus = 'captured';
         this.restoreStatus = 'restored';
-        // Both endpoints were mapped through the bridge; the engine call that made the pair is counted with them.
-        this.recordWork(anchorDom.steps + focusDom.steps,
-            anchorDom.delegatedCalls + focusDom.delegatedCalls + 1);
+        this.publicationStage = 'published';
+        // Both endpoints were mapped through the bridge, the engine call that made the pair is counted with them, and both
+        // read endpoints were mapped again to verify the write.
+        this.recordWork(anchorDom.steps + focusDom.steps + written.steps,
+            anchorDom.delegatedCalls + focusDom.delegatedCalls + 1 + written.delegatedCalls);
         this.last = null;
         this.counters.restores += 1;
         return { ok: true, status: 'restored', selection: next, diagnostic: null };
@@ -1167,40 +1365,47 @@ export class SelectionController {
             return this.refusedNavigation(this.fail('navigate', 'both', 'staleNode',
                 'the projection document exposes no selection to write the caret into'));
         }
-        try {
-            // R1-04: `setBaseAndExtent` after both endpoints are validated; no unconditional `removeAllRanges`. The
-            // base/extent order is the anchor/focus order, so the direction the user had is the direction the browser
-            // is left with (directive §10.3).
-            native.setBaseAndExtent(anchorDom.node, anchorDom.domOffset, focusDom.node, focusDom.domOffset);
-        } catch {
+        this.publicationStage = 'validated';
+        // R1-04 (F-P42a-05) steps 3-7: the write is proved by an independent readback before the navigated selection
+        // becomes authoritative, so a browser that ignores or rewrites the endpoints cannot leave the editor believing
+        // the caret moved.
+        const written = this.writeAndVerify(authority, next, anchorDom, focusDom);
+        if (!written.ok) {
             this.counters.navigationRefusals += 1;
-            // R1-04: verify the native selection the browser is left with before publishing canonical state.
-            if (!this.retainPreviousSelection()) {
-                return this.refusedNavigation(this.fail('navigate', 'both', 'selectionStale',
-                    'the browser rejected the navigated endpoints and no valid selection remains: selection unavailable',
-                    anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls));
+            // R1-04: the previous selection survives only while it is independently valid, and no document transaction is
+            // started by a refused navigation (directive §7.4).
+            const retained = this.retainPreviousSelection();
+            if (!retained) {
+                this.clearActiveSelection();
             }
-            return this.refusedNavigation(this.fail('navigate', 'both', 'positionUnmappable',
-                'the browser rejected the navigated endpoints; the previous selection remains valid and is retained',
-                anchorDom.steps + focusDom.steps, anchorDom.delegatedCalls + focusDom.delegatedCalls));
+            const failure = this.failRestoration('navigate', written,
+                anchorDom.steps + focusDom.steps + written.steps,
+                anchorDom.delegatedCalls + focusDom.delegatedCalls + this.moveEngineCalls + 1 + written.delegatedCalls,
+                retained);
+            return this.refusedNavigation(failure);
         }
-        this.writeToken(anchorDom, focusDom);
+
+        // The token records the endpoints the browser was proved to be showing, so the `selectionchange` this write causes
+        // is recognised as self-generated even where the browser normalised the DOM representation.
+        this.writeToken(written.anchor, written.focus);
         this.current = next;
         this.restoreStatus = 'restored';
+        this.publicationStage = 'published';
         // P.4.2a directive §11: the caret this navigation just established is the caret the user is looking at. The
         // scroll runs only after both the canonical and the native selection are written and verified, and its outcome
         // cannot change the navigation's - a skipped scroll is never a failed navigation.
         const scroll = this.navigator === null
             ? { status: 'no-navigator', queries: 0 }
-            : this.navigator.ensureCaretVisible(focusDom.node, focusDom.domOffset);
+            : this.navigator.ensureCaretVisible(written.focus.node, written.focus.domOffset);
         if (this.lastNavigation !== null) {
             this.lastNavigation.scrollStatus = scroll.status;
             this.lastNavigation.scrollQueries = scroll.queries;
         }
-        // The cursor work is the engine's own: the collapse and move calls, the pair the engine was asked to create, and
-        // the two conversions that mapped the result back onto the projection.
-        this.recordWork(anchorDom.steps + focusDom.steps,
-            anchorDom.delegatedCalls + focusDom.delegatedCalls + this.moveEngineCalls + 1);
+        // The cursor work is the engine's own: the collapse and move calls, the pair the engine was asked to create, the
+        // two conversions that mapped the result onto the projection, and the two that mapped the readback back to
+        // canonical positions to verify it.
+        this.recordWork(anchorDom.steps + focusDom.steps + written.steps,
+            anchorDom.delegatedCalls + focusDom.delegatedCalls + this.moveEngineCalls + 1 + written.delegatedCalls);
         this.last = null;
         this.counters.navigations += 1;
         return { ok: true, selection: next, diagnostic: null, navigationStatus: NAVIGATION_STATUS.moved };
@@ -1684,6 +1889,9 @@ export class SelectionController {
             boundScale: diagnostic === null ? null : diagnostic.boundScale,
             navigation: this.lastNavigation,
             counters: { ...this.counters },
+            // R1-04 (F-P42a-05) §7.5: the furthest stage the last publication attempt reached. A resolved candidate is
+            // not a published result, so the stage is reported separately from the counters.
+            publicationStage: this.publicationStage,
         };
     }
 
