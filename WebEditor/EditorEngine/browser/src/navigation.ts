@@ -1098,42 +1098,47 @@ export class VisualNavigator {
      * boundary, so it is not admitted by this step.
      */
     private acceptDestination(found: BridgeCoordinate, line: LineBox, block: HTMLElement,
-        metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean } {
+        metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean;
+        limit: NavigationLimitKey | null; } {
         if (this.flowBlockOf(found.node) !== block) {
-            return { coordinate: null, exhausted: false };
+            return { coordinate: null, exhausted: false, limit: null };
         }
         const box = this.caretBox(found.node, found.domOffset, found.affinity, metrics);
         if (box === null) {
             return { coordinate: null,
-                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries };
+                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries,
+                limit: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries
+                    ? 'maxNavigationGeometryQueries' : null };
         }
         if (this.onLineBand(box, line)) {
-            return { coordinate: found, exhausted: false };
+            return { coordinate: found, exhausted: false, limit: null };
         }
         if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
-            return { coordinate: null, exhausted: true };
+            return { coordinate: null, exhausted: true, limit: 'maxNavigationCandidates' };
         }
         const other = found.affinity === AFFINITY.upstream ? AFFINITY.downstream : AFFINITY.upstream;
         const alternate = this.caretAtDom(found.node, found.domOffset, other, metrics);
         if (alternate.exhausted) {
-            return { coordinate: null, exhausted: true };
+            return { coordinate: null, exhausted: true, limit: 'maxNavigationCandidates' };
         }
         // Only the same DOM boundary spelled the other way is considered. A conversion that resolves somewhere else is
         // a different caret, and a different caret on a different line is exactly the defect this check exists to stop.
         if (alternate.coordinate === null || alternate.coordinate.node !== found.node
             || alternate.coordinate.domOffset !== found.domOffset) {
-            return { coordinate: null, exhausted: false };
+            return { coordinate: null, exhausted: false, limit: null };
         }
         const alternateBox = this.caretBox(alternate.coordinate.node, alternate.coordinate.domOffset,
             alternate.coordinate.affinity, metrics);
         if (alternateBox === null) {
             return { coordinate: null,
-                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries };
+                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries,
+                limit: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries
+                    ? 'maxNavigationGeometryQueries' : null };
         }
         if (!this.onLineBand(alternateBox, line)) {
-            return { coordinate: null, exhausted: false };
+            return { coordinate: null, exhausted: false, limit: null };
         }
-        return { coordinate: alternate.coordinate, exhausted: false };
+        return { coordinate: alternate.coordinate, exhausted: false, limit: null };
     }
 
     /** Whether a caret box's own vertical centre falls inside one visual line's band. */
@@ -1245,7 +1250,7 @@ export class VisualNavigator {
 
         const found = this.caretOnLine(target, aim.x, origin, currentBlock, metrics);
         if (found.exhausted) {
-            return this.exhausted('maxNavigationCandidates', metrics);
+            return this.exhausted(found.limit ?? 'maxNavigationCandidates', metrics);
         }
         if (found.coordinate === null) {
             return this.refuse('navigationLineUnavailable', 'the target visual line exposes no caret destination that '
@@ -1284,6 +1289,7 @@ export class VisualNavigator {
         coordinate: BridgeCoordinate | null;
         x: number;
         exhausted: boolean;
+        limit: NavigationLimitKey | null;
     } {
         const y = line.top + (line.bottom - line.top) / 2;
         const aim = Math.min(Math.max(origin.left + preferredX, line.left + GEOMETRY_TOLERANCE),
@@ -1293,25 +1299,25 @@ export class VisualNavigator {
         const xs = [aim, line.left + GEOMETRY_TOLERANCE, line.right - GEOMETRY_TOLERANCE, aim - 2, aim + 2];
         for (const x of xs) {
             if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
-                return { coordinate: null, x, exhausted: true };
+                return { coordinate: null, x, exhausted: true, limit: 'maxNavigationCandidates' };
             }
             const found = this.caretAtPoint(x, y, AFFINITY.downstream, metrics);
             if (found.exhausted) {
-                return { coordinate: null, x, exhausted: true };
+                return { coordinate: null, x, exhausted: true, limit: 'maxNavigationCandidates' };
             }
             if (!found.ok || found.coordinate === null) {
                 continue;
             }
             const accepted = this.acceptDestination(found.coordinate, line, block, metrics);
             if (accepted.exhausted) {
-                return { coordinate: null, x, exhausted: true };
+                return { coordinate: null, x, exhausted: true, limit: accepted.limit };
             }
             if (accepted.coordinate === null) {
                 continue;
             }
-            return { coordinate: accepted.coordinate, x, exhausted: false };
+            return { coordinate: accepted.coordinate, x, exhausted: false, limit: null };
         }
-        return { coordinate: null, x: 0, exhausted: false };
+        return { coordinate: null, x: 0, exhausted: false, limit: null };
     }
 
     /**
@@ -1451,14 +1457,17 @@ export class VisualNavigator {
 
         let found: BridgeCoordinate | null = null;
         let exhausted = false;
+        let limit: NavigationLimitKey | null = null;
         for (const candidate of alternatives) {
             if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
                 exhausted = true;
+                limit = 'maxNavigationCandidates';
                 break;
             }
             const probe = this.caretAtPoint(candidate, y, affinityFirst, metrics);
             if (probe.exhausted) {
                 exhausted = true;
+                limit = 'maxNavigationCandidates';
                 break;
             }
             if (!probe.ok || probe.coordinate === null) {
@@ -1470,6 +1479,7 @@ export class VisualNavigator {
             const accepted = this.acceptDestination(probe.coordinate, line, block, metrics);
             if (accepted.exhausted) {
                 exhausted = true;
+                limit = accepted.limit;
                 break;
             }
             if (accepted.coordinate === null) {
@@ -1479,7 +1489,7 @@ export class VisualNavigator {
             break;
         }
         if (exhausted) {
-            return this.exhausted('maxNavigationCandidates', metrics);
+            return this.exhausted(limit ?? 'maxNavigationCandidates', metrics);
         }
         if (found === null) {
             return this.refuse('navigationLineUnavailable', 'the current visual line exposes no caret destination that '
@@ -1541,8 +1551,9 @@ export class VisualNavigator {
         const segmentation = this.wordSegments(model.text, metrics);
         if (segmentation.exhausted) {
             // R1 directive §6.4: running out of word-traversal allowance is a resource condition, not a statement that
-            // this browser lacks `Intl.Segmenter`.
-            return this.exhausted('maxNavigationTraversal', metrics);
+            // this browser lacks `Intl.Segmenter`. The count reported is the segments actually taken, since that is the
+            // work the gate stopped rather than a structural walk.
+            return this.exhausted('maxNavigationTraversal', metrics, metrics.segments);
         }
         if (segmentation.segments === null) {
             return this.refuse('navigationCapabilityUnavailable', 'this browser exposes no Intl.Segmenter at word '
@@ -1986,8 +1997,11 @@ export class VisualNavigator {
     }
 
     /** A navigation allowance was exhausted. The gate that was hit is named, and so is the count that hit it. */
-    private exhausted(key: NavigationLimitKey, metrics: NavigationMetrics): NavigationOutcome {
-        const counted = key === 'maxNavigationGeometryQueries'
+    private exhausted(key: NavigationLimitKey, metrics: NavigationMetrics,
+        countedFor: number | null = null): NavigationOutcome {
+        const counted = countedFor !== null
+            ? countedFor
+            : key === 'maxNavigationGeometryQueries'
             ? metrics.geometryQueries
             : key === 'maxNavigationCandidates'
                 ? metrics.candidates

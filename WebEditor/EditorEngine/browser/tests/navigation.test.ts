@@ -2382,4 +2382,423 @@ describe('P.4.2a-R1 priority 1: the preferred horizontal caret position lifecycl
     });
 });
 
+// ------------------------------------------------------------------ R1 WP1: visual destination validation (F-P42a-01)
+
+/**
+ * Run one navigation while the browser's hit test answers with fixed DOM positions of the test's choosing, in order,
+ * and then with the hand-authored model's own answer. Directive §4.1 is about a hit test that returns a *real* caret
+ * that is nevertheless the wrong one; a real browser cannot be made to do that on demand, and the positions below are
+ * all inside the projection, so the coordinate bridge accepts them and only destination membership can reject them.
+ * The original model implementation is restored in `finally`, so the injection cannot leak into a later assertion.
+ */
+function withHitTestAnswers<T>(answers: { node: Node; offset: number }[], operation: () => T): T {
+    const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'caretPositionFromPoint');
+    if (descriptor === undefined || typeof descriptor.value !== 'function') {
+        throw new Error('the layout model must have installed a hit test first');
+    }
+    const model = descriptor.value as (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    let index = 0;
+    Object.defineProperty(Document.prototype, 'caretPositionFromPoint', {
+        configurable: true,
+        value: (x: number, y: number) => {
+            if (index < answers.length) {
+                const answer = answers[index];
+                index += 1;
+                return { offsetNode: answer.node, offset: answer.offset };
+            }
+            return model(x, y);
+        },
+    });
+    try {
+        return operation();
+    } finally {
+        Object.defineProperty(Document.prototype, 'caretPositionFromPoint', descriptor);
+    }
+}
+
+/**
+ * Run one navigation in which a collapsed caret range reports no box at all, while the block-content ranges the line
+ * grouping uses still report theirs. This is the deterministic form of "the current caret cannot be associated with a
+ * source visual line" - a caret the browser will not measure - without removing the block's geometry along with it.
+ */
+function withoutCaretBoxes<T>(operation: () => T): T {
+    const descriptor = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+    if (descriptor === undefined || typeof descriptor.value !== 'function') {
+        throw new Error('the layout model must have installed the rect model first');
+    }
+    const model = descriptor.value as (this: Range) => DOMRect[];
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        value: function getClientRects(this: Range): DOMRect[] {
+            return this.collapsed ? [] : model.call(this);
+        },
+    });
+    try {
+        return operation();
+    } finally {
+        Object.defineProperty(Range.prototype, 'getClientRects', descriptor);
+    }
+}
+
+describe('WE-M1.4-P.4.2a-R1 WP1: visual destination validation (F-P42a-01)', () => {
+    test('a bridge-valid hit test returning the wrong visual line is never adopted', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35); // p1's second line, x=50
+        const before = invariants(session);
+
+        // Down asks for p1's third line (y 40..60). Every candidate the browser offers is offset 32: a real caret, inside
+        // the same block, that the bridge accepts - and that sits on the line the user was already looking at.
+        const answers = [{ node: text, offset: 32 }, { node: text, offset: 32 }, { node: text, offset: 32 },
+            { node: text, offset: 32 }, { node: text, offset: 32 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'ArrowDown', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationLineUnavailable');
+        expect(report!.reason).toContain('the target line itself contains');
+        // Five probes, each converted once and then re-offered at the other affinity of the same DOM boundary: the
+        // membership proof is what rejected them, and it ran independently of the point the hit test was aimed at.
+        expect(report!.hitTests).toBe(5);
+        expect(report!.candidates).toBe(10);
+        // The caret is exactly where it was, and nothing was published or mutated.
+        expect(caret(session).focusOffset).toBe(35);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a bridge-valid hit test returning a neighbouring block is rejected without measuring it', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const first = at(root, [0, 0, 0, 0]) as Text;
+        const short = at(root, [0, 1, 0, 0]) as Text;
+        caretAt(session, short, 2); // the short middle paragraph, x=20
+        const before = invariants(session);
+
+        // Down asks for p3's first line. The browser answers from p1, which is a different flow block and a different
+        // paragraph of the story. The structural half of the membership proof rejects it before any geometry is read.
+        const answers = [{ node: first, offset: 5 }, { node: first, offset: 5 }, { node: first, offset: 5 },
+            { node: first, offset: 5 }, { node: first, offset: 5 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'ArrowDown', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationLineUnavailable');
+        expect(report!.hitTests).toBe(5);
+        expect(report!.candidates).toBe(5);
+        // The five rejected candidates cost no caret measurement at all: the six queries below are the one that read the
+        // projection root's own box, the two that measured p2's lines, the one that measured the source caret, and the
+        // two that measured p3's lines.
+        expect(report!.geometryQueries).toBe(6);
+        expect(caret(session).focusOffset).toBe(2);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('an invalid primary candidate falls back to a valid one on the same target line', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        // The first probe is answered with a caret on the wrong line; the model then answers the second probe honestly.
+        // The fallback is accepted because it is on the target line, not because it is the browser's answer.
+        const report = withHitTestAnswers([{ node: text, offset: 32 }],
+            () => navigation(session, 'ArrowDown', false));
+
+        expect(report!.status).toBe('moved');
+        expect(report!.destinationOffset).toBe(60);
+        expect(report!.hitTests).toBe(2);
+        expect(report!.candidates).toBe(3);
+        expect(caret(session).focusOffset).toBe(60);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a destination outside the projection is never adopted as a caret', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        const outside = document.createElement('p');
+        outside.textContent = 'elsewhere on the page';
+        document.body.appendChild(outside);
+
+        const answers = [{ node: outside.firstChild!, offset: 2 }, { node: outside.firstChild!, offset: 2 },
+            { node: outside.firstChild!, offset: 2 }, { node: outside.firstChild!, offset: 2 },
+            { node: outside.firstChild!, offset: 2 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'ArrowDown', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationLineUnavailable');
+        // Each probe is refused by the bridge at both affinities, so the membership proof is never reached at all.
+        expect(report!.hitTests).toBe(5);
+        expect(report!.candidates).toBe(10);
+        expect(caret(session).focusOffset).toBe(35);
+        outside.remove();
+    });
+
+    test('a caret the browser will not measure is refused, not replaced by an arbitrary line', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+        const before = invariants(session);
+
+        // Directive §4.3: an unresolved source visual line must not be replaced with the first or last line available,
+        // and the browser's own navigation must not be allowed to stand in for an owned editing intent.
+        const down = withoutCaretBoxes(() => navigation(session, 'ArrowDown', false));
+        expect(down!.status).toBe('refused');
+        expect(down!.code).toBe('navigationSourceLineUnavailable');
+
+        const home = withoutCaretBoxes(() => navigation(session, 'Home', false));
+        expect(home!.status).toBe('refused');
+        expect(home!.code).toBe('navigationSourceLineUnavailable');
+
+        const end = withoutCaretBoxes(() => navigation(session, 'End', false));
+        expect(end!.status).toBe('refused');
+        expect(end!.code).toBe('navigationSourceLineUnavailable');
+
+        // The existing selection is independently valid, so it is preserved rather than cleared or relocated.
+        expect(caret(session).focusOffset).toBe(35);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('Home and End that resolve to the wrong visual line are refused', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35); // p1's second line
+
+        // End targets this line's right edge. Every candidate the browser offers is on the line above, so adopting any
+        // of them would move the caret to a line the user was not looking at.
+        const answers = [{ node: text, offset: 5 }, { node: text, offset: 5 }, { node: text, offset: 5 },
+            { node: text, offset: 5 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'End', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationLineUnavailable');
+        expect(report!.reason).toContain('at its end');
+        expect(caret(session).focusOffset).toBe(35);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a soft-wrapped boundary caret resolves to its own rendered line, not the paragraph edge', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+
+        // Offset 30 is the wrap between the first and second rendered lines. The caret is captured with downstream affinity,
+        // so it belongs to the second line, and End must stop at that line's end (offset 60) rather than the paragraph's
+        // end (offset 66). The acceptance comes through the upstream spelling of the same DOM boundary, which is the
+        // existing soft-wrap disambiguation rather than a new equivalence rule.
+        caretAt(session, text, 30);
+        const end = navigation(session, 'End', false);
+        expect(end!.status).toBe('moved');
+        expect(end!.destinationOffset).toBe(60);
+        expect(caret(session).focusOffset).toBe(60);
+
+        // Home on that same boundary caret is already there, so it is the third outcome rather than a move to offset 30.
+        caretAt(session, text, 30);
+        const home = navigation(session, 'Home', false);
+        expect(home!.status).toBe('no-change');
+        expect(caret(session).focusOffset).toBe(30);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('an empty paragraph and a short paragraph are both valid vertical destinations', () => {
+        const { session } = stage(EMPTY_THEN, true);
+        const root = session.projectedRoot()!;
+        const short = at(root, [0, 1, 0, 0]) as Text;
+        caretAt(session, short, 1);
+
+        // Up into the empty paragraph: its only caret is the renderer's affordance, which is a real hit-testable box.
+        const up = navigation(session, 'ArrowUp', false);
+        expect(up!.status).toBe('moved');
+        expect(addressOf(up!.destinationContainer)).toBe('sections[0]/blocks[0]');
+        expect(up!.destinationOffset).toBe(0);
+
+        // Down again onto the two-character line, aimed at the x the caret had.
+        const down = navigation(session, 'ArrowDown', false);
+        expect(down!.status).toBe('moved');
+        expect(down!.destinationOffset).toBe(1);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a vertical move onto a line shorter than the aim lands exactly at that line end', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const first = at(root, [0, 0, 0, 0]) as Text;
+        caretAt(session, first, 65); // p1's third line, x=50
+
+        // p2 is `Short`: one 50px line, exactly as wide as the aim. The endpoint assertion is exact, not tolerant.
+        const onto = navigation(session, 'ArrowDown', false);
+        expect(onto!.status).toBe('moved');
+        expect(onto!.destinationOffset).toBe(5);
+        expect(caret(session).focusOffset).toBe(5);
+
+        // And off it again, onto p3's first line, still aimed at x=50.
+        const off = navigation(session, 'ArrowDown', false);
+        expect(off!.status).toBe('moved');
+        expect(off!.destinationOffset).toBe(5);
+        expect(transactionInvocations).toBe(0);
+    });
+});
+
+// ------------------------------------------------------------------ R1 WP3: resource accounting and typed exhaustion (F-P42a-04)
+
+describe('WE-M1.4-P.4.2a-R1 WP3: resource accounting and typed exhaustion (F-P42a-04)', () => {
+    test('structural traversal exhaustion is never reported as a document boundary', () => {
+        const { session } = stage(HELLO, true, { maxNavigationTraversal: 2 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 2);
+
+        // p1 is the document's only paragraph, so Up is normally the deterministic boundary no-change. With the walk
+        // out of the tree out of allowance, the honest answer is that the search stopped early - not that there was
+        // nothing on that side.
+        const report = navigation(session, 'ArrowUp', false);
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.reason).toContain('maxNavigationTraversal');
+        expect(report!.limit).toBe(2);
+        expect(report!.counted).toBe(2);
+        expect(report!.traversal).toBe(2);
+        expect(caret(session).focusOffset).toBe(2);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('the same press inside its allowance is the boundary no-change, not a refusal', () => {
+        const { session } = stage(HELLO, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 2);
+
+        const report = navigation(session, 'ArrowUp', false);
+        expect(report!.status).toBe('no-change');
+        expect(report!.code).toBeNull();
+        expect(caret(session).focusOffset).toBe(2);
+    });
+
+    test('word-traversal exhaustion is not reported as Intl.Segmenter being unavailable', () => {
+        const { session } = stage(WORDS_DOC, false, { maxNavigationTraversal: 3 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0);
+
+        const report = navigation(session, 'ArrowRight', false, true);
+        expect(report!.status).toBe('refused');
+        // The browser has the capability; the bounded segment count ran out. Telling the host to supply a segmenter
+        // would be a false diagnosis of a resource condition.
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.code).not.toBe('navigationCapabilityUnavailable');
+        expect(report!.reason).toContain('maxNavigationTraversal');
+        expect(report!.limit).toBe(3);
+        expect(report!.segments).toBe(3);
+        expect(caret(session).focusOffset).toBe(0);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('candidate exhaustion is not disguised as ordinary line unavailability', () => {
+        const { session } = stage(WRAPPED, true, { maxNavigationCandidates: 3 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        // Every probe is answered with a caret on the wrong line, so the search would keep going; the allowance stops it
+        // and says so, rather than reporting that the target line has no caret at all.
+        const answers = [{ node: text, offset: 32 }, { node: text, offset: 32 }, { node: text, offset: 32 },
+            { node: text, offset: 32 }, { node: text, offset: 32 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'ArrowDown', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.code).not.toBe('navigationLineUnavailable');
+        expect(report!.reason).toContain('maxNavigationCandidates');
+        expect(report!.limit).toBe(3);
+        expect(report!.counted).toBe(3);
+        expect(report!.candidates).toBe(3);
+        // The gate closed before the third probe was issued, so no hit test was performed beyond the allowance.
+        expect(report!.hitTests).toBe(2);
+        expect(caret(session).focusOffset).toBe(35);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('visual-line grouping work is accounted for at and beyond its own limit', () => {
+        // Immediately beyond the limit: the grouping pass is refused by name.
+        const tight = stage(WRAPPED, true, { maxNavigationLineGroupComparisons: 1 });
+        const tightText = at(tight.session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(tight.session, tightText, 35);
+        const refused = navigation(tight.session, 'ArrowDown', false);
+        expect(refused!.status).toBe('refused');
+        expect(refused!.code).toBe('navigationBudgetExceeded');
+        expect(refused!.reason).toContain('maxNavigationLineGroupComparisons');
+        expect(refused!.limit).toBe(1);
+        expect(refused!.counted).toBe(1);
+        expect(refused!.lineGroupComparisons).toBe(1);
+        expect(caret(tight.session).focusOffset).toBe(35);
+
+        // Exactly at the limit: `LONG` groups three rendered rects with two overlap comparisons, so the same press fits.
+        const exact = stage(WRAPPED, true, { maxNavigationLineGroupComparisons: 2 });
+        const exactText = at(exact.session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(exact.session, exactText, 35);
+        const moved = navigation(exact.session, 'ArrowDown', false);
+        expect(moved!.status).toBe('moved');
+        expect(moved!.lineGroupComparisons).toBe(2);
+        expect(moved!.destinationOffset).toBe(65);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a scroll query is charged before it is issued, and a skipped scroll is not a failed navigation', () => {
+        const { session } = stage(WRAPPED, true, { maxNavigationScrollQueries: 1 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.destinationOffset).toBe(65);
+        expect(report!.scrollQueries).toBe(1);
+        expect(report!.scrollStatus).toBe('visible');
+        expect(scrolls.length).toBe(0);
+        expect(caret(session).focusOffset).toBe(65);
+    });
+
+    test('a geometry allowance that closes mid-operation reports the charge that hit it', () => {
+        const { session } = stage(WRAPPED, true, { maxNavigationGeometryQueries: 4 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.reason).toContain('maxNavigationGeometryQueries');
+        expect(report!.limit).toBe(4);
+        // The fifth charge is the one that was declined: the destination caret box was never measured, so the fifth
+        // query was never issued. `counted` names the charge that hit the gate, which is how the inherited geometry
+        // case reports it too.
+        expect(report!.counted).toBe(5);
+        expect(report!.geometryQueries).toBe(5);
+        expect(report!.hitTests).toBe(1);
+        expect(caret(session).focusOffset).toBe(35);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('no exhaustion path publishes a selection or mutates the document', () => {
+        const cases: { key: string; gesture: string; answers: { node: Node; offset: number }[] }[] = [
+            { key: 'maxNavigationTraversal', gesture: 'ArrowUp', answers: [] },
+            { key: 'maxNavigationCandidates', gesture: 'ArrowDown',
+                answers: [{ node: document.body, offset: 0 }] },
+            { key: 'maxNavigationLineGroupComparisons', gesture: 'ArrowDown', answers: [] },
+            { key: 'maxNavigationGeometryQueries', gesture: 'ArrowDown', answers: [] },
+        ];
+        for (const one of cases) {
+            const allowances: Record<string, number> = {};
+            allowances[one.key] = 1;
+            const { session } = stage(WRAPPED, true, allowances);
+            const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+            caretAt(session, text, 35);
+            const before = invariants(session);
+            const caretBefore = caret(session);
+
+            const report = withHitTestAnswers(one.answers.map(() => ({ node: text, offset: 32 })),
+                () => navigation(session, one.gesture, false));
+            expect(report!.status, one.key).toBe('refused');
+            expect(report!.code, one.key).toBe('navigationBudgetExceeded');
+            expect(report!.reason, one.key).toContain(one.key);
+            expect(caret(session), one.key).toEqual(caretBefore);
+            expect(invariants(session), one.key).toEqual(before);
+        }
+        expect(transactionInvocations).toBe(0);
+    });
+});
 // @@CHUNK2@@
