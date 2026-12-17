@@ -4,6 +4,11 @@
 // served Playground and browser artifacts match the artifacts this run published, runs the Playwright specs in
 // e2e/playground against the live page, then stops the host.
 //
+// WE-M1.4-P.4.2a-R1 (TD-71): the run now owns the host it verifies against. It publishes the artifacts first, uses
+// an isolated verification port rather than the shared development port, refuses to proceed if anything is already
+// listening there instead of borrowing or terminating it, notices a host that died during startup rather than waiting
+// out the whole timeout, and shuts down only the process tree it started.
+//
 // Usage: npm run test:playground
 import process from 'node:process';
 import { spawn } from 'node:child_process';
@@ -13,12 +18,18 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:net';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const engineRoot = resolve(here, '..');
 const repoRoot = resolve(engineRoot, '..', '..');
 
-const HOST_URL = process.env.PLAYGROUND_HOST_URL ?? 'http://localhost:5190';
+// TD-71: the verification host runs on its own port. 5190 is the port `WebEditor/Properties/launchSettings.json`
+// hands to a developer's own `dotnet run --profile http`, so a verification run that shared it could silently measure
+// against whatever that developer happened to have running. 5197 is reserved here for verification only, and can be
+// moved with PLAYGROUND_HOST_PORT when several runs must coexist.
+const HOST_PORT = Number(process.env.PLAYGROUND_HOST_PORT ?? 5197);
+const HOST_URL = process.env.PLAYGROUND_HOST_URL ?? `http://127.0.0.1:${HOST_PORT}`;
 const PAGE_URL = `${HOST_URL}/playground`;
 const HOST_WAIT_MS = Number(process.env.PLAYGROUND_HOST_WAIT_MS ?? 300_000);
 const PLAYWRIGHT_CLI = join(engineRoot, 'node_modules', 'playwright', 'cli.js');
@@ -50,11 +61,31 @@ function get(url) {
     });
 }
 
-async function waitForHost(url) {
+/**
+ * True when nothing is listening on `host:port`. Answering that question is what lets this run decline to share an
+ * occupied port - the safe alternative to terminating someone else's host (TD-71: "Do not terminate unrelated user
+ * processes") is to refuse to borrow it.
+ */
+async function portIsFree(host, port) {
+    return await new Promise((done) => {
+        const probe = createServer();
+        probe.once('error', () => done(false));
+        probe.listen({ host, port }, () => {
+            probe.close(() => done(true));
+        });
+    });
+}
+
+async function waitForHost(url, child) {
     const startedAt = Date.now();
     while (Date.now() - startedAt < HOST_WAIT_MS) {
         if ((await get(url)).status !== 0) {
             return Math.round((Date.now() - startedAt) / 1000);
+        }
+        // TD-71: a host that exited during startup would otherwise be waited out in full, and the failure would name
+        // a timeout rather than the build error that already ended the process.
+        if (child.exitCode !== null || child.signalCode !== null) {
+            return null;
         }
         await sleep(1000);
     }
@@ -79,20 +110,51 @@ async function stopHost(pid) {
 }
 
 async function main() {
-    console.log(`[playground] starting host with the development tooling enabled: dotnet run --profile http --property:WebEditorDevTooling=true (${HOST_URL})`);
+    // TD-71: publish the browser layer and the Playground entry first, so the digests compared below are digests of
+    // artifacts this run built rather than of whatever happened to be on disk from an earlier one.
+    console.log('[playground] publishing the browser and Playground artifacts this run will verify');
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const published = await spawnAndWait(npm, ['run', 'publish:playground'], { cwd: engineRoot, stdio: 'inherit' });
+    if (published !== 0) {
+        console.error(`[playground] the artifact publish failed with exit code ${published}; nothing is verified against a stale artifact`);
+        return 1;
+    }
+
+    // TD-71: own the port or decline. An occupied verification port is reported precisely and left alone.
+    if (!await portIsFree('127.0.0.1', HOST_PORT)) {
+        console.error('[playground] port ' + HOST_PORT + ' is already in use; this run will not verify against, or '
+            + 'terminate, a host it did not start. Choose another port with PLAYGROUND_HOST_PORT.');
+        return 1;
+    }
+
+    console.log(`[playground] starting a host this run owns at ${HOST_URL}: dotnet run --property:WebEditorDevTooling=true`);
     const host = spawn(
         'dotnet',
-        ['run', '--project', 'WebEditor/WebEditor.csproj', '--profile', 'http', '--property:WebEditorDevTooling=true'],
-        { cwd: repoRoot, stdio: 'inherit' },
+        ['run', '--project', 'WebEditor/WebEditor.csproj', '--property:WebEditorDevTooling=true'],
+        {
+            cwd: repoRoot,
+            stdio: 'inherit',
+            // The `http` launch profile pins 5190, which is the shared development port. Binding through the environment
+            // keeps the run on its own port and keeps the ASPNETCORE_ENVIRONMENT value the profile would have set.
+            env: {
+                ...process.env,
+                ASPNETCORE_URLS: HOST_URL,
+                ASPNETCORE_ENVIRONMENT: 'Development',
+            },
+        },
     );
 
     try {
-        const hostStartSeconds = await waitForHost(`${HOST_URL}/js/engine/index.mjs`);
+        const hostStartSeconds = await waitForHost(`${HOST_URL}/js/engine/index.mjs`, host);
         if (hostStartSeconds === null) {
-            console.error(`[playground] the host never answered at ${HOST_URL} within ${Math.round(HOST_WAIT_MS / 1000)} s; the host build (its own output above) never reached the point of listening`);
+            const died = host.exitCode !== null || host.signalCode !== null;
+            console.error(`[playground] no host this run started answered at ${HOST_URL}`
+                + (died
+                    ? `; the host process exited with code ${host.exitCode ?? 'null'} / signal ${host.signalCode ?? 'none'} during startup - its own output is above`
+                    : `; the host never reached the point of listening within ${Math.round(HOST_WAIT_MS / 1000)} s`));
             return 1;
         }
-        console.log(`[playground] host is live after ${hostStartSeconds} s; running Playwright specs against ${PAGE_URL}`);
+        console.log(`[playground] the host this run started is live after ${hostStartSeconds} s; running Playwright specs against ${PAGE_URL}`);
 
         // The Playground's .razor pages and its two artifacts are development-only, so a host built without the
         // opt-in serves 404 for all three. Checking the served copies against the artifacts this run published
@@ -125,7 +187,19 @@ async function main() {
 
         return code ?? 1;
     } finally {
+        // Only the process this run started is ever stopped, and the shutdown is confirmed rather than assumed.
         await stopHost(host.pid);
+        for (let waited = 0; waited < 30; waited += 1) {
+            if (host.exitCode !== null || host.signalCode !== null) {
+                break;
+            }
+            await sleep(500);
+        }
+        if (host.exitCode === null && host.signalCode === null) {
+            console.error(`[playground] the host this run started (pid ${host.pid}) is still running after shutdown was requested`);
+        } else {
+            console.log('[playground] the host this run started has stopped');
+        }
     }
 }
 
