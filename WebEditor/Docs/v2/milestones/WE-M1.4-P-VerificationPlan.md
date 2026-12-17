@@ -1466,6 +1466,19 @@ is therefore the Chromium figure, and the **194** figure recorded here is the Ch
 was relaxed for these cases and no new debt item is opened; the limitation is recorded so a later milestone does not mistake it
 for a regression introduced here.
 
+### 21.5 Linux CI on the delivery head
+
+**Run 137 (`49955933173`)** on the Priority 1 delivery head **`28707a2b6dd1c87036b23c8b1344029fb966dda1`** concluded
+**success** — workflow **WE-M1 toolchain verification**, `master` push, attempt 1, `ubuntu-24.04`, started
+2026-12-17T02:03:10Z, completed 2026-12-17T02:11:43Z. The `engine` job (02:03:13 → 02:04:41) is green end to end, including
+the strict type check, upstream fixture provenance, **Vitest unit tests** (02:03:31 → 02:03:57), the Playwright smoke tests
+and the live Blazor interop test. The `host` job (02:04:43 → 02:11:43) is green through **.NET tests** (02:05:32 → 02:05:55),
+**Playground browser integration tests** (02:06:03 → **02:11:38**) and **Default-production isolation (WE-M1.4-P.1, WP1,
+Q-P04, TD-67)** (→ **02:11:41**), which therefore ran rather than being skipped. The isolation step re-confirms the canonical
+engine artifact on the runner: `the engine asset is published unchanged: 389556 bytes sha256
+ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. The CI-evidence commit that added this section is
+evidence-only and its own run is not transcribed, following the P.4.1, P.4.1-R1 and P.4.2a precedent.
+
 The figure a later P milestone must inherit becomes **194** Playground browser tests, **2 732** TypeScript unit tests in **112**
 files, and a shared browser layer of **197 645** bytes.
 

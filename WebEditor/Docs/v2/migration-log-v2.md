@@ -1,6 +1,6 @@
 # WebEditor v2 migration log
 
-Revision: 1.54 | Date: 2026-12-16 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively)
+Revision: 1.55 | Date: 2026-12-16 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively)
 
 ## Initial planning entry
 Architecture package prepared; no implementation or repository verification performed in this entry. WE-M0 awaits owner authorization. Approved contract revision and baseline commit: pending discovery (resolved by the WE-M0 entry below: no approved revision exists; baseline commit `499488f9de65c04aba8a9bebae4e6628741199f9`).
@@ -853,5 +853,5 @@ Architecture package prepared; no implementation or repository verification perf
 
 - Owner acceptance and date: **pending.** Priority 1 is implemented and locally verified with the original product-owner scenario passing on both engines; **product-owner re-verification** using the §11 procedure is the gate on Priority 1 acceptance, and **P.4.2a-R1 is not architecturally accepted**. **P.4.2b, the DJSON formatting interoperability workstream, P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized.**
 
-- Linux CI evidence: *pending — recorded on this entry when the run on the delivery head completes, following the P.4.1 and R1 precedent rather than transcribed as a further entry.*
+- Linux CI evidence: **run 137 (`49955933173`)** on the delivery head **`28707a2b6dd1c87036b23c8b1344029fb966dda1`** concluded **success** — workflow **WE-M1 toolchain verification**, `master` push, attempt 1, `ubuntu-24.04`, started 2026-12-17T02:03:10Z, completed 2026-12-17T02:11:43Z. The `engine` job (02:03:13 → 02:04:41) is green end to end: strict type check, engine build, upstream fixture provenance, **Vitest unit tests** (02:03:31 → 02:03:57), Playwright smoke tests and the live Blazor interop test. The `host` job (02:04:43 → 02:11:43) is green through **.NET tests** (02:05:32 → 02:05:55), **Playground browser integration tests** (02:06:03 → **02:11:38**) and **Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** (→ **02:11:41**), so that step ran rather than being skipped and **TD-67 remains closed** on this head's own evidence. The isolation step re-confirms the canonical engine artifact on the runner: `the engine asset is published unchanged: 389556 bytes sha256 ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. The run's UTC timestamps fall on 2026-12-17 while the local delivery date is 2026-12-16; the runner's timestamps are quoted verbatim. This entry's own CI-evidence correction is evidence-only and its run is not transcribed, following the P.4.1 and R1 precedent.
 

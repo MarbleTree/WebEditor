@@ -20,7 +20,8 @@ open, and P.4.2a-R1 is not architecturally accepted.**
 |---|---|---|
 | Baseline | `6bd6fb913c3f4c5ccaf5d3c5f56b4d49f9b45ed0` | The P.4.2a delivery head named by the directive; Linux CI run **135 (`49870666720`)** successful |
 | Priority 1 implementation head | `2cc13c68add35eeb5fc882ee1db292b30ae7a816` | The shared browser layer correction, the 14 unit and 9 real-browser regression cases, and the `navigation-verification` sample fixture — **6 files**, no documentation |
-| Priority 1 delivery head | *the head carrying this record* | The documentation reconciliation listed in §13; its Linux CI run is recorded in §15 once it completes |
+| Priority 1 delivery head | `28707a2b6dd1c87036b23c8b1344029fb966dda1` | The documentation reconciliation listed in §13, carrying this record; green on Linux CI run **137 (`49955933173`)**, recorded in §15 |
+| CI-evidence head | *the commit that added §15* | Evidence only; its own run is not transcribed, following the P.4.1, P.4.1-R1 and P.4.2a precedent |
 
 No file outside `WebEditor/EditorEngine/**` and `WebEditor/Docs/v2/**` changed. `WebEditor/wwwroot/**` is git-ignored;
 the served artifacts are published by `npm run publish:playground` and their identities are recorded in §9.
@@ -302,11 +303,11 @@ architectural redesign. The remaining P.4.2a-R1 findings, P.4.2b, and every subs
 | `WE-M1.4-P.4.2a-R1-Priority1-Completion.md` | created, 1.0 | this record |
 | `milestones/WE-M1.4-P.4.2a-NavigationContract.md` | 1.0 → 1.1 | §7.2's lifecycle table gains the rows this milestone makes normative (an external caret movement with no token in force, an immediate vertical key after a horizontal move, delayed self events), and a new **§7.5** states the caret-identity versus endpoint-identity rule and its caveat |
 | `milestones/WE-M1.4-P-InteractionContract.md` | 1.16 → 1.17 | new **§27.8** records the two comparison predicates normatively: exact comparison for request validation, caret identity for navigation-state invalidation, and that neither may be used for the other's question |
-| `milestones/WE-M1.4-P-VerificationPlan.md` | 1.23 → 1.24 | new **§21** with the Priority 1 gate table, the corrected inheritable figures (2 732 / 112 / 194), the artifact identities and the Firefox coverage limitation |
+| `milestones/WE-M1.4-P-VerificationPlan.md` | 1.23 → 1.24 | new **§21** with the Priority 1 gate table, the corrected inheritable figures (2 732 / 112 / 194), the artifact identities and the Firefox coverage limitation, plus **§21.5** carrying the run 137 CI evidence |
 | `WE-FUNCTIONAL-PARITY.md` | 1.1 → 1.2 | the vertical-navigation row's remaining gap is closed: the preferred horizontal position is re-established per sequence rather than persisting per session |
 | `WE-TECHNICAL-DEBT.md` | 1.51 → 1.52 | a new **§36** records that this corrective opens **no** debt item, extends **TD-71**'s evidence with the Blazor interop runner's fixed host profile and the host-lock observation, and reopens nothing |
-| `ROADMAP.md` | 1.45 → 1.46 | the P.4.2a bullet records that its Priority 1 corrective is implemented and verified, and that P.4.2a-R1 remains open |
-| `migration-log-v2.md` | 1.53 → 1.54 | the WE-M1.4-P.4.2a-R1 Priority 1 entry appended below |
+| `ROADMAP.md` | 1.45 → 1.46 → 1.47 | revision 1.46 records that P.4.2a's Priority 1 corrective is implemented and verified and that P.4.2a-R1 remains open; revision 1.47 adds only the run 137 CI evidence |
+| `migration-log-v2.md` | 1.53 → 1.54 → 1.55 | the WE-M1.4-P.4.2a-R1 Priority 1 entry appended at 1.54, with its Linux CI bullet filled in at 1.55 |
 
 ## 14. Governance and stop condition
 
@@ -325,4 +326,25 @@ canonical rule and widens no allowance.
 
 ## 15. Linux CI evidence
 
-*Appended when the run on the delivery head completes.*
+**Run 137 (`49955933173`)** on the delivery head **`28707a2b6dd1c87036b23c8b1344029fb966dda1`** — workflow **WE-M1
+toolchain verification**, `master` push, attempt 1, `ubuntu-24.04`, started **2026-12-17T02:03:10Z**, completed
+**2026-12-17T02:11:43Z**, conclusion **success**. Both jobs are green end to end:
+
+| Job | Window | Steps |
+|---|---|---|
+| `engine` | 02:03:13 → **02:04:41** | Checkout, pinned Node toolchain, `npm ci`, **TypeScript strict type check**, engine build, **upstream fixture provenance**, **Vitest unit tests** (02:03:31 → 02:03:57), Chromium install, **Playwright browser smoke tests**, **live Blazor host browser interop test** — all success; the failure-diagnostics upload is skipped because nothing failed |
+| `host` | 02:04:43 → **02:11:43** | Engine bundle published into the Blazor asset root, development-only browser and Playground artifacts published, .NET restore, **build with the development tooling enabled**, publish with the generated engine asset verified present, **.NET tests** (02:05:32 → 02:05:55), **Playground browser integration tests** (02:06:03 → **02:11:38**) and **Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)** (→ **02:11:41**) — all success |
+
+Two points of this milestone's evidence are visible in the CI log itself. The isolation step re-confirms the canonical
+engine artifact unchanged on the runner: `the engine asset is published unchanged: 389556 bytes sha256
+ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. And because the **Default-production isolation**
+step *ran* rather than being skipped, **TD-67 remains closed** on this head's own evidence rather than on an inherited
+result.
+
+The CI-evidence commit that added this section is evidence-only; its own run is not transcribed, following the P.4.1,
+P.4.1-R1 and P.4.2a precedent. The run's UTC timestamps fall on 2026-12-17 while the local delivery date is 2026-12-16
+(`Get-Date` reports 2026-12-16 18:03 local, 2026-12-17 02:03 UTC); the record keeps the 2026-12-16 date used throughout
+the P.4 arc and quotes the runner's UTC timestamps verbatim.
+
+**Priority 1 is delivered with green CI on the delivery head. Product-owner re-verification using §11 remains the
+acceptance gate, and the remaining P.4.2a-R1 findings stay open.**
