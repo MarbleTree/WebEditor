@@ -2318,24 +2318,37 @@ async function restoreHitTest(page: import('@playwright/test').Page): Promise<vo
 }
 
 /**
- * Make the native selection write fail in one of the two ways directive §7.1 names.
+ * Make the native selection write fail in one of the three ways directive §7.1 names.
  *
  * `nothing` is a write that returns normally and changes nothing; `shifted` is a write that establishes endpoints two
- * DOM units away from the ones it was asked for. Both are things a browser can do and the editor cannot rule out by
- * validating its own proposal first - only by reading the result back.
+ * DOM units away from the ones it was asked for; `throws` is a write that raises. All three are things a browser can
+ * do, and none of them can be ruled out by validating the editor's own proposal first - only by reading the result
+ * back. The original is restored afterwards.
  */
-async function shadowNativeWrite(page: import('@playwright/test').Page, mode: 'nothing' | 'shifted'): Promise<void> {
+async function shadowNativeWrite(page: import('@playwright/test').Page,
+    mode: 'nothing' | 'shifted' | 'throws'): Promise<void> {
     await page.evaluate((spec: { mode: string }) => {
         const proto = Selection.prototype as unknown as Record<string, unknown>;
         const holder = window as unknown as { weWriteOriginal?: unknown };
         holder.weWriteOriginal = proto.setBaseAndExtent;
         if (spec.mode === 'nothing') {
             proto.setBaseAndExtent = () => undefined;
-        } else {
+        } else if (spec.mode === 'shifted') {
             const original = proto.setBaseAndExtent as (
                 anchor: Node, anchorOffset: number, focus: Node, focusOffset: number) => void;
             proto.setBaseAndExtent = (anchor: Node, anchorOffset: number, focus: Node, focusOffset: number) => {
-                original(anchor, anchorOffset, focus, focusOffset + 2);
+                // The shift has to stay inside the node the browser was asked to place the caret in, otherwise this
+                // case would be observing a throwing write rather than a wrong one. The native operation also has to
+                // be invoked with the live Selection as its receiver - a detached WebIDL method throws.
+                const selection = window.getSelection();
+                if (selection === null) return;
+                const limit = focus.nodeType === 3 ? (focus as Text).length : (focus as Element).childNodes.length;
+                const delta = focusOffset + 2 <= limit ? 2 : -1;
+                original.call(selection, anchor, anchorOffset, focus, Math.max(0, focusOffset + delta));
+            };
+        } else {
+            proto.setBaseAndExtent = () => {
+                throw new Error('the served browser refused the write');
             };
         }
     }, { mode });
@@ -2372,7 +2385,7 @@ test.describe('WE-M1.4-P.4.2a-R1 priority 2: destination membership, geometry re
         await restoreHitTest(page);
 
         expect(result.navigationStatus).toBe('refused');
-        expect(result.navigationCode).toBe('navigationLineUnavailable');
+        expect(result.navigationCode).toBe('playground.navigationLineUnavailable');
 
         // The caret is where the user left it, and the document is exactly as it was.
         expectCaretAt(caretOf(await inspectSelection(page)), 2, 5, 'the caret after a refused ascent');
@@ -2398,7 +2411,7 @@ test.describe('WE-M1.4-P.4.2a-R1 priority 2: destination membership, geometry re
         await restoreHitTest(page);
 
         expect(result.navigationStatus).toBe('refused');
-        expect(result.navigationCode).toBe('navigationLineUnavailable');
+        expect(result.navigationCode).toBe('playground.navigationLineUnavailable');
         expectCaretAt(caretOf(await inspectSelection(page)), 0, boundary.offset, 'the caret after a refused ascent');
         await expectUnchanged(page, before);
     });
@@ -2439,8 +2452,13 @@ test.describe('WE-M1.4-P.4.2a-R1 priority 2: destination membership, geometry re
         const result = await selectionReport(page, R1_DOWN);
         await restoreNativeWrite(page);
 
-        expect(result.navigationStatus).toBe('refused');
-        expect(result.navigationCode).toBe('selectionRestoreUnverified');
+        // R1 directive §7.5: a resolved candidate is not a published result. The navigator did resolve a destination,
+        // and its own report says so - it is the publication that refused, and the selection that survives is the one
+        // the user already had.
+        expect(result.navigationStatus).toBe('moved');
+        expect(result.ok).toBe(false);
+        expect(result.code).toBe('playground.selectionRestoreUnverified');
+        expect(String(result.reason)).toContain('readback:');
         expectCaretAt(caretOf(await inspectSelection(page)), caretBefore.block, caretBefore.offset,
             'the caret after a native write that did nothing');
         await expectUnchanged(page, before);
@@ -2451,16 +2469,43 @@ test.describe('WE-M1.4-P.4.2a-R1 priority 2: destination membership, geometry re
         await openDocument(page, navigationDocument());
         await clickCaret(page, [0, 0, 0, 0], 3);
         const before = await documentState(page);
-        const caretBefore = caretOf(await inspectSelection(page));
 
         await shadowNativeWrite(page, 'shifted');
         const result = await selectionReport(page, R1_DOWN);
         await restoreNativeWrite(page);
 
-        expect(result.navigationStatus).toBe('refused');
-        expect(result.navigationCode).toBe('selectionRestoreUnverified');
+        // R1 directive §7.4: the write succeeded but established a different caret, so the previous canonical selection
+        // is no longer independently valid and cannot be retained. The authoritative selection is cleared rather than
+        // published, and §7.5's stage distinction puts the failure at the readback.
+        expect(result.navigationStatus).toBe('moved');
+        expect(result.ok).toBe(false);
+        expect(result.code).toBe('playground.selectionStale');
+        expect(String(result.reason)).toContain('readback:');
+        // What must not happen is the unverified proposal becoming the authoritative selection. The caret the browser
+        // ends up on is the one it actually established, not the destination the navigator had resolved.
+        const after = await inspectSelection(page);
+        expect(Number(after.focusOffset), 'the unverified proposed destination was published as the current selection')
+            .not.toBe(Number(result.navigationDestinationOffset));
+        await expectUnchanged(page, before);
+    });
+
+    // F-P42a-05 §7.6: a native write that raises is a typed failure, not a published selection.
+    test('R2-8. a native selection write that throws is refused, not published', async ({ page }) => {
+        await openDocument(page, navigationDocument());
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        const before = await documentState(page);
+        const caretBefore = caretOf(await inspectSelection(page));
+
+        await shadowNativeWrite(page, 'throws');
+        const result = await selectionReport(page, R1_DOWN);
+        await restoreNativeWrite(page);
+
+        // The write stage is what failed here, and the reason says so rather than blaming the readback.
+        expect(result.ok).toBe(false);
+        expect(result.code).toBe('playground.positionUnmappable');
+        expect(String(result.reason)).toContain('write:');
         expectCaretAt(caretOf(await inspectSelection(page)), caretBefore.block, caretBefore.offset,
-            'the caret after a native write to the wrong endpoints');
+            'the caret after a native write that threw');
         await expectUnchanged(page, before);
     });
 
@@ -2475,7 +2520,8 @@ test.describe('WE-M1.4-P.4.2a-R1 priority 2: destination membership, geometry re
         const result = await selectionReport(page, R1_SHIFT_DOWN);
         await restoreNativeWrite(page);
 
-        expect(result.navigationStatus).toBe('refused');
+        expect(result.ok).toBe(false);
+        expect(result.code).toBe('playground.selectionRestoreUnverified');
         const after = await inspectSelection(page);
         expect(after.available).toBe(true);
         expect(after.anchorContainerPath).toBe(anchorBefore.focusContainerPath);

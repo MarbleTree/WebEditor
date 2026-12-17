@@ -740,6 +740,18 @@ export class VisualNavigator {
                         return { left: box.left, top: box.top, bottom: box.bottom };
                     }
                 }
+            } else if (node.nodeType === 1) {
+                // The caret is anchored on an element with no children at all. The renderer's caret affordance for an
+                // empty paragraph is exactly this: a real element whose own box is the only rendered evidence of
+                // canonical offset zero, and there is no adjacent child to measure instead.
+                metrics.geometryQueries += 1;
+                if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                    return null;
+                }
+                const own = (node as Element).getBoundingClientRect();
+                if (own.height > 0) {
+                    return { left: own.left, top: own.top, bottom: own.bottom };
+                }
             }
         }
         let chosen: CaretBox | null = null;
@@ -1261,7 +1273,8 @@ export class VisualNavigator {
         }
         if (found.coordinate === null) {
             return this.refuse('navigationLineUnavailable', 'the target visual line exposes no caret destination that '
-                + 'both the coordinate bridge accepts and the target line itself contains', metrics, null, null);
+                + 'both the coordinate bridge accepts and the target line itself contains',
+                metrics, null, null);
         }
         this.verticalSequenceActive = true;
         this.rememberCaretLine(found.coordinate, target, found.x, currentBlock, metrics);
