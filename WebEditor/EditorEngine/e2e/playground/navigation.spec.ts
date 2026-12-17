@@ -2274,3 +2274,236 @@ test.describe('WE-M1.4-P.4.2a-R1 priority 1: the preferred horizontal caret posi
     });
 });
 
+// --------------------------------------------------------------------- R1: destination membership, geometry release and
+// --------------------------------------------------------------------- native publication verification in the served browser
+
+const R1_DOWN = '{"action":"navigate","key":"ArrowDown","shift":false,"control":false}';
+const R1_UP = '{"action":"navigate","key":"ArrowUp","shift":false,"control":false}';
+const R1_SHIFT_DOWN = '{"action":"navigate","key":"ArrowDown","shift":true,"control":false}';
+
+/**
+ * Make the browser's own hit test answer every probe with one fixed projected caret.
+ *
+ * Directive §4.1 is about a hit test that returns a caret which is real and inside the projection - so the coordinate
+ * bridge accepts it - but which is not on the line or in the block the navigation was asked for. A real browser cannot
+ * be made to answer that way by accident, and overriding `Document.prototype.caretPositionFromPoint` for one interaction
+ * is the deterministic way to observe what the editor does with such an answer. The original is restored afterwards.
+ */
+async function shadowHitTest(page: import('@playwright/test').Page, path: number[], offset: number): Promise<void> {
+    await page.evaluate((spec: { path: number[]; offset: number }) => {
+        let walked: Node | null = document.querySelector('#we-playground-stage div.we-flow');
+        for (const step of spec.path) {
+            walked = walked === null ? null : walked.childNodes.item(step);
+        }
+        if (walked === null) throw new Error('the shadowed hit test needs a projected node');
+        const target: Node = walked;
+        const holder = window as unknown as { weHitTestOriginal?: unknown };
+        holder.weHitTestOriginal = (Document.prototype as unknown as Record<string, unknown>)
+            .caretPositionFromPoint;
+        (Document.prototype as unknown as Record<string, unknown>).caretPositionFromPoint = () => ({
+            offsetNode: target,
+            offset: spec.offset,
+        });
+    }, { path, offset });
+}
+
+async function restoreHitTest(page: import('@playwright/test').Page): Promise<void> {
+    await page.evaluate(() => {
+        const holder = window as unknown as { weHitTestOriginal?: unknown };
+        if (holder.weHitTestOriginal !== undefined) {
+            (Document.prototype as unknown as Record<string, unknown>).caretPositionFromPoint
+                = holder.weHitTestOriginal;
+        }
+    });
+}
+
+/**
+ * Make the native selection write fail in one of the two ways directive §7.1 names.
+ *
+ * `nothing` is a write that returns normally and changes nothing; `shifted` is a write that establishes endpoints two
+ * DOM units away from the ones it was asked for. Both are things a browser can do and the editor cannot rule out by
+ * validating its own proposal first - only by reading the result back.
+ */
+async function shadowNativeWrite(page: import('@playwright/test').Page, mode: 'nothing' | 'shifted'): Promise<void> {
+    await page.evaluate((spec: { mode: string }) => {
+        const proto = Selection.prototype as unknown as Record<string, unknown>;
+        const holder = window as unknown as { weWriteOriginal?: unknown };
+        holder.weWriteOriginal = proto.setBaseAndExtent;
+        if (spec.mode === 'nothing') {
+            proto.setBaseAndExtent = () => undefined;
+        } else {
+            const original = proto.setBaseAndExtent as (
+                anchor: Node, anchorOffset: number, focus: Node, focusOffset: number) => void;
+            proto.setBaseAndExtent = (anchor: Node, anchorOffset: number, focus: Node, focusOffset: number) => {
+                original(anchor, anchorOffset, focus, focusOffset + 2);
+            };
+        }
+    }, { mode });
+}
+
+async function restoreNativeWrite(page: import('@playwright/test').Page): Promise<void> {
+    await page.evaluate(() => {
+        const holder = window as unknown as { weWriteOriginal?: unknown };
+        if (holder.weWriteOriginal !== undefined) {
+            (Selection.prototype as unknown as Record<string, unknown>).setBaseAndExtent = holder.weWriteOriginal;
+        }
+    });
+}
+
+test.describe('WE-M1.4-P.4.2a-R1 priority 2: destination membership, geometry release and native publication', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
+    });
+
+    // F-P42a-01: a bridge-valid hit test naming a different paragraph is not a destination.
+    test('R2-1. a hit test answered from a neighbouring paragraph is refused', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        const before = await documentState(page);
+
+        // Up from the third paragraph asks for the second one's line. The browser answers from the first paragraph,
+        // which is a real caret inside the projection that the coordinate bridge accepts.
+        await shadowHitTest(page, [0, 0, 0, 0], 5);
+        const result = await selectionReport(page, R1_UP);
+        await restoreHitTest(page);
+
+        expect(result.navigationStatus).toBe('refused');
+        expect(result.navigationCode).toBe('navigationLineUnavailable');
+
+        // The caret is where the user left it, and the document is exactly as it was.
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 5, 'the caret after a refused ascent');
+        await expectUnchanged(page, before);
+    });
+
+    // F-P42a-01: the same defect inside one wrapped paragraph, where the block check cannot catch it.
+    test('R2-2. a hit test answered from the wrong rendered line is refused', async ({ page }) => {
+        await openDocument(page, singleParagraph(P1_TEXT));
+        const lines = await visualLines(page, [0, 0]);
+        expect(lines.lines.length, 'the paragraph must wrap for this case to mean anything')
+            .toBeGreaterThanOrEqual(3);
+
+        const second = lines.lines[1];
+        const boundary = second.boundaries[2];
+        await clickCaret(page, [0, 0, 0, 0], boundary.offset);
+        const before = await documentState(page);
+
+        // Up asks for the first rendered line. Every probe is answered with the caret the user is already looking at,
+        // which is in the same block and therefore passes the structural half of the membership proof on its own.
+        await shadowHitTest(page, [0, 0, 0, 0], boundary.offset);
+        const result = await selectionReport(page, R1_UP);
+        await restoreHitTest(page);
+
+        expect(result.navigationStatus).toBe('refused');
+        expect(result.navigationCode).toBe('navigationLineUnavailable');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, boundary.offset, 'the caret after a refused ascent');
+        await expectUnchanged(page, before);
+    });
+
+    // F-P42a-03: releasing the geometry the navigator retained, observed through the report's own counters.
+    test('R2-3. replacing the document releases the geometry the navigator retained', async ({ page }) => {
+        await openDocument(page, navigationDocument());
+        await clickCaret(page, [0, 0, 0, 0], 3);
+
+        const warm = await selectionReport(page, R1_DOWN);
+        expect(warm.navigationStatus).toBe('moved');
+        const warmAgain = await selectionReport(page, R1_DOWN);
+        expect(warmAgain.navigationStatus).toBe('moved');
+        expect(Number(warmAgain.navigationLineCacheHits), 'the warm press did not reuse the cached line boxes')
+            .toBeGreaterThan(0);
+
+        await openDocument(page, singleParagraph(P1_TEXT));
+        await clickCaret(page, [0, 0, 0, 0], 0);
+
+        const after = await selectionReport(page, R1_DOWN);
+        expect(after.navigationStatus).toBe('moved');
+        // Nothing survived the replacement: the press had to measure the new block rather than reuse the old one.
+        expect(Number(after.navigationLineCacheHits), 'a geometry cache outlived the document that produced it')
+            .toBe(0);
+        expect(Number(after.navigationLineCacheMisses), 'the replacement did not force a fresh measurement')
+            .toBeGreaterThan(0);
+        expect(Number(after.snapshotGeneration)).toBeGreaterThan(Number(warmAgain.snapshotGeneration));
+    });
+
+    // F-P42a-05: a native write that does nothing must not be published as the editor's selection.
+    test('R2-4. a native selection write that changes nothing is refused, not published', async ({ page }) => {
+        await openDocument(page, navigationDocument());
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        const before = await documentState(page);
+        const caretBefore = caretOf(await inspectSelection(page));
+
+        await shadowNativeWrite(page, 'nothing');
+        const result = await selectionReport(page, R1_DOWN);
+        await restoreNativeWrite(page);
+
+        expect(result.navigationStatus).toBe('refused');
+        expect(result.navigationCode).toBe('selectionRestoreUnverified');
+        expectCaretAt(caretOf(await inspectSelection(page)), caretBefore.block, caretBefore.offset,
+            'the caret after a native write that did nothing');
+        await expectUnchanged(page, before);
+    });
+
+    // F-P42a-05: a native write that lands somewhere else is a different caret, not the requested one.
+    test('R2-5. a native selection write that establishes wrong endpoints is refused', async ({ page }) => {
+        await openDocument(page, navigationDocument());
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        const before = await documentState(page);
+        const caretBefore = caretOf(await inspectSelection(page));
+
+        await shadowNativeWrite(page, 'shifted');
+        const result = await selectionReport(page, R1_DOWN);
+        await restoreNativeWrite(page);
+
+        expect(result.navigationStatus).toBe('refused');
+        expect(result.navigationCode).toBe('selectionRestoreUnverified');
+        expectCaretAt(caretOf(await inspectSelection(page)), caretBefore.block, caretBefore.offset,
+            'the caret after a native write to the wrong endpoints');
+        await expectUnchanged(page, before);
+    });
+
+    // F-P42a-05 §7.4: a refused publication leaves the anchor a Shift-selection was built from.
+    test('R2-6. a refused Shift extension leaves the anchor it was extending', async ({ page }) => {
+        await openDocument(page, navigationDocument());
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        const before = await documentState(page);
+        const anchorBefore = await inspectSelection(page);
+
+        await shadowNativeWrite(page, 'nothing');
+        const result = await selectionReport(page, R1_SHIFT_DOWN);
+        await restoreNativeWrite(page);
+
+        expect(result.navigationStatus).toBe('refused');
+        const after = await inspectSelection(page);
+        expect(after.available).toBe(true);
+        expect(after.anchorContainerPath).toBe(anchorBefore.focusContainerPath);
+        expect(Number(after.anchorOffset)).toBe(Number(anchorBefore.focusOffset));
+        expect(after.collapsed, 'a refused extension cleared or moved the caret the anchor was taken from')
+            .toBe(true);
+        await expectUnchanged(page, before);
+    });
+
+    // F-P42a-05 §7.2: the published canonical selection is one the browser itself established.
+    test('R2-7. a successful navigation leaves the browser\'s own caret at the published destination', async ({ page }) => {
+        await openDocument(page, navigationDocument());
+        await clickCaret(page, [0, 0, 0, 0], 3);
+        const before = await documentState(page);
+
+        const result = await selectionReport(page, R1_DOWN);
+        expect(result.navigationStatus).toBe('moved');
+
+        const native = await nativeSelection(page);
+        expect(native.present, 'the browser holds no selection after a successful navigation').toBe(true);
+        expect(native.collapsed, 'a collapsed navigation left a noncollapsed native selection').toBe(true);
+        expect(native.focusPath, 'the native caret is not inside the projection').not.toBe('outside');
+
+        const canonical = await inspectSelection(page);
+        expect(canonical.available).toBe(true);
+        expect(Number(native.focusOffset), 'the native caret is not the caret the canonical selection claims')
+            .toBe(Number(canonical.focusOffset));
+        expect(Number(result.navigationDestinationOffset)).toBe(Number(canonical.focusOffset));
+        await expectUnchanged(page, before);
+    });
+});

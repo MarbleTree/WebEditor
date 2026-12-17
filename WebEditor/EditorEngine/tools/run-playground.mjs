@@ -31,6 +31,13 @@ const repoRoot = resolve(engineRoot, '..', '..');
 const HOST_PORT = Number(process.env.PLAYGROUND_HOST_PORT ?? 5197);
 const HOST_URL = process.env.PLAYGROUND_HOST_URL ?? `http://127.0.0.1:${HOST_PORT}`;
 const PAGE_URL = `${HOST_URL}/playground`;
+
+// TD-71 escape hatch, opt-in and reported: when this workspace cannot rebuild the host because another session's
+// development host holds the build output, PLAYGROUND_HOST_ASSEMBLY names an already-compiled assembly to run instead
+// of `dotnet run`. This changes only how the host process is produced - the run still owns the process it starts, still
+// binds its own port, still refuses an occupied port, and still proves below that the page is serving the artifacts
+// this run published. It does not let the run borrow a host it did not start.
+const HOST_ASSEMBLY = process.env.PLAYGROUND_HOST_ASSEMBLY ?? null;
 const HOST_WAIT_MS = Number(process.env.PLAYGROUND_HOST_WAIT_MS ?? 300_000);
 const PLAYWRIGHT_CLI = join(engineRoot, 'node_modules', 'playwright', 'cli.js');
 const CONFIG = join(engineRoot, 'playwright.playground.config.ts');
@@ -111,13 +118,26 @@ async function stopHost(pid) {
 
 async function main() {
     // TD-71: publish the browser layer and the Playground entry first, so the digests compared below are digests of
-    // artifacts this run built rather than of whatever happened to be on disk from an earlier one.
+    // artifacts this run built rather than of whatever happened to be on disk from an earlier one. The three steps are
+    // the ones `npm run publish:playground` runs, invoked directly through this process's own node binary so the tool
+    // has no dependency on a package manager being on PATH.
     console.log('[playground] publishing the browser and Playground artifacts this run will verify');
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const published = await spawnAndWait(npm, ['run', 'publish:playground'], { cwd: engineRoot, stdio: 'inherit' });
-    if (published !== 0) {
-        console.error(`[playground] the artifact publish failed with exit code ${published}; nothing is verified against a stale artifact`);
-        return 1;
+    const VITE = join(engineRoot, 'node_modules', 'vite', 'bin', 'vite.js');
+    const steps = [
+        { label: 'vite build (browser layer)', script: VITE, args: ['build', '--config', 'vite.browser.config.ts'] },
+        { label: 'vite build (Playground driver)', script: VITE, args: ['build', '--config', 'vite.playground.config.ts'] },
+        { label: 'publish into the Blazor static-asset root',
+            script: join(engineRoot, 'tools', 'publish-playground-to-blazor.mjs'), args: [] },
+    ];
+    for (const step of steps) {
+        const stepCode = await spawnAndWait(process.execPath, [step.script, ...step.args], {
+            cwd: engineRoot,
+            stdio: 'inherit',
+        });
+        if (stepCode !== 0) {
+            console.error(`[playground] ${step.label} failed with exit code ${stepCode}; nothing is verified against a stale artifact`);
+            return 1;
+        }
     }
 
     // TD-71: own the port or decline. An occupied verification port is reported precisely and left alone.
@@ -127,12 +147,18 @@ async function main() {
         return 1;
     }
 
-    console.log(`[playground] starting a host this run owns at ${HOST_URL}: dotnet run --property:WebEditorDevTooling=true`);
+    const hostArgs = HOST_ASSEMBLY === null
+        ? ['run', '--project', 'WebEditor/WebEditor.csproj', '--property:WebEditorDevTooling=true']
+        : [HOST_ASSEMBLY];
+    // An assembly launched directly resolves its wwwroot from the working directory, so it is started from the host
+    // project's own directory; `dotnet run` is started from the repository root as before.
+    const hostCwd = HOST_ASSEMBLY === null ? repoRoot : join(repoRoot, 'WebEditor');
+    console.log(`[playground] starting a host this run owns at ${HOST_URL}: dotnet ${hostArgs.join(' ')}`);
     const host = spawn(
         'dotnet',
-        ['run', '--project', 'WebEditor/WebEditor.csproj', '--property:WebEditorDevTooling=true'],
+        hostArgs,
         {
-            cwd: repoRoot,
+            cwd: hostCwd,
             stdio: 'inherit',
             // The `http` launch profile pins 5190, which is the shared development port. Binding through the environment
             // keeps the run on its own port and keeps the ASPNETCORE_ENVIRONMENT value the profile would have set.
