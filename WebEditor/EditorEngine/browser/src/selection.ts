@@ -247,6 +247,65 @@ export interface CanonicalSelection {
     collapsed: boolean;
 }
 
+/**
+ * Whether two canonical selections name the same pair of endpoints.
+ *
+ * Exported because both halves of this layer need the same question - the selection controller asks it when a capture
+ * finds the caret elsewhere (P.4.2a-R1, F-P42a-02), and the session dispatcher asks it when a request claims a selection
+ * it owns. Coordinates are compared exactly - a difference is a difference, and nothing here normalises or relocates one,
+ * which is the same discipline the dispatcher applies to a request's claimed generations (directive §5, contract §22.6).
+ * Only the two endpoints are compared: generations, direction and collapsed-ness are checked by whichever caller needs
+ * them, and a pair that matches already answers the same way for both.
+ */
+export function sameEndpoints(before: CanonicalSelection, after: CanonicalSelection): boolean {
+    return sameEndpointPosition(before.anchor, after.anchor) && sameEndpointPosition(before.focus, after.focus);
+}
+
+/**
+ * Whether a capture found the same carets the retained selection already named.
+ *
+ * Deliberately narrower than `sameEndpoints`. An endpoint's affinity says which side of a boundary the coordinate bridge
+ * placed the caret on, and one caret can be reported with either one: the navigator publishes the caret it chose with the
+ * affinity its hit test asked for, and reading the browser's own caret back at that same boundary can answer with the other.
+ * Treating that alone as a movement would end a vertical navigation sequence on the second key of every sequence
+ * (P.4.2a-R1, F-P42a-02). The container and offset are the caret's identity for this purpose - the same identity the
+ * navigator's own caret-line record is keyed by. The dispatcher's comparison of a request's claimed selection stays exact.
+ */
+function sameCaretEndpoints(before: CanonicalSelection, after: CanonicalSelection): boolean {
+    return sameCaretPosition(before.anchor, after.anchor) && sameCaretPosition(before.focus, after.focus);
+}
+
+function sameCaretPosition(a: DocumentPosition, b: DocumentPosition): boolean {
+    return a.offset === b.offset && sameAddress(a.container, b.container);
+}
+
+function sameAddress(a: SnapshotAddress, b: SnapshotAddress): boolean {
+    if (a.snapshotId !== b.snapshotId || a.path.length !== b.path.length) {
+        return false;
+    }
+    for (let index = 0; index < a.path.length; index += 1) {
+        if (a.path[index].container !== b.path[index].container || a.path[index].index !== b.path[index].index) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function sameEndpointPosition(a: DocumentPosition, b: DocumentPosition): boolean {
+    if (a.offset !== b.offset || a.affinity !== b.affinity
+        || a.container.snapshotId !== b.container.snapshotId
+        || a.container.path.length !== b.container.path.length) {
+        return false;
+    }
+    for (let index = 0; index < a.container.path.length; index += 1) {
+        if (a.container.path[index].container !== b.container.path[index].container
+            || a.container.path[index].index !== b.container.path[index].index) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /** The browser's own selection, read as a pair of DOM endpoints. */
 interface NativeEndpoints {
     anchorNode: Node;
@@ -666,6 +725,15 @@ export class SelectionController {
             direction: created.direction,
             collapsed: created.collapsed,
         };
+        // P.4.2a-R1 (F-P42a-02): a capture that names a caret elsewhere than the one this controller retained is a caret
+        // the user moved by means this layer never measured - a click, a drag, another script's write. The vertical
+        // navigation sequence and the horizontal aim it established belong to the caret that is gone, so they are released
+        // with it. A capture that finds the caret where it already was is not a movement: it is the recapture `establishCaret`
+        // performs on every owned navigation key, and the re-read of a duplicated or coalesced `selectionchange` for a write
+        // this controller already tokened, and neither may reset a sequence that is still in force (R1 directive §4.3, §6).
+        if (this.current !== null && !sameCaretEndpoints(this.current, selection)) {
+            this.navigator?.releasePreferred();
+        }
         this.current = selection;
         this.captureStatus = 'captured';
         // The two endpoint conversions plus the engine call that made the pair: the work this capture performed.
@@ -982,6 +1050,7 @@ export class SelectionController {
         const logical = gesture === NAVIGATION_GESTURE.caretBackward || gesture === NAVIGATION_GESTURE.caretForward;
         let anchor: DocumentPosition;
         let focus: DocumentPosition;
+        let logicalMoveEstablished = false;
         if (logical) {
             const direction = gesture === NAVIGATION_GESTURE.caretForward ? 'forward' : 'backward';
             const moved = this.moveEndpoint(selection, direction, !shift);
@@ -994,6 +1063,7 @@ export class SelectionController {
             }
             anchor = shift ? selection.anchor : moved;
             focus = moved;
+            logicalMoveEstablished = true;
         } else {
             const navigator = this.navigator;
             if (navigator === null) {
@@ -1023,7 +1093,15 @@ export class SelectionController {
             focus = result.destination as DocumentPosition;
         }
 
-        return this.publishNavigation(authority, anchor, focus);
+        const published = this.publishNavigation(authority, anchor, focus);
+        if (logicalMoveEstablished && published.ok) {
+            // P.4.2a-R1 (F-P42a-02) §4.3: a logical grapheme move is a horizontal caret movement, and it is established
+            // synchronously here, so the vertical navigation sequence is terminated at once rather than left to the
+            // `selectionchange` the write causes - which arrives as a self event and must not be reinterpreted as a
+            // user-driven movement. The visual intents above already release the aim inside the navigator itself.
+            this.navigator?.releasePreferred();
+        }
+        return published;
     }
 
     /**

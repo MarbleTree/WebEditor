@@ -40,7 +40,7 @@ import { FormattingController, inspectionOptions, FORMAT_ACTION } from './format
 import type { FormatOutcome, ToolbarSummary } from './formatting';
 import { ClipboardController } from './clipboard';
 import type { ClipboardReport } from './clipboard';
-import { SelectionController } from './selection';
+import { SelectionController, sameEndpoints } from './selection';
 import type { CanonicalSelection, CaretOwnership, InteractionOutcome, NavigationReport, SelectionCounters,
     SelectionSummary } from './selection';
 import { VisualNavigator } from './navigation';
@@ -157,22 +157,7 @@ function sameSelection(a: CanonicalSelection, b: CanonicalSelection): boolean {
         || a.collapsed !== b.collapsed || a.direction !== b.direction) {
         return false;
     }
-    return samePosition(a.anchor, b.anchor) && samePosition(a.focus, b.focus);
-}
-
-function samePosition(a: DocumentPosition, b: DocumentPosition): boolean {
-    if (a.offset !== b.offset || a.affinity !== b.affinity
-        || a.container.snapshotId !== b.container.snapshotId
-        || a.container.path.length !== b.container.path.length) {
-        return false;
-    }
-    for (let index = 0; index < a.container.path.length; index += 1) {
-        if (a.container.path[index].container !== b.container.path[index].container
-            || a.container.path[index].index !== b.container.path[index].index) {
-            return false;
-        }
-    }
-    return true;
+    return sameEndpoints(a, b);
 }
 
 /**

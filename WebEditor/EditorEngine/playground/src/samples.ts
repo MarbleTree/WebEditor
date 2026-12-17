@@ -227,6 +227,10 @@ const HOSTILE_CONTENT = document([
 //   p5  an explicit line break, the hard-break counterpart of the soft wraps above;
 //   p6  Korean, mixed Latin and Korean, combining characters and emoji, which the word-boundary policy has to
 //       survive even though Korean text entry itself is deferred to P.4.2b.
+//   p7, p8, p9  the WE-M1.4-P.4.2a-R1 aim fixture: three single-line paragraphs of 11, 9 and 15 characters whose
+//       letters make the caret offsets readable. They reproduce the reported defect verbatim - aim at column 5, go
+//       up twice, click to column 10, go down twice - and the middle line is deliberately narrower than the new aim,
+//       so the descent has to land at that line's end and then recover column 10 on the last line.
 //
 // The text is authored so that no block is a single character: a caret has to be visible in every block, and the
 // long paragraph is long enough that the last visual line can fall below the fold, which is what makes the
@@ -282,6 +286,12 @@ const NAVIGATION_VERIFICATION = document([
                     { text: ' Emoji: \uD83D\uDC60\u200D\uD83D\uDC69\u200D\uD83D\uDC66 and \uD83C\uDFE2.' },
                 ],
             },
+            // WE-M1.4-P.4.2a-R1 (directive §9): the product-owner fixture, reproduced verbatim so the reported
+            // preferred-position defect can be re-created by hand. The three lines are 11, 9 and 15 characters wide,
+            // so an aim taken at column 10 in the first line is wider than the second line and narrower than the third.
+            { id: 'p7', type: 'paragraph', content: [{ text: 'ABCDEFGHIJK' }] },
+            { id: 'p8', type: 'paragraph', content: [{ text: 'ABCDEFGHI' }] },
+            { id: 'p9', type: 'paragraph', content: [{ text: 'ABCDEFGHIJKLMNO' }] },
         ],
     },
 ]);

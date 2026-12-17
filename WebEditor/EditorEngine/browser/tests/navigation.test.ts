@@ -109,6 +109,18 @@ const COMBINING_DOC = flowDocument([paragraph('p1', [run('e\u0300x y')])]);
 // and locale-dependent, so only the invariants below are claimed (directive §9).
 const CJK_DOC = flowDocument([paragraph('p1', [run('\uAC02\uAC02\uAC03 \u4E3C\u4E3D')])]);
 
+// The P.4.2a-R1 product-owner fixture: three visual lines of 11, 9 and 15 characters, one paragraph each. Under the
+// hand-authored 10px-per-character model the three lines are 110px, 90px and 150px wide, so the middle line is narrower
+// than the horizontal position the sequence starts from and wider than nothing else in the fixture.
+const R1_LINE1 = 'ABCDEFGHIJK'; // 11 characters
+const R1_LINE2 = 'ABCDEFGHI'; // 9 characters
+const R1_LINE3 = 'ABCDEFGHIJKLMNO'; // 15 characters
+const R1_DOC = flowDocument([
+    paragraph('p1', [run(R1_LINE1)]),
+    paragraph('p2', [run(R1_LINE2)]),
+    paragraph('p3', [run(R1_LINE3)]),
+]);
+
 // ------------------------------------------------------------------ the layout model
 
 const CHAR_W = 10;
@@ -1848,6 +1860,367 @@ describe('P.4.2a WP9: bounded resource accounting and measured navigation worklo
         // Navigation-only workloads must not have touched the document at any point in the table.
         expect(transactionInvocations).toBe(0);
         process.stdout.write('\n[P.4.2a WP9 measured navigation workloads]\n' + rows.join('\n') + '\n');
+    });
+});
+
+// ------------------------------------------------------------------ P.4.2a-R1 priority 1
+
+describe('P.4.2a-R1 priority 1: the preferred horizontal caret position lifecycle', () => {
+    // F-P42a-02 is the product-owner report: the horizontal aim the first vertical sequence established kept governing
+    // every later one, so a caret the user had deliberately repositioned was moved back to the old aim. The fixture is
+    // the report's own: three visual lines of 11, 9 and 15 characters. Under the 10px model those lines are 110px,
+    // 90px and 150px wide, so the middle line is narrower than the second sequence aims at and the last is wide enough
+    // to recover it. Every offset below is counted by hand from the fixture text.
+
+    /** Which paragraph the caret is on and how far along it, spelled out for the assertions below. */
+    function caretLine(session: EditorSession): { block: number; offset: number; } {
+        const summary = session.selectionSummary();
+        const container = summary.focusContainer;
+        return {
+            block: container === null ? -1 : container.path[1].index,
+            offset: summary.focusOffset,
+        };
+    }
+
+    test('the product-owner sequence: a manual reposition establishes a new preferred position', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, at(root, [0, 2, 0, 0]) as Text, 5);
+        const before = invariants(session);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 5 });
+
+        // Step 2: Up, line 3 offset 5 -> line 2 offset 5. The aim is established at x=50.
+        let report = navigation(session, 'ArrowUp', false);
+        expect(report!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(50);
+
+        // Step 3: Up, line 2 offset 5 -> line 1 offset 5, carrying the same aim.
+        report = navigation(session, 'ArrowUp', false);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 5 });
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(50);
+
+        // Step 4: the user repositions the caret by hand to line 1 offset 10.
+        caretAt(session, at(root, [0, 0, 0, 0]) as Text, 10);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 10 });
+
+        // Step 5: Down, line 1 offset 10 -> line 2 offset 9, which is that line's end. The aim is re-established at
+        // x=100 rather than inherited from the sequence that ended at step 3.
+        report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(100);
+
+        // Step 6: Down, line 2 offset 9 -> line 3 offset 10: the aim is recovered on a line wide enough for it,
+        // not replaced by the short line's endpoint.
+        report = navigation(session, 'ArrowDown', false);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 10 });
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(100);
+
+        // Step 7: Up, line 3 offset 10 -> line 2 offset 9.
+        report = navigation(session, 'ArrowUp', false);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+
+        // Step 8: Up, line 2 offset 9 -> line 1 offset 10.
+        report = navigation(session, 'ArrowUp', false);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 10 });
+
+        // Navigation-only throughout (directive §14.3, re-asserted for the R1 sequence).
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    // The rest of the directive's N-R1 table. N-R1-12 (proportional fonts) is deliberately absent: this file's layout
+    // model is monospaced by construction, so a proportional line could only be faked here, and that row is covered
+    // against a real renderer in `e2e/playground/navigation.spec.ts`.
+
+    /** The projected text of one of the R1 fixture's three paragraphs. */
+    function r1Text(root: HTMLElement, block: number): Text {
+        return at(root, [0, block, 0, 0]) as Text;
+    }
+
+    test('N-R1-01: a mouse repositioning between two vertical sequences retakes the aim', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.status).toBe('moved');
+        expect(navigation(session, 'ArrowUp', false)!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 0, offset: 5 });
+
+        // A click at line 1 offset 2 - far left of the x=50 the first sequence was holding.
+        caretAt(session, r1Text(root, 0), 2);
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(20);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 2 });
+        expect(navigation(session, 'ArrowDown', false)!.preferredX).toBe(20);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 2 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-02: a Left/Right repositioning between two vertical sequences retakes the aim', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+
+        // Two logical grapheme moves. They are horizontal caret movements, so the sequence in force ends with them.
+        expect(navigation(session, 'ArrowLeft', false)!.status).toBe('moved');
+        expect(navigation(session, 'ArrowLeft', false)!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 1, offset: 3 });
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(30);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 3 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-03: a vertical move onto a line narrower than the aim lands at that line\'s end', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 12); // x=120, wider than the 90px line above
+        const report = navigation(session, 'ArrowUp', false);
+        expect(report!.status).toBe('moved');
+        // Line 2 holds 9 characters, so offset 9 is its end. The aim itself stays at 120: only the browser-local hit
+        // test is clamped, never a canonical coordinate.
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(120);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-04: the aim is recovered on the next line wide enough for it', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 12);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(120);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+
+        // Back down onto the 15-character line: the caret returns to offset 12 rather than to the short line's endpoint.
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(120);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 12 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-05: three independent vertical sequences each carry their own aim', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+
+        // Sequence A: x=50.
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(50);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 5 });
+
+        // Sequence B: x=140, which is wider than both lines above it, so both land at their ends.
+        caretAt(session, r1Text(root, 2), 14);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(140);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(140);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 11 });
+
+        // Sequence C: x=20 on the way back down.
+        caretAt(session, r1Text(root, 0), 2);
+        expect(navigation(session, 'ArrowDown', false)!.preferredX).toBe(20);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 2 });
+        expect(navigation(session, 'ArrowDown', false)!.preferredX).toBe(20);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 2 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-06: a vertical key pressed straight after a repositioning uses the new caret', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 1);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(10);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 1 });
+
+        // Nothing separates the repositioning from the key: the next call is the navigation itself.
+        caretAt(session, r1Text(root, 0), 7);
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(70);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 7 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-07: an external selection change with no restoration token in force retakes the aim', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+
+        // The write above owns a single-use restoration token; the event it caused consumes it, so the event below arrives
+        // with no token at all - the branch that kept the stale aim.
+        document.dispatchEvent(new Event('selectionchange'));
+        const before = session.selectionCounters();
+        native().setBaseAndExtent(r1Text(root, 0), 10, r1Text(root, 0), 10);
+        document.dispatchEvent(new Event('selectionchange'));
+        expect(session.selectionCounters().externalEvents).toBe(before.externalEvents + 1);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 10 });
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(100);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-08: delayed, duplicated and coalesced self events do not reset the sequence in force', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+
+        // The browser may deliver the event its own write caused late, more than once, or not at all. None of those
+        // deliveries describes a caret the user moved, so the x=50 the sequence established must survive all of them.
+        for (let index = 0; index < 4; index += 1) {
+            document.dispatchEvent(new Event('selectionchange'));
+        }
+        expect(session.selectionCounters().selfEvents).toBe(1);
+
+        const report = navigation(session, 'ArrowUp', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 5 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-09: End followed by a vertical move uses the caret End established', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+
+        // End on line 2, which is that paragraph's end: offset 9, x=90.
+        expect(navigation(session, 'End', false)!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        // 89.5 rather than 90: the caret End established is recorded from the visual line it was chosen on - the line's
+        // right edge less the geometry tolerance - because browsers disagree about which box a boundary caret reports.
+        // What matters here is that the aim came from that caret, not from the x=50 the earlier sequence held.
+        expect(report!.preferredX).toBe(89.5);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 9 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-10: word navigation followed by a vertical move uses the caret it left', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+
+        // `ABCDEFGHI` is one word, so Ctrl+Left from offset 5 goes to that word's start: offset 0, x=0.
+        expect(navigation(session, 'ArrowLeft', false, true)!.status).toBe('moved');
+        expect(caretLine(session)).toEqual({ block: 1, offset: 0 });
+
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(0);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 0 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-11: Shift-modified vertical navigation carries and retakes the aim like its unshifted form', () => {
+        const { session } = stage(R1_DOC, true);
+        const root = session.projectedRoot()!;
+        caretAt(session, r1Text(root, 2), 5);
+        let report = navigation(session, 'ArrowUp', true);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(50);
+        // The anchor stays where the user was; only the focus moves.
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[2]', focus: 'sections[0]/blocks[1]',
+            anchorOffset: 5, focusOffset: 5, direction: 'backward', collapsed: false,
+        });
+
+        report = navigation(session, 'ArrowUp', true);
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 5 });
+
+        // A drag-free mouse repositioning, then a shifted descent: the new caret owns the aim.
+        caretAt(session, r1Text(root, 0), 10);
+        report = navigation(session, 'ArrowDown', true);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(true);
+        expect(report!.preferredX).toBe(100);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 9 });
+        expect(caret(session)).toEqual({
+            anchor: 'sections[0]/blocks[0]', focus: 'sections[0]/blocks[1]',
+            anchorOffset: 10, focusOffset: 9, direction: 'forward', collapsed: false,
+        });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-13: soft-wrapped lines inside one paragraph behave like separate ones', () => {
+        const { session } = stage(WRAPPED, true);
+        const root = session.projectedRoot()!;
+        const text = at(root, [0, 0, 0, 0]) as Text;
+        // `LONG` is 66 characters on a 30-character page: offsets 0-30, 30-60 and 60-66.
+        caretAt(session, text, 62); // the third visual line, x=20
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(20);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 32 });
+        expect(navigation(session, 'ArrowUp', false)!.preferredX).toBe(20);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 2 });
+
+        // Reposition to offset 25 on the first line, x=250, then descend: the third line is only 60px wide, so the
+        // caret lands at its end while the aim stays at 250.
+        caretAt(session, text, 25);
+        expect(navigation(session, 'ArrowDown', false)!.preferredX).toBe(250);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 55 });
+        const report = navigation(session, 'ArrowDown', false);
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(250);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 66 });
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('N-R1-14: the aim is carried across paragraph boundaries', () => {
+        const { session } = stage(THREE, true);
+        const root = session.projectedRoot()!;
+        const first = at(root, [0, 0, 0, 0]) as Text;
+        // p1 is 66 characters (three lines), p2 is `Short` (one 50px line), p3 is 66 characters again.
+        caretAt(session, first, 35); // p1's second line, x=50
+        expect(navigation(session, 'ArrowDown', false)!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 0, offset: 65 }); // p1's third line
+
+        // Onto the short paragraph: the aim is clamped for the hit test only, and stays 50.
+        let report = navigation(session, 'ArrowDown', false);
+        expect(report!.status).toBe('moved');
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 1, offset: 5 });
+
+        // And onto p3's first line, still aimed at x=50.
+        report = navigation(session, 'ArrowDown', false);
+        expect(report!.preferredEstablished).toBe(false);
+        expect(report!.preferredX).toBe(50);
+        expect(caretLine(session)).toEqual({ block: 2, offset: 5 });
+        expect(transactionInvocations).toBe(0);
     });
 });
 

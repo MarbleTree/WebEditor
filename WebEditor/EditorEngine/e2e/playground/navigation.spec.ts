@@ -1867,3 +1867,410 @@ test.describe('WE-M1.4-P.4.2a keyboard and visual-line navigation in the served 
     });
 });
 
+// ------------------------------------------------------------------- P.4.2a-R1 priority 1 (F-P42a-02)
+//
+// The product-owner report was that the horizontal caret position the *first* vertical sequence established kept
+// governing every later one, so a caret the developer had deliberately repositioned was moved back to the old aim -
+// and, downstream of the same cause, a descent onto a line narrower than that aim appeared not to reach the line's
+// end. The cases below drive that report with real mouse and keyboard input against the served page.
+//
+// The mandatory fixture is three paragraphs of 11, 9 and 15 characters. The Playground's own stylesheet names a
+// proportional font, so the fixture is made deterministic by a monospace rule scoped to the stage's flow root; the
+// fixture guard then *measures* that each paragraph really does render as one line of exactly its own character
+// count, so a font that failed to apply fails the case rather than quietly loosening it. Where a case is about a
+// proportional font instead, the expected destination comes from `visualLines` - the browser's own one-character
+// measurement of the fixture - and is compared with the caret the keyboard produced.
+
+const R1_LINE1 = 'ABCDEFGHIJK'; // 11 characters
+const R1_LINE2 = 'ABCDEFGHI'; // 9 characters
+const R1_LINE3 = 'ABCDEFGHIJKLMNO'; // 15 characters
+
+function r1Document(): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{
+            id: 's1',
+            blocks: [
+                { id: 'p1', type: 'paragraph', content: [{ text: R1_LINE1 }] },
+                { id: 'p2', type: 'paragraph', content: [{ text: R1_LINE2 }] },
+                { id: 'p3', type: 'paragraph', content: [{ text: R1_LINE3 }] },
+            ],
+        }],
+    });
+}
+
+/**
+ * Make the stage's flow text monospaced, so the fixture's paragraphs render as one line each of equal-width characters.
+ *
+ * The rule is scoped by the stage's id, which outranks the stylesheet's `.editor-container` class selector, and it
+ * changes only the font: the document, the projection and the navigation mechanism are untouched.
+ */
+async function monospaceStage(page: import('@playwright/test').Page): Promise<void> {
+    await page.addStyleTag({
+        content: '#we-playground-stage div.we-flow { font-family: Consolas, "Courier New", monospace; }',
+    });
+}
+
+/** The caret's paragraph and offset, from the page's own selection inspector. */
+function caretOf(selection: Record<string, unknown>): { block: number; offset: number } {
+    const block = /blocks\/(\d+)/.exec(String(selection.focusContainerPath));
+    return { block: block === null ? -1 : Number(block[1]), offset: Number(selection.focusOffset) };
+}
+
+/** The caret's horizontal position, as the browser renders it. */
+async function caretX(page: import('@playwright/test').Page): Promise<number> {
+    return (await caretRect(page)).left;
+}
+
+/**
+ * Assert where the caret landed, allowing one character.
+ *
+ * A caret asked of the browser at an exact character boundary is answered by the boundary on the left in Chromium and
+ * by the one on the right in the hand-authored layout model of `browser/tests/navigation.test.ts`; both are within one
+ * character of the aim. Every destination below is several characters away from the one a stale preferred position
+ * would have produced, so the tolerance costs no sensitivity to the defect these cases are about.
+ */
+function expectCaretAt(actual: { block: number; offset: number }, block: number, offset: number,
+    label: string): void {
+    expect(actual.block, label + ' (wrong paragraph)').toBe(block);
+    expect(Math.abs(actual.offset - offset), label).toBeLessThanOrEqual(1);
+}
+
+test.describe('WE-M1.4-P.4.2a-R1 priority 1: the preferred horizontal caret position in the served browser', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
+    });
+
+    /**
+     * The fixture guard, and the width of one character in it.
+     *
+     * Each paragraph must render as exactly one visual line exposing one caret boundary per character edge; a font that
+     * failed to apply fails here rather than quietly loosening the cases below.
+     */
+    async function expectR1Fixture(page: import('@playwright/test').Page): Promise<number> {
+        const widths = [R1_LINE1, R1_LINE2, R1_LINE3];
+        let step = 0;
+        for (let block = 0; block < widths.length; block += 1) {
+            const model = await visualLines(page, [0, block]);
+            expect(model.lines.length, `paragraph ${block} must render as exactly one visual line`).toBe(1);
+            expect(model.lines[0].boundaries.length,
+                `paragraph ${block} must expose one caret boundary per character edge`).toBe(widths[block].length + 1);
+            const measured = Math.abs(model.lines[0].boundaries[1].x - model.lines[0].boundaries[0].x);
+            if (block === 0) step = measured;
+            else expect(Math.abs(measured - step), 'the fixture is not monospaced').toBeLessThanOrEqual(0.5);
+        }
+        expect(step, 'one character of the fixture must have a measurable width').toBeGreaterThan(4);
+        return step;
+    }
+
+    // The directive's mandatory product-owner sequence, step for step.
+    test('R1-1. a manual repositioning establishes a new preferred horizontal caret position', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        // Step 1: the caret at line 3, offset 5.
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 5, 'the starting caret');
+        const aim = await caretX(page);
+
+        // Steps 2 and 3: Up twice. The horizontal position the first Up established is carried across both moves.
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 5, 'the first Up');
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 5, 'the second Up');
+        expect(Math.abs((await caretX(page)) - aim), 'the sequence did not carry its horizontal position')
+            .toBeLessThanOrEqual(step / 2);
+
+        // Step 4: the developer repositions the caret by hand, with a real mouse, to line 1 offset 10.
+        await clickCaret(page, [0, 0, 0, 0], 10);
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 10, 'the repositioning');
+        const repositioned = await caretX(page);
+        expect(repositioned - aim, 'the repositioning did not move the caret horizontally').toBeGreaterThan(4 * step);
+
+        // Step 5: Down. Line 2 holds 9 characters, so the aim falls outside it and the caret can only land at that
+        // line's end: offset 9. The accepted build answered offset 5 here, which is the reported symptom.
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'the descent onto the shorter line');
+
+        // Step 6: Down onto the 15-character line. The aim is recovered rather than replaced by the short line's
+        // endpoint, so the caret returns to the horizontal position the repositioning established.
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 10, 'the recovery on the longer line');
+        expect(Math.abs((await caretX(page)) - repositioned),
+            'the aim was replaced by the shorter line\'s endpoint').toBeLessThanOrEqual(step / 2);
+
+        // Steps 7 and 8: back up, landing on line 2's end and then on line 1 offset 10.
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'the ascent onto the shorter line');
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 10, 'the ascent onto line 1');
+        expect(Math.abs((await caretX(page)) - repositioned)).toBeLessThanOrEqual(step / 2);
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-01 and N-R1-05: independent sequences, each with its own aim.
+    test('R1-2. three independent vertical sequences each carry their own horizontal position', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        // Sequence A aims at line 3 offset 5.
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        const aimA = await caretX(page);
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 5, 'sequence A, first Up');
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 5, 'sequence A, second Up');
+
+        // Sequence B starts from line 3 offset 14, which is wider than both lines above it, so both land at their
+        // ends: offset 9 on the 9-character line and offset 11 on the 11-character line.
+        await clickCaret(page, [0, 2, 0, 0], 14);
+        const aimB = await caretX(page);
+        expect(aimB - aimA, 'the second sequence did not start from a wider horizontal position').toBeGreaterThan(4 * step);
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'sequence B, first Up');
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 11, 'sequence B, second Up');
+
+        // Sequence C starts from line 1 offset 2 on the way back down.
+        await clickCaret(page, [0, 0, 0, 0], 2);
+        const aimC = await caretX(page);
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 2, 'sequence C, first Down');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 2, 'sequence C, second Down');
+        expect(Math.abs((await caretX(page)) - aimC), 'the third sequence inherited an earlier sequence\'s aim')
+            .toBeLessThanOrEqual(step / 2);
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-02: logical Left/Right between sequences.
+    test('R1-3. logical Left and Right moves between two vertical sequences retake the aim', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 5, 'the first sequence');
+
+        // Two logical grapheme moves put the caret at line 2 offset 3.
+        await press(page, 'ArrowLeft');
+        await press(page, 'ArrowLeft');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 3, 'the logical moves');
+        const aim = await caretX(page);
+
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 3, 'the descent after a logical move');
+        expect(Math.abs((await caretX(page)) - aim), 'the descent used the earlier sequence\'s aim')
+            .toBeLessThanOrEqual(step / 2);
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-12: the same lifecycle with the served page's proportional font, where the expected destination is
+    // established by measuring the fixture's own characters rather than by counting them.
+    test('R1-4. a repositioning between sequences is honoured with proportional fonts', async ({ page }) => {
+        await openDocument(page, shortMiddleDocument());
+        const before = await documentState(page);
+
+        const firstLines = await visualLines(page, [0, 0]);
+        expect(firstLines.lines.length, 'p1 must wrap for this case to mean anything').toBeGreaterThanOrEqual(2);
+
+        // A caret well to the right in p1's first line, then a descent into the short middle paragraph.
+        await clickCaret(page, [0, 0, 0, 0], 60);
+        const origin = await caretX(page);
+        await press(page, 'ArrowDown');
+        await press(page, 'ArrowDown');
+        expect((await inspectSelection(page)).focusContainerPath, 'the caret did not reach the short paragraph')
+            .toBe('sections/0, blocks/1');
+
+        // Reposition by mouse to the start of the short paragraph's own line, then descend into p3. The aim the
+        // repositioning establishes is now at the left edge of 'short', far from the far-right aim the first
+        // sequence had been carrying.
+        const shortLines = await visualLines(page, [0, 1]);
+        const shortStart = shortLines.lines[0].boundaries[0];
+        await clickCaret(page, [0, 1, 0, 0], shortStart.offset);
+        const repositioned = await caretX(page);
+        expect(origin - repositioned, 'the repositioning did not move the caret to the left').toBeGreaterThan(40);
+
+        await press(page, 'ArrowDown');
+        const thirdLines = await visualLines(page, [0, 2]);
+        const expected = nearestBoundary(thirdLines.lines[0], repositioned);
+        const caret = await caretX(page);
+        // One character of slack: at an exact character boundary the browser's hit test answers the boundary on the
+        // left. The two aims this case is about are far more than one character apart.
+        const slack = Math.abs(thirdLines.lines[0].boundaries[1].x - thirdLines.lines[0].boundaries[0].x);
+        expect(Math.abs(caret - expected.x), 'the caret did not follow the repositioned horizontal position')
+            .toBeLessThanOrEqual(Math.abs(expected.x - repositioned) + slack);
+        expect(Math.abs(caret - origin), 'the caret kept the horizontal position the repositioning replaced')
+            .toBeGreaterThan(40);
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-07: a mouse-driven selection change, with no restoration token in force by the time it arrives.
+    test('R1-5. a mouse drag between two vertical sequences retakes the aim', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 5, 'the first sequence');
+
+        // A real drag across line 1. The selection is left noncollapsed, with its focus at offset 10, which is the
+        // caret the next unshifted key collapses to and moves from.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 0 }, { path: [0, 0, 0, 0], offset: 10 });
+        const dragged = await inspectSelection(page);
+        expect(dragged.collapsed, 'the drag did not leave a noncollapsed selection').toBe(false);
+        expectCaretAt(caretOf(dragged), 0, 10, 'the drag\'s focus');
+
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'the descent onto the shorter line');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 10, 'the recovery after the drag');
+        expect(Math.abs((await caretX(page)) - (await caretPoint(page, [0, 2, 0, 0], 10)).x),
+            'the aim after the drag was not the drag\'s own caret').toBeLessThanOrEqual(step / 2);
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-09 and N-R1-10: visual-line boundary and word navigation between sequences.
+    test('R1-6. End and Ctrl+Right between sequences retake the aim', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 5, 'the first sequence');
+
+        // End on line 2: that paragraph is one visual line, so the caret goes to its end, offset 9.
+        await press(page, 'End');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'End on the short paragraph');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 9, 'the descent after End');
+
+        // Ctrl+Right from line 1 offset 2: `ABCDEFGHIJK` is one word, so the caret goes to offset 11. The descent
+        // that follows must aim at that caret, not at the x=50 the first sequence held.
+        await clickCaret(page, [0, 0, 0, 0], 2);
+        await press(page, 'Control+ArrowRight');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 11, 'Ctrl+Right to the word boundary');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'the descent onto the shorter line');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 11, 'the recovery after word navigation');
+        expect(Math.abs((await caretX(page)) - (await caretPoint(page, [0, 2, 0, 0], 11)).x),
+            'the aim after word navigation was not that caret').toBeLessThanOrEqual(step / 2);
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-11: the Shift-modified form carries and retakes the aim exactly like its unshifted form.
+    test('R1-7. Shift-modified vertical navigation carries and retakes the aim', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        await clickCaret(page, [0, 2, 0, 0], 5);
+        await press(page, 'Shift+ArrowUp');
+        let selection = await inspectSelection(page);
+        expect(selection.collapsed, 'Shift+Up did not extend the selection').toBe(false);
+        expectCaretAt(caretOf(selection), 1, 5, 'the first Shift+Up');
+        await press(page, 'Shift+ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 5, 'the second Shift+Up');
+
+        // A mouse repositioning, then a shifted descent: the new caret owns the aim.
+        await clickCaret(page, [0, 0, 0, 0], 10);
+        await press(page, 'Shift+ArrowDown');
+        selection = await inspectSelection(page);
+        expect(selection.collapsed, 'Shift+Down did not extend the selection').toBe(false);
+        expectCaretAt(caretOf(selection), 1, 9, 'the shifted descent onto the shorter line');
+        await press(page, 'Shift+ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 10, 'the shifted recovery on the longer line');
+        // The offsets carry the evidence here: a sequence that had kept the earlier aim would have answered offset 5
+        // on the shorter line and offset 5 again on this one. The caret's own box is not measured, because a
+        // Shift-modified selection is not collapsed and a noncollapsed range reports its whole bounding box rather
+        // than the caret's edge.
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-13: soft-wrapped lines inside one paragraph behave like separate ones.
+    test('R1-8. a repositioning between sequences is honoured across soft-wrapped lines', async ({ page }) => {
+        await openDocument(page, singleParagraph(P1_TEXT));
+        const before = await documentState(page);
+
+        const lines = await visualLines(page, [0, 0]);
+        expect(lines.lines.length, 'the paragraph must wrap for this case to mean anything').toBeGreaterThanOrEqual(3);
+
+        // A caret near the right end of the second rendered line, then up. The destination is the boundary of the
+        // first line nearest that horizontal position, as the browser's own character measurement reports it.
+        const second = lines.lines[1];
+        const start = second.boundaries[second.boundaries.length - 4];
+        await clickCaret(page, [0, 0, 0, 0], start.offset);
+        const caretBox = await caretRect(page);
+        expect(lineIndexFor(lines, caretBox), 'the starting caret is not on the second measured line').toBe(1);
+        const aim = caretBox.left;
+
+        await press(page, 'ArrowUp');
+        const up = nearestBoundary(lines.lines[0], aim);
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, up.offset, 'the ascent nearest the aim');
+
+        // Reposition to a boundary near the right end of the first line, then descend twice. The second descent
+        // crosses into the third line, and its destination must come from the repositioning rather than from the
+        // sequence that ended above it.
+        const first = lines.lines[0];
+        const repositionedBoundary = first.boundaries[first.boundaries.length - 3];
+        await clickCaret(page, [0, 0, 0, 0], repositionedBoundary.offset);
+        const repositioned = (await caretRect(page)).left;
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0,
+            nearestBoundary(lines.lines[1], repositioned).offset, 'the descent nearest the repositioning');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0,
+            nearestBoundary(lines.lines[2], repositioned).offset, 'the second descent nearest the repositioning');
+
+        await expectUnchanged(page, before);
+    });
+
+    // N-R1-14: the aim is carried across paragraph boundaries.
+    test('R1-9. the aim is carried across paragraph boundaries', async ({ page }) => {
+        await monospaceStage(page);
+        await openDocument(page, r1Document());
+        const step = await expectR1Fixture(page);
+        const before = await documentState(page);
+
+        // One sequence that crosses both paragraph boundaries without its aim being re-established on the way. The
+        // starting caret is wider than both lines above it, so each ascent lands at that line's end while the aim
+        // itself stays where the click put it.
+        await clickCaret(page, [0, 2, 0, 0], 14);
+        const aim = await caretX(page);
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'the first ascent');
+        await press(page, 'ArrowUp');
+        expectCaretAt(caretOf(await inspectSelection(page)), 0, 11, 'the second ascent');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 1, 9, 'the first descent');
+        await press(page, 'ArrowDown');
+        expectCaretAt(caretOf(await inspectSelection(page)), 2, 14, 'the second descent');
+        expect(Math.abs((await caretX(page)) - aim), 'the aim was lost crossing a paragraph boundary')
+            .toBeLessThanOrEqual(step / 2);
+
+        await expectUnchanged(page, before);
+    });
+});
+

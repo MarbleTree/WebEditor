@@ -119,6 +119,14 @@ describe('sample canonicality', () => {
         const breakBlock = (blocks.find((block) => block.id === 'p5') as { content: { type?: string }[] }).content;
         expect(breakBlock.some((inline) => inline.type === 'lineBreak')).toBe(true);
 
+        // WE-M1.4-P.4.2a-R1 §9: the aim fixture the manual reproduction of the preferred-position defect depends on.
+        // The widths are the point of the fixture, so they are pinned: an aim taken at column 10 in p7 must be wider
+        // than p8 and narrower than p9.
+        const aimWidths = ['p7', 'p8', 'p9'].map((id) => ((blocks.find((block) => block.id === id) as {
+            content: { text?: string }[];
+        }).content.map((run) => run.text ?? '').join('')).length);
+        expect(aimWidths).toEqual([11, 9, 15]);
+
         // Korean, mixed Latin and Korean, a combining character and an emoji above the BMP.
         expect(text.includes('\uACD1\uACD2\uACD3')).toBe(true);
         expect(text.includes('mixed with Latin words')).toBe(true);
