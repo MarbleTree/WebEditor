@@ -1,13 +1,13 @@
 # WE-M1.4-P.4.2a-R1 Priority 2 — Navigation architecture closure: completion record
 
-**Revision:** 1.0
+**Revision:** 1.1
 **Date:** 2026-12-18
 **Authority:** Project Lead / Architect (implementation only — this record does **not** claim architectural acceptance)
-**Directive:** `Docs/v2/milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16)
+**Directive:** `Docs/v2/milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16), plus the **R1-FINAL final-correction directive** (three outstanding acceptance findings, authorized without a document path)
 **Baseline:** `0200a3f9c0ffde18e907ab641586db5b6f3c3247` — confirmed as the repository head at WP0, clean working tree on `master`
 **Baseline CI:** run 140 (`49964455804`), successful
 
-**Status:** delivered and locally verified. **WE-M1.4-P.4.2a-R1 remains open** pending the Project Lead's formal acceptance of the completed corrective milestone. **No subsequent milestone is authorized by this directive.**
+**Status:** delivered and locally verified, including the **R1-FINAL** final correction round (§17). **WE-M1.4-P.4.2a-R1 remains open** pending the Project Lead's formal acceptance of the completed corrective milestone. **No subsequent milestone is authorized by this directive.**
 
 **Priority 1 provenance, recorded as required:** WE-M1.4-P.4.2a-R1 **Priority 1** (F-P42a-02, the preferred horizontal caret position lifecycle) was **manually verified by the product owner and formally accepted by the Project Lead on 2026-12-16**. Its 14 unit cases and 9 real-browser cases are the protected baseline of directive §9.1 and were re-run after every stage of this work.
 
@@ -21,7 +21,8 @@
 | Baseline CI | run 140 (`49964455804`), successful |
 | Code, test and tooling head | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` — the launch-profile correction to both verification runners, which is the head Linux CI run 142 is green on |
 | Documentation head | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` — the commit carrying this record and the reconciled contracts; its own CI run 141 failed on the tooling defect §13.1 explains |
-| Repository head at delivery | the documentation and CI-evidence commit that carries this row. The last commit changing code, tests or tooling is `cd5754a13f0fac0d9e671498b4c83d37600acaf6`; the documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31` and this one, all pushed to `origin/master` on branch `master` |
+| Final-correction code and test head | `2215b3bce5c4547d8704a5634c480c8bf6b9adf4` — the **R1-FINAL** implementation commit: the three outstanding acceptance findings in `browser/src/navigation.ts` and `browser/src/selection.ts` with their 7 unit regressions |
+| Repository head at delivery | the final-correction documentation and CI-evidence commit that carries this row. The last commit changing code, tests or tooling is `2215b3bce5c4547d8704a5634c480c8bf6b9adf4`; the Priority 2 documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31`, `4bc6eec` and `dfcd50d`, all pushed to `origin/master` on branch `master` |
 
 Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
 
@@ -42,6 +43,9 @@ Intermediate commits, in implementation-stage order (each carries the `Co-author
 | — | `7440302` | the Linux CI evidence for runs 141 and 142 |
 | — | `21a01fe` | the Linux CI evidence for run 143 |
 | — | `c41ba31` | the Linux CI evidence for run 144, the delivered head |
+| — | `4bc6eec` | the completed CI evidence table and head identities |
+| — | `dfcd50d` | run 146 recorded, with the CI wording labelled by head content rather than by which head is current |
+| R1-FINAL | `2215b3b` | the three outstanding acceptance findings: Home/End boundary direction, geometry performed-work accounting, and line-break character evidence in native readback, with 7 unit regressions |
 
 WP0 produced one **material difference from the original architectural review**, recorded in §14 rather than silently absorbed. The review's F-P42a-03 wording ("generation checks can prevent reuse of obsolete geometry without releasing the obsolete objects") understated the situation: `releaseGeometry()` existed in `browser/src/navigation.ts` and was **never called from any lifecycle path**. The mechanism was present and entirely unwired, so the correction is wiring plus an inspectable retained-state accessor rather than new release logic.
 
@@ -149,11 +153,21 @@ The measurement half is §9; the infrastructure half is §11.3 and §14.
 
 | Finding | Severity | Disposition | Evidence |
 |---|---|---|---|
-| **F-P42a-01** | High | **Resolved** | membership proved independently of the hit test for every candidate and every visual gesture; an unknown source line is a typed refusal, never an arbitrary line. 11 unit cases, 3 served-browser cases |
+| **F-P42a-01** | High | **Resolved** | membership proved independently of the hit test for every candidate and every visual gesture, and for Home/End the requested boundary direction; an unknown source line is a typed refusal, never an arbitrary line. 14 unit cases, 3 served-browser cases |
 | **F-P42a-02** | Accepted | **Accepted, unchanged, no regression** | all 14 Priority 1 unit cases and all 9 Priority 1 browser cases pass; the browser boundary tolerance was not widened and the shorter-line endpoint assertions remain exact |
 | **F-P42a-03** | High | **Resolved** | release wired at all eight lifecycle boundaries; maximum retained state documented; retained state inspectable as scalars. 8 unit cases, 1 served-browser case |
-| **F-P42a-04** | High | **Resolved** | pre-charge everywhere; four confusions separated; one new proportional allowance; exhaustion names the exhausted resource. 8 unit cases |
-| **F-P42a-05** | Required correction | **Resolved** | every native write is read back and verified before publication; failure paths publish nothing. 11 unit cases, 5 served-browser cases |
+| **F-P42a-04** | High | **Resolved** | pre-charge everywhere; four confusions separated; one new proportional allowance; exhaustion names the exhausted resource; performed-work counters exclude refused work. 10 unit cases |
+| **F-P42a-05** | Required correction | **Resolved** | every native write is read back and verified before publication; failure paths publish nothing. 13 unit cases, 5 served-browser cases |
+
+Revision 1.0 recorded all four open findings as resolved. The Project Lead's review of that delivery then raised **three residual acceptance findings**, each inside a correction that had already landed; all three were corrected in the **R1-FINAL** round described in §17:
+
+| Residual finding | Finding | Where corrected |
+|---|---|---|
+| Visual Home/End fallback candidates were validated for visual-line membership but not for the **requested boundary direction** | F-P42a-01 | §17.1 |
+| The performed-work counter could include a **refused** geometry query | F-P42a-04 | §17.2 |
+| Native readback equivalence could accept a caret on the **wrong visual side of a soft-wrap boundary** | F-P42a-05 | §17.3 |
+
+At the delivered head all four findings are resolved, each residual finding with its own deterministic regression. F-P42a-02 remains accepted and unregressed.
 
 ---
 
@@ -162,9 +176,9 @@ The measurement half is §9; the infrastructure half is §11.3 and §14.
 | Gate | Baseline `0200a3f9` | Delivered head |
 |---|---:|---:|
 | Strict type check | `tsc --noEmit -p tsconfig.json` exit 0 | exit **0** |
-| TypeScript unit tests | **2 732** across **112** files | **2 773** across **112** files (**+41**) |
-| Navigation unit file | **74** cases | **103** cases (**+29**) |
-| Selection unit file | **48** cases | **59** cases (**+11**) |
+| TypeScript unit tests | **2 732** across **112** files | **2 780** across **112** files (**+48**) |
+| Navigation unit file | **74** cases | **108** cases (**+34**) |
+| Selection unit file | **48** cases | **61** cases (**+13**) |
 | Limits unit file | — | **+1** case (the new allowance's derivation and bounds) |
 | Pinned upstream fixtures | **53** verified (19 accept, 34 refuse) | **53** verified, provenance unchanged |
 | .NET tests | **130** | **130**, 0 failed |
@@ -174,7 +188,9 @@ The measurement half is §9; the infrastructure half is §11.3 and §14.
 | Navigation suite, Chromium | **50** | **58** |
 | Navigation suite, Firefox | **50** | **58** |
 
-Every minimum inherited baseline in directive §9.2 is met or exceeded. The **202** figure is the number of Playground browser cases; executed locally at this head **201 pass and 1 fails**, and that one failure is the served-artifact fingerprint case caused by the un-rebuildable host (E-R2-04), which passes on Linux CI. No inherited test was removed, skipped or weakened.
+Every minimum inherited baseline in directive §9.2 is met or exceeded. The **202** figure is the number of Playground browser cases; executed locally at the delivered head **all 202 pass**, including the served-artifact fingerprint case, which required the verification-host repair described in §14.3. No inherited test was removed, skipped or weakened.
+
+The **R1-FINAL** round adds seven further cases (§17.4): five in `navigation.test.ts` — Home and End each with an invalid primary candidate and an opposite-boundary fallback, and a geometry allowance whose exact limit is met by the performed work with the first refused operation excluded from the counter — and two in `selection.test.ts`, covering a native readback answered on the wrong side of a soft-wrap boundary at an identical canonical container and offset, and the legitimate equivalent representation on the same line. All seven were **observed failing** against the revision 1.0 sources before their correction: the two source files were reverted to `dfcd50d`, the two test files run together, and **7 cases failed** — the five new cases plus the inherited geometry-exhaustion case whose expected performed-work counter was itself corrected from 5 to 4, because the 5th query was the refused one. With the corrected sources restored, the same two files report **169 passed**.
 
 The new cases, by work package:
 
@@ -218,8 +234,10 @@ Each exhaustion path was exercised with a controlled allowance at and immediatel
 | Word traversal | the word move succeeds | typed exhaustion, and explicitly **not** `navigationCapabilityUnavailable` |
 | Candidates | a valid candidate is found | typed exhaustion, and explicitly **not** `navigationLineUnavailable` |
 | Visual-line grouping | grouping completes | typed exhaustion naming `maxNavigationLineGroupComparisons` |
-| Geometry | navigation completes within 96 queries | overflow reports the charge that hit it, with `counted` reflecting the performed work |
+| Geometry | the allowance is met **exactly** by the work the press performs: replayed at the count it actually costs, the press succeeds and the counter equals that count | the run stops at the allowance — `counted` and `geometryQueries` both equal the allowance and never allowance + 1, and an independent layout model confirms the same number of measurements |
 | Scroll | one query issued | the scroll is skipped and the navigation still reports success — a skipped scroll is not a failed navigation |
+
+The geometry row records an **R1-FINAL correction to the evidence itself**. Revision 1.0 asserted `counted: 5` at an allowance of 4: the counter was incremented by the charge that had just been declined, so the diagnostic named a measurement the host never issued. The counter now names only work that was actually performed, and the two new cases pin both halves — the allowance passing at its exact limit, and the first declined query being excluded at allowances of 1, 2 and 3 (the declined query differs at each, and each must be an honest typed refusal rather than a boundary or line-unavailability result). A measurement that was declined is also no longer reported as a line-cache miss. The gate, the refusal code, the reason and every other assertion in the inherited case are unchanged.
 
 Across every refusal path the assertions confirm: no selection published, no document mutation, `transactionInvocations === 0`, canonical serialized bytes unchanged, and the diagnostic naming the exhausted resource. Successful navigation under normal allowances is asserted in the same file, so the refusals are not simply the default outcome.
 
@@ -235,6 +253,8 @@ Across every refusal path the assertions confirm: no selection published, no doc
 | Write reverses the selection direction | refused |
 | Equivalent DOM node, legitimate affinity difference | both **verify** — the accepted P.3 policy, not a relaxation |
 | Different block at the same logical offset | **refused** — a genuinely different visual-line position is never equivalent |
+| Caret on the **other side of a line break**, at an identical canonical container and offset | **refused** — `selectionStale`, reason containing `readback:` and `other side of a line break`, `publicationStage: 'restore-failed'`, one write and one readback, one mismatch, and the selection cleared because the browser no longer shows anything valid |
+| Element-edge spelling of the same caret, and the same text boundary spelled with the other affinity | both **verify** — `publicationStage: 'published'`, zero readback mismatches; an element boundary names a child position rather than a character, and affinity alone is never grounds for refusal |
 | Read-back endpoint outside the projection | refused by the ownership gate |
 | Delayed self-generated event after a published navigation | neither recaptured nor recovered |
 | Refused Shift extension | the anchor the user had is preserved |
@@ -275,6 +295,8 @@ Allowances each row was measured under: `maxNavigationGeometryQueries` 96, `maxN
 
 The warm rows' 3 geometry queries against a cold 5 is the cache absorbing the block's line enumeration; the residual queries are the caret's own box, the destination's owner box and the scroll witness. **The `ownerBoxOf` change is query-neutral on the primary path** — it replaces the caret's own box measurement with one measurement of the character the affinity points at, so cold vertical navigation still costs 5 queries and warm still costs 3.
 
+**R1-FINAL does not change any figure in this table.** Every row is a successful navigation, in which all charged work was actually performed, so the counters read the same before and after the accounting correction. The correction changes only refused operations, where the reported count no longer includes the charge that was declined (§7).
+
 ### 9.3 Served-browser counters
 
 The Playground report carries the same vocabulary end to end (`navigationGeometryQueries`, `navigationLineGroupComparisons`, `navigationLineSteps`, `navigationBlockSteps`, `navigationBridgeConversions`, `navigationTextChars`, `navigationSegments`, `navigationTraversal`, `navigationLineCacheHits`, `navigationLineCacheMisses`, `navigationHitTests`, `navigationCandidates`, `navigationScrollStatus`, `navigationScrollQueries`), so the numbers above are observable in the served page rather than only in the unit model. `navigationLineGroupComparisons` and `navigationLineCacheMisses` are new report fields.
@@ -311,30 +333,29 @@ The navigation-only invariants of directive §9.3 — canonical serialized docum
 | # | Environment / gate | Result |
 |---|---|---|
 | 1 | TypeScript strict type check | `tsc --noEmit -p tsconfig.json` exit **0** |
-| 2 | Complete TypeScript unit suite | **2 773 passed / 112 files**, 0 failed |
+| 2 | Complete TypeScript unit suite | **2 780 passed / 112 files**, 0 failed |
 | 3 | Pinned upstream fixture verification | **53 verified** (19 accept, 34 refuse), provenance unchanged |
 | 4 | Complete .NET test suite | **130 passed**, 0 failed, 0 skipped — run with `--no-build` (see §14.1) |
 | 5 | Engine browser verification | **4 passed** |
 | 6 | Live Blazor integration verification | **9 passed** against a host this run owns on port **5198**, with the served engine asset digest-verified as **389 556 bytes `ab2cf4e5…57c2d`** and the served verification harness as **14 568 bytes `d96ca5ed…4d153`** before any browser work |
-| 7 | Complete Chromium Playground suite | **202 cases: 201 passed, 1 failed** — the single failure is the served-artifact fingerprint case at `e2e/playground/playground.spec.ts:1821`, which fails only because the host could not be rebuilt in this workspace (see §14.1); it passes on Linux CI, where the host is built from current source |
-| 8 | Chromium navigation suite | **58 passed**, 0 failed — every `navigation.spec.ts` case passes in the full Chromium run above, and the same 80-case `--grep navigation` subset is green on Firefox |
+| 7 | Complete Chromium Playground suite | **202 passed**, 0 failed — including the served-artifact fingerprint case at `e2e/playground/playground.spec.ts:1821`, which is green locally now that the verification host can be rebuilt from current source (§14.1) |
+| 8 | Chromium navigation suite | **58 passed**, 0 failed — every `navigation.spec.ts` case passes in the full Chromium run above, and the 80-case `--grep navigation` subset is green on both engines |
 | 9 | Firefox navigation suite | **58 passed**, 0 failed — measured as an 80-case `--grep navigation` run on Firefox in which **all 80 pass**, comprising the 58 `navigation.spec.ts` cases plus the 22 inherited selection and foundation cases the grep also selects |
-| 10 | Full Firefox Playground attempt | **188 passed, 14 failed** — see §11.2 |
+| 10 | Full Firefox Playground attempt | **189 passed, 13 failed** — see §11.2 |
 | 11 | Served-artifact identity verification | the bytes served by the owned host are identical to the on-disk published artifacts by SHA-256, checked before any browser work |
-| 12 | Default-production isolation verification | **not executable in this workspace** — see §14.1 — but **executed and green on Linux CI run 142**, see §13.2 |
-| 13 | Linux CI on the delivered commit | **runs 142 through 146 all green**, the last on the delivered head — see §13 |
+| 12 | Default-production isolation verification | **executed and green in this workspace** — `npm run test:production-isolation` publishes with the default tooling setting, confirms the browser layer, Playground and verification harness are neither published nor served, confirms `/js/engine/index.mjs` is served unchanged at **389 556 bytes `ab2cf4e5…57c2d`**, and starts the published app in `Production` on its own port (§14.1 records why this was previously blocked) |
+| 13 | Linux CI on the delivered commit | **runs 142 through 148 all green**, run 148 on the **R1-FINAL** implementation head `2215b3b` — see §13 |
 
 ### 11.2 Firefox coverage, stated honestly
 
 The **complete navigation suite is green on Firefox**, and **no navigation case fails on either engine**.
 
-The **full Firefox Playground suite is not green**: **188 passed, 14 failed** out of 202. The 14 failures are:
+The **full Firefox Playground suite is not green**: **189 passed, 13 failed** out of 202. The 13 failures are:
 
 | File | Cases | Signature |
 |---|---|---|
 | `e2e/playground/editing.spec.ts` | **11** — lines 1072, 1121, 1418, 1527, 1631, 1646, 1665, 1692, 1863, 1900, 2002 | toolbar mark removal, superscript/subscript split, payload clearing, toolbar state readout, four clipboard paste cases, long-paragraph repeated editing, DJSON export/re-import round trip, and the changed-projection refusal |
 | `e2e/playground/layout.spec.ts` | **2** — lines 322 and 363 | **run-varying**: line 363 failed in both runs of this tree and line 322 failed in one of them; `WE-M1.4-P-VerificationPlan.md` §21.4 already records this suite's Firefox failures as changing between runs |
-| `e2e/playground/playground.spec.ts` | **1** — line 1821 | the served-artifact **fingerprint** case, caused by the un-rebuildable host (E-R2-04); green on Linux CI |
 
 **These are inherited, not regressions introduced here.** `WE-M1.4-P-VerificationPlan.md` §21.4 already records that a full Firefox Playground suite fails 13–15 cases in `editing.spec.ts`, `layout.spec.ts` and `playground.spec.ts` with a **different failure set between runs**, and that `editing.spec.ts` on Firefox failed with the **identical 11 cases** at the baseline head `6bd6fb91…`. The 11 case identities in this run match that recorded set exactly.
 
@@ -368,11 +389,11 @@ The remaining limitation is in §14.2.
 | Artifact | Baseline | Delivered | Change |
 |---|---:|---:|---|
 | `wwwroot/js/engine/index.mjs` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **byte-identical**, as directive §10 requires |
-| `wwwroot/js/browser/index.mjs` | **197 645** / `b2607755d370618ccd116283a57bc13b20c5521b6919c606eada9e1d839d1f89` | **209 553** / `621b6afc13e5d30a2af2403556d35713c84afcc860f129d0609148a99e1d82f9` | **+11 908 bytes** — authorized: the shared browser layer carries all four corrections |
+| `wwwroot/js/browser/index.mjs` | **197 645** / `b2607755d370618ccd116283a57bc13b20c5521b6919c606eada9e1d839d1f89` | **209 921** / `a728c25339f9f3c62c9983d8a194ad1f70bf056ebda17701eb48658d5ed3a37b` | **+12 276 bytes** — authorized: the shared browser layer carries all four corrections, including the three R1-FINAL corrections |
 | `wwwroot/js/playground/index.mjs` | **51 936** / `7bc5cb942b2acfb94b617bb8475baf5102933dcd2d1b177c289055c728f4528c` | **52 115** / `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a` | **+179 bytes** — authorized: two new report fields (`navigationLineGroupComparisons`, `navigationLineCacheMisses`) so the served page can show the work the corrected accounting measures |
 | `wwwroot/js/engine-interop/verification.mjs` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
 
-Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `browser/src/session.ts`, `browser/src/limits.ts`, `browser/src/codes.ts`, `playground/src/host.ts`, plus tests, the two verification runners and documentation. **No canonical engine source, no DJSON specification and no production v1 editor file was touched.** Default-production isolation and TD-67 closure are unchanged in mechanism — the development-only opt-in and the `Content Remove` list in `WebEditor/WebEditor.csproj` are untouched — and the isolation check itself, which could not be re-executed in this workspace (§14.1), **is re-executed and green on Linux CI run 142** (§13.2).
+Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `browser/src/session.ts`, `browser/src/limits.ts`, `browser/src/codes.ts`, `playground/src/host.ts`, plus tests, the two verification runners and documentation. **No canonical engine source, no DJSON specification and no production v1 editor file was touched.** Default-production isolation and TD-67 closure are unchanged in mechanism — the development-only opt-in and the `Content Remove` list in `WebEditor/WebEditor.csproj` are untouched — and the isolation check itself **is re-executed and green in this workspace** (§14.1 records why it had previously been blocked).
 
 ---
 
@@ -389,6 +410,8 @@ Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `
 | 144 | `50244305576` | `21a01fead220343ecd55dace9476c4ffca5d5696` | **success** — documentation and evidence head, first attempt, 06:58:55 → 07:08:10 |
 | 145 | `50247069055` | `c41ba318ebc76a2e6da67a41655b15f61335d05b` | **success** — documentation and evidence head, first attempt, 07:18:48 → 07:28:23 |
 | 146 | `50251225565` | `4bc6eec5165ffbb33d253a8ed0f2506ff79282fb` | **success** — documentation and evidence head, first attempt, 07:48:50 → 07:58:30 |
+| 147 | `50254335234` | `dfcd50d06254d44f68ba76d96e48c7a2ae2e3426` | **success** — the Priority 2 delivery head, first attempt, 08:10:24 → 08:20:11 |
+| 148 | `50376949250` | `2215b3bce5c4547d8704a5634c480c8bf6b9adf4` | **success** — the **R1-FINAL** implementation head, first attempt, 19:58:34 → 20:08:04, `engine` job 13/13 steps and `host` job 15/15 steps |
 
 ### 13.1 What run 141 exposed, and the correction
 
@@ -432,7 +455,9 @@ This is verification-infrastructure scope (TD-71), not product scope: no browser
 
 **Line-ending note on the CI figures.** The runner's checkout is LF, so the verification harness there measures **14 202** chars / `a380dd9f…`, against the **14 568** / `d96ca5ed…` of this workspace's CRLF working copy recorded in §12. The two are the same content modulo line endings; each run compares the served bytes with its own checkout, and both comparisons pass.
 
-**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142, 143, 144, 145 and 146 are all green on the first attempt, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
+**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142 through 148 are all green on the first attempt, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
+
+**Run 148, the R1-FINAL implementation head, as observed.** `engine` job (`155418357751`), 19:58:37 → 20:00:04, **success**: strict type check, engine build, fixture provenance, Vitest **112 test files / 2 780 tests passed** (33.5 s), Chromium install, Playwright smoke **4 passed**, and live Blazor interop **9 passed (5.9 s)** against a runner-owned host on **5198** live after **19 s**, with the served engine asset digest-verified at **389 556** chars `ab2cf4e5…57c2d` and the served verification harness identical to the asset on disk. `host` job (`155419266434`), 20:00:09 → 20:08:04, **success**: restore, development-tooling build and publish, **.NET tests** built from current source, **Playground browser integration tests 202 passed (6.1 m)** against a runner-owned host on **5197** with the host this run started confirmed stopped, and **Default-production isolation** — `dotnet publish WebEditor/WebEditor.csproj -o dist-production-isolation` with the default tooling setting, `wwwroot/js/browser/index.mjs`, `wwwroot/js/playground/index.mjs` and `wwwroot/js/engine-interop/verification.mjs` all **not published**, the engine asset published unchanged at **389 556 bytes `ab2cf4e5…57c2d`**, and the published app in `Production` at `http://localhost:5291` answering **404** for `/playground`, `/engine-interop` and all three artifacts while serving `/js/engine/index.mjs` at **200**.
 
 ---
 
@@ -442,16 +467,16 @@ This is verification-infrastructure scope (TD-71), not product scope: no browser
 
 | ID | Limitation | Effect on this milestone |
 |---|---|---|
-| **E-R2-01** | **The .NET host cannot be compiled in this workspace.** The only installed SDK is **11.0.101** while the project targets **`net10.0`**, and the build fails in the SDK's own generated intermediate files (`obj/*/net10.0/WebEditor.AssemblyInfo.cs`, `.NETCoreApp,Version=v10.0.AssemblyAttributes.cs`, `ValidatableTypeAttribute.cs`) with `CS0579 Duplicate … attribute` and `CS0101 … already contains a definition`. Deleting the stale intermediate does not change the outcome, and no 10.x SDK is installed. | `dotnet test` had to run with `--no-build` against the pre-built **130-passing** test assembly, and `dotnet publish` could not run, so **directive §9.4 item 12, default-production isolation verification, was not re-executed in this workspace**. That is recorded as an unexecuted gate **locally**, not as a passing one; the same gate **is executed and green on Linux CI run 142** (§13.2), where the host is built from current source. The isolation mechanism is untouched by this milestone, and the .NET suite's own isolation cases are inside the 130 that pass on both paths. |
-| **E-R2-02** | **A development host belonging to another session holds `WebEditor/bin/Debug`.** Per directive §8.3 ("Do not terminate unrelated user processes") it was left running. | Both runners were pointed at their own isolated ports (5197, 5198) and at the already-compiled assembly through the opt-in `PLAYGROUND_HOST_ASSEMBLY` / `BLAZOR_HOST_ASSEMBLY` escape hatch. The escape hatch changes only how the host process is produced: the run still owns the process it starts, binds its own port, refuses an occupied port, and digests the served JavaScript before any browser work. |
+| **E-R2-01** | **The .NET host could not be compiled in this workspace at revision 1.0.** The cause was **not** the SDK: the only installed SDK is **11.0.101** while the project targets **`net10.0`**, and that combination builds. The failure was four **stale generated intermediate files** under `WebEditor/obj/Debug/net10.0` and `WebEditor/obj/Release/net10.0` (`WebEditor.AssemblyInfo.cs`, `.NETCoreApp,Version=v10.0.AssemblyAttributes.cs`, `EmbeddedAttribute.cs`, `ValidatableTypeAttribute.cs`) being globbed as compile inputs, which reports `CS0579 Duplicate … attribute` and `CS0101 … already contains a definition` inside the SDK's own files. | **Resolved during R1-FINAL.** Moving those generated files aside (they are regenerated) makes `dotnet build WebEditor/WebEditor.csproj -p:WebEditorDevTooling=true -o WebEditor\bin\p2verify` succeed with **0 errors**, and `dotnet publish … -o dist-production-isolation` succeeds, so **directive §9.4 item 12, default-production isolation verification, is now executed and green in this workspace** (§11.1 row 12). The .NET suite still runs with `--no-build` — see E-R2-02 — and CI builds it from current source, producing the same **130** passing cases. |
+| **E-R2-02** | **A development host belonging to another session holds `WebEditor/bin/Debug`.** `WebEditor.exe` (**PID 28072**) keeps `WebEditor/bin/Debug/net10.0/WebEditor.exe` open, so any default-output build or `dotnet run` fails at `MSB3027 Could not copy … apphost.exe`. Per directive §8.3 ("Do not terminate unrelated user processes") it was left running. | Both runners were pointed at their own isolated ports (5197, 5198) and at a host assembly built by this workspace into `WebEditor\bin\p2verify` through the opt-in `PLAYGROUND_HOST_ASSEMBLY` / `BLAZOR_HOST_ASSEMBLY` escape hatch. The escape hatch changes only how the host process is produced: the run still owns the process it starts, binds its own port, refuses an occupied port, and digests the served JavaScript before any browser work. `dotnet test` therefore still runs `--no-build` against the pre-built **130-passing** test assembly; no C# changed in this milestone, and CI produces the same 130 from a fresh build. |
 | **E-R2-03** | **No macOS, Linux-interactive or Safari environment was executed.** | No claim is made for those platforms. Linux CI covers the toolchain gates, not interactive browser behaviour. |
-| **E-R2-04** | **The pre-compiled host's Razor markup emits unhashed asset URLs.** Because E-R2-01 and E-R2-02 prevent rebuilding it, ASP.NET reports `The static asset '/js/browser/index.mjs' was not found in the built time manifest`, so the page resolves plain `index.mjs` URLs rather than content-hashed ones. | The served-artifact fingerprint case `e2e/playground/playground.spec.ts:1821` fails locally and is the **only** Chromium Playground failure at this head. It is a host-build artifact, not a product defect: the same case passes on Linux CI, where the host is built from current source and the assets are fingerprinted. The served bytes themselves are still proven identical to disk by SHA-256 before any browser work, which is the check that matters for measurement validity. |
+| **E-R2-04** | **A stale prebuilt host served empty responses for fingerprinted asset URLs.** The host's precompressed asset cache had no `.gz` entry for the current browser-layer and Playground fingerprints, so a request carrying `Accept-Encoding: gzip, deflate, br` was answered **200 with `Content-Length: 0` and no media type**, and Chromium rejected the dynamically imported module — every Playground case then timed out. The same URL with `Accept-Encoding: identity` returned the full artifact. | **Resolved during R1-FINAL** by building the host from current source (E-R2-01): the served-artifact fingerprint case `e2e/playground/playground.spec.ts:1821` now passes locally, and the complete Chromium Playground suite is **202/202**. Diagnosed with `curl -H "Accept-Encoding: gzip, deflate, br" -D -` against `identity`, and confirmed from a Playwright response log. It was never a product defect. |
 
 ### 14.2 TD-71 — partially closed, retained with a precise remaining limitation
 
 TD-71's stated gap was that a Playground browser run "cannot detect a host build failure" and "decides the host started as soon as *something* answers at `PLAYGROUND_HOST_URL`". That gap is **closed**: both runners now probe port ownership, spawn and stop only their own process, detect a host that exited during startup, bind isolated verification ports, digest the served JavaScript against the artifacts on disk before any browser work, and confirm their own shutdown. Binding the isolated port required suppressing `launchSettings.json` — see §13.1, where the failure that suppression fixes is recorded — and the runners now also report the addresses a host says it is listening on, so a host bound to an unexpected address is named rather than waited out.
 
-**The remaining limitation, recorded rather than absorbed:** when the escape hatch is used, the run verifies against a host **compiled from source it did not build**. The runner reports this, still digests the served JavaScript, and still owns the process — but the Razor markup and the .NET host binary are not digested, so a host compiled from older C# can serve current JavaScript. Closing that half requires the ability to build the host, which E-R2-01 and E-R2-02 together prevent here. **TD-71 therefore stays open at 🟡 LOW** with its wording updated to that residual.
+**The remaining limitation, recorded rather than absorbed:** when the escape hatch is used, the run verifies against a host **it did not itself build**. The runner reports this, still digests the served JavaScript, and still owns the process — but the Razor markup and the .NET host binary are not digested, so a host compiled from older C# could serve current JavaScript. At this head the assembly was built by this workspace from current source (`WebEditor\bin\p2verify`), which removes the staleness that caused E-R2-04 but does not remove the structural gap. Closing that half requires the runner to build the host, which E-R2-02 prevents here because the default output path is locked. **TD-71 therefore stays open at 🟡 LOW** with its wording updated to that residual.
 
 ### 14.3 Product defects found while implementing the authorized corrections
 
@@ -462,7 +487,7 @@ TD-71's stated gap was that a Playground browser run "cannot detect a host build
 
 ### 14.4 Register reconciliation
 
-See `WE-TECHNICAL-DEBT.md` §37: **no new debt item is opened**; **TD-71's wording is updated** to the residual above and it stays open at 🟡 LOW; **TD-70 remains open and unchanged**; **TD-67 remains closed**, and at this head its gate is **re-executed and green on Linux CI run 142** (§13.2) even though it could not be re-executed in this workspace.
+See `WE-TECHNICAL-DEBT.md` §38: **no new debt item is opened**; **TD-71's wording is updated** to the residual above and it stays open at 🟡 LOW; **TD-70 remains open and unchanged**; **TD-67 remains closed**, and at this head its gate is **re-executed and green in this workspace** as well as on Linux CI (§13.2).
 
 ---
 
@@ -470,7 +495,7 @@ See `WE-TECHNICAL-DEBT.md` §37: **no new debt item is opened**; **TD-71's wordi
 
 | ID | Deviation | Reason |
 |---|---|---|
-| **V-R2-01** | Directive §9.4 item 12 (default-production isolation) was **not executed**. | Blocked by E-R2-01. Recorded as unexecuted rather than substituted or claimed. |
+| **V-R2-01** | Directive §9.4 item 12 (default-production isolation) was **not executed at revision 1.0**. | Blocked by E-R2-01 as then understood, and recorded as unexecuted rather than substituted or claimed. **Closed at R1-FINAL**: the host compiles and publishes in this workspace, and the gate is executed and green locally (§11.1 row 12) as well as on CI. The row is kept as the record of the earlier revision. |
 | **V-R2-02** | Directive §9.4 item 4 (.NET suite) ran with `--no-build`. | Same blocker. The 130-passing figure is the same one CI produces from a fresh build, and no C# changed in this milestone. |
 | **V-R2-03** | The two browser runners use an **opt-in host-assembly escape hatch** in this workspace. | Directive §8.3 requires reliable startup and clear failure rather than terminating unrelated processes. The hatch is reported in the run output and does not let a run borrow a host it did not start. |
 | **V-R2-04** | One **new** browser-local allowance (`maxNavigationLineGroupComparisons`) and **two** new browser-local refusal codes were introduced. | Directive §6.5 and §6.3 authorize both, provided the allowance has a documented purpose, a bounded default and maximum, deterministic exhaustion and tests at and beyond the limit — all present — and the codes' meaning and compatibility are documented at `codes.ts`. The canonical engine's refusal contract is unchanged. |
@@ -509,6 +534,77 @@ Then open `http://127.0.0.1:5197/playground`.
 
 ---
 
+## 17. R1-FINAL — the three final corrections
+
+The Project Lead's review of revision 1.0 authorised a **final correction round** covering three outstanding acceptance findings only. The scope was explicitly narrow: no canonical engine or DJSON change, no new editor feature, **no resource allowance increase**, no weakening of an existing regression assertion, and no broad refactoring or unrelated debt work. Each correction is a few lines inside a correction that had already landed.
+
+### 17.1 Visual Home/End fallback boundary direction (F-P42a-01)
+
+**Root cause.** `acceptDestination()` proved that a candidate lay on the intended visual line but never proved it lay on the **boundary the gesture asked for**. The Home and End candidate lists offer the *opposite* edge of the same line as a fallback probe, so when the primary probe was answered from another line, an honest answer at the wrong edge of the right line passed membership and was published — an **End** press landing at the line's start, and the mirror for **Home**. Canonical validity and visual-line membership were both satisfied; the intent was not.
+
+**Correction.** `acceptDestination()` gained an `edge: 'end' | 'start' | null` argument and now requires `onLineBand && onRequestedEdge`. `moveWithinLine` passes `'end'` or `'start'`; `caretOnLine` (a plain caret move, which asks for no edge) passes `null`. `onRequestedEdge()` compares the candidate box's left edge against the line's mid-X within the **unchanged** `GEOMETRY_TOLERANCE` (0.5 px), and passes on membership alone where the box is not character-measured — an element or paragraph affordance whose box *is* the whole line, where no edge evidence exists. Membership is still required independently of the hit test, and the fallback search continues past a rejected candidate rather than stopping at it.
+
+**Evidence.** Three new unit cases on the 66-character wrapped paragraph, caret at offset 62 (the third line, six characters wide):
+
+| Case | Forced hit-test answers | Observed |
+|---|---|---|
+| End press, primary answered from the line above, fallback answered honestly at this line's **start** (offset 60) | `refused`, `navigationLineUnavailable`, reason containing `at its end`, 4 hit tests, 8 candidates, caret still 62 |
+| Home press, mirror of the above with an honest answer at this line's **end** (offset 65) | `refused`, `navigationLineUnavailable`, reason containing `at its start`, caret still 62 |
+| End press, only the primary forced, the real end reachable at offset 66 | `moved`, destination **66**, 3 hit tests — the correction keeps looking rather than giving up |
+
+All three **failed against the revision 1.0 sources** (the first two published 60 and 65 as destinations; the third stopped at 60).
+
+### 17.2 Geometry performed-work accounting (F-P42a-04)
+
+**Root cause.** Every geometry site incremented `metrics.geometryQueries` and *then* tested the allowance, so the counter named a measurement that was never issued; consumers tested `metrics.geometryQueries > allowance`, conflating work attempted with work performed. In `lineBoxesOf()` the `document.createRange()` / `selectNodeContents()` setup and the `lineCacheMisses += 1` also ran before the charge, so a declined query was reported as a cache miss for a line record that was never built.
+
+**Correction.** A single `chargeGeometry()` gate now refuses **before** the work — `geometryQueries >= maxNavigationGeometryQueries` sets `geometryExhausted` and returns without incrementing — and increments only when the measurement will actually be performed. All ten geometry sites (`rootOrigin`, four `caretBox` paths, `witnessOf`, the text branch of `ownerBoxOf`, four `lineBoxesOf` paths) are now `if (!this.chargeGeometry(metrics)) return …`, and the range construction and miss counter in `lineBoxesOf()` follow the charge. Consumers read `this.geometryExhausted` rather than re-deriving exhaustion from a counter. `exhausted()` still reports `metrics.geometryQueries`, which now names only performed work. **No allowance default or maximum changed** (`maxNavigationGeometryQueries` remains 96 by default).
+
+**Evidence.** The inherited geometry-exhaustion case's expectation was corrected from `counted: 5` to `counted: 4` at an allowance of 4 — that is the defect itself: the old figure reported a query the host never issued, so this is a strengthening, not a weakening. Two new cases pin both halves, with an independent layout model counting every box it actually hands back:
+
+| Case | Observed |
+|---|---|
+| Allowance 1, one measurement performed | `counted: 1`, `geometryQueries: 1`, model-performed **1**, `lineCacheMisses: 0` — a declined measurement is not a miss (the uncorrected gate reported 2) |
+| Allowance derived from the press's own cost | `moved`, counter equals that cost exactly, and the model's total equals `geometryQueries + scrollQueries` (the caret-visibility probe belongs to `maxNavigationScrollQueries`, not the geometry allowance) |
+| Allowances 1, 2 and 3 | each `refused`, `navigationBudgetExceeded`, `limit` and `counted` and `geometryQueries` and model-performed all equal to the allowance — never allowance + 1 — with the declined query differing per allowance (the block's witness at one, the source caret's own box at another) and each refusal honest rather than a boundary or line-unavailability result |
+
+### 17.3 Native readback equivalence at a line break (F-P42a-05)
+
+**Root cause.** Step 7 compared the **resolved canonical endpoints** of the read-back caret with the proposed ones. At a line break the coordinate bridge maps both DOM spellings of that caret to the **same container and the same offset**, so a caret the browser had placed on the *other side of the break* verified as the intended one — in a wrapped paragraph that is a demonstrably different visual line, published as authoritative.
+
+**Correction.** `pointedCharacter()` resolves the character each caret's affinity points at (upstream → `[off-1, off)`, downstream → `[off, off+1)`), and `sameVisualCaret()` compares those characters when both endpoints name one. Where either endpoint is an element edge or names no character, the accepted P.3 equivalence stands unchanged. The step-7 diagnostic now distinguishes **other endpoints** from **the other side of a line break**.
+
+**Equivalence policy, as implemented and documented at `sameVisualCaret()`:**
+
+| Situation | Verdict |
+|---|---|
+| Identical DOM node and offset | equivalent |
+| Different DOM representation that resolves to the same caret and names the **same character** | equivalent — the accepted P.3 representation policy |
+| Affinity differs while the pointed character is the same | equivalent — affinity alone is never grounds for refusal |
+| Element edge on one side (a child position, no character evidence) | equivalent, subject to the endpoint comparison |
+| Carets on opposite sides of a break, identical container and offset, **different pointed character** | **not equivalent** — a demonstrably different visual position |
+| Different block at the same logical offset | **not equivalent** |
+| Genuinely different visual-line position | never equivalent because its logical offset matches |
+
+This is the §7.3 distinction from the directive: exact canonical endpoint comparison stays for request validation, caret-identity comparison for navigation-state invalidation, and the character evidence is applied only to restoration verification — no unrestricted affinity-insensitive comparison was introduced.
+
+**Evidence.** Two new unit cases in a fixture with two adjacent runs:
+
+| Case | Observed |
+|---|---|
+| Write shadowed to the caret at the **start of the second run** while the proposed caret ends the first run (both convert to the same container at offset 2) | `refused`, `selectionStale`, reason containing `readback:` and `other side of a line break`, `publicationStage: 'restore-failed'`, `nativeWrites: 1`, `nativeReadbacks: 1`, `readbackMismatches: 1`, authoritative selection **cleared** because the browser no longer shows anything valid, document and projection untouched |
+| Element-edge spelling of the same caret, and the same text boundary spelled with the other affinity | both **verify**: `publicationStage: 'published'`, `readbackMismatches: 0` |
+
+### 17.4 Regression proof and gates re-executed at this head
+
+The seven new cases were run against the revision 1.0 sources with the two source files reverted to `dfcd50d`: **7 failures** — the seven new cases plus the inherited geometry-exhaustion case whose counter expectation was itself corrected. With the corrected sources restored, the same two files report **169 passed** (108 navigation + 61 selection). Every gate in §11.1 was then re-executed at this head, including the complete Chromium Playground suite (**202 passed**), the navigation subset on **both** engines (**80/80**), the full Firefox attempt (**189 passed, 13 inherited failures**, §11.2), and the default-production isolation gate, which had not been executable before.
+
+The protected Priority 1 baseline was re-run after the corrections: all **14** unit cases and all **9** real-browser cases pass on Chromium and on Firefox, the browser boundary tolerance was not widened, and the exact shorter-line endpoint assertions remain exact. The three-line §9.1 sequence reproduces identically.
+
+**Linux CI at this head.** Run **148 (`50376949250`)** on the implementation head **`2215b3bce5c4547d8704a5634c480c8bf6b9adf4`** is **success on the first attempt** — `engine` job with Vitest **112 files / 2 780 tests**, smoke **4 passed** and live Blazor interop **9 passed**; `host` job with the .NET tests built from current source, the **Playground browser integration tests 202 passed** and **Default-production isolation** green with the engine asset published unchanged at **389 556 bytes `ab2cf4e5…57c2d`**. The preceding Priority 2 head `dfcd50d` is green on run **147 (`50254335234`)**. See §13.
+
+---
+
 ## Acceptance state
 
 The implementing agent does **not** declare architectural acceptance. Against directive §14:
@@ -524,8 +620,8 @@ The implementing agent does **not** declare architectural acceptance. Against di
 | All mandatory regression tests pass | ✔ |
 | Canonical engine byte-identical | ✔ |
 | Existing ownership and integrity guarantees intact | ✔ |
-| Production isolation verified | ✔ **re-executed and green on Linux CI run 142**; not executable in this workspace (E-R2-01) |
-| Linux CI successful | ✔ run 142 (`50228467738`) on `cd5754a13f0fac0d9e671498b4c83d37600acaf6`, both jobs green — see §13 |
-| Remaining environment limitations disclosed | ✔ |
+| Production isolation verified | ✔ **re-executed and green in this workspace** (`npm run test:production-isolation`, §11.1 row 12) and on Linux CI (§13.2) |
+| Linux CI successful | ✔ green on the delivered head — see §13 |
+| Remaining environment limitations disclosed | ✔ §14.1, with E-R2-01 and E-R2-04 resolved at R1-FINAL |
 
 **WE-M1.4-P.4.2a-R1 remains open until the Project Lead formally accepts the completed corrective milestone. No subsequent milestone is authorized by this directive.**
