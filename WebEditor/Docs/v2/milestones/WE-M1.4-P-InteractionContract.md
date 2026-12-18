@@ -6,7 +6,7 @@ implementation authorization for WE-M1.4-P.2 through WE-M1.4-P.4, nor for WE-M1.
 here exists yet at P.1 beyond the read-only posture. Nothing in this document amends an accepted WE-M1.4 contract: it
 consumes the accepted command vocabulary, refusal vocabulary and mapping semantics exactly as published.
 **Date:** 2026-12-08
-**Revision:** 1.17 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary; 1.14 records the WE-M1.4-P.3 ownership lifecycle closure in §25, which narrows §24.1 and §24.2 and adds no code to §10's vocabulary;  1.15 records the formal architectural acceptance of P.3 in §26, which changes no rule and records only the accepted governance state; 1.16 records the WE-M1.4-P.4.2a keyboard and visual-line navigation contract in §27, which supersedes the §22.3 Up/Down, word, page and visual-line row and the §22.3 `Home` / `End` deferral, adds four codes to §10's vocabulary and changes no rule in §§1–26; 1.17 records the WE-M1.4-P.4.2a-R1 Priority 1 comparison rule in §27.8, which adds no code, changes no §22.6 rule and states which of the two endpoint comparisons each caller is required to use)**
+**Revision:** 1.17 (1.0 was the P.0 proposal; 1.1 records the accepted dispositions and amendments; 1.2 records the P.1 vocabulary in §13; 1.3 records the WE-M1.4-P.1-R1 file-import and lifecycle contract in §14; 1.4 records the WE-M1.4-P.2-CP0 lifecycle and envelope contract in §15; 1.5 records the WE-M1.4-P.2b coordinate-bridge contract in §16; 1.6 rewrites normative B-04 to require exact caret validation through `resolvePosition` with refusal without relocation, as directed by WE-M1.4-P.2b-R1 §7; 1.7 records the WE-M1.4-P.2c-CP0 bridge-integrity corrections in §18; 1.8 records the WE-M1.4-P.2c selection and caret-navigation contract in §19 and promotes B-19 from proposed to normative; **1.9 records the authoritative WE-M1.4-P.2c-R1 amendments in §20, which supersede the inferred A01–A06 dispositions recorded in the implementation plan; 1.10 records the formal acceptance of P.2c and P.2c-R1 in §21 and the two interaction findings P.3 planning must carry, without changing any rule in §19 or §20; 1.11 records the WE-M1.4-P.3 interactive editing contract in §22, which resolves findings F-P3-01 and F-P3-02 and supersedes the §2 reentrancy wording, the §3.3 `Home`/`End` and `Tab` rows and the §9 open question about whether `contenteditable` is used. The §19 and §20 rules are unchanged; where §22 narrows one it says so explicitly and names the rule; **1.12 records the WE-M1.4-P.3 final architectural corrections in §23, which narrow §22.2, §22.5 and §22.6, add one code to §10's vocabulary and change no rule in §§1–21; 1.13 records the WE-M1.4-P.3 final review confirmation in §24, which narrows §23.2 and §23.3, records a requirement on future DJSON formatting interoperability and adds no code to §10's vocabulary; 1.14 records the WE-M1.4-P.3 ownership lifecycle closure in §25, which narrows §24.1 and §24.2 and adds no code to §10's vocabulary;  1.15 records the formal architectural acceptance of P.3 in §26, which changes no rule and records only the accepted governance state; 1.16 records the WE-M1.4-P.4.2a keyboard and visual-line navigation contract in §27, which supersedes the §22.3 Up/Down, word, page and visual-line row and the §22.3 `Home` / `End` deferral, adds four codes to §10's vocabulary and changes no rule in §§1–26; 1.17 records the WE-M1.4-P.4.2a-R1 Priority 1 comparison rule in §27.8, which adds no code, changes no §22.6 rule and states which of the two endpoint comparisons each caller is required to use; 1.18 records the WE-M1.4-P.4.2a-R1 Priority 2 corrections in §27.9 and §27.10 and updates §27.6, which add two browser-local codes to §10's vocabulary and one browser-local allowance to §12's inventory, change no rule in §§1–26, and leave §22.5, §22.6 and the accepted P.3 restoration architecture in force)**
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Governing decisions: `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md`
 AD-P01/AD-P03/AD-P04/AD-P05; `milestones/WE-M1.4-P-Architecture.md` §5 and §11.
@@ -1227,10 +1227,9 @@ authority**: the browser's `Selection` is only ever written by the selection con
 
 ### 27.6 Resource accounting
 
-Five new browser-local allowances — `maxNavigationGeometryQueries` 96/1 024, `maxNavigationCandidates` 48/512,
-`maxNavigationTextChars` 8 192/65 536, `maxNavigationTraversal` 4 096/65 536, `maxNavigationScrollQueries` 2/32 — join §12's
-inventory. **No existing engine or bridge allowance was widened.** Exhaustion is a typed refusal that preserves canonical content
-and leaves the selection valid or explicitly unavailable.
+Five browser-local allowances joined §12's inventory at P.4.2a — `maxNavigationGeometryQueries` 96/1 024, `maxNavigationCandidates` 48/512, `maxNavigationTextChars` 8 192/65 536, `maxNavigationTraversal` 4 096/65 536, `maxNavigationScrollQueries` 2/32. **WE-M1.4-P.4.2a-R1 Priority 2 adds a sixth**, `maxNavigationLineGroupComparisons` **8 192/131 072**, for the vertical-overlap comparisons performed while grouping rendered rects into visual lines; its bound is derived as twice `maxNavigationTraversal` rather than chosen. **No existing engine, bridge or navigation allowance was widened** — the corrected accounting charges *more* work against the same values.
+
+**Normative additions by Priority 2.** Every gate is charged **before** the work it bounds; an operation may not perform one further expensive step and only then report overflow. Exhaustion is a typed refusal that preserves canonical content and leaves the selection valid or explicitly unavailable, and it must be classified as itself: structural traversal exhaustion is never a successful document-boundary navigation, word-traversal exhaustion is never reported as `Intl.Segmenter` being unavailable, and candidate exhaustion is never disguised as ordinary line unavailability. The diagnostic names the exhausted resource, and the counters reflect work actually performed.
 
 ### 27.7 Accepted limitations carried forward
 
@@ -1269,4 +1268,71 @@ than from the user's aim.
 **Stated consequence.** A caret differing from the retained one **only** in affinity at a hard break is the same caret for
 navigation purposes; it is the same canonical position, so the only effect is that a vertical sequence continues. The
 dispatcher still refuses such a request under §22.6.
+
+### 27.9 Destination membership (added by WE-M1.4-P.4.2a-R1 Priority 2, F-P42a-01)
+
+§27.2 established that a hit-test result is a **candidate** and that the bridge is the only route to a canonical coordinate.
+Priority 2 closes the gap that remained after that: **a bridge-valid coordinate is not automatically a valid destination for
+the operation that was asked for.**
+
+**Normative rule.** Every successful visual navigation destination must satisfy both conditions, proved independently:
+
+1. canonical coordinate validity through the bridge and the ownership gate; and
+2. membership in the **intended target visual line** and in the structural context that line lives in.
+
+Membership is validated **independently of the hit-test result** — the hit test selects candidates, it never authorizes
+destinations — and applies to primary, alternative and fallback candidates, to shorter-line endpoint resolution, and to Up/Down,
+Shift+Up/Shift+Down, visual Home/End and Shift+Home/Shift+End. It must account for wrapped paragraphs, explicit line breaks,
+empty paragraphs, multiple formatting runs, variable font sizes and line heights, inline atoms, subpixel geometry and the
+existing soft-wrap boundary disambiguation, using the existing browser-local geometry and coordinate-bridge architecture.
+**No second canonical coordinate model is introduced.**
+
+**Unknown source line.** When the current caret cannot be associated with a valid source visual line, the operation refuses
+with `navigationSourceLineUnavailable`. It must not select an arbitrary first or last line, must preserve the existing selection
+only when it is independently valid, and must not allow uncontrolled native navigation as a fallback for an owned editing intent.
+
+**Measurement basis.** Membership is proved from the box of **the character the caret's affinity points at** — upstream →
+`[off-1, off)`, downstream → `[off, off+1)` — not from the caret's own box. A collapsed caret `Range` at a soft wrap publishes
+two rects in Chromium and exactly one in Firefox, and the Firefox rect belongs to the **line above at that line's right edge
+whatever the affinity is**, so the caret's box cannot say which line a wrapped caret begins. The line-band test itself stays
+strict; relaxing it by affinity accepts genuinely wrong-line answers and is not authorized.
+
+### 27.10 Native selection publication is verified by readback (added by WE-M1.4-P.4.2a-R1 Priority 2, F-P42a-05)
+
+§22.5's post-transaction selection rule and the accepted P.3 restoration architecture stay in force. What Priority 2 adds is
+that **validating proposed canonical endpoints before a native write does not prove the browser established them.**
+
+**Normative sequence for every native selection write on the navigation publication path** — `restore()`, `adopt()` and
+`publishNavigation()` all route through it:
+
+1. validate the proposed canonical anchor and focus;
+2. resolve both endpoints through the current coordinate bridge;
+3. confirm current ownership, projection integrity and both generations;
+4. perform the native selection write;
+5. **independently read** the resulting native selection;
+6. validate both resulting endpoints;
+7. verify that the native result represents the intended selection;
+8. publish the authoritative canonical selection **only** after successful verification.
+
+There is **no second native selection authority and no second active canonical selection.**
+
+**Equivalence policy for restoration verification, stated precisely.** Verification accepts a *different DOM node* when the
+bridge resolves it to the same canonical endpoint, because the renderer legitimately re-creates projected nodes. It accepts a
+*different affinity* when the caret identity is the same and the endpoint is the same DOM boundary. It **refuses** a different
+block at the same logical offset, and refuses a reversed direction. The §27.8 distinction is preserved without exception:
+**exact canonical endpoint comparison** remains the rule for request validation, and the affinity-insensitive **caret-identity
+comparison** remains confined to navigation-state invalidation. An unrestricted affinity-insensitive comparison must not be
+applied to canonical request validation, and a genuinely different visual-line position is never equivalent merely because its
+logical offset matches.
+
+**Failure handling.** When native restoration fails: the unverified proposed selection is **not** published; the previous
+selection is preserved only if it remains independently valid, otherwise the authoritative selection is cleared; navigation
+state is released or invalidated as required; a typed failure is returned; the canonical document and the projection are
+preserved; and **no document transaction is initiated**. Restoration retries are not authorized at all, so none can be unbounded.
+
+**Stage diagnostics are part of the contract.** A resolved candidate is not a successfully published navigation result. The
+publication stage is reported as `candidate` / `validated` / `written` / `readback` / `published` / `restore-failed`, the failure
+reason is prefixed `write:` or `readback:`, and the counters `nativeWrites`, `nativeReadbacks` and `readbackMismatches`
+distinguish candidate resolution, candidate validation, the native write, readback verification, successful publication and
+restoration failure.
 

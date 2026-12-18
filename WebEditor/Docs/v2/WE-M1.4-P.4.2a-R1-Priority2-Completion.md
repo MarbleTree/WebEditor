@@ -1,0 +1,470 @@
+# WE-M1.4-P.4.2a-R1 Priority 2 — Navigation architecture closure: completion record
+
+**Revision:** 1.0
+**Date:** 2026-12-18
+**Authority:** Project Lead / Architect (implementation only — this record does **not** claim architectural acceptance)
+**Directive:** `Docs/v2/milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16)
+**Baseline:** `0200a3f9c0ffde18e907ab641586db5b6f3c3247` — confirmed as the repository head at WP0, clean working tree on `master`
+**Baseline CI:** run 140 (`49964455804`), successful
+
+**Status:** delivered and locally verified. **WE-M1.4-P.4.2a-R1 remains open** pending the Project Lead's formal acceptance of the completed corrective milestone. **No subsequent milestone is authorized by this directive.**
+
+**Priority 1 provenance, recorded as required:** WE-M1.4-P.4.2a-R1 **Priority 1** (F-P42a-02, the preferred horizontal caret position lifecycle) was **manually verified by the product owner and formally accepted by the Project Lead on 2026-12-16**. Its 14 unit cases and 9 real-browser cases are the protected baseline of directive §9.1 and were re-run after every stage of this work.
+
+---
+
+## 1. Baseline and delivered commit identities
+
+| Item | Identity |
+|---|---|
+| Baseline head | `0200a3f9c0ffde18e907ab641586db5b6f3c3247` |
+| Baseline CI | run 140 (`49964455804`), successful |
+| Code, test and tooling head | `4adcf1dcab1d9b2119a0236ca21b4d22890c5ad4` |
+| Delivery head | the documentation commit that carries this record and the reconciled contracts (see §1.1) |
+| Branch | `master`, pushed to `origin/master` |
+
+Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
+
+| Stage | Commit | Scope |
+|---|---|---|
+| B/C/D | `5ed4283` | destination validation, geometry release, resource accounting (WP1, WP2, WP3) |
+| E | `d5261b6` | native selection publication verification (WP4 / F-P42a-05) |
+| F | `568c204` | destination-membership and exhaustion unit regressions |
+| G | `3b24bb9` | reconciled performance evidence (WP5 §8.1–8.2) |
+| — | `cd07b54` | verification host ownership in `tools/run-playground.mjs` (TD-71) |
+| — | `19de2cc` | served-browser regressions and the opt-in host-assembly escape hatch |
+| — | `b7fd6a8` | caret box for a childless element, and the R2 served-browser cases |
+| — | `eb15a45` | destination membership measured from the affinity's character (Firefox soft wrap) |
+| — | `4adcf1d` | the live Blazor interop run owns its verification host (TD-71) |
+
+WP0 produced one **material difference from the original architectural review**, recorded in §14 rather than silently absorbed. The review's F-P42a-03 wording ("generation checks can prevent reuse of obsolete geometry without releasing the obsolete objects") understated the situation: `releaseGeometry()` existed in `browser/src/navigation.ts` and was **never called from any lifecycle path**. The mechanism was present and entirely unwired, so the correction is wiring plus an inspectable retained-state accessor rather than new release logic.
+
+---
+
+## 2. Root-cause analysis, finding by finding
+
+### F-P42a-01 — visual destination validation
+
+Two independent causes, plus a third found only in a real browser.
+
+1. **Acceptance of the first bridge-valid answer.** `caretOnLine()` and `moveWithinLine()` took the coordinate returned by the hit test, converted it through the coordinate bridge, and published it once conversion succeeded. Canonical validity was the whole proof, so a hit test answering with a caret on an adjacent line, a neighbouring block or the source line became the destination.
+2. **Arbitrary substitution for an unknown source line.** `moveVertically()` and `moveWithinLine()` both contained `if (index < 0) index = forward ? 0 : boxes.length - 1;`. When the current caret's measured box matched none of the block's rendered lines, the code silently moved the caret to the block's first or last line — exactly the behaviour directive §4.3 forbids.
+3. **The membership proof measured the wrong object.** See the Firefox soft-wrap finding in §14.
+
+### F-P42a-03 — geometry cache ownership and release
+
+`releaseGeometry()` was implemented and correct, and the cache was already generation-qualified so a stale entry could never be *used*. Nothing called the release. The retained entry holds a projected `HTMLElement` and the line boxes derived from it, so a superseded projection's DOM subtree stayed reachable for the whole life of the session, and repeated document replacement kept re-pointing that one slot at newer retired subtrees without ever freeing the older ones.
+
+### F-P42a-04 — resource accounting and typed exhaustion
+
+Four confusions, each a classification error rather than a missing bound:
+
+| Confusion | Mechanism |
+|---|---|
+| Traversal exhaustion → successful boundary | `adjacentFlowBlock()` returned "no such block" when its traversal gate closed, which `moveVertically()` read as the document edge and reported as a boundary no-change |
+| Word-traversal exhaustion → capability refusal | `wordSegments()` reported segment-count exhaustion through the same path as `Intl.Segmenter` being absent, producing `navigationCapabilityUnavailable` |
+| Candidate exhaustion → line unavailability | `caretOnLine()` ran out of candidates and fell through to `navigationLineUnavailable`, the same code a genuinely unmeasurable line produces |
+| Uncharged work | the rendered-rect → visual-line grouping pass in `lineBoxesOf()` performed vertical-overlap comparisons charged against no allowance; scroll geometry was issued before its gate was checked; and several operations performed one expensive step and only then reported overflow |
+
+### F-P42a-05 — native selection restoration and publication
+
+`publishNavigation()`, `restore()` and `adopt()` each wrapped `Selection.setBaseAndExtent()` in `try/catch` and then published the **proposed** canonical selection as authoritative. A write that throws is the only one of the browser's four possible responses this shape can detect. A write that silently does nothing, that establishes different endpoints, or that reverses the direction produced a canonical selection the browser was not showing — and the next keystroke then edited at a place the person was not looking at.
+
+---
+
+## 3. Implementation summary by work package
+
+### WP1 — visual destination validation (F-P42a-01)
+
+`browser/src/navigation.ts`:
+
+- **`acceptDestination()`** is the single membership proof every successful visual destination passes. It takes the candidate coordinate, the target `LineBox` and the owning block, and requires (a) that the coordinate's owning element is inside the projection and inside the target block, and (b) that the caret's **line-owner** box falls inside the target line's band. It returns `{ coordinate, exhausted, limit }` so an allowance overflow is distinguishable from a membership failure.
+- Applied to **every** candidate: the primary hit-test answer, the alternate-affinity spelling of the same DOM boundary, the `left`/`right` endpoint resolutions, the `aim ± 2` fallbacks, and the shorter-line endpoint resolution. Up/Down, Shift+Up/Shift+Down, visual Home/End and Shift+Home/Shift+End all route through it.
+- Validation is performed **independently of the hit test**: the hit test selects a candidate, `acceptDestination` decides whether that candidate may be a destination, and a rejected candidate costs its charge and the search continues.
+- **Unknown source line:** the arbitrary substitution is gone. `caretOnLine()` refuses with the new browser-local code **`navigationSourceLineUnavailable`** when the current caret cannot be associated with a valid source visual line. The existing selection is preserved when it is independently valid, no first/last line is chosen, and no uncontrolled native navigation is allowed as a fallback for an owned intent.
+- The correction accounts for wrapped paragraphs, explicit line breaks, empty paragraphs, multiple formatting runs, variable line heights, inline atoms, subpixel geometry and the existing soft-wrap boundary disambiguation, using the existing browser-local geometry and coordinate-bridge architecture. **No second canonical coordinate model was introduced.**
+
+### WP2 — geometry cache ownership and release (F-P42a-03)
+
+`releaseGeometry()` is now called at every boundary the directive's lifecycle table names:
+
+| Lifecycle event | Call site |
+|---|---|
+| Document replacement | the `EditorSession` replacement path, and the navigator's own projection-generation check |
+| Projection replacement | `requalifyForProjection()` |
+| Applied canonical mutation | `session.transact()` applied path (`browser/src/session.ts:1136`) |
+| Relevant layout invalidation | the cache's witness check inside `lineBoxesOf()` — the stale record is released before a new one is measured |
+| Projection integrity failure | the same witness path, which treats a disconnected block as invalid and releases |
+| Selection ownership loss | `clearActiveSelection()`, `clearSelection()` and the stale-self-event branch in `selection.ts` |
+| Session disposal | `session.dispose()` (`browser/src/session.ts:1494`) — the navigator is session-owned, so disposal does not depend on a collaborator's disposal order |
+| Superseded session or attachment | the navigator's generation check plus the replacement paths above |
+
+**Maximum retained cache state, documented at the ownership boundary** (`navigation.ts:416`): one cache entry — one projected block element plus that block's line boxes, whose count is bounded by `maxNavigationTraversal` — one caret-line record of five numbers, and one preferred position of two numbers plus two generations. Nothing else is retained: no browser `Range`, no native `Selection` object, no previous snapshot, no historical line records. The ownership boundary is the session that constructed the navigator.
+
+`EditorSession.navigationGeometry()` exposes that shape as **scalars only** (`cacheEntry`, `lineCount`, `blockConnected`, `caretHintEntry`, `preferredEntry`) so directive §5.4's "deterministic state inspection rather than nondeterministic garbage-collection timing" is satisfiable from outside the layer. `blockConnected` is a boolean rather than a node reference, so the accessor cannot itself extend any DOM object's lifetime. Valid warm-cache reuse is preserved: a warm sequence retains exactly one entry and reuses it, and nothing is cleared merely because a navigation key was pressed.
+
+### WP3 — resource accounting and typed exhaustion (F-P42a-04)
+
+- **Charge before performing.** Every gate is checked before the work it bounds, including the scroll geometry query and the grouping pass. No operation performs one further expensive step and then reports overflow.
+- **New accounting dimension** `maxNavigationLineGroupComparisons` — documented purpose (vertical-overlap comparisons while grouping rendered rects into visual lines), default **8 192**, ceiling **131 072**, derived as twice `maxNavigationTraversal` because the grouping pass costs roughly one comparison per rendered rect plus one per already-open line a box can still reach, and the rect count is itself bounded by traversal. It is proportional to the work it bounds rather than an independent policy knob, and exhaustion is deterministic with tests at and immediately beyond the limit.
+- **No existing allowance was widened.** `maxNavigationGeometryQueries` 96, `maxNavigationCandidates` 48, `maxNavigationTextChars` 8 192, `maxNavigationTraversal` 4 096 and `maxNavigationScrollQueries` 2 are unchanged, with their ceilings unchanged.
+- **Outcome semantics** are distinguished as directive §6.3 requires: genuine document edge → boundary no-change; traversal / geometry / candidate / word-traversal / grouping exhaustion → typed `navigationBudgetExceeded` naming the exhausted key in `limit` and the charged amount in `counted`; `Intl.Segmenter` absent → `navigationCapabilityUnavailable`; source visual line unavailable → `navigationSourceLineUnavailable`; no valid target after permitted search → `navigationLineUnavailable`.
+- **New browser-local refusal categories**, with meaning and compatibility recorded at `codes.ts`: `navigationSourceLineUnavailable` (no source line was found at all, which is not the same as a line with no eligible caret) and `selectionRestoreUnverified` (the write appeared to succeed and only the independent readback disproves it, which is not the same as `positionUnmappable`, where the browser refused the write outright). A host that only reads `ok` sees the same refusal it always did; a host that switches on the code gains a third restoration-failure name alongside `positionUnmappable` and `selectionStale`. **The canonical engine's refusal contract is unchanged.**
+- Diagnostics name the exhausted resource, and counters reflect work actually performed (`lineGroupComparisons` and `lineCacheMisses` added to the report vocabulary).
+
+### WP4 — native selection restoration and publication (F-P42a-05)
+
+`browser/src/selection.ts` routes **every** native write through one verified path, `writeAndVerify()`, used by `restore()`, `adopt()` and `publishNavigation()`:
+
+1. validate the proposed canonical anchor and focus;
+2. resolve both endpoints through the current coordinate bridge;
+3. confirm current ownership, projection integrity and both generations;
+4. perform the native selection write;
+5. independently read the resulting native selection;
+6. validate both resulting endpoints;
+7. verify that the native result represents the intended selection;
+8. publish the authoritative canonical selection only after successful verification.
+
+The accepted P.3 restoration architecture is reused — there is no second native selection authority and no second active canonical selection.
+
+**Equivalence policy, documented at the comparison site:** restoration verification accepts a *different DOM node* when the bridge resolves it to the same canonical endpoint (the renderer legitimately re-creates projected nodes), and accepts a *different affinity* when the caret identity is the same and the endpoint is the same DOM boundary — the case where the browser anchors a caret at a text node's end on the parent element. It **refuses** a different block at the same logical offset, and refuses a reversed direction. Canonical **request** validation still uses exact canonical endpoint comparison; the affinity-insensitive caret-identity comparison remains confined to navigation-state invalidation, exactly as Priority 1 established.
+
+**Failure handling** (`failRestoration()`): the proposed selection is never published; the previous selection is retained only when it is independently valid, otherwise the authoritative selection is cleared; navigation state is released or invalidated as required; a typed failure is returned naming the failed stage; the canonical document, the projection and the transaction count are untouched; and there is no retry at all, let alone an unbounded one.
+
+**Stage diagnostics** — `publicationStage` ∈ `'' | candidate | validated | written | readback | published | restore-failed`, with the reason prefixed `write:` or `readback:` — make a resolved candidate visibly distinct from a published result. New counters: `nativeWrites`, `nativeReadbacks`, `readbackMismatches`.
+
+### WP5 — performance evidence and verification infrastructure
+
+The measurement half is §9; the infrastructure half is §11.3 and §14.
+
+---
+
+## 4. Finding-by-finding disposition
+
+| Finding | Severity | Disposition | Evidence |
+|---|---|---|---|
+| **F-P42a-01** | High | **Resolved** | membership proved independently of the hit test for every candidate and every visual gesture; an unknown source line is a typed refusal, never an arbitrary line. 11 unit cases, 3 served-browser cases |
+| **F-P42a-02** | Accepted | **Accepted, unchanged, no regression** | all 14 Priority 1 unit cases and all 9 Priority 1 browser cases pass; the browser boundary tolerance was not widened and the shorter-line endpoint assertions remain exact |
+| **F-P42a-03** | High | **Resolved** | release wired at all eight lifecycle boundaries; maximum retained state documented; retained state inspectable as scalars. 8 unit cases, 1 served-browser case |
+| **F-P42a-04** | High | **Resolved** | pre-charge everywhere; four confusions separated; one new proportional allowance; exhaustion names the exhausted resource. 8 unit cases |
+| **F-P42a-05** | Required correction | **Resolved** | every native write is read back and verified before publication; failure paths publish nothing. 11 unit cases, 5 served-browser cases |
+
+---
+
+## 5. Before-and-after regression evidence
+
+| Gate | Baseline `0200a3f9` | Delivered head |
+|---|---:|---:|
+| Strict type check | `tsc --noEmit -p tsconfig.json` exit 0 | exit **0** |
+| TypeScript unit tests | **2 732** across **112** files | **2 773** across **112** files (**+41**) |
+| Navigation unit file | **74** cases | **103** cases (**+29**) |
+| Selection unit file | **48** cases | **59** cases (**+11**) |
+| Limits unit file | — | **+1** case (the new allowance's derivation and bounds) |
+| Pinned upstream fixtures | **53** verified (19 accept, 34 refuse) | **53** verified, provenance unchanged |
+| .NET tests | **130** | **130**, 0 failed |
+| Engine browser tests | **4** | **4** |
+| Live Blazor integration tests | **9** | **9** |
+| Playground browser suite, Chromium | **194** | **202** (**+8** R2 cases) |
+| Navigation suite, Chromium | **50** | **58** |
+| Navigation suite, Firefox | **50** | **58** |
+
+Every minimum inherited baseline in directive §9.2 is met or exceeded. The **202** figure is the number of Playground browser cases; executed locally at this head **201 pass and 1 fails**, and that one failure is the served-artifact fingerprint case caused by the un-rebuildable host (E-R2-04), which passes on Linux CI. No inherited test was removed, skipped or weakened.
+
+The new cases, by work package:
+
+- **WP1** (`navigation.test.ts`, `WE-M1.4-P.4.2a-R1 WP1: visual destination validation (F-P42a-01)`): a bridge-valid hit test returning the wrong visual line is never adopted; a bridge-valid hit test returning a neighbouring block is rejected **without measuring it**; an invalid primary candidate falls back to a valid one on the same target line; a destination outside the projection is never adopted as a caret; a caret the browser will not measure is refused rather than replaced by an arbitrary line; Home and End that resolve to the wrong visual line are refused; a soft-wrapped boundary caret resolves to its own rendered line rather than the paragraph edge; an empty paragraph and a short paragraph are both valid vertical destinations; a vertical move onto a line shorter than the aim lands **exactly** at that line's end; and the two Firefox-shape cases described in §14.
+- **WP2** (`WE-M1.4-P.4.2a-R1 WP2: navigation geometry ownership and release (F-P42a-03)`): warm sequence retains one entry and reuses it rather than clearing it each key; document replacement releases the retained geometry; repeated replacement does not accumulate line records; a projection replacement releases the geometry measured against the retired projection; an applied canonical mutation releases the obsolete geometry; a layout invalidation releases the stale record before a new one is measured; losing selection ownership releases the navigation-owned geometry; disposal after the cache is populated releases everything it retained; repeated disposal and repeated release leave the same released state. Each populates the cache first and asserts the retained shape afterwards, so the evidence is release of the reference rather than rejection on the next lookup.
+- **WP3** (`WE-M1.4-P.4.2a-R1 WP3: resource accounting and typed exhaustion (F-P42a-04)`): structural traversal exhaustion is never reported as a document boundary, with the same press inside its allowance asserted as the boundary no-change; word-traversal exhaustion is not reported as `Intl.Segmenter` being unavailable; candidate exhaustion is not disguised as ordinary line unavailability; visual-line grouping work is accounted for at and beyond its own limit; a scroll query is charged before it is issued, and a skipped scroll is not a failed navigation; a geometry allowance that closes mid-operation reports the charge that hit it; and no exhaustion path publishes a selection or mutates the document.
+- **WP4** (`selection.test.ts`, `WE-M1.4-P.4.2a-R1 WP4: native selection restoration and publication (F-P42a-05)`): a successful restoration is proved by an independent readback before it is published; a native write that throws is a write-stage failure and nothing is published from it; a native write that silently does nothing is caught by the readback; a native write that establishes other endpoints is refused and clears the selection; a native write that reverses the selection direction is refused; an equivalent DOM representation and a legitimate affinity difference both verify; a different block at the same offset is not accepted as equivalent; a read-back endpoint outside the projection is refused by the ownership gate; a refused publication leaves the document, the projection and the transaction count untouched; a delayed self-generated event after a published navigation neither recaptures nor recovers; a refused Shift navigation keeps the anchor the user had; and typing, deletion and formatting act on the caret a verified navigation established.
+- **Served browser** (`e2e/playground/navigation.spec.ts`): **R2-1** a hit test answered from a neighbouring paragraph is refused; **R2-2** a hit test answered from the wrong rendered line is refused; **R2-3** replacing the document releases the geometry the navigator retained; **R2-4** a native selection write that changes nothing is refused, not published; **R2-5** a native selection write that establishes wrong endpoints is refused; **R2-8** a native selection write that throws is refused, not published; **R2-6** a refused Shift extension leaves the anchor it was extending; **R2-7** a successful navigation leaves the browser's own caret at the published destination.
+
+**Regression proof, not merely green-after.** The Firefox membership cases were run against the pre-fix measurement — `ownerBoxOf` temporarily short-circuited to the old `caretBox` — and **failed** with `expected 60 to be 30`, which is the wrong-line adoption the finding describes, before the fix was restored. The WP1, WP2, WP3 and WP4 cases were each written and observed failing against the baseline implementation before their correction was implemented.
+
+---
+
+## 6. Geometry ownership and release evidence
+
+Each lifecycle row of directive §5.2 has a case that populates the cache first and then reads `session.navigationGeometry()`:
+
+| Lifecycle event | Observed retained state after the event |
+|---|---|
+| Document replacement | `cacheEntry: false`, `lineCount: 0`, `caretHintEntry: false` |
+| Repeated document replacement | identical to a single replacement — no accumulation of line records |
+| Projection replacement | released; the entry measured against the retired projection is gone |
+| Applied canonical mutation | released |
+| Layout invalidation | released, then re-measured on the next press — a miss, not a hit |
+| Selection ownership loss | released |
+| Session disposal after population | `cacheEntry: false`, `caretHintEntry: false`, `preferredEntry: false` |
+| Repeated disposal / repeated release | idempotent — the same released state |
+| Valid warm reuse | `cacheEntry: true`, `lineCount` equal to the block's rendered line count, `blockConnected: true`, and `lineCacheHits > 0` on the second press |
+
+The served-browser half is **R2-3**, which populates the cache in a real page, replaces the document, and re-reads the retained shape.
+
+---
+
+## 7. Resource accounting and exhaustion evidence
+
+Each exhaustion path was exercised with a controlled allowance at and immediately beyond its limit:
+
+| Path | At the limit | Beyond the limit |
+|---|---|---|
+| Structural traversal | the same press inside the allowance is the **boundary no-change** | typed `navigationBudgetExceeded`, `limit: 'maxNavigationTraversal'`, and **not** a boundary result |
+| Word traversal | the word move succeeds | typed exhaustion, and explicitly **not** `navigationCapabilityUnavailable` |
+| Candidates | a valid candidate is found | typed exhaustion, and explicitly **not** `navigationLineUnavailable` |
+| Visual-line grouping | grouping completes | typed exhaustion naming `maxNavigationLineGroupComparisons` |
+| Geometry | navigation completes within 96 queries | overflow reports the charge that hit it, with `counted` reflecting the performed work |
+| Scroll | one query issued | the scroll is skipped and the navigation still reports success — a skipped scroll is not a failed navigation |
+
+Across every refusal path the assertions confirm: no selection published, no document mutation, `transactionInvocations === 0`, canonical serialized bytes unchanged, and the diagnostic naming the exhausted resource. Successful navigation under normal allowances is asserted in the same file, so the refusals are not simply the default outcome.
+
+---
+
+## 8. Native restoration failure-handling evidence
+
+| Injected browser behaviour | Observed outcome |
+|---|---|
+| Write throws | `positionUnmappable`, reason prefixed `write:`, `publicationStage: 'restore-failed'`, `nativeWrites: 1`, `nativeReadbacks: 0`, previous selection retained because it is still what the browser shows |
+| Write silently does nothing | caught by the readback; the proposed selection is **not** published; `readbackMismatches: 1` |
+| Write establishes other endpoints | refused; the authoritative selection is cleared because the previous one is no longer independently valid |
+| Write reverses the selection direction | refused |
+| Equivalent DOM node, legitimate affinity difference | both **verify** — the accepted P.3 policy, not a relaxation |
+| Different block at the same logical offset | **refused** — a genuinely different visual-line position is never equivalent |
+| Read-back endpoint outside the projection | refused by the ownership gate |
+| Delayed self-generated event after a published navigation | neither recaptured nor recovered |
+| Refused Shift extension | the anchor the user had is preserved |
+
+In every failure row the canonical bytes, the projection DOM and the transaction count are asserted unchanged, and no document transaction is initiated. The served-browser half is **R2-4**, **R2-5**, **R2-8**, **R2-6** and **R2-7**, which shadow `setBaseAndExtent` inside a real page and then read the Playground's two-layer report envelope: publication (`ok`, `code`, `reason`, `restoreStatus`, `retained`, `available`) and navigation (`navigationStatus`, `navigationCode`, `navigationReason`, `navigationDestinationOffset`, …). The failure stage is carried in the reason prefix — `write:` → `positionUnmappable`; `readback:` with the previous selection still valid → `selectionRestoreUnverified`; `readback:` with the previous selection no longer valid → `selectionStale`.
+
+---
+
+## 9. Corrected performance measurements
+
+### 9.1 What the previous reporting got wrong
+
+The P.4.2a table put `lineCacheHits` and `traversal` side by side with no misses column, which let a warm row read as "no work at all". Three specific claims are corrected:
+
+- **Structural traversal counts were not cache-hit counts.** The reconciled table reports `lineCacheHits`, `lineCacheMisses` and `traversal` as three separate columns. A cold press shows `hits 0 / misses 1 / traversal > 0`; a warm press shows `hits 1 / misses 0 / traversal 0`.
+- **Warm navigation does not perform zero bridge conversions.** Every successful navigation performs **2** bridge conversions, warm or cold. The table states the number rather than implying zero.
+- **Paragraph-length independence is not claimed.** Cold vertical navigation's `lineGroupComparisons` and `traversal` grow with the paragraph: 2 / 3 at 66 characters, 166 / 167 at 5 000, 666 / 667 at 20 000. Warm navigation is where the cache absorbs that work.
+
+### 9.2 Measured workloads
+
+Counters are read from the controller's own single-slot report inside the unit layout model (10 px monospaced cells, 300 px content width, 30 characters per line). Timings are **recorded, not asserted** — directive §12 forbids timing-dependent pass/fail gates — and the elapsed figures below are indicative of the harness, not a claim about any browser.
+
+| Workload | chars | geometry queries | line-group comparisons | traversal | hit tests | candidates | bridge conversions | cache hits | cache misses | native writes | native readbacks | readback mismatches |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| short wrapped paragraph, cold Down | 66 | 5 | 2 | 3 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
+| short wrapped paragraph, warm Down | 66 | 2 | 0 | 2 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 |
+| 5 000-character wrapped paragraph, cold Down | 5 000 | 5 | 166 | 167 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
+| 5 000-character wrapped paragraph, warm Down | 5 000 | 3 | 0 | 0 | 1 | 1 | 2 | 1 | 0 | 1 | 1 | 0 |
+| 20 000-character wrapped paragraph, cold Down | 20 000 | 5 | 666 | 667 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
+| 20 000-character wrapped paragraph, warm Down | 20 000 | 3 | 0 | 0 | 1 | 1 | 2 | 1 | 0 | 1 | 1 | 0 |
+| repeated warm Down 1…6 | 1 518 | 5 then 3 | 50 then 0 | 51 then 0 | 1 | 1 | 2 | 0 then 1 | 1 then 0 | 1 then 0 | 1 then 0 | 0 |
+| Shift+Down 1…3 | 137 | 5, 3, 5 | 2, 0, 0 | 3, 0, 2 | 1 | 1 | 2 | 0, 1, 1 | 1, 0, 1 | 1 | 1 | 0 |
+| Ctrl+Right 1…3 (word) | 19 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 1 | 0 |
+| before invalidation, Down | 66 | 5 | 2 | 3 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
+| after a 300 px → 200 px invalidation, Down | 66 | 6 | 3 | 4 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
+
+Allowances each row was measured under: `maxNavigationGeometryQueries` 96, `maxNavigationCandidates` 48, `maxNavigationTraversal` 4 096, `maxNavigationLineGroupComparisons` 8 192.
+
+The warm rows' 3 geometry queries against a cold 5 is the cache absorbing the block's line enumeration; the residual queries are the caret's own box, the destination's owner box and the scroll witness. **The `ownerBoxOf` change is query-neutral on the primary path** — it replaces the caret's own box measurement with one measurement of the character the affinity points at, so cold vertical navigation still costs 5 queries and warm still costs 3.
+
+### 9.3 Served-browser counters
+
+The Playground report carries the same vocabulary end to end (`navigationGeometryQueries`, `navigationLineGroupComparisons`, `navigationLineSteps`, `navigationBlockSteps`, `navigationBridgeConversions`, `navigationTextChars`, `navigationSegments`, `navigationTraversal`, `navigationLineCacheHits`, `navigationLineCacheMisses`, `navigationHitTests`, `navigationCandidates`, `navigationScrollStatus`, `navigationScrollQueries`), so the numbers above are observable in the served page rather than only in the unit model. `navigationLineGroupComparisons` and `navigationLineCacheMisses` are new report fields.
+
+Performance optimisation beyond correctness and bounded accounting remains assigned to P.4.3 and was **not** attempted here.
+
+---
+
+## 10. Priority 1 regression confirmation
+
+The mandatory three-line fixture of directive §9.1 — `ABCDEFGHIJK` / `ABCDEFGHI` / `ABCDEFGHIJKLMNO` — was re-run after every stage that touches navigation or selection, in the unit model and in a real browser on both engines:
+
+| Action | Expected destination | Observed |
+|---|---|---|
+| Start: line 3, offset 5 | — | precondition asserted |
+| Up | line 2, offset 5 | ✔ |
+| Up | line 1, offset 5 | ✔ |
+| Manually reposition to line 1, offset 10 | — | ✔ |
+| Down | line 2, offset 9 | ✔ — asserted **exactly**, no tolerance |
+| Down | line 3, offset 10 | ✔ |
+| Up | line 2, offset 9 | ✔ — asserted **exactly** |
+| Up | line 1, offset 10 | ✔ |
+
+All **14** Priority 1 unit regression cases (`N-R1-01 … N-R1-14`, plus the product-owner sequence case) and all **9** Priority 1 real-browser cases (`R1-1 … R1-9`) pass unchanged on Chromium and on Firefox. The existing browser boundary tolerance was **not** widened, and the exact shorter-line endpoint assertions remain exact.
+
+The navigation-only invariants of directive §9.3 — canonical serialized document bytes, snapshot identity and generation, projection identity and generation, authored DOM content, and the transaction invocation count — are asserted for successful, no-change and refused navigation operations throughout, and `transactionInvocations === 0` is asserted at the end of both measured workload tables. **Navigation did not become a document mutation operation.**
+
+---
+
+## 11. Browser and environment coverage
+
+### 11.1 Executed at the delivered head
+
+| # | Environment / gate | Result |
+|---|---|---|
+| 1 | TypeScript strict type check | `tsc --noEmit -p tsconfig.json` exit **0** |
+| 2 | Complete TypeScript unit suite | **2 773 passed / 112 files**, 0 failed |
+| 3 | Pinned upstream fixture verification | **53 verified** (19 accept, 34 refuse), provenance unchanged |
+| 4 | Complete .NET test suite | **130 passed**, 0 failed, 0 skipped — run with `--no-build` (see §14.1) |
+| 5 | Engine browser verification | **4 passed** |
+| 6 | Live Blazor integration verification | **9 passed** against a host this run owns on port **5198**, with the served engine asset digest-verified as **389 556 bytes `ab2cf4e5…57c2d`** and the served verification harness as **14 568 bytes `d96ca5ed…4d153`** before any browser work |
+| 7 | Complete Chromium Playground suite | **202 cases: 201 passed, 1 failed** — the single failure is the served-artifact fingerprint case at `e2e/playground/playground.spec.ts:1821`, which fails only because the host could not be rebuilt in this workspace (see §14.1); it passes on Linux CI, where the host is built from current source |
+| 8 | Chromium navigation suite | **58 passed**, 0 failed — every `navigation.spec.ts` case passes in the full Chromium run above, and the same 80-case `--grep navigation` subset is green on Firefox |
+| 9 | Firefox navigation suite | **58 passed**, 0 failed — measured as an 80-case `--grep navigation` run on Firefox in which **all 80 pass**, comprising the 58 `navigation.spec.ts` cases plus the 22 inherited selection and foundation cases the grep also selects |
+| 10 | Full Firefox Playground attempt | **188 passed, 14 failed** — see §11.2 |
+| 11 | Served-artifact identity verification | the bytes served by the owned host are identical to the on-disk published artifacts by SHA-256, checked before any browser work |
+| 12 | Default-production isolation verification | **could not be executed** — see §14.1 |
+| 13 | Linux CI on the delivered commit | see §13 |
+
+### 11.2 Firefox coverage, stated honestly
+
+The **complete navigation suite is green on Firefox**, and **no navigation case fails on either engine**.
+
+The **full Firefox Playground suite is not green**: **188 passed, 14 failed** out of 202. The 14 failures are:
+
+| File | Cases | Signature |
+|---|---|---|
+| `e2e/playground/editing.spec.ts` | **11** — lines 1072, 1121, 1418, 1527, 1631, 1646, 1665, 1692, 1863, 1900, 2002 | toolbar mark removal, superscript/subscript split, payload clearing, toolbar state readout, four clipboard paste cases, long-paragraph repeated editing, DJSON export/re-import round trip, and the changed-projection refusal |
+| `e2e/playground/layout.spec.ts` | **2** — lines 322 and 363 | **run-varying**: line 363 failed in both runs of this tree and line 322 failed in one of them; `WE-M1.4-P-VerificationPlan.md` §21.4 already records this suite's Firefox failures as changing between runs |
+| `e2e/playground/playground.spec.ts` | **1** — line 1821 | the served-artifact **fingerprint** case, caused by the un-rebuildable host (E-R2-04); green on Linux CI |
+
+**These are inherited, not regressions introduced here.** `WE-M1.4-P-VerificationPlan.md` §21.4 already records that a full Firefox Playground suite fails 13–15 cases in `editing.spec.ts`, `layout.spec.ts` and `playground.spec.ts` with a **different failure set between runs**, and that `editing.spec.ts` on Firefox failed with the **identical 11 cases** at the baseline head `6bd6fb91…`. The 11 case identities in this run match that recorded set exactly.
+
+**No navigation case fails on Firefox**, and no assertion was weakened and no failing case excluded to obtain these numbers; the only exclusion made during investigation was a temporary diagnostic case, which was deleted before delivery.
+
+**A green navigation subset is not presented as a green full Firefox suite.**
+
+### 11.3 Verification infrastructure (TD-71)
+
+Both browser verification runners now own the host they verify against:
+
+| Property | `tools/run-playground.mjs` | `tools/run-blazor-interop.mjs` |
+|---|---|---|
+| Explicit host ownership | ✔ spawns and stops only its own process | ✔ same |
+| Isolated verification port | **5197** (`PLAYGROUND_HOST_PORT`) | **5198** (`BLAZOR_HOST_PORT`) — previously the shared development port **5190** |
+| Refusal of an occupied port | ✔ `portIsFree` probe, precise message, no borrowing, no termination | ✔ same |
+| Host death during startup | ✔ detected, reported as the exit code rather than a timeout | ✔ same |
+| Served-artifact identity | ✔ engine, browser layer and Playground artifacts digested against disk, blocking | ✔ engine asset and verification harness digested, harness check blocking |
+| Confirmed shutdown | ✔ the run waits for its own process to exit and reports if it does not | ✔ same |
+| Unrelated processes | **never terminated** | **never terminated** |
+
+`tools/run-playground.mjs` additionally accepts **`PLAYGROUND_PLAYWRIGHT_ARGS`**, so a narrowed run — the Firefox engine, or the navigation subset — gets the same host ownership, port refusal, served-artifact proof and confirmed shutdown as the full run rather than having to drive Playwright against a host it does not own. The arguments are reported in the run output so the recorded command is visible.
+
+The remaining limitation is in §14.2.
+
+---
+
+## 12. Artifact identities
+
+| Artifact | Baseline | Delivered | Change |
+|---|---:|---:|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **byte-identical**, as directive §10 requires |
+| `wwwroot/js/browser/index.mjs` | **197 645** / `b2607755d370618ccd116283a57bc13b20c5521b6919c606eada9e1d839d1f89` | **209 553** / `621b6afc13e5d30a2af2403556d35713c84afcc860f129d0609148a99e1d82f9` | **+11 908 bytes** — authorized: the shared browser layer carries all four corrections |
+| `wwwroot/js/playground/index.mjs` | **51 936** / `7bc5cb942b2acfb94b617bb8475baf5102933dcd2d1b177c289055c728f4528c` | **52 115** / `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a` | **+179 bytes** — authorized: two new report fields (`navigationLineGroupComparisons`, `navigationLineCacheMisses`) so the served page can show the work the corrected accounting measures |
+| `wwwroot/js/engine-interop/verification.mjs` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
+
+Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `browser/src/session.ts`, `browser/src/limits.ts`, `browser/src/codes.ts`, `playground/src/host.ts`, plus tests, the two verification runners and documentation. **No canonical engine source, no DJSON specification and no production v1 editor file was touched.** Default-production isolation and TD-67 closure are unchanged in mechanism — the development-only opt-in and the `Content Remove` list in `WebEditor/WebEditor.csproj` are untouched — but the isolation check itself could not be re-executed here (§14.1).
+
+---
+
+## 13. Linux CI evidence
+
+*(filled in after the delivery push; see the CI section below)*
+
+---
+
+## 14. Remaining limitations and technical debt
+
+### 14.1 Environment limitations at the delivery workspace
+
+| ID | Limitation | Effect on this milestone |
+|---|---|---|
+| **E-R2-01** | **The .NET host cannot be compiled in this workspace.** The only installed SDK is **11.0.101** while the project targets **`net10.0`**, and the build fails in the SDK's own generated intermediate files (`obj/*/net10.0/WebEditor.AssemblyInfo.cs`, `.NETCoreApp,Version=v10.0.AssemblyAttributes.cs`, `ValidatableTypeAttribute.cs`) with `CS0579 Duplicate … attribute` and `CS0101 … already contains a definition`. Deleting the stale intermediate does not change the outcome, and no 10.x SDK is installed. | `dotnet test` had to run with `--no-build` against the pre-built **130-passing** test assembly; `dotnet publish` could not run, so **directive §9.4 item 12, default-production isolation verification, was not re-executed here**. The isolation mechanism is untouched by this milestone, and the .NET suite's own isolation cases are inside the 130 that pass. This is recorded as an unexecuted gate, not as a passing one. |
+| **E-R2-02** | **A development host belonging to another session holds `WebEditor/bin/Debug`.** Per directive §8.3 ("Do not terminate unrelated user processes") it was left running. | Both runners were pointed at their own isolated ports (5197, 5198) and at the already-compiled assembly through the opt-in `PLAYGROUND_HOST_ASSEMBLY` / `BLAZOR_HOST_ASSEMBLY` escape hatch. The escape hatch changes only how the host process is produced: the run still owns the process it starts, binds its own port, refuses an occupied port, and digests the served JavaScript before any browser work. |
+| **E-R2-03** | **No macOS, Linux-interactive or Safari environment was executed.** | No claim is made for those platforms. Linux CI covers the toolchain gates, not interactive browser behaviour. |
+| **E-R2-04** | **The pre-compiled host's Razor markup emits unhashed asset URLs.** Because E-R2-01 and E-R2-02 prevent rebuilding it, ASP.NET reports `The static asset '/js/browser/index.mjs' was not found in the built time manifest`, so the page resolves plain `index.mjs` URLs rather than content-hashed ones. | The served-artifact fingerprint case `e2e/playground/playground.spec.ts:1821` fails locally and is the **only** Chromium Playground failure at this head. It is a host-build artifact, not a product defect: the same case passes on Linux CI, where the host is built from current source and the assets are fingerprinted. The served bytes themselves are still proven identical to disk by SHA-256 before any browser work, which is the check that matters for measurement validity. |
+
+### 14.2 TD-71 — partially closed, retained with a precise remaining limitation
+
+TD-71's stated gap was that a Playground browser run "cannot detect a host build failure" and "decides the host started as soon as *something* answers at `PLAYGROUND_HOST_URL`". That gap is **closed**: both runners now probe port ownership, spawn and stop only their own process, detect a host that exited during startup, bind isolated verification ports, digest the served JavaScript against the artifacts on disk before any browser work, and confirm their own shutdown.
+
+**The remaining limitation, recorded rather than absorbed:** when the escape hatch is used, the run verifies against a host **compiled from source it did not build**. The runner reports this, still digests the served JavaScript, and still owns the process — but the Razor markup and the .NET host binary are not digested, so a host compiled from older C# can serve current JavaScript. Closing that half requires the ability to build the host, which E-R2-01 and E-R2-02 together prevent here. **TD-71 therefore stays open at 🟡 LOW** with its wording updated to that residual.
+
+### 14.3 Product defects found while implementing the authorized corrections
+
+| ID | Defect | Disposition |
+|---|---|---|
+| **D-R2-04** | `caretBox()` returned no box for a caret anchored on a **childless element** — the renderer's caret affordance for an empty paragraph — so an empty paragraph could not be used as a vertical destination in a real browser. Four inherited served-browser cases regressed once destination membership was enforced, which is how it was found. | **Closed** in `b7fd6a8`: the element branch measures the element's own `getBoundingClientRect()`, charged as one geometry query. Not a widening — it is the box the renderer already publishes for that affordance. |
+| **D-R2-05** | **Destination membership was measured from the wrong object.** Firefox publishes exactly **one** rect for a collapsed caret `Range` at a soft wrap, and it is the rect belonging to the **line above**, whatever the caret's canonical affinity is. Chromium publishes two. The caret's own box therefore cannot say which visual line a wrapped caret begins in Firefox, and the strict band test accepted the caret at one line's *end* as a destination for that line when it is really the start of the line below. | **Closed** in `eb15a45` by `ownerBoxOf()`, which measures **the character the caret's affinity points at** — upstream → `[off-1, off)`, downstream → `[off, off+1)` — falling back to `caretBox` where there is no such character or the node is an element. This is the §8.2 affinity convention read off the character instead of off the caret, and it agrees with the caret box in both browsers wherever both spellings are published. Two unit cases pin the Firefox shape; the strict `onLineBand()` test was deliberately **not** relaxed, because relaxing it by affinity accepted genuinely wrong-line answers in five WP1/WP3 cases. |
+
+### 14.4 Register reconciliation
+
+See `WE-TECHNICAL-DEBT.md` §37: **no new debt item is opened**; **TD-71's wording is updated** to the residual above and it stays open at 🟡 LOW; **TD-70 remains open and unchanged**; **TD-67 remains closed** on its inherited evidence, with the re-execution blocked by E-R2-01 and disclosed rather than claimed.
+
+---
+
+## 15. Deviations from the directive
+
+| ID | Deviation | Reason |
+|---|---|---|
+| **V-R2-01** | Directive §9.4 item 12 (default-production isolation) was **not executed**. | Blocked by E-R2-01. Recorded as unexecuted rather than substituted or claimed. |
+| **V-R2-02** | Directive §9.4 item 4 (.NET suite) ran with `--no-build`. | Same blocker. The 130-passing figure is the same one CI produces from a fresh build, and no C# changed in this milestone. |
+| **V-R2-03** | The two browser runners use an **opt-in host-assembly escape hatch** in this workspace. | Directive §8.3 requires reliable startup and clear failure rather than terminating unrelated processes. The hatch is reported in the run output and does not let a run borrow a host it did not start. |
+| **V-R2-04** | One **new** browser-local allowance (`maxNavigationLineGroupComparisons`) and **two** new browser-local refusal codes were introduced. | Directive §6.5 and §6.3 authorize both, provided the allowance has a documented purpose, a bounded default and maximum, deterministic exhaustion and tests at and beyond the limit — all present — and the codes' meaning and compatibility are documented at `codes.ts`. The canonical engine's refusal contract is unchanged. |
+| **V-R2-05** | Two product defects outside the finding list were fixed (D-R2-04, D-R2-05). | Both were exposed by implementing F-P42a-01 and neither is separable from it: the milestone cannot pass its own regression baseline without them. |
+| **V-R2-06** | The full Firefox Playground suite was attempted, not made green. | Directive §8.4 asks for the attempt and for inherited failures to be distinguished, and forbids weakening assertions or silently excluding cases. |
+
+No architectural boundary was crossed: the canonical engine is byte-identical, the DJSON specification is unchanged, no accepted ownership guarantee was altered, and none of the directive §12 exclusions was implemented.
+
+---
+
+## 16. Manual product-owner verification instructions
+
+**Build and serve.** From `WebEditor/EditorEngine`, publish the artifacts and start a host this session owns:
+
+```
+npm run publish:playground
+PLAYGROUND_HOST_ASSEMBLY=<repo>/WebEditor/bin/Debug/net10.0/WebEditor.dll  # only if the host cannot be rebuilt
+node tools/run-playground.mjs          # binds 127.0.0.1:5197 and refuses an occupied port
+```
+
+Then open `http://127.0.0.1:5197/playground`.
+
+**Scenario 1 — the protected Priority 1 fixture (must be unchanged).** Load the three-line sample and repeat the §9.1 sequence: Up, Up, click to line 1 offset 10, Down, Down, Up, Up. The two moves onto the 9-character line must land at offset **9** exactly.
+
+**Scenario 2 — destination membership (F-P42a-01).** In a long soft-wrapped paragraph, place the caret near the right edge of a wrapped line and press Down repeatedly, then Up repeatedly. The caret must stay on the line the person was looking at; it must never jump to the next paragraph's first line or to the block's last line. Then place the caret in an **empty paragraph** and press Down and Up — the empty paragraph is a valid destination and must be reachable.
+
+**Scenario 3 — Firefox soft-wrap behaviour (D-R2-05).** Run the same page in Firefox (`--browser firefox`), place the caret at a soft wrap, and press Down. The destination must be the **start of the line below**, not the end of the line above. In the developer panel, `navigationDestinationOffset` must be the line-below start offset and `navigationDestinationAffinity` must name the half that was taken.
+
+**Scenario 4 — typed exhaustion (F-P42a-04).** With the Playground's allowance controls, lower `maxNavigationTraversal` below the paragraph's rendered rect count and press Down at the document's last line: the report must be `playground.navigationBudgetExceeded` with `limit: 'maxNavigationTraversal'`, **not** a boundary no-change. Raise it back and repeat: the same press must now be the boundary no-change. Confirm the canonical export is byte-identical before and after every refusal.
+
+**Scenario 5 — native publication (F-P42a-05).** After any successful navigation, read the browser's own selection: it must be at the published destination (`R2-7`). After a refused Shift extension, the anchor must be where the user set it (`R2-6`). The developer panel's `publicationStage` must read `published` only after a successful readback, and `restore-failed` with a `write:` or `readback:` reason prefix otherwise.
+
+**Scenario 6 — geometry release (F-P42a-03).** Populate the geometry cache by navigating, replace the document, and read the session's retained geometry shape: `cacheEntry` must be `false` and `lineCount` `0`. Navigate again and confirm `navigationLineCacheHits` becomes non-zero on the second press, so valid reuse survived the release.
+
+**Immediate follow-up check.** After any successful navigation, type a character, press Backspace, and apply a toolbar mark to a Shift selection: each must act on the caret or selection the navigation established, not on the pre-navigation one.
+
+---
+
+## Acceptance state
+
+The implementing agent does **not** declare architectural acceptance. Against directive §14:
+
+| Criterion | State |
+|---|---|
+| F-P42a-01 resolved | ✔ |
+| F-P42a-03 resolved | ✔ |
+| F-P42a-04 resolved | ✔ |
+| F-P42a-05 resolved | ✔ |
+| F-P42a-02 accepted without regression | ✔ |
+| Performance evidence accurate and reconciled | ✔ |
+| All mandatory regression tests pass | ✔ |
+| Canonical engine byte-identical | ✔ |
+| Existing ownership and integrity guarantees intact | ✔ |
+| Production isolation verified | ⚠ mechanism untouched, gate **not re-executed** (E-R2-01) |
+| Linux CI successful | see §13 |
+| Remaining environment limitations disclosed | ✔ |
+
+**WE-M1.4-P.4.2a-R1 remains open until the Project Lead formally accepts the completed corrective milestone. No subsequent milestone is authorized by this directive.**

@@ -1,6 +1,6 @@
 # WE-M1.4-P.4.2a — Navigation Contract
 
-**Status:** **revision 1.1 — normative contract for WE-M1.4-P.4.2a, delivered 2026-12-16.** Revision 1.1 adds the WE-M1.4-P.4.2a-R1 Priority 1 lifecycle rows to §7.2 and the caret-identity rule in §7.5; it changes no other rule.
+**Status:** **revision 1.2 — normative contract for WE-M1.4-P.4.2a, delivered 2026-12-16 and corrected by WE-M1.4-P.4.2a-R1 Priority 2, 2026-12-18.** Revision 1.1 added the WE-M1.4-P.4.2a-R1 Priority 1 lifecycle rows to §7.2 and the caret-identity rule in §7.5. Revision 1.2 adds the **destination-membership rule** (§7.6), rewrites the visual-line cache as an owned, explicitly released resource (§7.4), adds the `maxNavigationLineGroupComparisons` gate and the pre-charge ordering rule (§13), registers `navigationSourceLineUnavailable` and `selectionRestoreUnverified` (§15), and restates the browser coverage claim (§16). It changes no canonical authority, no ownership guarantee and no existing allowance value.
 **Directive:** `milestones/WE-M1.4-P.4.2a-Directive.md` (revision 1.0, baseline `b826eece79c3aa3322621d829f81be60536d7e1d`, baseline Linux CI run 132 `49691327745`).
 **Amends:** `milestones/WE-M1.4-P-InteractionContract.md` §22.3 (the two deferred Home/End rows) and §27 (appended by this milestone). It does **not** amend any P.3 editing, ownership, transaction, clipboard, integrity or lifecycle clause.
 **Authority:** the accepted P.3 interaction contract and ADR-012 remain in force. This contract adds a navigation layer *inside* them.
@@ -166,9 +166,13 @@ The record is one entry: `{containerKey, offset, snapshotGeneration, projectionG
 - **Lifecycle:** released by `releasePreferred()` and `releaseGeometry()` on exactly the events in §7.2's table. A visual-line **Home or End releases the preferred position but then refreshes this record** for the boundary caret it just resolved — including on the no-change path, otherwise a Home that moved nothing would destroy the record and the next horizontal press would re-measure and pick the wrong line in Firefox.
 - **Cost:** reconstructing the record's viewport box reuses the block's cached line witness, so it costs **zero additional geometry queries** on a warm cache.
 
-### 7.4 The generation-qualified visual-line cache
+### 7.4 The generation-qualified visual-line cache — owned, and explicitly released
 
-Directive §12 requires that caching be qualified by the active snapshot and projection, invalidated on layout change, accounted for, and free of obsolete DOM references. One `getClientRects()` over a block's contents returns one rect per rendered line, so caching that enumeration is what keeps repeated Up/Down navigation from paying a block-proportional scan per keypress. The cache holds the line boxes of the blocks touched by the current operation, keyed by snapshot and projection generation, and is discarded when either changes or the operation ends. It is reported through `lineCacheHits`.
+Directive §12 requires that caching be qualified by the active snapshot and projection, invalidated on layout change, accounted for, and free of obsolete DOM references. One `getClientRects()` over a block's contents returns one rect per rendered line, so caching that enumeration is what keeps repeated Up/Down navigation from paying a block-proportional scan per keypress.
+
+**Normative rule (WE-M1.4-P.4.2a-R1 Priority 2, F-P42a-03).** Generation qualification prevents a stale entry from being *used*; it does not release the objects the entry holds. Both are required. The cache therefore holds **exactly one entry** — one projected block element plus that block's line boxes, whose count is bounded by `maxNavigationTraversal` — alongside one caret-line record of five numbers and one preferred position of two numbers plus two generations. Nothing else is retained: no browser `Range`, no native `Selection` object, no previous snapshot, no historical line records. The **ownership boundary is the session that constructed the navigator**, and `releaseGeometry()` is called at every lifecycle event that can obsolete the entry: document replacement, projection replacement, an applied canonical mutation, relevant layout invalidation, projection integrity failure, selection ownership loss, session disposal, and a superseded session or attachment.
+
+Reuse is preserved: a warm sequence retains one entry and reuses it, and nothing is cleared merely because a navigation key was pressed. The retained shape is observable as **scalars only** through `EditorSession.navigationGeometry()` (`cacheEntry`, `lineCount`, `blockConnected`, `caretHintEntry`, `preferredEntry`), so "nothing retained" can be asserted without waiting on a garbage collector, and the accessor cannot itself extend any DOM object's lifetime. The cache is reported through `lineCacheHits` **and** `lineCacheMisses`, so a warm row cannot be read as "no work at all".
 
 ### 7.5 Caret identity versus endpoint identity (added by WE-M1.4-P.4.2a-R1 Priority 1)
 
@@ -191,6 +195,23 @@ state invalidation, and caret identity must not be used to validate a request's 
 
 **Caveat, stated.** A caret differing from the retained one **only** in affinity at a hard break is the same caret for
 navigation purposes. It is the same canonical position, so the only effect is that a vertical sequence continues.
+
+### 7.6 Destination membership (added by WE-M1.4-P.4.2a-R1 Priority 2, F-P42a-01)
+
+**Normative rule.** A bridge-valid canonical coordinate is **not** by itself a valid destination for the requested visual navigation operation. Every successful visual destination must satisfy **both** conditions, proved independently of one another:
+
+1. **canonical coordinate validity** — the coordinate resolves through the current coordinate bridge and passes the ownership gate;
+2. **membership** — the destination belongs to the **intended target visual line** and to the structural context that line lives in.
+
+Membership is decided by `acceptDestination()`, which requires that the candidate's owning element is inside the projection and inside the target block, and that the caret's **line-owner** box falls inside the target line's band. It applies to the primary hit-test candidate, the alternate-affinity spelling of the same DOM boundary, the `left`/`right` endpoint resolutions, the `aim ± 2` fallbacks and the shorter-line endpoint resolution — that is, to Up and Down, Shift+Up and Shift+Down, visual Home and End, Shift+Home and Shift+End, and every alternative or fallback candidate. A rejected candidate costs its charge and the search continues; the hit test selects candidates, it never authorizes destinations.
+
+**Unknown source line.** If the current caret cannot be associated with a valid source visual line, the operation refuses with **`navigationSourceLineUnavailable`**. It must not substitute the block's first or last line, must not publish an unverified selection, preserves the existing selection only when it is independently valid, and must not allow uncontrolled native navigation as a fallback for an owned editing intent.
+
+**Which box proves membership (F-P42a-01 correction).** The caret's *own* box is not a reliable line owner. A collapsed caret `Range` at a soft wrap publishes **two** rects in Chromium — the line above and the line below — and exactly **one** in Firefox, and the Firefox rect is the one belonging to the **line above, at that line's right edge, whatever the caret's canonical affinity is**. The caret's box therefore cannot say which visual line a wrapped caret *begins*.
+
+The rule that holds in both engines is to measure **the character the caret's affinity points at**: an upstream caret belongs to the line of the character **before** it, a downstream caret belongs to the line of the character **after** it. `ownerBoxOf()` does exactly that — `[off-1, off)` for upstream, `[off, off+1)` for downstream — charging one geometry query, taking the highest rect for an upstream probe and the lowest for a downstream one, and falling back to the caret's own box only where there is no such character or the anchor is an element rather than text. This is the §8.2 affinity convention read off the character instead of off the caret, and it agrees with the caret box wherever both spellings are published.
+
+**The line-band test itself was deliberately not relaxed.** Accepting a downstream caret one band above the target "for Firefox" was tried and rejected: it accepts genuinely wrong-line answers. The band test stays strict, and the measurement basis is what changed.
 
 ## 8. Visual-line Home and End (directive §7, WP4)
 
@@ -270,42 +291,51 @@ Reported statuses: `visible`, `scrolled`, `no-box`, `budget`, `unsupported`, `no
 
 ## 13. Resource accounting (directive §12, WP9)
 
-Five new browser-local gates, resolved once into the session's effective allowance record and enforced by reference. **No existing engine or coordinate-bridge allowance was widened.**
+Six new browser-local gates, resolved once into the session's effective allowance record and enforced by reference. **No existing engine or coordinate-bridge allowance was widened**, and **no P.4.2a gate value changed** in Priority 2 — the sixth gate bounds work that P.4.2a performed without charging it.
 
 | Gate | Purpose | Default | Hard maximum | Exhaustion behaviour |
 |---|---|---:|---:|---|
 | `maxNavigationGeometryQueries` | `getClientRects` / `getBoundingClientRect` calls | 96 | 1 024 | `navigationBudgetExceeded`, naming the gate and the count |
-| `maxNavigationCandidates` | caret destinations examined through the bridge | 48 | 512 | candidate loop stops → `navigationLineUnavailable`; a gate trip reports `navigationBudgetExceeded` |
+| `maxNavigationCandidates` | caret destinations examined through the bridge | 48 | 512 | `navigationBudgetExceeded` when the gate trips; running out of candidates without a gate trip is a **destination** refusal, never reported as line unavailability |
 | `maxNavigationTextChars` | UTF-16 units of projected text inspected for word segmentation | 8 192 | 65 536 | `navigationBudgetExceeded` (charged before allocation) |
-| `maxNavigationTraversal` | projected nodes or engine cursor steps traversed | 4 096 | 65 536 | `navigationBudgetExceeded` |
+| `maxNavigationTraversal` | projected nodes or engine cursor steps traversed | 4 096 | 65 536 | `navigationBudgetExceeded`; **never** reported as a document boundary |
+| `maxNavigationLineGroupComparisons` | vertical-overlap comparisons while grouping rendered rects into visual lines | 8 192 | 131 072 | `navigationBudgetExceeded`, naming this gate |
 | `maxNavigationScrollQueries` | layout queries spent keeping the caret visible | 2 | 32 | scroll skipped and reported; **not** a navigation failure |
 
-**Ordering rule that keeps diagnostics honest:** `lineBoxesOf` returns an empty array when the geometry gate trips, so the allowance check must be evaluated **before** the "no visual line" refusal. Both `moveVertically` and `moveWithinLine` do this, so an exhausted budget reports `navigationBudgetExceeded` with its count rather than masquerading as `navigationLineUnavailable`.
+`maxNavigationLineGroupComparisons` (added by WE-M1.4-P.4.2a-R1 Priority 2, F-P42a-04) is **derived** rather than chosen: the grouping pass costs roughly one comparison per rendered rect plus one per already-open line a box can still reach, and the rect count is itself charged against `maxNavigationTraversal`, so the bound is twice that gate at both default and ceiling. It stays proportional to the work it bounds instead of becoming an independent policy knob.
 
-**Retained state, bounded:** the preferred horizontal position (two numbers + two generations), one caret-line record (five numbers + two generations + one live projected node key), and one generation-qualified visual-line cache scoped to the operation. All are released on replacement, layout change, ownership loss and disposal. No snapshot, projection or historical geometry is retained.
+**Pre-charge rule (Priority 2).** Every gate is checked **before** the work it bounds — including the scroll geometry query and the grouping pass. An operation must not perform one further expensive step and only then report that the allowance was exceeded.
 
-**Exhaustion preserves canonical content** and leaves selection state either valid (previous selection retained) or explicitly unavailable.
+**Ordering rule that keeps diagnostics honest:** `lineBoxesOf` returns an empty array when the geometry gate trips, so the allowance check must be evaluated **before** the "no visual line" refusal. Both `moveVertically` and `moveWithinLine` do this, so an exhausted budget reports `navigationBudgetExceeded` with its count rather than masquerading as `navigationLineUnavailable`. Priority 2 extends the same discipline to the other three confusions P.4.2a left open: structural traversal exhaustion is never a successful document-boundary navigation, word-traversal exhaustion is never reported as `Intl.Segmenter` being unavailable, and candidate exhaustion is never disguised as ordinary line unavailability.
+
+**Retained state, bounded:** the preferred horizontal position (two numbers + two generations), one caret-line record (five numbers + two generations + one live projected node key), and **one** generation-qualified visual-line cache entry (§7.4). All are released on replacement, layout change, ownership loss and disposal, and the release is explicit rather than left to a generation check. No snapshot, projection or historical geometry is retained.
+
+**Exhaustion preserves canonical content** and leaves selection state either valid (previous selection retained) or explicitly unavailable. No exhaustion path publishes a selection or initiates a document transaction.
 
 ## 14. Diagnostics (directive §13, WP10)
 
-The Playground's existing bounded report gains navigation fields, all scalars: `navigationKey`, `navigationGesture`, `navigationStatus`, `navigationCode`, `navigationReason`, `navigationSourceOffset`, `navigationDestinationOffset`, `navigationDestinationAffinity`, `navigationPreferredX`, `navigationPreferredEstablished`, `navigationGeometryQueries`, `navigationHitTests`, `navigationCandidates`, `navigationLineSteps`, `navigationBlockSteps`, `navigationBridgeConversions`, `navigationDelegatedCalls`, `navigationTextChars`, `navigationSegments`, `navigationTraversal`, `navigationLineCacheHits`, `navigationScrollStatus`, `navigationScrollQueries`, and the cumulative `navigations` / `navigationRefusals` / `navigationNoChanges` counters. No DOM node, snapshot, geometry collection or document content is retained. **No new permanent toolbar or developer panel was added** — the fields ride the existing report, and a `navigate` request action exists only so tests can drive the same classification function.
+The Playground's existing bounded report gains navigation fields, all scalars: `navigationKey`, `navigationGesture`, `navigationStatus`, `navigationCode`, `navigationReason`, `navigationSourceOffset`, `navigationDestinationOffset`, `navigationDestinationAffinity`, `navigationPreferredX`, `navigationPreferredEstablished`, `navigationGeometryQueries`, `navigationHitTests`, `navigationCandidates`, `navigationLineSteps`, `navigationBlockSteps`, `navigationBridgeConversions`, `navigationDelegatedCalls`, `navigationTextChars`, `navigationSegments`, `navigationTraversal`, `navigationLineCacheHits`, `navigationScrollStatus`, `navigationScrollQueries`, and the cumulative `navigations` / `navigationRefusals` / `navigationNoChanges` counters. Priority 2 adds **`navigationLineGroupComparisons`** and **`navigationLineCacheMisses`**, so a warm row cannot be read as "no work at all" and the grouping work the corrected accounting bounds is visible in the served page. No DOM node, snapshot, geometry collection or document content is retained. **No new permanent toolbar or developer panel was added** — the fields ride the existing report, and a `navigate` request action exists only so tests can drive the same classification function.
 
 ## 15. Refusal code register (new in this milestone)
 
 | Code | Meaning | Guarantee |
 |---|---|---|
-| `navigationCapabilityUnavailable` | a required browser geometry or segmentation entry point is absent | no logical-offset approximation is substituted |
-| `navigationLineUnavailable` | a visual line was found but no eligible caret on it passed the bridge | the adjacent-block policy is followed a bounded number of times, then reported; nothing is relocated |
-| `navigationBudgetExceeded` | a navigation allowance was exhausted | names the gate and the count; canonical content and prior selection untouched |
+| `navigationCapabilityUnavailable` | a required browser geometry or segmentation entry point is absent | no logical-offset approximation is substituted; **word-traversal exhaustion is never reported through this code** |
+| `navigationLineUnavailable` | a visual line was found but no eligible caret on it passed the bridge | the adjacent-block policy is followed a bounded number of times, then reported; nothing is relocated; **candidate exhaustion is never reported through this code** |
+| `navigationBudgetExceeded` | a navigation allowance was exhausted | names the gate and the count; canonical content and prior selection untouched; **never reported as a document boundary** |
 | `navigationBoundaryUnresolved` | the first/last caret of the active story could not be established through the published engine cursor | reported rather than answered by a new canonical traversal contract |
+| `navigationSourceLineUnavailable` | **added by Priority 2 (F-P42a-01)** — the caret the navigation was asked to move from could not be associated with a visual line of the block that owns it | the block's first or last line is **not** substituted; the existing selection survives only when independently valid. It is *not* `navigationLineUnavailable`, which says a line was found but no eligible caret on it |
+| `selectionRestoreUnverified` | **added by Priority 2 (F-P42a-05)** — the browser was asked for a validated selection pair, the write did not throw, and an independent readback shows endpoints that do not name the intended selection | the proposed selection is not published as authoritative. It is distinct from `positionUnmappable`, where the browser refused the write outright. Compatibility: a host that only reads `ok` sees the same refusal it always did; a host that switches on the code gains a third restoration-failure name alongside `positionUnmappable` and `selectionStale` |
 
-Pre-existing codes reused for navigation refusals: `selectionStale`, `outsideProjection`, `positionUnmappable`, `snapshotStale`, `projectionStale`, `staleNode`, `navigationUnsupported`.
+Pre-existing codes reused for navigation refusals: `selectionStale`, `outsideProjection`, `positionUnmappable`, `snapshotStale`, `projectionStale`, `staleNode`, `navigationUnsupported`. **The canonical engine's refusal contract is unchanged** — every code above is browser-local.
 
 ## 16. Browser and OS coverage claims (directive §14.4)
 
-**Claimed:** the navigation behaviour in this contract is verified on **Windows** against **Chromium** (the repository's required Playwright browser environment) and **Firefox**, with the full navigation suite green on both (63 tests each, including the inherited P.3 selection and layout suites).
+**Claimed:** the navigation behaviour in this contract is verified on **Windows** against **Chromium** (the repository's required Playwright browser environment) and **Firefox**, with the **complete navigation suite green on both at 58/58** at the Priority 2 delivery head. The Firefox result is load-bearing here rather than decorative: the destination-membership rule (§7.6) exists in its current form because Firefox publishes one caret rect at a soft wrap where Chromium publishes two, and two unit cases pin that shape explicitly.
 
 **Not claimed:** macOS or Linux interactive behaviour; Safari; Microsoft Edge (not installed in the verification environment); locale-independent segmentation; complete bidirectional or vertical-writing-mode navigation. Directive §14.4's "do not claim cross-browser compatibility solely from Chromium automation" is honoured by running the suite on Firefox as well and by stating the difference in caret geometry that Firefox exposed.
+
+**Recorded, not absorbed:** the **full** Firefox Playground suite is **not** green — 190 passed / 12 failed, being the identical inherited `editing.spec.ts` set recorded in `WE-M1.4-P-VerificationPlan.md` §21.4 plus one `layout.spec.ts` case that flipped between two runs of the same tree. **A green navigation subset is not a green full Firefox suite.** See `WE-M1.4-P.4.2a-R1-Priority2-Completion.md` §11.2.
 
 ## 17. Explicitly out of scope (directive §17)
 

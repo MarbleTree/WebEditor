@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.24 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**; **1.18 records the Linux CI evidence for both P.4.1 delivered heads in §18.6**; **1.19 records the WE-M1.4-P.4.1-R1 document-management and editing-mode evidence in §19, which preserves the §17.12 accepted baseline, records the one authorized Playground artifact identity change and adds 10 cases taking the Playground browser suite to 143**; **1.20 records the R1 delivery-head Linux CI evidence in §19.6; 1.21 records the WE-M1.4-P.4.1-R1 closure evidence in §19.7, which closes F-P41R1-01 and F-P41R1-02, adds 4 TypeScript unit cases and 1 Playground browser case taking the inheritable figures to 2 657 and 144, and keeps the canonical engine and shared browser editing layer byte-identical; 1.22 records the closure delivery head's own green Linux CI run 130 (`49687022740`) in §19.7**; **1.23 records the WE-M1.4-P.4.2a keyboard and visual-line navigation evidence in §20, which adds 60 TypeScript unit cases and 41 Playground browser cases taking the inheritable figures to 2 718 in 112 files and 185, runs the navigation suite on both Chromium and Firefox, and keeps the canonical engine byte-identical; 1.24 records the WE-M1.4-P.4.2a-R1 Priority 1 preferred-position evidence in §21, which adds 14 unit cases and 9 browser cases taking the inheritable figures to 2 732 in 112 files and 194, and records the local Firefox suite's pre-existing failures as a coverage limitation**
+**Revision:** 1.24 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**; **1.18 records the Linux CI evidence for both P.4.1 delivered heads in §18.6**; **1.19 records the WE-M1.4-P.4.1-R1 document-management and editing-mode evidence in §19, which preserves the §17.12 accepted baseline, records the one authorized Playground artifact identity change and adds 10 cases taking the Playground browser suite to 143**; **1.20 records the R1 delivery-head Linux CI evidence in §19.6; 1.21 records the WE-M1.4-P.4.1-R1 closure evidence in §19.7, which closes F-P41R1-01 and F-P41R1-02, adds 4 TypeScript unit cases and 1 Playground browser case taking the inheritable figures to 2 657 and 144, and keeps the canonical engine and shared browser editing layer byte-identical; 1.22 records the closure delivery head's own green Linux CI run 130 (`49687022740`) in §19.7**; **1.23 records the WE-M1.4-P.4.2a keyboard and visual-line navigation evidence in §20, which adds 60 TypeScript unit cases and 41 Playground browser cases taking the inheritable figures to 2 718 in 112 files and 185, runs the navigation suite on both Chromium and Firefox, and keeps the canonical engine byte-identical; 1.24 records the WE-M1.4-P.4.2a-R1 Priority 1 preferred-position evidence in §21, which adds 14 unit cases and 9 browser cases taking the inheritable figures to 2 732 in 112 files and 194, and records the local Firefox suite's pre-existing failures as a coverage limitation; 1.25 records the WE-M1.4-P.4.2a-R1 Priority 2 navigation architecture closure evidence in §22, which adds 41 unit cases and 8 browser cases taking the inheritable figures to 2 773 in 112 files and 202, keeps the canonical engine byte-identical, runs the complete navigation suite green on both Chromium and Firefox at 58 each, records the verification-host ownership work against TD-71, and discloses the two environment limitations that blocked the .NET host build and therefore the default-production isolation re-execution**
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -1481,4 +1481,71 @@ evidence-only and its own run is not transcribed, following the P.4.1, P.4.1-R1 
 
 The figure a later P milestone must inherit becomes **194** Playground browser tests, **2 732** TypeScript unit tests in **112**
 files, and a shared browser layer of **197 645** bytes.
+
+---
+
+## 22. WE-M1.4-P.4.2a-R1 Priority 2 navigation architecture closure (2026-12-18)
+
+**Directive:** `milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16).
+**Baseline:** `0200a3f9c0ffde18e907ab641586db5b6f3c3247`, baseline CI run **140 (`49964455804`)**, successful.
+**Completion record:** `WE-M1.4-P.4.2a-R1-Priority2-Completion.md`.
+
+### 22.1 Verification executed at the delivery head
+
+| Gate | Result |
+|---|---|
+| Strict type check | `tsc --noEmit -p tsconfig.json` exit **0** |
+| TypeScript unit tests | **2 773 passed** across **112 files** (the inherited 2 732 plus **41** Priority 2 cases: 29 in `browser/tests/navigation.test.ts`, 11 in `browser/tests/selection.test.ts`, 1 in `browser/tests/limits.test.ts`) |
+| Navigation unit file | **103 cases** (the inherited 74 plus 29) |
+| .NET tests | **130 passed**, 0 failed, run with `--no-build` — the only installed .NET SDK, **11.0.101**, is newer than the project's `net10.0` target and fails inside the SDK's own generated intermediate files (see §22.4) |
+| Pinned upstream fixtures | **53 verified** (19 accept, 34 refuse), provenance unchanged |
+| Engine browser tests | **4 passed** |
+| Live Blazor integration tests | **9 passed**, against a host the runner owns on isolated port **5198**, with the served engine asset and verification harness digest-verified before any browser work |
+| Playground browser suite, Chromium | **202 cases: 201 passed, 1 failed** — the failure is the served-artifact fingerprint case `e2e/playground/playground.spec.ts:1821`, caused by the host being un-rebuildable in the delivery workspace (E-R2-04 below) and green on Linux CI, where the host is built from current source |
+| Navigation suite, Chromium | **58 passed** |
+| Navigation suite, Firefox | **58 passed** |
+| Full Firefox Playground attempt | **188 passed, 14 failed** — see §22.3 |
+| Served-artifact identity | the bytes served by the owned host are identical to the on-disk published artifacts by SHA-256, checked before any browser work |
+| Default-production isolation | **not re-executed at this head** — blocked by the SDK mismatch above, recorded rather than substituted (see §22.4) |
+| Linux CI | see §22.5 |
+
+### 22.2 Artifact identities at this head
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` — **byte-identical**, as directive §10 requires |
+| `wwwroot/js/browser/index.mjs` | **209 553** | `621b6afc13e5d30a2af2403556d35713c84afcc860f129d0609148a99e1d82f9` — **+11 908 bytes** over the accepted 197 645, carrying all four Priority 2 corrections in the shared browser layer |
+| `wwwroot/js/playground/index.mjs` | **52 115** | `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a` — **+179 bytes**, the two new report fields `navigationLineGroupComparisons` and `navigationLineCacheMisses` |
+| `wwwroot/js/engine-interop/verification.mjs` | **14 568** | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` — **unchanged** |
+
+### 22.3 Firefox coverage, restated for this head
+
+The **complete navigation suite is green on Firefox** — measured as an **80-case** `--grep navigation` run in which **all 80 pass**, comprising the **58** `navigation.spec.ts` cases (44 inherited P.4.2a cases, 9 Priority 1 cases and 8 Priority 2 cases) plus the 22 inherited selection and foundation cases the grep also selects. The same subset is green on Chromium.
+
+The **full** Firefox Playground suite is **188 passed / 14 failed**: the **identical 11** `editing.spec.ts` cases already recorded as inherited at the baseline head in §21.4 (lines 1072, 1121, 1418, 1527, 1631, 1646, 1665, 1692, 1863, 1900, 2002), **2** `layout.spec.ts` cases (lines 322 and 363) whose membership **changes between runs of the same tree**, which is the run-variance §21.4 already describes, and the **1** served-artifact fingerprint case from E-R2-04. **No navigation case fails on Firefox.** No assertion was weakened and no failing case was excluded, and the residual Firefox coverage limitation is recorded in `WE-TECHNICAL-DEBT.md` §37. **A green navigation subset is not a green full Firefox suite.**
+
+### 22.4 Environment limitations at the delivery workspace
+
+| ID | Limitation | Consequence |
+|---|---|---|
+| **E-R2-01** | The only installed .NET SDK is **11.0.101** while the host targets **`net10.0`**; the build fails with `CS0579 Duplicate … attribute` and `CS0101 … already contains a definition` inside the SDK's own generated intermediate files, and deleting the stale intermediate does not change the outcome. No 10.x SDK is installed. | `dotnet test` ran with `--no-build` against the pre-built 130-passing assembly; `dotnet publish` could not run, so **default-production isolation verification was not re-executed at this head** |
+| **E-R2-02** | A development host belonging to another session holds `WebEditor/bin/Debug`. Per directive §8.3 it was **not** terminated. | Both browser verification runners were pointed at their own isolated ports (5197, 5198) and at the already-compiled assembly through the opt-in, reported `PLAYGROUND_HOST_ASSEMBLY` / `BLAZOR_HOST_ASSEMBLY` escape hatch |
+| **E-R2-03** | No macOS, Linux-interactive or Safari environment was executed. | No claim is made for those platforms; Linux CI covers toolchain gates, not interactive browser behaviour |
+| **E-R2-04** | The pre-compiled host's Razor markup emits **unhashed** asset URLs, because E-R2-01 and E-R2-02 prevent rebuilding it; ASP.NET reports `The static asset '/js/browser/index.mjs' was not found in the built time manifest`. | The served-artifact fingerprint case `e2e/playground/playground.spec.ts:1821` fails locally and is the only Chromium Playground failure at this head. It is a host-build artifact rather than a product defect — the case is green on Linux CI — and the served bytes are still proven identical to disk by SHA-256 before any browser work |
+
+### 22.5 Verification-host ownership (TD-71)
+
+Both browser verification runners now satisfy the directive §8.3 requirements: **explicit host ownership** (each spawns and
+stops only its own process and confirms that shutdown), an **isolated verification port** where practical (**5197** and
+**5198**, replacing the shared development port **5190**), a **port-ownership probe** that refuses to proceed against an
+occupied port rather than borrowing or terminating it, **detection of a host that died during startup** reported as an exit
+code rather than a timeout, and **served-artifact identity verification** by SHA-256 before any browser work. **No unrelated
+user process is ever terminated.** The residual limitation — a run using the escape hatch verifies against a host compiled from
+source it did not build, and the Razor markup and host binary are not digested — keeps **TD-71 open** with its wording narrowed
+in `WE-TECHNICAL-DEBT.md` §37.
+
+### 22.6 The figure a later P milestone must inherit
+
+**202** Playground browser tests, **2 773** TypeScript unit tests in **112** files, **103** navigation unit cases, **58** navigation
+browser cases per engine, and a shared browser layer of **209 553** bytes.
 
