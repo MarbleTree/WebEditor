@@ -1,6 +1,6 @@
 # WE-M1.4-P.4.2a-R1 Priority 2 — Navigation architecture closure: completion record
 
-**Revision:** 1.2 (1.1 carried the R1-FINAL record itself; 1.2 adds only the Linux CI run 149 evidence for the final-correction documentation head)
+**Revision:** 1.3 (1.1 carried the R1-FINAL record itself; 1.2 adds only the Linux CI run 149 evidence for the final-correction documentation head; 1.3 adds **§18 — the readback equivalence closure**, which completes F-P42a-05 by deciding visual-line equivalence from rendered geometry)
 **Date:** 2026-12-18
 **Authority:** Project Lead / Architect (implementation only — this record does **not** claim architectural acceptance)
 **Directive:** `Docs/v2/milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16), plus the **R1-FINAL final-correction directive** (three outstanding acceptance findings, authorized without a document path)
@@ -23,6 +23,8 @@
 | Documentation head | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` — the commit carrying this record and the reconciled contracts; its own CI run 141 failed on the tooling defect §13.1 explains |
 | Final-correction code and test head | `2215b3bce5c4547d8704a5634c480c8bf6b9adf4` — the **R1-FINAL** implementation commit: the three outstanding acceptance findings in `browser/src/navigation.ts` and `browser/src/selection.ts` with their 7 unit regressions, green on Linux CI run **148** |
 | Final-correction documentation head | `d5986e71c363a86cc294b7a066ad179d814a0cfd` — the commit carrying this record at revision 1.1 and the reconciled contracts, green on Linux CI run **149 (`50379910041`)** |
+| Readback equivalence closure — baseline | `0e4a6ae31a2753b96db729aeb1c0d35004a8b009`, the repository head at which the closure instruction was issued |
+| Readback equivalence closure implementation head | `803958d630e236c3dab6c0b6f638ddc088f610bf` — the geometry-based visual-line decision in `browser/src/navigation.ts` and `browser/src/selection.ts` with its 4 unit regressions and the two new performance columns (§18) |
 | Repository head at delivery | the record-only commit that appends the run 149 evidence above. The last commit changing code, tests or tooling is `2215b3bce5c4547d8704a5634c480c8bf6b9adf4`; the Priority 2 documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31`, `4bc6eec`, `dfcd50d` and `d5986e7`, all pushed to `origin/master` on branch `master` |
 
 Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
@@ -279,25 +281,27 @@ The P.4.2a table put `lineCacheHits` and `traversal` side by side with no misses
 
 Counters are read from the controller's own single-slot report inside the unit layout model (10 px monospaced cells, 300 px content width, 30 characters per line). Timings are **recorded, not asserted** — directive §12 forbids timing-dependent pass/fail gates — and the elapsed figures below are indicative of the harness, not a claim about any browser.
 
-| Workload | chars | geometry queries | line-group comparisons | traversal | hit tests | candidates | bridge conversions | cache hits | cache misses | native writes | native readbacks | readback mismatches |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| short wrapped paragraph, cold Down | 66 | 5 | 2 | 3 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
-| short wrapped paragraph, warm Down | 66 | 2 | 0 | 2 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 |
-| 5 000-character wrapped paragraph, cold Down | 5 000 | 5 | 166 | 167 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
-| 5 000-character wrapped paragraph, warm Down | 5 000 | 3 | 0 | 0 | 1 | 1 | 2 | 1 | 0 | 1 | 1 | 0 |
-| 20 000-character wrapped paragraph, cold Down | 20 000 | 5 | 666 | 667 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
-| 20 000-character wrapped paragraph, warm Down | 20 000 | 3 | 0 | 0 | 1 | 1 | 2 | 1 | 0 | 1 | 1 | 0 |
-| repeated warm Down 1…6 | 1 518 | 5 then 3 | 50 then 0 | 51 then 0 | 1 | 1 | 2 | 0 then 1 | 1 then 0 | 1 then 0 | 1 then 0 | 0 |
-| Shift+Down 1…3 | 137 | 5, 3, 5 | 2, 0, 0 | 3, 0, 2 | 1 | 1 | 2 | 0, 1, 1 | 1, 0, 1 | 1 | 1 | 0 |
-| Ctrl+Right 1…3 (word) | 19 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 1 | 0 |
-| before invalidation, Down | 66 | 5 | 2 | 3 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
-| after a 300 px → 200 px invalidation, Down | 66 | 6 | 3 | 4 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 |
+| Workload | chars | geometry queries | line-group comparisons | traversal | hit tests | candidates | bridge conversions | cache hits | cache misses | native writes | native readbacks | readback mismatches | readback line checks | readback geometry queries |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| short wrapped paragraph, cold Down | 66 | 5 | 2 | 3 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
+| short wrapped paragraph, warm Down | 66 | 2 | 0 | 2 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 5 000-character wrapped paragraph, cold Down | 5 000 | 5 | 166 | 167 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
+| 5 000-character wrapped paragraph, warm Down | 5 000 | 3 | 0 | 0 | 1 | 1 | 2 | 1 | 0 | 1 | 1 | 0 | 0 | 0 |
+| 20 000-character wrapped paragraph, cold Down | 20 000 | 5 | 666 | 667 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
+| 20 000-character wrapped paragraph, warm Down | 20 000 | 3 | 0 | 0 | 1 | 1 | 2 | 1 | 0 | 1 | 1 | 0 | 0 | 0 |
+| repeated warm Down 1…6 | 1 518 | 5 then 3 | 50 then 0 | 51 then 0 | 1 | 1 | 2 | 0 then 1 | 1 then 0 | 1 then 0 | 1 then 0 | 0 | 0 | 0 |
+| Shift+Down 1…3 | 137 | 5, 3, 5 | 2, 0, 0 | 3, 0, 2 | 1 | 1 | 2 | 0, 1, 1 | 1, 0, 1 | 1 | 1 | 0 | 0 | 0 |
+| Ctrl+Right 1…3 (word) | 19 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
+| before invalidation, Down | 66 | 5 | 2 | 3 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
+| after a 300 px → 200 px invalidation, Down | 66 | 6 | 3 | 4 | 1 | 1 | 2 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
 
 Allowances each row was measured under: `maxNavigationGeometryQueries` 96, `maxNavigationCandidates` 48, `maxNavigationTraversal` 4 096, `maxNavigationLineGroupComparisons` 8 192.
 
 The warm rows' 3 geometry queries against a cold 5 is the cache absorbing the block's line enumeration; the residual queries are the caret's own box, the destination's owner box and the scroll witness. **The `ownerBoxOf` change is query-neutral on the primary path** — it replaces the caret's own box measurement with one measurement of the character the affinity points at, so cold vertical navigation still costs 5 queries and warm still costs 3.
 
 **R1-FINAL does not change any figure in this table.** Every row is a successful navigation, in which all charged work was actually performed, so the counters read the same before and after the accounting correction. The correction changes only refused operations, where the reported count no longer includes the charge that was declined (§7).
+
+The two right-hand columns are the readback-equivalence probe added by the **readback equivalence closure** (§18). They are **0 on every row**: in each of these workloads the browser re-reads the caret exactly as this layer wrote it, so the probe's first rule — one DOM boundary at one offset — answers the comparison with no measurement at all. The probe therefore costs the accepted navigation path nothing, and its measurements appear only where the browser spelled the caret at a *different* boundary: there the cost is two caret boxes per endpoint pair (§18.3), never more than the allowance permits, and independent of the paragraph's length.
 
 ### 9.3 Served-browser counters
 
@@ -330,7 +334,9 @@ The navigation-only invariants of directive §9.3 — canonical serialized docum
 
 ## 11. Browser and environment coverage
 
-### 11.1 Executed at the delivered head
+### 11.1 Executed at the R1-FINAL delivered head
+
+(§18.6 re-executes the whole set at the readback equivalence closure head; the only deltas are the four additional selection cases and the two additional performance columns.)
 
 | # | Environment / gate | Result |
 |---|---|---|
@@ -365,6 +371,8 @@ The **full Firefox Playground suite is not green**: **189 passed, 13 failed** ou
 
 **A green navigation subset is not presented as a green full Firefox suite.**
 
+**Two Firefox attempts at the closure head, reported as they happened.** The first attempt ran **concurrently** with the Blazor interop, engine Playwright and production-isolation suites and reported **185 passed, 17 failed**, including **three navigation cases** — `navigation.spec.ts:640` ("1. Down moves the caret…") exceeding its 30 000 ms timeout at 37.4 s, and `:1335` / `:1381` failing with `browserContext.close: ENOENT …\.playwright-artifacts-5\traces\…trace`. The isolated re-run reported **189 passed, 13 failed** with exactly the inherited signature above and **no navigation case failing**. The concurrent run's navigation failures are therefore **verification-host contamination, not product behaviour**: Playwright runs in this repository share the `test-results/` directory, so one run's cleanup deleted another run's trace file, and CPU contention pushed a Firefox case past its timeout. The same effect explains the single `layout.spec.ts:363` failure seen in one Chromium run and not in the next. This is a residual of TD-71, recorded in §14.2 and in the technical-debt register: **browser suites in this repository must be run one at a time**, and the numbers above are the isolated ones.
+
 ### 11.3 Verification infrastructure (TD-71)
 
 Both browser verification runners now own the host they verify against:
@@ -391,7 +399,7 @@ The remaining limitation is in §14.2.
 | Artifact | Baseline | Delivered | Change |
 |---|---:|---:|---|
 | `wwwroot/js/engine/index.mjs` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **byte-identical**, as directive §10 requires |
-| `wwwroot/js/browser/index.mjs` | **197 645** / `b2607755d370618ccd116283a57bc13b20c5521b6919c606eada9e1d839d1f89` | **209 921** / `a728c25339f9f3c62c9983d8a194ad1f70bf056ebda17701eb48658d5ed3a37b` | **+12 276 bytes** — authorized: the shared browser layer carries all four corrections, including the three R1-FINAL corrections |
+| `wwwroot/js/browser/index.mjs` | **197 645** / `b2607755d370618ccd116283a57bc13b20c5521b6919c606eada9e1d839d1f89` | **212 330** / `9d7bb56b56af1fb87cbe40e1077dff9b28131d876ba30cd9ea43c421456d8971` | **+14 685 bytes** — authorized: the shared browser layer carries all four corrections, including the three R1-FINAL corrections and the §18 readback equivalence closure. At the R1-FINAL head alone the artifact was **209 921** / `a728c25339f9f3c62c9983d8a194ad1f70bf056ebda17701eb48658d5ed3a37b`; the closure adds **+2 409 bytes** |
 | `wwwroot/js/playground/index.mjs` | **51 936** / `7bc5cb942b2acfb94b617bb8475baf5102933dcd2d1b177c289055c728f4528c` | **52 115** / `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a` | **+179 bytes** — authorized: two new report fields (`navigationLineGroupComparisons`, `navigationLineCacheMisses`) so the served page can show the work the corrected accounting measures |
 | `wwwroot/js/engine-interop/verification.mjs` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
 
@@ -481,6 +489,9 @@ TD-71's stated gap was that a Playground browser run "cannot detect a host build
 
 **The remaining limitation, recorded rather than absorbed:** when the escape hatch is used, the run verifies against a host **it did not itself build**. The runner reports this, still digests the served JavaScript, and still owns the process — but the Razor markup and the .NET host binary are not digested, so a host compiled from older C# could serve current JavaScript. At this head the assembly was built by this workspace from current source (`WebEditor\bin\p2verify`), which removes the staleness that caused E-R2-04 but does not remove the structural gap. Closing that half requires the runner to build the host, which E-R2-02 prevents here because the default output path is locked. **TD-71 therefore stays open at 🟡 LOW** with its wording updated to that residual.
 
+**A second residual, found at the closure head.** Browser verification runs in this repository share the `test-results/` directory, so two Playwright runs started at once interfere with each other: one run's artifact cleanup deleted another run's trace file (`browserContext.close: ENOENT …\.playwright-artifacts-5\traces\…trace`), and CPU contention pushed a Firefox navigation case past its 30 000 ms timeout. Those symptoms look like product failures and are not — the isolated re-runs reproduce the inherited signature exactly (§11.2). Serialising runs inside the runner is a TD-71 change that has **not** been made; until it is, **browser suites in this repository must be run one at a time**, and the recorded numbers are the isolated ones.
+
+
 ### 14.3 Product defects found while implementing the authorized corrections
 
 | ID | Defect | Disposition |
@@ -504,6 +515,7 @@ See `WE-TECHNICAL-DEBT.md` §38: **no new debt item is opened**; **TD-71's wordi
 | **V-R2-04** | One **new** browser-local allowance (`maxNavigationLineGroupComparisons`) and **two** new browser-local refusal codes were introduced. | Directive §6.5 and §6.3 authorize both, provided the allowance has a documented purpose, a bounded default and maximum, deterministic exhaustion and tests at and beyond the limit — all present — and the codes' meaning and compatibility are documented at `codes.ts`. The canonical engine's refusal contract is unchanged. |
 | **V-R2-05** | Two product defects outside the finding list were fixed (D-R2-04, D-R2-05). | Both were exposed by implementing F-P42a-01 and neither is separable from it: the milestone cannot pass its own regression baseline without them. |
 | **V-R2-06** | The full Firefox Playground suite was attempted, not made green. | Directive §8.4 asks for the attempt and for inherited failures to be distinguished, and forbids weakening assertions or silently excluding cases. |
+| **V-R2-07** | The closure round **superseded** the §17.3 readback rule instead of narrowing it, and rewrote that rule's unit case from a formatting-run fixture to a wrapped-paragraph fixture. | The review found character identity an unsound proxy for visual-line equivalence, so keeping the rule as a fallback would have kept the unsound refusal. The element-edge and affinity equivalence case is retained unchanged, the wrapped case is strengthened, and no inherited assertion was weakened: the selection file goes from 61 to 64 cases. |
 
 No architectural boundary was crossed: the canonical engine is byte-identical, the DJSON specification is unchanged, no accepted ownership guarantee was altered, and none of the directive §12 exclusions was implemented.
 
@@ -573,6 +585,8 @@ All three **failed against the revision 1.0 sources** (the first two published 6
 
 ### 17.3 Native readback equivalence at a line break (F-P42a-05)
 
+> **Superseded by §18.** The rule described in this section — comparing the characters each caret boundary points at — was reviewed and found unsound: different adjacent characters do not establish that a visual line break exists. F-P42a-05 therefore stayed open, and §18 records the correction that closes it. This section is retained as the record of what was attempted and measured at the R1-FINAL head; its equivalence table is not the policy in force.
+
 **Root cause.** Step 7 compared the **resolved canonical endpoints** of the read-back caret with the proposed ones. At a line break the coordinate bridge maps both DOM spellings of that caret to the **same container and the same offset**, so a caret the browser had placed on the *other side of the break* verified as the intended one — in a wrapped paragraph that is a demonstrably different visual line, published as authoritative.
 
 **Correction.** `pointedCharacter()` resolves the character each caret's affinity points at (upstream → `[off-1, off)`, downstream → `[off, off+1)`), and `sameVisualCaret()` compares those characters when both endpoints name one. Where either endpoint is an element edge or names no character, the accepted P.3 equivalence stands unchanged. The step-7 diagnostic now distinguishes **other endpoints** from **the other side of a line break**.
@@ -608,6 +622,135 @@ The protected Priority 1 baseline was re-run after the corrections: all **14** u
 
 ---
 
+## 18. Readback equivalence closure (F-P42a-05, final round)
+
+**Closure baseline:** `0e4a6ae31a2753b96db729aeb1c0d35004a8b009` — green on Linux CI run **150 (`50382955836`)**.
+**Implementation head:** `803958d630e236c3dab6c0b6f638ddc088f610bf` — green on Linux CI run **151 (`50404193995`)**.
+**Scope:** F-P42a-05 only. No canonical engine, DJSON specification, resource allowance or previously accepted navigation behaviour was changed.
+
+### 18.1 Root cause of the remaining finding
+
+§17.3 decided visual-line equivalence from **character identity**: it resolved the character each caret boundary points at and refused when those characters differed. The review found the substitution unsound, and it is. Two DOM boundaries that map to one canonical position arise in two situations that character evidence cannot separate:
+
+| Situation | What must happen | What the character rule did |
+|---|---|---|
+| A soft wrap — the caret at the end of line *n* and the caret at the start of line *n + 1* | **refuse**: two visual lines | refused, but only because the adjacent characters happened to differ |
+| A formatting-run boundary inside one line — the caret at the end of run *i* and at the start of run *i + 1* | **accept**: the browser normalising a caret that never moved | **refused** — the adjacent characters differ, though no line break exists |
+
+Different adjacent characters therefore do not establish that a line break exists. Only rendered geometry distinguishes the two situations, and the directive asks for the existing bounded browser-local geometry rather than a second coordinate model.
+
+### 18.2 Correction
+
+| Module | Change |
+|---|---|
+| `browser/src/navigation.ts` | `caretLineEquivalence(a, b)` measures one caret box per boundary through the existing `caretBox()` and applies the **same vertical-overlap test `lineBoxesOf()` uses to group a block's rects into lines** — `first.top < second.bottom - GEOMETRY_TOLERANCE && first.bottom > second.top + GEOMETRY_TOLERANCE` — answering `same-line`, `different-lines`, `undecided` or `budget`. `probeCaretBox()` reports a host whose `Range` has no `getClientRects` as *no box*; `caretBox()` itself is untouched, so navigation still treats a missing geometry answer as a fault it must not paper over. `freshMetrics()` gives the probe its own per-operation counters. |
+| `browser/src/selection.ts` | `sameVisualCaret()` returns a decision rather than a boolean, and the step-7 gate of `writeAndVerify()` consumes it. The counters `readbackLineChecks` and `readbackGeometryQueries` report the probe's performed work. A decision carrying a limit is classified as typed exhaustion by `failRestoration()`. |
+
+Reused, not reinvented: the probe charges through `chargeGeometry()` against the **existing** `maxNavigationGeometryQueries` allowance (default 96 — **no new allowance, no bound widened**), uses each caret's own affinity to select the right one of the two rects a collapsed range reports at a wrap, and costs **at most two geometry queries** however many lines the paragraph has.
+
+### 18.3 Equivalence policy as finally implemented
+
+| Situation | Verdict | Geometry performed |
+|---|---|---|
+| Same DOM node and same offset | equivalent | 0 queries |
+| Different boundary, both endpoints name one character and it is the same character | equivalent — the accepted P.3 representation and affinity policy | 0 queries |
+| No navigator in this layer | equivalent — the accepted P.3 contract stands | 0 queries |
+| Navigator present, probe answers `same-line` | equivalent | 1–2 queries |
+| Navigator present, probe answers `different-lines` | **refused** — a caret the geometry shows on another visual line | 1–2 queries |
+| Host reports no caret box (`undecided`) | equivalent — the absence of a measurement is not evidence that two carets sit apart | 1 query |
+| Allowance closed before the probe could decide (`budget`) | **refused as typed resource exhaustion**, naming `maxNavigationGeometryQueries` and the work performed | = allowance |
+
+Element edges are no longer blanket-accepted: they are measured like any other boundary. The §7.3 distinction is preserved — exact canonical endpoint comparison still validates requests, caret-identity comparison still drives navigation-state invalidation, and the geometry decision is applied only to restoration verification. No unrestricted affinity-insensitive comparison was introduced, and a genuinely different visual-line position is never accepted because its logical offset matches.
+
+### 18.4 Performed-work accounting and typed exhaustion
+
+| Case | Observed |
+|---|---|
+| Wrapped caret refused | `readbackLineChecks: 1`, `readbackGeometryQueries: 2` — the focus probe is short-circuited once the anchor decision refuses, so no work happens past the refusal |
+| Collapsed caret at a wrap accepted | `readbackLineChecks: 2`, `readbackGeometryQueries: 4` — both endpoints decided |
+| Host with no caret box | `readbackGeometryQueries: 1`, `readbackLineChecks: 0` — the charge was made before the host's `Range` threw, and a charge already made still counts as performed work |
+| Allowance at its exact limit | navigation succeeds and `geometryQueries` equals the allowance exactly, matching the independent layout model's count |
+| First declined query beyond the limit | `refused`, code `navigationBudgetExceeded`, `limit` = `maxNavigationGeometryQueries`, `counted` = the allowance and never allowance + 1, `publicationStage: 'restore-failed'`, nothing published |
+
+`failRestoration()` gives an exhaustion decision precedence over every other restoration code, because directive §6.3 requires exhaustion to be a typed resource refusal rather than a stale-selection report; whether a valid selection survived is carried in the reason. A visual refusal carries `limit: null`, which is how a host tells the two apart.
+
+### 18.5 Regression coverage, and the proof that it bites
+
+Four new unit cases in `browser/tests/selection.test.ts`, in a wrapped-paragraph fixture with an independent layout model that counts every box it hands back:
+
+| Case | Pins |
+|---|---|
+| `a caret the browser established on the other side of a wrap is refused by the readback` | the geometry refusal, its diagnostic, and that nothing is published |
+| `the same caret spelled at a formatting-run boundary inside one line still verifies` | the case the superseded rule wrongly refused |
+| `a host that reports no caret box cannot be shown to be wrong, and the caret verifies` | the `undecided` path |
+| `the visual-line probe passes at its exact allowance and closes on the first declined query` | exact-limit success and beyond-limit typed exhaustion |
+
+The R1-FINAL case `a caret the browser established on the other side of a break…` was **rewritten** into the wrapped-paragraph fixture above rather than deleted: its formatting-run fixture names a position the corrected policy must *accept*, so keeping it unchanged would have asserted the unsound rule. The element-edge and affinity equivalence case (`an element-edge spelling and the same text boundary both still verify`) is retained unchanged, and the selection file goes from 61 to **64** cases.
+
+**Proof against the superseded rule.** With the character-evidence rule temporarily reinstated inside `sameVisualCaret()`, `tests/selection.test.ts` reports **4 failed | 60 passed (64)**:
+
+| Failure | Observed |
+|---|---|
+| the same caret spelled at a formatting-run boundary inside one line still verifies | `expected false to be true` — a legitimate caret refused |
+| a host that reports no caret box cannot be shown to be wrong, and the caret verifies | `expected false to be true` — a legitimate caret refused |
+| a caret the browser established on the other side of a wrap is refused by the readback | reason does not contain `other side of a line break` — refused with no geometry evidence, so the diagnostic cannot name the visual line |
+| the visual-line probe passes at its exact allowance and closes on the first declined query | same reason mismatch — no probe, so no exhaustion classification exists |
+
+With the corrected sources restored the same two files report **172 passed** (108 navigation + 64 selection). The temporary edit was reverted before commit: `git diff` on `browser/src/selection.ts` is empty at the delivered head.
+
+### 18.6 Gates re-executed at the closure head
+
+| # | Gate | Result |
+|---|---|---|
+| 1 | TypeScript strict type check | `tsc --noEmit -p tsconfig.json` exit **0** |
+| 2 | Complete TypeScript unit suite | **2 783 passed / 112 files**, 0 failed — 2 780 at the R1-FINAL head, +3 net (four new cases, one rewritten) |
+| 3 | Selection and navigation files | **64 + 108 = 172 passed** |
+| 4 | Pinned upstream fixture verification | **53 verified** (19 accept, 34 refuse), provenance unchanged |
+| 5 | Complete .NET test suite | **130 passed**, 0 failed, 0 skipped (`--no-build`, E-R2-02) |
+| 6 | Engine browser verification | **4 passed** |
+| 7 | Live Blazor integration verification | **9 passed** against a host this run owns on **5198**, engine asset digest-verified at **389 556 bytes `ab2cf4e5…57c2d`** and the served verification harness at **14 568 bytes `d96ca5ed…4d153`** |
+| 8 | Complete Chromium Playground suite | **202 passed**, 0 failed |
+| 9 | Chromium navigation subset | **80 passed**, 0 failed |
+| 10 | Firefox navigation subset | **80 passed**, 0 failed |
+| 11 | Full Firefox Playground attempt | **189 passed, 13 failed** — exactly the inherited signature of §11.2, with **no navigation case failing**; the first (concurrent) attempt's three navigation failures are host contamination, recorded in §11.2 |
+| 12 | Served-artifact identity verification | both runners digest the served engine, browser layer and Playground artifacts against the on-disk artifacts before any browser work |
+| 13 | Default-production isolation verification | **executed and green** — `/playground`, `/js/browser/index.mjs` and the verification harness 404, the engine asset 200 |
+| 14 | Linux CI on the delivered commit | run **151** — see §18.7 |
+
+### 18.7 Linux CI at the closure head
+
+Run **151 (`50404193995`)**, `WE-M1 toolchain verification` on `ubuntu-24.04`, **success on the first attempt**, 22:44:30 → 22:54:36. `engine` job `155514053698`: strict type check, engine build, fixture provenance, Vitest unit tests, Chromium install, Playwright smoke tests and live Blazor interop all success, diagnostics upload skipped. `host` job `155514951119`: publish with the engine asset verified in the output, .NET tests, **Playground browser integration tests** (22:48:06 → 22:54:30) and **Default-production isolation** all success. The closure baseline `0e4a6ae` is green on run **150 (`50382955836`)**.
+
+### 18.8 Artifact identities at the closure head
+
+| Artifact | Baseline | Closure head | Change |
+|---|---:|---:|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **389 556** / `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **byte-identical** |
+| `wwwroot/js/browser/index.mjs` | **197 645** / `b2607755d370618ccd116283a57bc13b20c5521b6919c606eada9e1d839d1f89` | **212 330** / `9d7bb56b56af1fb87cbe40e1077dff9b28131d876ba30cd9ea43c421456d8971` | **+14 685** over baseline; **+2 409** over the R1-FINAL artifact (**209 921** / `a728c25339f9f3c62c9983d8a194ad1f70bf056ebda17701eb48658d5ed3a37b`) — the probe, the decision type, the two counters and their documentation |
+| `wwwroot/js/playground/index.mjs` | **51 936** / `7bc5cb942b2acfb94b617bb8475baf5102933dcd2d1b177c289055c728f4528c` | **52 115** / `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a` | **unchanged by this round** — no Playground source changed |
+| `wwwroot/js/engine-interop/verification.mjs` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
+
+Files changed in this round: `browser/src/navigation.ts`, `browser/src/selection.ts`, `browser/tests/selection.test.ts`, `browser/tests/navigation.test.ts`. No engine source, no DJSON specification, no production v1 editor file and no allowance was touched.
+
+### 18.9 Manual product-owner verification
+
+The Playground page exposes `restoreStatus` (`none` / `restored` / `refused`), `restores`, `restoreRefusals` and the selection readout. It does **not** expose the readback counters, so manual verification uses those observables rather than the counters.
+
+1. Serve the Playground and open `/playground`.
+2. In a paragraph long enough to wrap, place the caret mid-line and press ArrowDown, then ArrowUp: confirm `restoreStatus: restored` and that the selection readout names the expected container and offset on the expected visual line.
+3. Place the caret at the **end** of a wrapped line and press End, then at the **start** and press Home: confirm `restored`, and that the readout names that line's own edge rather than a neighbouring line's.
+4. Place the caret at a **formatting-run boundary inside one line** — between two differently styled runs — and press ArrowRight: confirm `restored`. The browser is free to normalise that caret into the next run, and the corrected policy must not refuse it. This is the case the superseded rule got wrong.
+5. Confirm `restoreRefusals` stays **0** through steps 2–4, and that the document text and the snapshot/projection readouts are unchanged by navigation.
+6. Re-run the protected §9.1 three-line sequence: all eight steps reproduce, with the exact shorter-line endpoints unchanged.
+
+### 18.10 Limitations of this round
+
+* The unit environment (jsdom) has no `Range.prototype.getClientRects`, so it exercises the `undecided` path and the independent layout model rather than a real measurement. The measured path is exercised by the Chromium and Firefox navigation suites, both green at this head.
+* The probe can only refuse a caret it can *show* to be elsewhere. A host that publishes no caret box keeps the accepted P.3 equivalence — a deliberate asymmetry, recorded at `probeCaretBox()`.
+* Concurrent Playwright runs in this repository interfere (§11.2, TD-71 residual); the numbers above are the isolated ones.
+
+---
+
 ## Acceptance state
 
 The implementing agent does **not** declare architectural acceptance. Against directive §14:
@@ -616,15 +759,15 @@ The implementing agent does **not** declare architectural acceptance. Against di
 |---|---|
 | F-P42a-01 resolved | ✔ |
 | F-P42a-03 resolved | ✔ |
-| F-P42a-04 resolved | ✔ |
-| F-P42a-05 resolved | ✔ |
+| F-P42a-04 resolved | ✔ — §17.2 at the R1-FINAL head, re-verified at the closure head (§18.4) |
+| F-P42a-05 resolved | ✔ — §17.3 superseded, closed by §18 |
 | F-P42a-02 accepted without regression | ✔ |
 | Performance evidence accurate and reconciled | ✔ |
 | All mandatory regression tests pass | ✔ |
 | Canonical engine byte-identical | ✔ |
 | Existing ownership and integrity guarantees intact | ✔ |
 | Production isolation verified | ✔ **re-executed and green in this workspace** (`npm run test:production-isolation`, §11.1 row 12) and on Linux CI (§13.2) |
-| Linux CI successful | ✔ green on the delivered head — see §13 |
+| Linux CI successful | ✔ green on the delivered head — runs 142–151, run 151 on the closure head `803958d` — see §13 and §18.7 |
 | Remaining environment limitations disclosed | ✔ §14.1, with E-R2-01 and E-R2-04 resolved at R1-FINAL |
 
 **WE-M1.4-P.4.2a-R1 remains open until the Project Lead formally accepts the completed corrective milestone. No subsequent milestone is authorized by this directive.**
