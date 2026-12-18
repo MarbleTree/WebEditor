@@ -1410,6 +1410,77 @@ describe('WE-M1.4-P.4.2a-R1 WP4: native selection restoration and publication (F
         expect(session.currentSelection()).toBe(null);
     });
 
+    // R1-FINAL (F-P42a-05) §7.3: where the equivalence policy stops. One canonical caret at a line break has two DOM
+    // spellings, and the bridge gives both of them the same container and the same offset - so container-and-offset
+    // equivalence alone also accepts a caret the browser put on the *other* side of the break.
+
+    test('a caret the browser established on the other side of a break is refused by the readback', () => {
+        const { session } = stage(ADJACENT);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]);
+        const secondText = at(root, [0, 0, 1, 0]);
+        native().setBaseAndExtent(firstText, 2, firstText, 2);
+        const captured = session.selectionCapture();
+        expect(captured.ok).toBe(true);
+        expect(captured.selection!.anchor.offset).toBe(2);
+        expect(captured.selection!.anchor.affinity).toBe('upstream');
+        const before = untouched(session);
+
+        // The caret this layer wrote ends the first run; the caret the browser is showing starts the second one. Both
+        // convert to `p1` at offset 2, so the endpoint comparison above passes - and in a wrapped paragraph those two
+        // spellings sit on different visual lines, which is a demonstrably different destination. Each boundary names
+        // the character its affinity points at, and the two characters differ, so the readback is refused and nothing
+        // is published.
+        const refused = withShadowedWrite((sel, apply) => { apply(secondText, 0, secondText, 0); },
+            () => session.selectionRestore());
+
+        expect(refused.ok).toBe(false);
+        expect(refused.diagnostic!.code).toBe('selectionStale');
+        expect(refused.diagnostic!.reason).toContain('readback:');
+        expect(refused.diagnostic!.reason).toContain('other side of a line break');
+
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('restore-failed');
+        expect(summary.counters.nativeWrites).toBe(1);
+        expect(summary.counters.nativeReadbacks).toBe(1);
+        expect(summary.counters.readbackMismatches).toBe(1);
+        // The browser is no longer showing the retained caret, so nothing valid remains: the selection is cleared rather
+        // than the unverified proposal being published, and the document is untouched.
+        expect(summary.available).toBe(false);
+        expect(session.currentSelection()).toBe(null);
+        expect(untouched(session)).toEqual(before);
+    });
+
+    test('an element-edge spelling and the same text boundary both still verify', () => {
+        // The paragraph's own edge: the caret this layer wrote is inside the first run, and the browser spelled it at
+        // the container boundary instead. An element boundary names a child position rather than a character, so there
+        // is no character evidence to compare and the accepted equivalence stands.
+        const first = stage(ADJACENT);
+        const firstRoot = first.session.projectedRoot()!;
+        const firstParagraph = at(firstRoot, [0, 0]);
+        const firstRunText = at(firstRoot, [0, 0, 0, 0]);
+        native().setBaseAndExtent(firstRunText, 0, firstRunText, 0);
+        expect(first.session.selectionCapture().ok).toBe(true);
+        const atEdge = withShadowedWrite((sel, apply) => { apply(firstParagraph, 0, firstParagraph, 0); },
+            () => first.session.selectionRestore());
+        expect(atEdge.ok).toBe(true);
+        expect(first.session.selectionSummary().publicationStage).toBe('published');
+        expect(first.session.selectionSummary().counters.readbackMismatches).toBe(0);
+
+        // The same DOM boundary the write was given, which is what a browser that reports a wrapped caret with the other
+        // affinity still produces. Affinity is never grounds for refusal on its own.
+        const second = stage(ADJACENT);
+        const secondRoot = second.session.projectedRoot()!;
+        const secondRunText = at(secondRoot, [0, 0, 0, 0]);
+        native().setBaseAndExtent(secondRunText, 2, secondRunText, 2);
+        expect(second.session.selectionCapture().ok).toBe(true);
+        const sameBoundary = withShadowedWrite((sel, apply) => { apply(secondRunText, 2, secondRunText, 2); },
+            () => second.session.selectionRestore());
+        expect(sameBoundary.ok).toBe(true);
+        expect(second.session.selectionSummary().publicationStage).toBe('published');
+        expect(second.session.selectionSummary().counters.readbackMismatches).toBe(0);
+    });
+
     test('a read-back endpoint outside the projection is refused by the ownership gate', () => {
         const { session } = stage(HELLO);
         const text = at(session.projectedRoot()!, [0, 0, 0, 0]);

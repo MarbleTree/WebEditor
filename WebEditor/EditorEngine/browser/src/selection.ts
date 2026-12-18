@@ -839,6 +839,48 @@ export class SelectionController {
     }
 
     /**
+     * The character a caret boundary names: the one its affinity points at.
+     *
+     * Only a text boundary names one. A boundary at an element edge names a child position instead, and the bridge is
+     * what resolves that, so no character evidence exists to compare.
+     */
+    private pointedCharacter(dom: BridgeCoordinate): { node: Text; index: number } | null {
+        if (dom.node.nodeType !== 3) {
+            return null;
+        }
+        const text = dom.node as Text;
+        const index = dom.affinity === 'upstream' ? dom.domOffset - 1 : dom.domOffset;
+        if (index < 0 || index >= text.data.length) {
+            return null;
+        }
+        return { node: text, index };
+    }
+
+    /**
+     * R1-FINAL (F-P42a-05): whether the caret the browser established is the caret this layer wrote, at a line break.
+     *
+     * Two DOM boundaries can name one canonical position while sitting on opposite visual lines: at a soft wrap, the
+     * boundary that ends the last run of the line above and the boundary that starts the first run of the line below
+     * both map to the same container and the same offset. Container-and-offset equivalence therefore accepts a caret the
+     * browser put on the other side of the break. When both spellings are text boundaries, each names the character its
+     * affinity points at, and different characters mean the break lies between them - a demonstrably different visual
+     * position, so the readback is refused. The same DOM boundary spelled with either affinity, and any boundary the
+     * browser spelled at an element edge, remain the accepted equivalence (§7.3): neither can be shown to be wrong from
+     * the DOM, and refusing them is what would break the accepted P.3 restoration contract.
+     */
+    private sameVisualCaret(proposed: BridgeCoordinate, read: BridgeCoordinate): boolean {
+        if (proposed.node === read.node && proposed.domOffset === read.domOffset) {
+            return true;
+        }
+        const intended = this.pointedCharacter(proposed);
+        const established = this.pointedCharacter(read);
+        if (intended === null || established === null) {
+            return true;
+        }
+        return intended.node === established.node && intended.index === established.index;
+    }
+
+    /**
      * R1-04 (F-P42a-05): write a validated pair to the browser and prove the browser established it.
      *
      * Steps 3 to 7 of the sequence the R1 directive §7.2 requires. Validating the proposed endpoints and mapping them
@@ -859,6 +901,14 @@ export class SelectionController {
      * refused rather than waved away. A different visual line inside a wrapped paragraph has a different logical offset,
      * so it cannot pass. The dispatcher's exact comparison of a request's claimed selection (`sameEndpoints`) is
      * untouched: this looser rule belongs to restoration verification only.
+     *
+     * R1-FINAL (F-P42a-05) refines where that policy stops. Container and offset are the caret's identity *as the
+     * bridge sees it*, and at a line break the bridge gives the two halves of one break the same identity: the caret
+     * that ends the line above and the caret that starts the line below are one canonical position spelled at two
+     * DOM boundaries. When the browser established the other boundary from the one this layer wrote, and both are
+     * text boundaries naming opposite characters of that break, the caret it is showing is demonstrably on the other
+     * visual line, so the readback is refused (`sameVisualCaret`). A boundary the browser spelled at an element edge,
+     * or the same DOM boundary it was given with either affinity, is the accepted equivalence and still verifies.
      */
     private writeAndVerify(authority: { snapshotGeneration: number; projectionGeneration: number },
         proposed: CanonicalSelection, anchorDom: BridgeCoordinate, focusDom: BridgeCoordinate): NativePublication {
@@ -948,6 +998,17 @@ export class SelectionController {
                 steps: readAnchor.steps + readFocus.steps,
                 delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls,
                 reason: 'the browser established endpoints other than the intended selection' };
+        }
+        // R1-FINAL: the same canonical position can be spelled at either half of a line break. The container and offset
+        // match, so this is the case the comparison above cannot see through: the browser put the caret on the other
+        // visual line. The reason says so, because a host acting on "other endpoints" would look in the wrong place.
+        if (!this.sameVisualCaret(anchorDom, readAnchor) || !this.sameVisualCaret(focusDom, readFocus)) {
+            this.counters.readbackMismatches += 1;
+            this.publicationStage = 'restore-failed';
+            return { ok: false, stage: 'readback', refusal: null,
+                steps: readAnchor.steps + readFocus.steps,
+                delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls,
+                reason: 'the browser established the caret at the other side of a line break than the one intended' };
         }
 
         // Step 8 belongs to the caller: only now may the canonical selection be made authoritative.

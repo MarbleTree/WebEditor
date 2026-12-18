@@ -283,6 +283,13 @@ interface CaretBox {
     left: number;
     top: number;
     bottom: number;
+    /**
+     * R1-FINAL (F-P42a-01): set when the box was measured from the character the caret's affinity points at rather than
+     * from an element's own box. Only such a box can say which half of a line the caret sits in; the renderer's caret
+     * affordance and an inline atom's own box straddle both halves at once, so no side is provable from them and the
+     * membership proof stands alone for those.
+     */
+    character?: boolean;
 }
 
 /** The navigation allowances a visual measurement can stop at. */
@@ -368,6 +375,17 @@ export class VisualNavigator {
         top: number;
         bottom: number;
     } | null = null;
+
+    /**
+     * R1-FINAL (F-P42a-04): whether a geometry allowance gate declined a measurement before performing it.
+     *
+     * The counters record work this module actually did, so a query the allowance declined leaves `geometryQueries`
+     * where it was (directive §6.2: "Charge relevant work against the applicable allowance before performing the
+     * operation"). The callers still have to tell "the browser gave no box" from "the box was never asked for", and
+     * the decline itself is what they read. It is reset with the metrics at the start of every operation and read only
+     * immediately after the call that could have set it, so it can never carry over from one gesture to the next.
+     */
+    private geometryExhausted = false;
 
     constructor(engine: EngineModule, context: NavigationContext, allowances: PresentationAllowances) {
         this.engine = engine;
@@ -566,6 +584,7 @@ export class VisualNavigator {
             lineCacheHits: 0,
             lineCacheMisses: 0,
         };
+        this.geometryExhausted = false;
 
         const snapshot = this.context.snapshot();
         if (snapshot === null) {
@@ -614,7 +633,7 @@ export class VisualNavigator {
                 }
                 const origin = this.rootOrigin(root, metrics);
                 if (origin === null) {
-                    if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                    if (this.geometryExhausted) {
                         return this.exhausted('maxNavigationGeometryQueries', metrics);
                     }
                     return this.refuse('navigationCapabilityUnavailable', 'the projected root reports no box to measure '
@@ -660,6 +679,24 @@ export class VisualNavigator {
     }
 
     /**
+     * R1-FINAL (F-P42a-04): charge one geometry query, or decline it.
+     *
+     * Every geometry site used to increment `geometryQueries` and only then test the allowance, so a refused measurement
+     * was still reported as performed work: the counter could exceed the number of boxes the host was actually asked
+     * for, and a caller reading `counted` saw a query that never happened. The charge now comes first, and the decline
+     * is recorded so the callers can distinguish "no box" from "no charge" (directive §6.2: charge the work before
+     * performing it; §6.4: "Counters reflect actual performed work").
+     */
+    private chargeGeometry(metrics: NavigationMetrics): boolean {
+        if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+            this.geometryExhausted = true;
+            return false;
+        }
+        metrics.geometryQueries += 1;
+        return true;
+    }
+
+    /**
      * The projected root's horizontal origin, in the same viewport-relative space the geometry queries return.
      *
      * The preferred horizontal position is stored relative to this edge rather than as a viewport coordinate, so a
@@ -667,8 +704,7 @@ export class VisualNavigator {
      * horizontal change of the root's own box is detected and used to invalidate it (directive §6.2, §11).
      */
     private rootOrigin(root: HTMLElement, metrics: NavigationMetrics): { left: number; width: number } | null {
-        metrics.geometryQueries += 1;
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+        if (!this.chargeGeometry(metrics)) {
             return null;
         }
         const box = root.getBoundingClientRect();
@@ -705,8 +741,7 @@ export class VisualNavigator {
         } catch {
             return null;
         }
-        metrics.geometryQueries += 1;
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+        if (!this.chargeGeometry(metrics)) {
             return null;
         }
         let rects = range.getClientRects();
@@ -718,8 +753,7 @@ export class VisualNavigator {
             if (probe !== null) {
                 const edge = this.textEdgeOf(probe, before === null);
                 if (edge !== null) {
-                    metrics.geometryQueries += 1;
-                    if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                    if (!this.chargeGeometry(metrics)) {
                         return null;
                     }
                     const inner = document.createRange();
@@ -731,8 +765,7 @@ export class VisualNavigator {
                     }
                     rects = inner.getClientRects();
                 } else {
-                    metrics.geometryQueries += 1;
-                    if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                    if (!this.chargeGeometry(metrics)) {
                         return null;
                     }
                     const box = (probe as Element).getBoundingClientRect();
@@ -744,8 +777,7 @@ export class VisualNavigator {
                 // The caret is anchored on an element with no children at all. The renderer's caret affordance for an
                 // empty paragraph is exactly this: a real element whose own box is the only rendered evidence of
                 // canonical offset zero, and there is no adjacent child to measure instead.
-                metrics.geometryQueries += 1;
-                if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                if (!this.chargeGeometry(metrics)) {
                     return null;
                 }
                 const own = (node as Element).getBoundingClientRect();
@@ -810,8 +842,7 @@ export class VisualNavigator {
             && cache.projectionGeneration === this.context.projectionGeneration()) {
             return { left: cache.witness.left, top: cache.witness.top };
         }
-        metrics.geometryQueries += 1;
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+        if (!this.chargeGeometry(metrics)) {
             return null;
         }
         const rect = block.getBoundingClientRect();
@@ -890,10 +921,9 @@ export class VisualNavigator {
         if (cached !== null && cached.block === block
             && cached.snapshotGeneration === this.context.snapshotGeneration()
             && cached.projectionGeneration === this.context.projectionGeneration()) {
-            if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+            if (!this.chargeGeometry(metrics)) {
                 return { boxes: [], limit: 'maxNavigationGeometryQueries' };
             }
-            metrics.geometryQueries += 1;
             const witness = block.getBoundingClientRect();
             if (Math.abs(witness.left - cached.witness.left) <= GEOMETRY_TOLERANCE
                 && Math.abs(witness.top - cached.witness.top) <= GEOMETRY_TOLERANCE
@@ -908,16 +938,16 @@ export class VisualNavigator {
             this.lineCache = null;
         }
 
-        const range = document.createRange();
-        range.selectNodeContents(block);
         // R1 directive §8.1: a measurement that did not come from the cache is counted as a miss, whether there was no
         // entry for this block or the entry was invalidated. Reporting hits alone let a reader mistake measurement work
-        // for cache reuse.
-        metrics.lineCacheMisses += 1;
-        if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+        // for cache reuse. R1-FINAL (F-P42a-04) §6.2: the charge comes first, so a measurement that was never performed
+        // leaves both `geometryQueries` and `lineCacheMisses` where they were, and no range is built for it.
+        if (!this.chargeGeometry(metrics)) {
             return { boxes: [], limit: 'maxNavigationGeometryQueries' };
         }
-        metrics.geometryQueries += 1;
+        metrics.lineCacheMisses += 1;
+        const range = document.createRange();
+        range.selectNodeContents(block);
         const rects = range.getClientRects();
         const boxes: LineBox[] = [];
         for (let index = 0; index < rects.length; index += 1) {
@@ -964,13 +994,12 @@ export class VisualNavigator {
         }
         if (boxes.length > 0) {
             boxes.sort((a, b) => a.top - b.top || a.left - b.left);
-            if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+            if (!this.chargeGeometry(metrics)) {
                 // The witness the cache needs could not be charged for, so nothing is retained: an entry without a
                 // witness would be reused on a stale box and then invalidated by a mismatch that is really a missing
                 // measurement. The geometry allowance is exhausted, and that is what is reported.
                 return { boxes, limit: 'maxNavigationGeometryQueries' };
             }
-            metrics.geometryQueries += 1;
             const witness = block.getBoundingClientRect();
             this.lineCache = {
                 block,
@@ -989,10 +1018,9 @@ export class VisualNavigator {
             if (ownership === null || ownership.kind !== NODE_KIND.affordance) {
                 continue;
             }
-            if (metrics.geometryQueries >= this.allowances.maxNavigationGeometryQueries) {
+            if (!this.chargeGeometry(metrics)) {
                 return { boxes, limit: 'maxNavigationGeometryQueries' };
             }
-            metrics.geometryQueries += 1;
             const box = (child as HTMLElement).getBoundingClientRect();
             if (box.height > 0) {
                 boxes.push({ top: box.top, bottom: box.bottom, left: box.left, right: box.right });
@@ -1115,21 +1143,26 @@ export class VisualNavigator {
      * line, the other spelling of the *same* DOM boundary is offered - the bridge already accepts both, they carry one
      * logical offset, and choosing between them is the existing disambiguation rather than a new equivalence rule. A
      * genuinely different visual position has a different DOM boundary, so it is not admitted by this step.
+     *
+     * R1-FINAL (F-P42a-01): a Home or End destination must additionally sit at the boundary that gesture asked for.
+     * Membership alone is not enough, because the candidate list for an End press offers the line's *left* edge as a
+     * fallback: that caret is inside the line, the bridge accepts it, and a Home destination then gets published for an
+     * End keypress (and the mirror for Home). The requested boundary is the far half of the line, so a destination
+     * measured in the near half is refused and the next candidate is tried.
      */
     private acceptDestination(found: BridgeCoordinate, line: LineBox, block: HTMLElement,
-        metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean;
-        limit: NavigationLimitKey | null; } {
+        edge: 'end' | 'start' | null, metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null;
+        exhausted: boolean; limit: NavigationLimitKey | null; } {
         if (this.flowBlockOf(found.node) !== block) {
             return { coordinate: null, exhausted: false, limit: null };
         }
         const box = this.ownerBoxOf(found.node, found.domOffset, found.affinity, metrics);
         if (box === null) {
             return { coordinate: null,
-                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries,
-                limit: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries
-                    ? 'maxNavigationGeometryQueries' : null };
+                exhausted: this.geometryExhausted,
+                limit: this.geometryExhausted ? 'maxNavigationGeometryQueries' : null };
         }
-        if (this.onLineBand(box, line)) {
+        if (this.onLineBand(box, line) && this.onRequestedEdge(box, line, edge)) {
             return { coordinate: found, exhausted: false, limit: null };
         }
         if (metrics.candidates >= this.allowances.maxNavigationCandidates) {
@@ -1150,11 +1183,10 @@ export class VisualNavigator {
             alternate.coordinate.affinity, metrics);
         if (alternateBox === null) {
             return { coordinate: null,
-                exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries,
-                limit: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries
-                    ? 'maxNavigationGeometryQueries' : null };
+                exhausted: this.geometryExhausted,
+                limit: this.geometryExhausted ? 'maxNavigationGeometryQueries' : null };
         }
-        if (!this.onLineBand(alternateBox, line)) {
+        if (!this.onLineBand(alternateBox, line) || !this.onRequestedEdge(alternateBox, line, edge)) {
             return { coordinate: null, exhausted: false, limit: null };
         }
         return { coordinate: alternate.coordinate, exhausted: false, limit: null };
@@ -1194,8 +1226,7 @@ export class VisualNavigator {
                 } catch {
                     return this.caretBox(node, domOffset, affinity, metrics);
                 }
-                metrics.geometryQueries += 1;
-                if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                if (!this.chargeGeometry(metrics)) {
                     return null;
                 }
                 const rects = range.getClientRects();
@@ -1209,7 +1240,7 @@ export class VisualNavigator {
                     // is read: the affinity decides which of the boxes it belongs to.
                     if (chosen === null
                         || (affinity === AFFINITY.upstream ? rect.top < chosen.top : rect.top > chosen.top)) {
-                        chosen = { left: rect.left, top: rect.top, bottom: rect.bottom };
+                        chosen = { left: rect.left, top: rect.top, bottom: rect.bottom, character: true };
                     }
                 }
                 return chosen;
@@ -1222,6 +1253,25 @@ export class VisualNavigator {
     private onLineBand(box: CaretBox, line: LineBox): boolean {
         const centreY = box.top + (box.bottom - box.top) / 2;
         return !(line.top - GEOMETRY_TOLERANCE > centreY || centreY > line.bottom + GEOMETRY_TOLERANCE);
+    }
+
+    /**
+     * R1-FINAL (F-P42a-01): whether a destination sits at the boundary the gesture asked for.
+     *
+     * The requested boundary is the far half of the line, so a destination whose measured box sits in the near half is
+     * refused. The test is deliberately half-the-line rather than "within a few pixels of the edge": a line's last box
+     * can be a wide glyph, an inline atom or a subpixel-antialiased run, and none of those is a wrong destination. A
+     * box measured from an element's own box rather than from a character (`character` not set) straddles both halves,
+     * and a vertical destination asks for no boundary at all; both pass on membership alone.
+     */
+    private onRequestedEdge(box: CaretBox, line: LineBox, edge: 'end' | 'start' | null): boolean {
+        if (edge === null || box.character !== true) {
+            return true;
+        }
+        const midX = line.left + (line.right - line.left) / 2;
+        return edge === 'end'
+            ? box.left >= midX - GEOMETRY_TOLERANCE
+            : box.left <= midX + GEOMETRY_TOLERANCE;
     }
 
     // ------------------------------------------------------------------ vertical navigation
@@ -1249,7 +1299,7 @@ export class VisualNavigator {
         // The block's lines are measured first because the caret record is expressed relative to the block: the cached
         // witness is what turns that record back into a viewport position.
         const caretBox = this.caretBoxFor(caret, block, metrics);
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+        if (this.geometryExhausted) {
             return this.exhausted('maxNavigationGeometryQueries', metrics);
         }
         if (caretBox === null) {
@@ -1386,7 +1436,7 @@ export class VisualNavigator {
             if (!found.ok || found.coordinate === null) {
                 continue;
             }
-            const accepted = this.acceptDestination(found.coordinate, line, block, metrics);
+            const accepted = this.acceptDestination(found.coordinate, line, block, null, metrics);
             if (accepted.exhausted) {
                 return { coordinate: null, x, exhausted: true, limit: accepted.limit };
             }
@@ -1509,7 +1559,7 @@ export class VisualNavigator {
                 null, null);
         }
         const caretBox = this.caretBoxFor(caret, block, metrics);
-        if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+        if (this.geometryExhausted) {
             return this.exhausted('maxNavigationGeometryQueries', metrics);
         }
         if (caretBox === null) {
@@ -1554,7 +1604,7 @@ export class VisualNavigator {
             // R1 directive §4.2: Home and End must land on the line the caret is on. A hit test aimed at this line's
             // edge can still answer with the neighbouring line of a wrapped paragraph, and adopting that answer would
             // move the caret to a line the user was not looking at.
-            const accepted = this.acceptDestination(probe.coordinate, line, block, metrics);
+            const accepted = this.acceptDestination(probe.coordinate, line, block, end ? 'end' : 'start', metrics);
             if (accepted.exhausted) {
                 exhausted = true;
                 limit = accepted.limit;
@@ -2079,15 +2129,19 @@ export class VisualNavigator {
         countedFor: number | null = null): NavigationOutcome {
         const counted = countedFor !== null
             ? countedFor
+            // R1-FINAL (F-P42a-04): `geometryQueries` now holds only the measurements that were performed, so this is
+            // the honest figure the gate was closed by. It used to name the declined charge as well, which reported a
+            // query the host was never asked for. The other gates charge before performing too, so their counters
+            // already named performed work.
             : key === 'maxNavigationGeometryQueries'
             ? metrics.geometryQueries
             : key === 'maxNavigationCandidates'
-                ? metrics.candidates
-                : key === 'maxNavigationTextChars'
-                    ? metrics.textCharsInspected
-                    : key === 'maxNavigationLineGroupComparisons'
-                        ? metrics.lineGroupComparisons
-                        : metrics.traversal;
+            ? metrics.candidates
+            : key === 'maxNavigationTextChars'
+                ? metrics.textCharsInspected
+                : key === 'maxNavigationLineGroupComparisons'
+                    ? metrics.lineGroupComparisons
+                    : metrics.traversal;
         return {
             ...this.refuse('navigationBudgetExceeded', 'the navigation allowance ' + key + ' was exhausted', metrics,
                 this.allowances[key], counted),

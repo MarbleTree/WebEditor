@@ -240,6 +240,13 @@ let rootOwnerWindow: (Window & { scrollTo?: (o: { left: number; top: number; beh
 
 const scrolls: { left: number; top: number; behavior: string }[] = [];
 
+/**
+ * R1-FINAL (F-P42a-04): every box the layout model actually hands back, counted at the source. The production
+ * layer's `geometryQueries` counter is only checkable against an independent reading of how many measurements really
+ * happened, which is what lets a declined query be shown not to have been performed.
+ */
+let measuredQueries = 0;
+
 function installLayout(root: HTMLElement): void {
     layOut(root);
     for (const element of Array.from(root.querySelectorAll('*')).concat([root])) {
@@ -251,7 +258,10 @@ function installLayout(root: HTMLElement): void {
         patchedElements.push({ node: element, descriptor });
         Object.defineProperty(element, 'getBoundingClientRect', {
             configurable: true,
-            value: () => box(found.left, found.top, found.right, found.bottom),
+            value: () => {
+                measuredQueries += 1;
+                return box(found.left, found.top, found.right, found.bottom);
+            },
         });
     }
 
@@ -259,6 +269,7 @@ function installLayout(root: HTMLElement): void {
     Object.defineProperty(Range.prototype, 'getClientRects', {
         configurable: true,
         value: function getClientRects(this: Range): DOMRect[] {
+            measuredQueries += 1;
             if (this.collapsed) {
                 if (this.startContainer.nodeType === 3) {
                     const placed = cells.get(this.startContainer as Text);
@@ -513,6 +524,13 @@ function selectAt(session: EditorSession, node: Node, from: number, to: number):
 function navigation(session: EditorSession, key: string, shift: boolean, control = false): NavigationReport | null {
     session.selectionNavigate(key, shift, control);
     return session.selectionNavigation();
+}
+
+/** Count the layout measurements one operation actually performed, independently of its own counters. */
+function measureGeometry<T>(operation: () => T): { result: T; performed: number } {
+    const before = measuredQueries;
+    const result = operation();
+    return { result, performed: measuredQueries - before };
 }
 
 function addressOf(container: SnapshotAddress | null): string {
@@ -2797,6 +2815,73 @@ describe('WE-M1.4-P.4.2a-R1 WP1: visual destination validation (F-P42a-01)', () 
         expect(report!.destinationAffinity).toBe('upstream');
         expect(transactionInvocations).toBe(0);
     });
+
+    // R1-FINAL (F-P42a-01): membership is only half of the proof. A Home or End candidate must also sit at the boundary
+    // the gesture asked for, because the candidate list offers the *opposite* edge of the same line as a fallback.
+
+    test('an End press is not satisfied by the caret at its own line start', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 62); // p1's third line, six characters wide
+        const before = invariants(session);
+
+        // The right-edge probe is answered from the line above, so membership rejects it. The second probe is aimed at
+        // this line's *left* edge, and the browser answers honestly: offset 60 really is on this line. Membership alone
+        // accepts it, and an End keypress then publishes a Home destination. The requested boundary is what refuses it,
+        // and the two nudges after it are answered from the line above as well.
+        const answers = [{ node: text, offset: 32 }, { node: text, offset: 60 },
+            { node: text, offset: 32 }, { node: text, offset: 32 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'End', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationLineUnavailable');
+        expect(report!.reason).toContain('at its end');
+        expect(report!.hitTests).toBe(4);
+        expect(report!.candidates).toBe(8);
+        expect(caret(session).focusOffset).toBe(62);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a Home press is not satisfied by the caret at its own line end', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 62);
+        const before = invariants(session);
+
+        // The mirror of the case above: the left-edge probe is answered from the line above, and the second probe -
+        // aimed at this line's right edge - is answered honestly with offset 65, a caret this line really contains.
+        // Before the correction that caret was published as the destination for a Home press.
+        const answers = [{ node: text, offset: 32 }, { node: text, offset: 65 },
+            { node: text, offset: 32 }, { node: text, offset: 32 }];
+        const report = withHitTestAnswers(answers, () => navigation(session, 'Home', false));
+
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationLineUnavailable');
+        expect(report!.reason).toContain('at its start');
+        expect(report!.hitTests).toBe(4);
+        expect(report!.candidates).toBe(8);
+        expect(caret(session).focusOffset).toBe(62);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('an End press skips the opposite boundary and still lands on the line end', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 62);
+
+        // Only the first probe is forced, onto the line above. The left-edge fallback is the model's honest answer -
+        // offset 60, on this line but at its start - and the correction must reject it and keep looking rather than
+        // stop there or give up: the third probe finds this line's real end at offset 66.
+        const report = withHitTestAnswers([{ node: text, offset: 32 }],
+            () => navigation(session, 'End', false));
+        expect(report!.status).toBe('moved');
+        expect(report!.destinationOffset).toBe(66);
+        expect(caret(session).focusOffset).toBe(66);
+        expect(report!.hitTests).toBe(3);
+        expect(transactionInvocations).toBe(0);
+    });
 });
 
 // ------------------------------------------------------------------ R1 WP3: resource accounting and typed exhaustion (F-P42a-04)
@@ -2923,13 +3008,83 @@ describe('WE-M1.4-P.4.2a-R1 WP3: resource accounting and typed exhaustion (F-P42
         expect(report!.code).toBe('navigationBudgetExceeded');
         expect(report!.reason).toContain('maxNavigationGeometryQueries');
         expect(report!.limit).toBe(4);
-        // The fifth charge is the one that was declined: the destination caret box was never measured, so the fifth
-        // query was never issued. `counted` names the charge that hit the gate, which is how the inherited geometry
-        // case reports it too.
-        expect(report!.counted).toBe(5);
-        expect(report!.geometryQueries).toBe(5);
+        // R1-FINAL (F-P42a-04) corrects what this case used to assert. The fifth charge was *declined*, so the fifth
+        // measurement was never issued and neither counter may name it: both figures used to read 5, which reported a
+        // query the host never asked for. The gate, the code, the reason and every other assertion here are unchanged.
+        expect(report!.counted).toBe(4);
+        expect(report!.geometryQueries).toBe(4);
         expect(report!.hitTests).toBe(1);
         expect(caret(session).focusOffset).toBe(35);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a declined geometry query is not counted as performed work', () => {
+        const { session } = stage(WRAPPED, true, { maxNavigationGeometryQueries: 1 });
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 35);
+        const before = invariants(session);
+
+        const measured = measureGeometry(() => navigation(session, 'ArrowDown', false));
+        const report = measured.result;
+        expect(report!.status).toBe('refused');
+        expect(report!.code).toBe('navigationBudgetExceeded');
+        expect(report!.reason).toContain('maxNavigationGeometryQueries');
+        expect(report!.limit).toBe(1);
+        // The projection root's box was read; the block's lines were not. The counter and the layout model agree on
+        // exactly one measurement, where the uncorrected gate reported two.
+        expect(report!.counted).toBe(1);
+        expect(report!.geometryQueries).toBe(1);
+        expect(measured.performed).toBe(1);
+        // A line measurement that was never performed is not a cache miss either.
+        expect(report!.lineCacheMisses).toBe(0);
+        expect(caret(session).focusOffset).toBe(35);
+        expect(invariants(session)).toEqual(before);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('the geometry allowance passes at its exact limit and closes on the first declined query', () => {
+        // The budget is derived from the work itself rather than written down, so the exact-limit half cannot drift
+        // when the measurement sequence changes: the same press is replayed at the count it actually costs.
+        const probe = stage(WRAPPED, true);
+        const probeText = at(probe.session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(probe.session, probeText, 35);
+        const warm = measureGeometry(() => navigation(probe.session, 'ArrowDown', false));
+        expect(warm.result!.status).toBe('moved');
+        // The layout model counts every box it hands back, and the caret-visibility probe measures one too. That probe
+        // belongs to `maxNavigationScrollQueries` rather than the geometry allowance, so the two counters together are
+        // what the model sees - and neither of them can name work the other did not perform.
+        expect(warm.performed).toBe(warm.result!.geometryQueries + warm.result!.scrollQueries);
+        const budget = warm.result!.geometryQueries;
+
+        const exact = stage(WRAPPED, true, { maxNavigationGeometryQueries: budget });
+        const exactText = at(exact.session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(exact.session, exactText, 35);
+        const atLimit = measureGeometry(() => navigation(exact.session, 'ArrowDown', false));
+        expect(atLimit.result!.status).toBe('moved');
+        expect(atLimit.result!.destinationOffset).toBe(65);
+        expect(atLimit.result!.geometryQueries).toBe(budget);
+        expect(atLimit.performed).toBe(budget + atLimit.result!.scrollQueries);
+
+        // Immediately beyond: the allowance is charged before the measurement, so the run stops at the allowance and
+        // reports the work it did rather than the charge it declined. Three allowances are checked because the query
+        // that gets declined differs - the block's witness at one, the source caret's own box at another - and each
+        // must be an honest typed refusal rather than a boundary or a line-unavailability result.
+        for (const allowance of [1, 2, 3]) {
+            const tight = stage(WRAPPED, true, { maxNavigationGeometryQueries: allowance });
+            const tightText = at(tight.session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+            caretAt(tight.session, tightText, 35);
+            const before = invariants(tight.session);
+            const refused = measureGeometry(() => navigation(tight.session, 'ArrowDown', false));
+            expect(refused.result!.status, String(allowance)).toBe('refused');
+            expect(refused.result!.code, String(allowance)).toBe('navigationBudgetExceeded');
+            expect(refused.result!.reason, String(allowance)).toContain('maxNavigationGeometryQueries');
+            expect(refused.result!.limit, String(allowance)).toBe(allowance);
+            expect(refused.result!.counted, String(allowance)).toBe(allowance);
+            expect(refused.result!.geometryQueries, String(allowance)).toBe(allowance);
+            expect(refused.performed, String(allowance)).toBe(allowance);
+            expect(caret(tight.session).focusOffset, String(allowance)).toBe(35);
+            expect(invariants(tight.session), String(allowance)).toEqual(before);
+        }
         expect(transactionInvocations).toBe(0);
     });
 
