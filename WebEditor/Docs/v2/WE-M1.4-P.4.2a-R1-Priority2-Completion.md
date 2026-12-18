@@ -1,6 +1,6 @@
 # WE-M1.4-P.4.2a-R1 Priority 2 — Navigation architecture closure: completion record
 
-**Revision:** 1.1
+**Revision:** 1.2 (1.1 carried the R1-FINAL record itself; 1.2 adds only the Linux CI run 149 evidence for the final-correction documentation head)
 **Date:** 2026-12-18
 **Authority:** Project Lead / Architect (implementation only — this record does **not** claim architectural acceptance)
 **Directive:** `Docs/v2/milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16), plus the **R1-FINAL final-correction directive** (three outstanding acceptance findings, authorized without a document path)
@@ -21,8 +21,9 @@
 | Baseline CI | run 140 (`49964455804`), successful |
 | Code, test and tooling head | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` — the launch-profile correction to both verification runners, which is the head Linux CI run 142 is green on |
 | Documentation head | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` — the commit carrying this record and the reconciled contracts; its own CI run 141 failed on the tooling defect §13.1 explains |
-| Final-correction code and test head | `2215b3bce5c4547d8704a5634c480c8bf6b9adf4` — the **R1-FINAL** implementation commit: the three outstanding acceptance findings in `browser/src/navigation.ts` and `browser/src/selection.ts` with their 7 unit regressions |
-| Repository head at delivery | the final-correction documentation and CI-evidence commit that carries this row. The last commit changing code, tests or tooling is `2215b3bce5c4547d8704a5634c480c8bf6b9adf4`; the Priority 2 documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31`, `4bc6eec` and `dfcd50d`, all pushed to `origin/master` on branch `master` |
+| Final-correction code and test head | `2215b3bce5c4547d8704a5634c480c8bf6b9adf4` — the **R1-FINAL** implementation commit: the three outstanding acceptance findings in `browser/src/navigation.ts` and `browser/src/selection.ts` with their 7 unit regressions, green on Linux CI run **148** |
+| Final-correction documentation head | `d5986e71c363a86cc294b7a066ad179d814a0cfd` — the commit carrying this record at revision 1.1 and the reconciled contracts, green on Linux CI run **149 (`50379910041`)** |
+| Repository head at delivery | the record-only commit that appends the run 149 evidence above. The last commit changing code, tests or tooling is `2215b3bce5c4547d8704a5634c480c8bf6b9adf4`; the Priority 2 documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31`, `4bc6eec`, `dfcd50d` and `d5986e7`, all pushed to `origin/master` on branch `master` |
 
 Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
 
@@ -46,6 +47,7 @@ Intermediate commits, in implementation-stage order (each carries the `Co-author
 | — | `4bc6eec` | the completed CI evidence table and head identities |
 | — | `dfcd50d` | run 146 recorded, with the CI wording labelled by head content rather than by which head is current |
 | R1-FINAL | `2215b3b` | the three outstanding acceptance findings: Home/End boundary direction, geometry performed-work accounting, and line-break character evidence in native readback, with 7 unit regressions |
+| R1-FINAL | `d5986e7` | this record at revision 1.1 and the reconciled documentation set, green on Linux CI run 149 |
 
 WP0 produced one **material difference from the original architectural review**, recorded in §14 rather than silently absorbed. The review's F-P42a-03 wording ("generation checks can prevent reuse of obsolete geometry without releasing the obsolete objects") understated the situation: `releaseGeometry()` existed in `browser/src/navigation.ts` and was **never called from any lifecycle path**. The mechanism was present and entirely unwired, so the correction is wiring plus an inspectable retained-state accessor rather than new release logic.
 
@@ -344,7 +346,7 @@ The navigation-only invariants of directive §9.3 — canonical serialized docum
 | 10 | Full Firefox Playground attempt | **189 passed, 13 failed** — see §11.2 |
 | 11 | Served-artifact identity verification | the bytes served by the owned host are identical to the on-disk published artifacts by SHA-256, checked before any browser work |
 | 12 | Default-production isolation verification | **executed and green in this workspace** — `npm run test:production-isolation` publishes with the default tooling setting, confirms the browser layer, Playground and verification harness are neither published nor served, confirms `/js/engine/index.mjs` is served unchanged at **389 556 bytes `ab2cf4e5…57c2d`**, and starts the published app in `Production` on its own port (§14.1 records why this was previously blocked) |
-| 13 | Linux CI on the delivered commit | **runs 142 through 148 all green**, run 148 on the **R1-FINAL** implementation head `2215b3b` — see §13 |
+| 13 | Linux CI on the delivered commit | **runs 142 through 149 all green**, run 148 on the **R1-FINAL** implementation head `2215b3b` and run 149 on the **R1-FINAL** documentation head `d5986e7` — see §13 |
 
 ### 11.2 Firefox coverage, stated honestly
 
@@ -412,6 +414,7 @@ Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `
 | 146 | `50251225565` | `4bc6eec5165ffbb33d253a8ed0f2506ff79282fb` | **success** — documentation and evidence head, first attempt, 07:48:50 → 07:58:30 |
 | 147 | `50254335234` | `dfcd50d06254d44f68ba76d96e48c7a2ae2e3426` | **success** — the Priority 2 delivery head, first attempt, 08:10:24 → 08:20:11 |
 | 148 | `50376949250` | `2215b3bce5c4547d8704a5634c480c8bf6b9adf4` | **success** — the **R1-FINAL** implementation head, first attempt, 19:58:34 → 20:08:04, `engine` job 13/13 steps and `host` job 15/15 steps |
+| 149 | `50379910041` | `d5986e71c363a86cc294b7a066ad179d814a0cfd` | **success** — the **R1-FINAL** documentation head, first attempt, 20:16:31 → 20:26:28, `engine` job 12/12 substantive steps (diagnostics upload skipped) and `host` job 15/15 steps |
 
 ### 13.1 What run 141 exposed, and the correction
 
@@ -455,7 +458,7 @@ This is verification-infrastructure scope (TD-71), not product scope: no browser
 
 **Line-ending note on the CI figures.** The runner's checkout is LF, so the verification harness there measures **14 202** chars / `a380dd9f…`, against the **14 568** / `d96ca5ed…` of this workspace's CRLF working copy recorded in §12. The two are the same content modulo line endings; each run compares the served bytes with its own checkout, and both comparisons pass.
 
-**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142 through 148 are all green on the first attempt, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
+**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142 through 149 are all green on the first attempt, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
 
 **Run 148, the R1-FINAL implementation head, as observed.** `engine` job (`155418357751`), 19:58:37 → 20:00:04, **success**: strict type check, engine build, fixture provenance, Vitest **112 test files / 2 780 tests passed** (33.5 s), Chromium install, Playwright smoke **4 passed**, and live Blazor interop **9 passed (5.9 s)** against a runner-owned host on **5198** live after **19 s**, with the served engine asset digest-verified at **389 556** chars `ab2cf4e5…57c2d` and the served verification harness identical to the asset on disk. `host` job (`155419266434`), 20:00:09 → 20:08:04, **success**: restore, development-tooling build and publish, **.NET tests** built from current source, **Playground browser integration tests 202 passed (6.1 m)** against a runner-owned host on **5197** with the host this run started confirmed stopped, and **Default-production isolation** — `dotnet publish WebEditor/WebEditor.csproj -o dist-production-isolation` with the default tooling setting, `wwwroot/js/browser/index.mjs`, `wwwroot/js/playground/index.mjs` and `wwwroot/js/engine-interop/verification.mjs` all **not published**, the engine asset published unchanged at **389 556 bytes `ab2cf4e5…57c2d`**, and the published app in `Production` at `http://localhost:5291` answering **404** for `/playground`, `/engine-interop` and all three artifacts while serving `/js/engine/index.mjs` at **200**.
 
@@ -601,7 +604,7 @@ The seven new cases were run against the revision 1.0 sources with the two sourc
 
 The protected Priority 1 baseline was re-run after the corrections: all **14** unit cases and all **9** real-browser cases pass on Chromium and on Firefox, the browser boundary tolerance was not widened, and the exact shorter-line endpoint assertions remain exact. The three-line §9.1 sequence reproduces identically.
 
-**Linux CI at this head.** Run **148 (`50376949250`)** on the implementation head **`2215b3bce5c4547d8704a5634c480c8bf6b9adf4`** is **success on the first attempt** — `engine` job with Vitest **112 files / 2 780 tests**, smoke **4 passed** and live Blazor interop **9 passed**; `host` job with the .NET tests built from current source, the **Playground browser integration tests 202 passed** and **Default-production isolation** green with the engine asset published unchanged at **389 556 bytes `ab2cf4e5…57c2d`**. The preceding Priority 2 head `dfcd50d` is green on run **147 (`50254335234`)**. See §13.
+**Linux CI at this head.** Run **148 (`50376949250`)** on the implementation head **`2215b3bce5c4547d8704a5634c480c8bf6b9adf4`** is **success on the first attempt** — `engine` job with Vitest **112 files / 2 780 tests**, smoke **4 passed** and live Blazor interop **9 passed**; `host` job with the .NET tests built from current source, the **Playground browser integration tests 202 passed** and **Default-production isolation** green with the engine asset published unchanged at **389 556 bytes `ab2cf4e5…57c2d`**. The preceding Priority 2 head `dfcd50d` is green on run **147 (`50254335234`)**, and the documentation head **`d5986e71c363a86cc294b7a066ad179d814a0cfd`** — which carries this section — is green on run **149 (`50379910041`)**, 20:16:31 → 20:26:28, with the same gate set: strict type check, fixture provenance, Vitest **112 files / 2 780 tests**, smoke **4 passed**, live Blazor interop **9 passed**, the .NET tests, the **Playground browser integration tests** and **Default-production isolation**. See §13.
 
 ---
 
