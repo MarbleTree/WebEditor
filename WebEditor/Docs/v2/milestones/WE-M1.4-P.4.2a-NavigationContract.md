@@ -335,7 +335,7 @@ Pre-existing codes reused for navigation refusals: `selectionStale`, `outsidePro
 
 **Not claimed:** macOS or Linux interactive behaviour; Safari; Microsoft Edge (not installed in the verification environment); locale-independent segmentation; complete bidirectional or vertical-writing-mode navigation. Directive §14.4's "do not claim cross-browser compatibility solely from Chromium automation" is honoured by running the suite on Firefox as well and by stating the difference in caret geometry that Firefox exposed.
 
-**Recorded, not absorbed:** the **full** Firefox Playground suite is **not** green — 190 passed / 12 failed, being the identical inherited `editing.spec.ts` set recorded in `WE-M1.4-P-VerificationPlan.md` §21.4 plus one `layout.spec.ts` case that flipped between two runs of the same tree. **A green navigation subset is not a green full Firefox suite.** See `WE-M1.4-P.4.2a-R1-Priority2-Completion.md` §11.2.
+**Recorded, not absorbed:** the **full** Firefox Playground suite is **not** green — **188 passed / 14 failed**, being the identical inherited `editing.spec.ts` set recorded in `WE-M1.4-P-VerificationPlan.md` §21.4, two `layout.spec.ts` cases whose membership changes between runs of the same tree, and one served-artifact fingerprint case caused by the delivery workspace's un-rebuildable host. **A green navigation subset is not a green full Firefox suite.** See `WE-M1.4-P.4.2a-R1-Priority2-Completion.md` §11.2.
 
 ## 17. Explicitly out of scope (directive §17)
 

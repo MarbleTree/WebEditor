@@ -19,9 +19,9 @@
 |---|---|
 | Baseline head | `0200a3f9c0ffde18e907ab641586db5b6f3c3247` |
 | Baseline CI | run 140 (`49964455804`), successful |
-| Code, test and tooling head | `4adcf1dcab1d9b2119a0236ca21b4d22890c5ad4` |
-| Delivery head | the documentation commit that carries this record and the reconciled contracts (see §1.1) |
-| Branch | `master`, pushed to `origin/master` |
+| Code, test and tooling head | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` — the launch-profile correction to both verification runners, which is the head Linux CI run 142 is green on |
+| Documentation head | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` — the commit carrying this record and the reconciled contracts; its own CI run 141 failed on the tooling defect §13.1 explains |
+| Repository head at delivery | `cd5754a13f0fac0d9e671498b4c83d37600acaf6`, pushed to `origin/master` on branch `master` |
 
 Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
 
@@ -36,6 +36,9 @@ Intermediate commits, in implementation-stage order (each carries the `Co-author
 | — | `b7fd6a8` | caret box for a childless element, and the R2 served-browser cases |
 | — | `eb15a45` | destination membership measured from the affinity's character (Firefox soft wrap) |
 | — | `4adcf1d` | the live Blazor interop run owns its verification host (TD-71) |
+| — | `fd22660` | `PLAYGROUND_PLAYWRIGHT_ARGS` pass-through, so narrowed runs keep host ownership |
+| — | `a11a4e8` | this completion record and the contract reconciliation |
+| — | `cd5754a` | `--no-launch-profile` in both verification runners, so the isolated verification ports actually bind (TD-71, §13.1) |
 
 WP0 produced one **material difference from the original architectural review**, recorded in §14 rather than silently absorbed. The review's F-P42a-03 wording ("generation checks can prevent reuse of obsolete geometry without releasing the obsolete objects") understated the situation: `releaseGeometry()` existed in `browser/src/navigation.ts` and was **never called from any lifecycle path**. The mechanism was present and entirely unwired, so the correction is wiring plus an inspectable retained-state accessor rather than new release logic.
 
@@ -315,8 +318,8 @@ The navigation-only invariants of directive §9.3 — canonical serialized docum
 | 9 | Firefox navigation suite | **58 passed**, 0 failed — measured as an 80-case `--grep navigation` run on Firefox in which **all 80 pass**, comprising the 58 `navigation.spec.ts` cases plus the 22 inherited selection and foundation cases the grep also selects |
 | 10 | Full Firefox Playground attempt | **188 passed, 14 failed** — see §11.2 |
 | 11 | Served-artifact identity verification | the bytes served by the owned host are identical to the on-disk published artifacts by SHA-256, checked before any browser work |
-| 12 | Default-production isolation verification | **could not be executed** — see §14.1 |
-| 13 | Linux CI on the delivered commit | see §13 |
+| 12 | Default-production isolation verification | **not executable in this workspace** — see §14.1 — but **executed and green on Linux CI run 142**, see §13.2 |
+| 13 | Linux CI on the delivered commit | **run 142 (`50228467738`) success** on the corrected delivery head `cd5754a13f0fac0d9e671498b4c83d37600acaf6`, see §13 |
 
 ### 11.2 Firefox coverage, stated honestly
 
@@ -344,6 +347,7 @@ Both browser verification runners now own the host they verify against:
 |---|---|---|
 | Explicit host ownership | ✔ spawns and stops only its own process | ✔ same |
 | Isolated verification port | **5197** (`PLAYGROUND_HOST_PORT`) | **5198** (`BLAZOR_HOST_PORT`) — previously the shared development port **5190** |
+| Launch profile suppressed | ✔ `dotnet run --no-launch-profile`, because `launchSettings.json`'s `applicationUrl` is otherwise handed to the app as `ASPNETCORE_URLS` and silently re-pins the host to **5190** | ✔ same |
 | Refusal of an occupied port | ✔ `portIsFree` probe, precise message, no borrowing, no termination | ✔ same |
 | Host death during startup | ✔ detected, reported as the exit code rather than a timeout | ✔ same |
 | Served-artifact identity | ✔ engine, browser layer and Playground artifacts digested against disk, blocking | ✔ engine asset and verification harness digested, harness check blocking |
@@ -365,13 +369,63 @@ The remaining limitation is in §14.2.
 | `wwwroot/js/playground/index.mjs` | **51 936** / `7bc5cb942b2acfb94b617bb8475baf5102933dcd2d1b177c289055c728f4528c` | **52 115** / `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a` | **+179 bytes** — authorized: two new report fields (`navigationLineGroupComparisons`, `navigationLineCacheMisses`) so the served page can show the work the corrected accounting measures |
 | `wwwroot/js/engine-interop/verification.mjs` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **14 568** / `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
 
-Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `browser/src/session.ts`, `browser/src/limits.ts`, `browser/src/codes.ts`, `playground/src/host.ts`, plus tests, the two verification runners and documentation. **No canonical engine source, no DJSON specification and no production v1 editor file was touched.** Default-production isolation and TD-67 closure are unchanged in mechanism — the development-only opt-in and the `Content Remove` list in `WebEditor/WebEditor.csproj` are untouched — but the isolation check itself could not be re-executed here (§14.1).
+Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `browser/src/session.ts`, `browser/src/limits.ts`, `browser/src/codes.ts`, `playground/src/host.ts`, plus tests, the two verification runners and documentation. **No canonical engine source, no DJSON specification and no production v1 editor file was touched.** Default-production isolation and TD-67 closure are unchanged in mechanism — the development-only opt-in and the `Content Remove` list in `WebEditor/WebEditor.csproj` are untouched — and the isolation check itself, which could not be re-executed in this workspace (§14.1), **is re-executed and green on Linux CI run 142** (§13.2).
 
 ---
 
 ## 13. Linux CI evidence
 
-*(filled in after the delivery push; see the CI section below)*
+**Workflow:** `WE-M1 toolchain verification` (`.github/workflows/we-m1-toolchain.yml`), `ubuntu-24.04`, both jobs in one run.
+
+| Run | Id | Head | Conclusion |
+|---|---|---|---|
+| 140 | `49964455804` | `0200a3f9c0ffde18e907ab641586db5b6f3c3247` | **success** — the inherited green signal this milestone was baselined on |
+| 141 | `50224034893` | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` | **failure** — the `engine` job's step 12 "Live Blazor host browser interop test" (04:22:28 → 04:27:30); the `host` job was skipped. Cause and correction below |
+| 142 | `50228467738` | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` | **success** — `engine` job 13/13 steps, `host` job 15/15 steps, first attempt, 04:57:11 → 05:06:41 |
+
+### 13.1 What run 141 exposed, and the correction
+
+Run 141 is a failure **this milestone introduced and must own**. The runner started a host, the host reported `Now listening on: http://localhost:5190`, and the runner probed its own isolated verification port `5198` for the whole 300 s and then reported a timeout.
+
+**Root cause:** `dotnet run` applies `WebEditor/Properties/launchSettings.json` by default, and that profile's `applicationUrl` is handed to the application as `ASPNETCORE_URLS`, **overriding** the value the runner set in the child environment. The isolated port TD-71 introduced was therefore never actually bound; the inherited runs passed only because they used **5190**, which is the launch profile's own port. Setting the environment variable was necessary but not sufficient — the profile had to be suppressed.
+
+**Correction (commit `cd5754a`):** both runners now pass `--no-launch-profile`, keep supplying `ASPNETCORE_ENVIRONMENT=Development` explicitly because the suppressed profile would have set it, and retain the addresses the host reports listening on so a host bound to an unexpected address is named in the failure instead of being waited out. The launch profile also carried `launchBrowser: true`, which a verification run should not want.
+
+This is verification-infrastructure scope (TD-71), not product scope: no browser-layer source changed by it, and the local Windows runs had been green throughout only because they used the `*_HOST_ASSEMBLY` escape hatch, which bypasses `dotnet run` and therefore the launch profile. **That is why the defect reached CI rather than being caught locally** — recorded here rather than absorbed.
+
+### 13.2 Run 142, step by step
+
+`engine` job (`154912562690`), 04:57:13 → 04:58:36, **success**:
+
+| Step | Observed result |
+|---|---|
+| TypeScript strict type check | success |
+| Editor engine build (publishes the Blazor asset) | success |
+| Verify upstream fixture provenance | success — `accept fixtures: 19`, `refuse fixtures: 34`, `provenance verified: every committed fixture matches its recorded upstream SHA-256`, conformance table **53 fixtures** |
+| Vitest unit tests | **112 test files, 2 773 tests passed** (29.88 s) |
+| Install Chromium for Playwright | success |
+| Playwright browser smoke tests | **4 passed** |
+| Live Blazor host browser interop test | **9 passed (5.2 s)** — host owned at `http://127.0.0.1:5198` started as `dotnet run --project WebEditor/WebEditor.csproj --property:WebEditorDevTooling=true --no-launch-profile`, live after **21 s**, engine asset served at **389 556** chars `ab2cf4e5…57c2d` reported identical to the bundle built this run, verification harness served identical to that checkout's own copy, host confirmed stopped |
+
+`host` job (`154913103555`), 04:58:38 → 05:06:41, **success**:
+
+| Step | Observed result |
+|---|---|
+| Restore, build with the development tooling, publish and verify the generated engine asset | success |
+| .NET tests (xUnit, bUnit, Blazor JS interop) | **`Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130`** (`net10.0`) — built from current source on the runner, so the local `--no-build` limitation (V-R2-02) is compensated here |
+| Playground browser integration tests | **202 tests, 202 passed (6.1 m)** — host owned at `http://127.0.0.1:5197` through the same `--no-launch-profile` command, live after 4 s, and all three served artifacts digest-identical to the artifacts that same job published: engine **389 556** `ab2cf4e5…57c2d`, browser layer **209 551** chars `621b6afc…82f9`, Playground **52 041** chars `07aee152…daa1a`; host confirmed stopped |
+| Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67) | **success** — `wwwroot/js/browser/index.mjs`, `wwwroot/js/playground/index.mjs` and `wwwroot/js/engine-interop/verification.mjs` are **not published**; the engine asset is published unchanged at **389 556 bytes `ab2cf4e5…57c2d`**; the published app in `Production` at `http://localhost:5291` answers 404 for `/playground`, `/engine-interop` and all three artifacts, and 200 for `/js/engine/index.mjs` |
+
+### 13.3 What that evidence supports
+
+- **Directive §9.4 item 12, default-production isolation, is executed and green** on run 142. **TD-67 therefore stays closed on re-executed evidence**, not on inheritance, and the acceptance criterion "production isolation remains verified" is met at CI level while §14.1 records that this workspace could not re-run it.
+- The **Chromium Playground suite is 202/202 green** on the runner, which confirms that the single local failure (E-R2-04) is caused by this workspace's un-rebuildable host and not by the delivered code.
+- The served-artifact identity gate (item 11) is green on both paths: locally through the escape hatch, and on CI against a host built from current source, where the assets are content-hashed.
+- The runner fix is **not** a widening of any bound, tolerance or allowance, and changes no product source.
+
+**Line-ending note on the CI figures.** The runner's checkout is LF, so the verification harness there measures **14 202** chars / `a380dd9f…`, against the **14 568** / `d96ca5ed…` of this workspace's CRLF working copy recorded in §12. The two are the same content modulo line endings; each run compares the served bytes with its own checkout, and both comparisons pass.
+
+**Not transcribed:** the run belonging to this documentation commit itself, following the P.4.1, P.4.1-R1 and P.4.2a precedent.
 
 ---
 
@@ -381,14 +435,14 @@ Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `
 
 | ID | Limitation | Effect on this milestone |
 |---|---|---|
-| **E-R2-01** | **The .NET host cannot be compiled in this workspace.** The only installed SDK is **11.0.101** while the project targets **`net10.0`**, and the build fails in the SDK's own generated intermediate files (`obj/*/net10.0/WebEditor.AssemblyInfo.cs`, `.NETCoreApp,Version=v10.0.AssemblyAttributes.cs`, `ValidatableTypeAttribute.cs`) with `CS0579 Duplicate … attribute` and `CS0101 … already contains a definition`. Deleting the stale intermediate does not change the outcome, and no 10.x SDK is installed. | `dotnet test` had to run with `--no-build` against the pre-built **130-passing** test assembly; `dotnet publish` could not run, so **directive §9.4 item 12, default-production isolation verification, was not re-executed here**. The isolation mechanism is untouched by this milestone, and the .NET suite's own isolation cases are inside the 130 that pass. This is recorded as an unexecuted gate, not as a passing one. |
+| **E-R2-01** | **The .NET host cannot be compiled in this workspace.** The only installed SDK is **11.0.101** while the project targets **`net10.0`**, and the build fails in the SDK's own generated intermediate files (`obj/*/net10.0/WebEditor.AssemblyInfo.cs`, `.NETCoreApp,Version=v10.0.AssemblyAttributes.cs`, `ValidatableTypeAttribute.cs`) with `CS0579 Duplicate … attribute` and `CS0101 … already contains a definition`. Deleting the stale intermediate does not change the outcome, and no 10.x SDK is installed. | `dotnet test` had to run with `--no-build` against the pre-built **130-passing** test assembly, and `dotnet publish` could not run, so **directive §9.4 item 12, default-production isolation verification, was not re-executed in this workspace**. That is recorded as an unexecuted gate **locally**, not as a passing one; the same gate **is executed and green on Linux CI run 142** (§13.2), where the host is built from current source. The isolation mechanism is untouched by this milestone, and the .NET suite's own isolation cases are inside the 130 that pass on both paths. |
 | **E-R2-02** | **A development host belonging to another session holds `WebEditor/bin/Debug`.** Per directive §8.3 ("Do not terminate unrelated user processes") it was left running. | Both runners were pointed at their own isolated ports (5197, 5198) and at the already-compiled assembly through the opt-in `PLAYGROUND_HOST_ASSEMBLY` / `BLAZOR_HOST_ASSEMBLY` escape hatch. The escape hatch changes only how the host process is produced: the run still owns the process it starts, binds its own port, refuses an occupied port, and digests the served JavaScript before any browser work. |
 | **E-R2-03** | **No macOS, Linux-interactive or Safari environment was executed.** | No claim is made for those platforms. Linux CI covers the toolchain gates, not interactive browser behaviour. |
 | **E-R2-04** | **The pre-compiled host's Razor markup emits unhashed asset URLs.** Because E-R2-01 and E-R2-02 prevent rebuilding it, ASP.NET reports `The static asset '/js/browser/index.mjs' was not found in the built time manifest`, so the page resolves plain `index.mjs` URLs rather than content-hashed ones. | The served-artifact fingerprint case `e2e/playground/playground.spec.ts:1821` fails locally and is the **only** Chromium Playground failure at this head. It is a host-build artifact, not a product defect: the same case passes on Linux CI, where the host is built from current source and the assets are fingerprinted. The served bytes themselves are still proven identical to disk by SHA-256 before any browser work, which is the check that matters for measurement validity. |
 
 ### 14.2 TD-71 — partially closed, retained with a precise remaining limitation
 
-TD-71's stated gap was that a Playground browser run "cannot detect a host build failure" and "decides the host started as soon as *something* answers at `PLAYGROUND_HOST_URL`". That gap is **closed**: both runners now probe port ownership, spawn and stop only their own process, detect a host that exited during startup, bind isolated verification ports, digest the served JavaScript against the artifacts on disk before any browser work, and confirm their own shutdown.
+TD-71's stated gap was that a Playground browser run "cannot detect a host build failure" and "decides the host started as soon as *something* answers at `PLAYGROUND_HOST_URL`". That gap is **closed**: both runners now probe port ownership, spawn and stop only their own process, detect a host that exited during startup, bind isolated verification ports, digest the served JavaScript against the artifacts on disk before any browser work, and confirm their own shutdown. Binding the isolated port required suppressing `launchSettings.json` — see §13.1, where the failure that suppression fixes is recorded — and the runners now also report the addresses a host says it is listening on, so a host bound to an unexpected address is named rather than waited out.
 
 **The remaining limitation, recorded rather than absorbed:** when the escape hatch is used, the run verifies against a host **compiled from source it did not build**. The runner reports this, still digests the served JavaScript, and still owns the process — but the Razor markup and the .NET host binary are not digested, so a host compiled from older C# can serve current JavaScript. Closing that half requires the ability to build the host, which E-R2-01 and E-R2-02 together prevent here. **TD-71 therefore stays open at 🟡 LOW** with its wording updated to that residual.
 
@@ -401,7 +455,7 @@ TD-71's stated gap was that a Playground browser run "cannot detect a host build
 
 ### 14.4 Register reconciliation
 
-See `WE-TECHNICAL-DEBT.md` §37: **no new debt item is opened**; **TD-71's wording is updated** to the residual above and it stays open at 🟡 LOW; **TD-70 remains open and unchanged**; **TD-67 remains closed** on its inherited evidence, with the re-execution blocked by E-R2-01 and disclosed rather than claimed.
+See `WE-TECHNICAL-DEBT.md` §37: **no new debt item is opened**; **TD-71's wording is updated** to the residual above and it stays open at 🟡 LOW; **TD-70 remains open and unchanged**; **TD-67 remains closed**, and at this head its gate is **re-executed and green on Linux CI run 142** (§13.2) even though it could not be re-executed in this workspace.
 
 ---
 
@@ -463,8 +517,8 @@ The implementing agent does **not** declare architectural acceptance. Against di
 | All mandatory regression tests pass | ✔ |
 | Canonical engine byte-identical | ✔ |
 | Existing ownership and integrity guarantees intact | ✔ |
-| Production isolation verified | ⚠ mechanism untouched, gate **not re-executed** (E-R2-01) |
-| Linux CI successful | see §13 |
+| Production isolation verified | ✔ **re-executed and green on Linux CI run 142**; not executable in this workspace (E-R2-01) |
+| Linux CI successful | ✔ run 142 (`50228467738`) on `cd5754a13f0fac0d9e671498b4c83d37600acaf6`, both jobs green — see §13 |
 | Remaining environment limitations disclosed | ✔ |
 
 **WE-M1.4-P.4.2a-R1 remains open until the Project Lead formally accepts the completed corrective milestone. No subsequent milestone is authorized by this directive.**
