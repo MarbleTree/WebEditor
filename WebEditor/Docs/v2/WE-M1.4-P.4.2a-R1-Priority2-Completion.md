@@ -322,7 +322,7 @@ The navigation-only invariants of directive §9.3 — canonical serialized docum
 | 10 | Full Firefox Playground attempt | **188 passed, 14 failed** — see §11.2 |
 | 11 | Served-artifact identity verification | the bytes served by the owned host are identical to the on-disk published artifacts by SHA-256, checked before any browser work |
 | 12 | Default-production isolation verification | **not executable in this workspace** — see §14.1 — but **executed and green on Linux CI run 142**, see §13.2 |
-| 13 | Linux CI on the delivered commit | **run 143 (`50240738653`) success** on the current repository head `74403029bc91caa25abe84de14d4f81855d324a2`, and run 142 (`50228467738`) success on the corrected tooling head `cd5754a13f0fac0d9e671498b4c83d37600acaf6` — see §13 |
+| 13 | Linux CI on the delivered commit | **runs 142 through 146 all green**, the last on the delivered head — see §13 |
 
 ### 11.2 Firefox coverage, stated honestly
 
@@ -385,9 +385,10 @@ Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `
 | 140 | `49964455804` | `0200a3f9c0ffde18e907ab641586db5b6f3c3247` | **success** — the inherited green signal this milestone was baselined on |
 | 141 | `50224034893` | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` | **failure** — the `engine` job's step 12 "Live Blazor host browser interop test" (04:22:28 → 04:27:30); the `host` job was skipped. Cause and correction below |
 | 142 | `50228467738` | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` | **success** — `engine` job 13/13 steps, `host` job 15/15 steps, first attempt, 04:57:11 → 05:06:41 |
-| 143 | `50240738653` | `74403029bc91caa25abe84de14d4f81855d324a2` | **success** — the head carrying this record and the reconciled contracts, green on the first attempt, 06:32:01 → 06:41:32 |
-| 144 | `50244305576` | `21a01fead220343ecd55dace9476c4ffca5d5696` | **success** — the current repository head, green on the first attempt, 06:58:55 → 07:08:10 |
-| 145 | `50247069055` | `c41ba318ebc76a2e6da67a41655b15f61335d05b` | **success** — the delivered head, green on the first attempt, 07:18:48 → 07:28:23 |
+| 143 | `50240738653` | `74403029bc91caa25abe84de14d4f81855d324a2` | **success** — the head carrying this record and the reconciled contracts, first attempt, 06:32:01 → 06:41:32 |
+| 144 | `50244305576` | `21a01fead220343ecd55dace9476c4ffca5d5696` | **success** — documentation and evidence head, first attempt, 06:58:55 → 07:08:10 |
+| 145 | `50247069055` | `c41ba318ebc76a2e6da67a41655b15f61335d05b` | **success** — documentation and evidence head, first attempt, 07:18:48 → 07:28:23 |
+| 146 | `50251225565` | `4bc6eec5165ffbb33d253a8ed0f2506ff79282fb` | **success** — documentation and evidence head, first attempt, 07:48:50 → 07:58:30 |
 
 ### 13.1 What run 141 exposed, and the correction
 
@@ -431,7 +432,7 @@ This is verification-infrastructure scope (TD-71), not product scope: no browser
 
 **Line-ending note on the CI figures.** The runner's checkout is LF, so the verification harness there measures **14 202** chars / `a380dd9f…`, against the **14 568** / `d96ca5ed…` of this workspace's CRLF working copy recorded in §12. The two are the same content modulo line endings; each run compares the served bytes with its own checkout, and both comparisons pass.
 
-**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142, 143, 144 and 145 are all green, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
+**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142, 143, 144, 145 and 146 are all green on the first attempt, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
 
 ---
 
