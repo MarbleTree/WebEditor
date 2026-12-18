@@ -33,7 +33,7 @@ import type { EngineModule } from './engine';
 import type { BridgeBoundScale, BridgeCoordinate, BridgeRefusal } from './bridge';
 import type { PlaygroundCode } from './codes';
 import { INTENT_OWNER, keyIntentOf, NAVIGATION_GESTURE, navigationGestureOf } from './intents';
-import { NAVIGATION_STATUS } from './navigation';
+import { NAVIGATION_STATUS, LINE_EQUIVALENCE } from './navigation';
 import type { NavigationIntent, NavigationOutcome, VisualNavigator } from './navigation';
 
 /**
@@ -108,6 +108,10 @@ export interface SelectionCounters {
     nativeReadbacks: number;
     /** R1-04: writes whose readback did not confirm the intended selection, so nothing was published from them. */
     readbackMismatches: number;
+    /** R1-FINAL (F-P42a-05): read-back carets whose visual-line equivalence had to be decided from rendered geometry. */
+    readbackLineChecks: number;
+    /** R1-FINAL: geometry queries those visual-line decisions performed, charged against the navigation allowance. */
+    readbackGeometryQueries: number;
 }
 
 /** The bounded selection inspector record (WP6). Scalars and engine addresses only - never DOM nodes or snapshots. */
@@ -349,7 +353,26 @@ type NativePublication = {
     refusal: BridgeRefusal | null;
     steps: number;
     delegatedCalls: number;
+    /**
+     * R1-FINAL (F-P42a-05): the allowance a readback ran out of and the work it performed first, present only when an
+     * allowance closed. A refusal that carries a limit is a typed resource exhaustion, not a visual mismatch, and a
+     * host acting on it should look at the allowance rather than at the caret.
+     */
+    limit?: number | null;
+    counted?: number;
 };
+
+/**
+ * R1-FINAL (F-P42a-05): what the visual-line comparison decided about one read-back caret, and what it measured to
+ * decide it. `queries` is performed work only: a charge the geometry allowance declined is not counted.
+ */
+interface VisualCaretDecision {
+    equivalent: boolean;
+    /** Why the read-back caret was rejected, when it was. */
+    reason: string;
+    queries: number;
+    limit: number | null;
+}
 
 /**
  * F-P3-01: the result of the ownership gate an editing or keyboard intent must pass before an event is intercepted.
@@ -447,7 +470,7 @@ export class SelectionController {
         captures: 0, captureRefusals: 0, restores: 0, restoreRefusals: 0,
         navigations: 0, navigationRefusals: 0, navigationNoChanges: 0, recoveries: 0,
         ownershipRefusals: 0, unsupportedNavigation: 0,
-        nativeWrites: 0, nativeReadbacks: 0, readbackMismatches: 0,
+        nativeWrites: 0, nativeReadbacks: 0, readbackMismatches: 0, readbackLineChecks: 0, readbackGeometryQueries: 0,
     };
 
     /**
@@ -861,23 +884,62 @@ export class SelectionController {
      *
      * Two DOM boundaries can name one canonical position while sitting on opposite visual lines: at a soft wrap, the
      * boundary that ends the last run of the line above and the boundary that starts the first run of the line below
-     * both map to the same container and the same offset. Container-and-offset equivalence therefore accepts a caret the
-     * browser put on the other side of the break. When both spellings are text boundaries, each names the character its
-     * affinity points at, and different characters mean the break lies between them - a demonstrably different visual
-     * position, so the readback is refused. The same DOM boundary spelled with either affinity, and any boundary the
-     * browser spelled at an element edge, remain the accepted equivalence (§7.3): neither can be shown to be wrong from
-     * the DOM, and refusing them is what would break the accepted P.3 restoration contract.
+     * both map to the same container and the same offset, so container-and-offset equivalence accepts a caret the browser
+     * put on the other side of the break.
+     *
+     * The first correction to that compared the characters each boundary points at, and the review found the substitution
+     * unsound: different adjacent characters do not prove a line break exists. Two boundaries naming one canonical
+     * position arise both at a soft wrap, where they really are two visual lines, and at a formatting-run boundary inside
+     * one line, where the browser is free to normalise a caret from one run's end to the next run's start without the
+     * caret the user is looking at moving at all. Only rendered geometry can tell those apart, so the decision asks the
+     * navigation layer's own bounded probe rather than inventing a second coordinate model (directive §7.3).
+     *
+     * The accepted P.3 equivalence survives wherever the geometry cannot contradict it: the same DOM boundary spelled with
+     * either affinity, a pair naming one character, and a boundary the host gave no rendered box for. What is refused is a
+     * caret the geometry can *show* to be on another visual line, and a comparison the geometry allowance closed before
+     * it could charge - the latter as a typed resource exhaustion, with the allowance and the work performed in the
+     * diagnostic, never as a visual mismatch.
      */
-    private sameVisualCaret(proposed: BridgeCoordinate, read: BridgeCoordinate): boolean {
+    private sameVisualCaret(proposed: BridgeCoordinate, read: BridgeCoordinate): VisualCaretDecision {
         if (proposed.node === read.node && proposed.domOffset === read.domOffset) {
-            return true;
+            return { equivalent: true, reason: '', queries: 0, limit: null };
         }
         const intended = this.pointedCharacter(proposed);
         const established = this.pointedCharacter(read);
-        if (intended === null || established === null) {
-            return true;
+        if (intended !== null && established !== null
+            && intended.node === established.node && intended.index === established.index) {
+            // One character on the caret's pointed side at both boundaries: the same caret however the browser spelled
+            // it. This is identity of the character, not identity of a boundary, so it needs no measurement.
+            return { equivalent: true, reason: '', queries: 0, limit: null };
         }
-        return intended.node === established.node && intended.index === established.index;
+        if (this.navigator === null) {
+            // No navigator means no geometry to contradict the accepted equivalence with, and this layer does not build
+            // its own.
+            return { equivalent: true, reason: '', queries: 0, limit: null };
+        }
+        const line = this.navigator.caretLineEquivalence(
+            { node: proposed.node, offset: proposed.domOffset, affinity: proposed.affinity },
+            { node: read.node, offset: read.domOffset, affinity: read.affinity });
+        this.counters.readbackGeometryQueries += line.queries;
+        if (line.status === LINE_EQUIVALENCE.sameLine) {
+            this.counters.readbackLineChecks += 1;
+            return { equivalent: true, reason: '', queries: line.queries, limit: null };
+        }
+        if (line.status === LINE_EQUIVALENCE.differentLines) {
+            this.counters.readbackLineChecks += 1;
+            return { equivalent: false,
+                reason: 'the browser established the caret at the other side of a line break than the one intended',
+                queries: line.queries, limit: null };
+        }
+        if (line.status === LINE_EQUIVALENCE.budget) {
+            return { equivalent: false,
+                reason: 'the readback ran out of the maxNavigationGeometryQueries allowance before it could establish '
+                    + 'which visual line the browser placed the caret on',
+                queries: line.queries, limit: line.limit };
+        }
+        // `undecided`: the host rendered no box for one of the boundaries. Nothing is demonstrably wrong, and refusing
+        // here would reject the accepted P.3 restoration contract on a layout the browser did not report.
+        return { equivalent: true, reason: '', queries: line.queries, limit: null };
     }
 
     /**
@@ -905,10 +967,11 @@ export class SelectionController {
      * R1-FINAL (F-P42a-05) refines where that policy stops. Container and offset are the caret's identity *as the
      * bridge sees it*, and at a line break the bridge gives the two halves of one break the same identity: the caret
      * that ends the line above and the caret that starts the line below are one canonical position spelled at two
-     * DOM boundaries. When the browser established the other boundary from the one this layer wrote, and both are
-     * text boundaries naming opposite characters of that break, the caret it is showing is demonstrably on the other
-     * visual line, so the readback is refused (`sameVisualCaret`). A boundary the browser spelled at an element edge,
-     * or the same DOM boundary it was given with either affinity, is the accepted equivalence and still verifies.
+     * DOM boundaries. When the browser established the other boundary from the one this layer wrote, the readback is
+     * refused only if the rendered geometry can show the two carets on different visual lines (`sameVisualCaret`); a
+     * boundary pair the geometry places on one line, or gives no box for, is the accepted equivalence and still
+     * verifies. A boundary the browser spelled at an element edge is decided the same way, by measuring the caret it
+     * steps into rather than by assuming either answer.
      */
     private writeAndVerify(authority: { snapshotGeneration: number; projectionGeneration: number },
         proposed: CanonicalSelection, anchorDom: BridgeCoordinate, focusDom: BridgeCoordinate): NativePublication {
@@ -999,16 +1062,22 @@ export class SelectionController {
                 delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls,
                 reason: 'the browser established endpoints other than the intended selection' };
         }
-        // R1-FINAL: the same canonical position can be spelled at either half of a line break. The container and offset
-        // match, so this is the case the comparison above cannot see through: the browser put the caret on the other
-        // visual line. The reason says so, because a host acting on "other endpoints" would look in the wrong place.
-        if (!this.sameVisualCaret(anchorDom, readAnchor) || !this.sameVisualCaret(focusDom, readFocus)) {
+        // R1-FINAL: the same canonical position can be spelled at either half of a line break, and the comparison above
+        // cannot see through that. Whether the two spellings are one caret or two is a question about the rendered page,
+        // so it is answered by the navigation layer's bounded geometry probe rather than by the DOM alone. A refusal that
+        // carries a limit is the allowance closing, not a visual mismatch, and says so.
+        const anchorCaret = this.sameVisualCaret(anchorDom, readAnchor);
+        const focusCaret = anchorCaret.equivalent ? this.sameVisualCaret(focusDom, readFocus) : null;
+        const rejected = !anchorCaret.equivalent ? anchorCaret : focusCaret;
+        if (rejected !== null && !rejected.equivalent) {
             this.counters.readbackMismatches += 1;
             this.publicationStage = 'restore-failed';
             return { ok: false, stage: 'readback', refusal: null,
                 steps: readAnchor.steps + readFocus.steps,
                 delegatedCalls: readAnchor.delegatedCalls + readFocus.delegatedCalls,
-                reason: 'the browser established the caret at the other side of a line break than the one intended' };
+                reason: rejected.reason,
+                limit: rejected.limit,
+                counted: rejected.queries };
         }
 
         // Step 8 belongs to the caller: only now may the canonical selection be made authoritative.
@@ -1022,14 +1091,22 @@ export class SelectionController {
      * R1-04 (F-P42a-05) §7.4: the typed failure for a publication that never reached `published`.
      *
      * The code distinguishes the three cases a host can act on differently: nothing valid is left at all, the browser
-     * refused the write outright, or the write appeared to succeed and only the independent readback proves it did not. The
-     * stage is carried in the reason so a resolved candidate, a write and a readback remain distinguishable (§7.5), and the
-     * bridge's own bounds are carried through when a read-back endpoint was the thing that could not be mapped.
+     * refused the write outright, or the write appeared to succeed and only the independent readback proves it did not.
+     * R1-FINAL adds a fourth: the readback ran out of a resource allowance before it could decide whether the caret the
+     * browser established was the intended one, which is a typed resource refusal rather than a visual mismatch. The
+     * stage is carried in the reason so a resolved candidate, a write and a readback remain distinguishable (§7.5), and
+     * the bridge's own bounds are carried through when a read-back endpoint was the thing that could not be mapped.
      */
-    private failRestoration(operation: string, written: { stage: string; reason: string; refusal: BridgeRefusal | null; },
+    private failRestoration(operation: string, written: { stage: string; reason: string; refusal: BridgeRefusal | null;
+        limit?: number | null; counted?: number; },
         steps: number, calls: number, retained: boolean): InteractionOutcome {
-        const code: PlaygroundCode = retained
-            ? (written.stage === 'readback' ? 'selectionRestoreUnverified' : 'positionUnmappable')
+        // A limit that is not null can only come from an allowance that closed, so it outranks every other code: the
+        // resource that ran out is what a host can act on, and whether a valid selection survived is already carried in
+        // the reason.
+        const exhausted = written.refusal === null && (written.limit ?? null) !== null;
+        const code: PlaygroundCode = exhausted
+            ? 'navigationBudgetExceeded'
+            : retained ? (written.stage === 'readback' ? 'selectionRestoreUnverified' : 'positionUnmappable')
             : 'selectionStale';
         const refusal = written.refusal;
         this.last = {
@@ -1041,8 +1118,8 @@ export class SelectionController {
             operation,
             steps,
             delegatedCalls: calls,
-            limit: refusal === null ? null : refusal.limit,
-            counted: refusal === null ? null : refusal.counted,
+            limit: refusal === null ? (written.limit ?? null) : refusal.limit,
+            counted: refusal === null ? (exhausted ? (written.counted ?? 0) : null) : refusal.counted,
             lowerBound: refusal === null ? null : refusal.lowerBound,
             upperBound: refusal === null ? null : refusal.upperBound,
             boundScale: refusal === null ? null : refusal.boundScale,

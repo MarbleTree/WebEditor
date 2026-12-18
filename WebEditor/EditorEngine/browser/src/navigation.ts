@@ -163,6 +163,47 @@ export interface NavigationMetrics {
     lineCacheMisses: number;
 }
 
+/** A fresh counter line, used by `navigate()` and by the readback equivalence probe below. */
+function freshMetrics(): NavigationMetrics {
+    return {
+        geometryQueries: 0,
+        hitTests: 0,
+        candidates: 0,
+        lineSteps: 0,
+        blockSteps: 0,
+        bridgeConversions: 0,
+        delegatedCalls: 0,
+        textCharsInspected: 0,
+        segments: 0,
+        traversal: 0,
+        lineGroupComparisons: 0,
+        lineCacheHits: 0,
+        lineCacheMisses: 0,
+    };
+}
+
+/**
+ * R1-FINAL (F-P42a-05): what the visual-line equivalence probe could say about two caret boundaries.
+ *
+ * `sameLine` and `differentLines` are measured answers. `undecided` means the host gave no rendered box for one of
+ * the boundaries, which is not evidence of a difference; `budget` means the geometry allowance closed before the
+ * comparison could be charged, which is a typed resource exhaustion rather than a visual one.
+ */
+export const LINE_EQUIVALENCE = {
+    sameLine: 'same-line',
+    differentLines: 'different-lines',
+    undecided: 'undecided',
+    budget: 'budget',
+} as const;
+
+export interface LineEquivalence {
+    status: (typeof LINE_EQUIVALENCE)[keyof typeof LINE_EQUIVALENCE];
+    /** Geometry queries actually performed. A declined charge is never counted (R1-FINAL F-P42a-04). */
+    queries: number;
+    /** The allowance the probe ran out of, when it ran out of one. */
+    limit: number | null;
+}
+
 /** What one navigation decided: a status, one proven canonical position, and the resource line. */
 export interface NavigationOutcome {
     ok: boolean;
@@ -569,21 +610,7 @@ export class VisualNavigator {
      * back through the same bridge. Nothing in between is trusted as a coordinate.
      */
     navigate(intent: NavigationIntent, from: DocumentPosition): NavigationOutcome {
-        const metrics: NavigationMetrics = {
-            geometryQueries: 0,
-            hitTests: 0,
-            candidates: 0,
-            lineSteps: 0,
-            blockSteps: 0,
-            bridgeConversions: 0,
-            delegatedCalls: 0,
-            textCharsInspected: 0,
-            segments: 0,
-            traversal: 0,
-            lineGroupComparisons: 0,
-            lineCacheHits: 0,
-            lineCacheMisses: 0,
-        };
+        const metrics: NavigationMetrics = freshMetrics();
         this.geometryExhausted = false;
 
         const snapshot = this.context.snapshot();
@@ -826,6 +853,75 @@ export class VisualNavigator {
             }
         }
         return this.caretBox(caret.node, caret.domOffset, caret.affinity, metrics);
+    }
+
+    /**
+     * R1-FINAL (F-P42a-05): whether two caret boundaries sit on the same visual line.
+     *
+     * The selection layer needs this to decide whether a caret the browser established at a *different* DOM boundary
+     * from the one it asked for is the same caret in another legitimate DOM representation, or a caret on the other
+     * side of a line break. Character identity cannot answer that question: two boundaries that map to one canonical
+     * position differ both at a soft wrap, where they are genuinely two visual lines and must be refused, and at a
+     * formatting-run boundary inside one line, where they are the caret the user is looking at and must be accepted. Only
+     * the rendered geometry distinguishes them, and the directive asks for the existing bounded browser-local geometry
+     * rather than a second coordinate model.
+     *
+     * "Same visual line" is the same test this navigator uses to group a block's rendered rects into lines: the two
+     * caret boxes must overlap vertically within `GEOMETRY_TOLERANCE`. Measuring the two carets directly costs at most
+     * two geometry queries, so the answer does not grow with the number of lines in the paragraph, and each caret's
+     * own affinity picks the right one of the two boxes a collapsed range reports at a wrap.
+     *
+     * The probe is charged against the same `maxNavigationGeometryQueries` allowance navigation uses, before each
+     * measurement, and reports what it performed so the caller can publish an honest count when the allowance closed.
+     * A host that cannot report a caret box at all - a jsdom document, whose `Range` has no `getClientRects` - answers
+     * `undecided`, because the absence of a measurement is not evidence that two carets sit apart.
+     */
+    caretLineEquivalence(
+        a: { node: Node; offset: number; affinity: BridgeAffinity },
+        b: { node: Node; offset: number; affinity: BridgeAffinity },
+    ): LineEquivalence {
+        // The flag is per-operation everywhere else in this module; this probe is its own operation.
+        this.geometryExhausted = false;
+        const metrics = freshMetrics();
+        const first = this.probeCaretBox(a, metrics);
+        if (first === null) {
+            return this.geometryExhausted
+                ? { status: LINE_EQUIVALENCE.budget, queries: metrics.geometryQueries,
+                    limit: this.allowances.maxNavigationGeometryQueries }
+                : { status: LINE_EQUIVALENCE.undecided, queries: metrics.geometryQueries, limit: null };
+        }
+        const second = this.probeCaretBox(b, metrics);
+        if (second === null) {
+            return this.geometryExhausted
+                ? { status: LINE_EQUIVALENCE.budget, queries: metrics.geometryQueries,
+                    limit: this.allowances.maxNavigationGeometryQueries }
+                : { status: LINE_EQUIVALENCE.undecided, queries: metrics.geometryQueries, limit: null };
+        }
+        // The vertical-overlap test `lineBoxesOf` applies to two rendered rects that might belong to one line.
+        const sameLine = first.top < second.bottom - GEOMETRY_TOLERANCE
+            && first.bottom > second.top + GEOMETRY_TOLERANCE;
+        return {
+            status: sameLine ? LINE_EQUIVALENCE.sameLine : LINE_EQUIVALENCE.differentLines,
+            queries: metrics.geometryQueries,
+            limit: null,
+        };
+    }
+
+    /**
+     * One caret box, measured for the equivalence probe.
+     *
+     * `caretBox` itself is left alone: navigation treats a host that cannot answer a geometry question as a fault it must
+     * not paper over. The readback comparison has the opposite obligation - it may only reject a caret it can *show* to
+     * be elsewhere - so a missing or throwing caret API is reported here as no box, with any charge already made still
+     * counted as work performed.
+     */
+    private probeCaretBox(caret: { node: Node; offset: number; affinity: BridgeAffinity },
+        metrics: NavigationMetrics): CaretBox | null {
+        try {
+            return this.caretBox(caret.node, caret.offset, caret.affinity, metrics);
+        } catch {
+            return null;
+        }
     }
 
     /**

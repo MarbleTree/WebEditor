@@ -110,12 +110,12 @@ function containerOf(session: EditorSession, blockIndex: number): SnapshotAddres
  * selection listeners. The root has to be on the page: the bridge refuses coordinates in a projection that is not
  * connected, so a projection that was never painted is not the projection in force.
  */
-function stage(documentText: string): { session: EditorSession; container: HTMLElement } {
+function stage(documentText: string, allowances?: Record<string, number>): { session: EditorSession; container: HTMLElement } {
     const container = document.createElement('div');
     document.body.appendChild(container);
     staged.push(container);
 
-    const session = new EditorSession(ENGINE, null);
+    const session = new EditorSession(ENGINE, allowances ?? null);
     live.push(session);
     session.initialize();
     session.setProjectionPainter((root) => { paint(container, root); });
@@ -201,6 +201,71 @@ function withRejectedWrite(operation: () => InteractionOutcome): InteractionOutc
     }
 }
 
+/**
+ * R1-FINAL (F-P42a-05): a hand-authored caret-box model, installed only by the cases that ask whether two caret
+ * boundaries sit on the same visual line. The readback asks the navigation layer for the box of each caret, and jsdom
+ * reports none - its `Range` has no `getClientRects` at all - so without this the question could only ever come back
+ * unanswered. `cells` says which line each character of the fixture sits on, which is the only fact the paired cases
+ * below differ in. The query counter is independent of the production layer's, which is what lets a declined charge be
+ * shown not to have been performed.
+ */
+const CHAR_W = 10;
+const LINE_H = 20;
+let caretCells: Map<Text, { x: number; y: number }[]> | null = null;
+let measuredGeometry = 0;
+let originalRects: PropertyDescriptor | undefined;
+
+function rectOf(left: number, top: number, right: number, bottom: number): DOMRect {
+    return {
+        x: left, y: top, left, top, right, bottom,
+        width: right - left, height: bottom - top,
+    } as DOMRect;
+}
+
+function layOut(cells: Map<Text, { x: number; y: number }[]>): void {
+    caretCells = cells;
+    measuredGeometry = 0;
+    originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        value: function getClientRects(this: Range): DOMRect[] {
+            measuredGeometry += 1;
+            if (!this.collapsed || this.startContainer.nodeType !== 3 || caretCells === null) {
+                return [];
+            }
+            const placed = caretCells.get(this.startContainer as Text);
+            if (placed === undefined || placed.length === 0) {
+                return [];
+            }
+            const at = this.startOffset >= placed.length
+                ? { x: placed[placed.length - 1].x + CHAR_W, y: placed[placed.length - 1].y }
+                : placed[this.startOffset];
+            const rects: DOMRect[] = [rectOf(at.x, at.y, at.x, at.y + LINE_H)];
+            // A caret sitting on a soft wrap is two boxes in a real browser: the trailing edge of the line above and
+            // the leading edge of the line below. The model reports both, so the production layer's affinity-matched
+            // choice of one of them is observable rather than assumed.
+            if (this.startOffset > 0 && this.startOffset < placed.length
+                && placed[this.startOffset].y !== placed[this.startOffset - 1].y) {
+                const above = placed[this.startOffset - 1];
+                rects.unshift(rectOf(above.x + CHAR_W, above.y, above.x + CHAR_W, above.y + LINE_H));
+            }
+            return rects;
+        },
+    });
+}
+
+function removeLayout(): void {
+    caretCells = null;
+    if (originalRects !== undefined) {
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects);
+    } else {
+        // jsdom has no caret-box API to restore, and leaving the patch behind would silently give every later test in
+        // this file a layout it never asked for.
+        delete (Range.prototype as unknown as { getClientRects?: unknown }).getClientRects;
+    }
+    originalRects = undefined;
+}
+
 afterEach(() => {
     for (const session of live.splice(0)) {
         session.dispose();
@@ -210,6 +275,7 @@ afterEach(() => {
             container.remove();
         }
     }
+    removeLayout();
     native().removeAllRanges();
 });
 
@@ -953,9 +1019,10 @@ describe('WE-M1.4-P.2c WP1 projection integrity through interaction', () => {
         // P.4.2a adds one bounded scalar to the inventory: `navigationNoChanges`, the count of navigation keypresses that
         // reached a deterministic document-boundary no-change result (directive §6.3) instead of moving or refusing.
         // WE-M1.4-P.4.2a-R1 adds three more for the native publication path (F-P42a-05): `nativeWrites`, `nativeReadbacks`
-        // and `readbackMismatches`. All three are plain counters, so the property this test exists to protect - that
-        // repeated interaction retains nothing but scalars - is unchanged; only the pinned shape count moves 14 -> 17.
-        expect(Object.keys(counters).length).toBe(17);
+        // and `readbackMismatches`. R1-FINAL adds two more for the visual-line readback comparison: `readbackLineChecks`
+        // and `readbackGeometryQueries`. All five are plain counters, so the property this test exists to protect - that
+        // repeated interaction retains nothing but scalars - is unchanged; only the pinned shape count moves 14 -> 19.
+        expect(Object.keys(counters).length).toBe(19);
         expect(counters.ownershipRefusals).toBe(0);
         expect(counters.unsupportedNavigation).toBe(0);
         // Read-only interaction: the canonical bytes never moved.
@@ -1412,13 +1479,21 @@ describe('WE-M1.4-P.4.2a-R1 WP4: native selection restoration and publication (F
 
     // R1-FINAL (F-P42a-05) §7.3: where the equivalence policy stops. One canonical caret at a line break has two DOM
     // spellings, and the bridge gives both of them the same container and the same offset - so container-and-offset
-    // equivalence alone also accepts a caret the browser put on the *other* side of the break.
+    // equivalence alone also accepts a caret the browser put on the *other* side of the break. What decides the question
+    // is the rendered line each caret sits on, measured through the navigation layer's own bounded probe; the two cases
+    // below are the same fixture and the same DOM rewrite, differing only in the layout the host reports.
 
-    test('a caret the browser established on the other side of a break is refused by the readback', () => {
+    test('a caret the browser established on the other side of a wrap is refused by the readback', () => {
         const { session } = stage(ADJACENT);
         const root = session.projectedRoot()!;
-        const firstText = at(root, [0, 0, 0, 0]);
-        const secondText = at(root, [0, 0, 1, 0]);
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        const secondText = at(root, [0, 0, 1, 0]) as Text;
+        // The paragraph is modelled as wrapping between its two runs: "ab" ends the first line, "cd" starts the second.
+        layOut(new Map<Text, { x: number; y: number }[]>([
+            [firstText, [{ x: 0, y: 0 }, { x: CHAR_W, y: 0 }]],
+            [secondText, [{ x: 0, y: LINE_H }, { x: CHAR_W, y: LINE_H }]],
+        ]));
+
         native().setBaseAndExtent(firstText, 2, firstText, 2);
         const captured = session.selectionCapture();
         expect(captured.ok).toBe(true);
@@ -1427,10 +1502,9 @@ describe('WE-M1.4-P.4.2a-R1 WP4: native selection restoration and publication (F
         const before = untouched(session);
 
         // The caret this layer wrote ends the first run; the caret the browser is showing starts the second one. Both
-        // convert to `p1` at offset 2, so the endpoint comparison above passes - and in a wrapped paragraph those two
-        // spellings sit on different visual lines, which is a demonstrably different destination. Each boundary names
-        // the character its affinity points at, and the two characters differ, so the readback is refused and nothing
-        // is published.
+        // convert to `p1` at offset 2, so the endpoint comparison passes - and the host's own boxes say what the DOM
+        // cannot: the first caret is on the line above, the second on the line below. That is a demonstrably different
+        // destination, so the readback is refused and nothing is published.
         const refused = withShadowedWrite((sel, apply) => { apply(secondText, 0, secondText, 0); },
             () => session.selectionRestore());
 
@@ -1438,17 +1512,140 @@ describe('WE-M1.4-P.4.2a-R1 WP4: native selection restoration and publication (F
         expect(refused.diagnostic!.code).toBe('selectionStale');
         expect(refused.diagnostic!.reason).toContain('readback:');
         expect(refused.diagnostic!.reason).toContain('other side of a line break');
+        // A visual refusal carries no allowance: the limit stays null so a host can tell this apart from exhaustion.
+        expect(refused.diagnostic!.limit).toBe(null);
 
         const summary = session.selectionSummary();
         expect(summary.publicationStage).toBe('restore-failed');
         expect(summary.counters.nativeWrites).toBe(1);
         expect(summary.counters.nativeReadbacks).toBe(1);
         expect(summary.counters.readbackMismatches).toBe(1);
+        expect(summary.counters.readbackLineChecks).toBe(1);
+        // Two caret boxes and no more: the probe measures the two boundaries rather than enumerating the block's lines,
+        // so the cost of the decision does not grow with the paragraph. The layout model agrees that exactly two
+        // measurements were issued.
+        expect(summary.counters.readbackGeometryQueries).toBe(2);
+        expect(measuredGeometry).toBe(2);
         // The browser is no longer showing the retained caret, so nothing valid remains: the selection is cleared rather
         // than the unverified proposal being published, and the document is untouched.
         expect(summary.available).toBe(false);
         expect(session.currentSelection()).toBe(null);
         expect(untouched(session)).toEqual(before);
+        removeLayout();
+    });
+
+    test('the same caret spelled at a formatting-run boundary inside one line still verifies', () => {
+        const { session } = stage(ADJACENT);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        const secondText = at(root, [0, 0, 1, 0]) as Text;
+        // The same fixture and the same rewrite as the case above, laid out on one line: the two runs sit side by side
+        // and no break exists between them. Different adjacent characters prove nothing about lines, which is exactly
+        // what the first correction to this policy got wrong - a browser is free to normalise a caret from one run's
+        // end to the next run's start, and the caret the user is looking at has not moved.
+        layOut(new Map<Text, { x: number; y: number }[]>([
+            [firstText, [{ x: 0, y: 0 }, { x: CHAR_W, y: 0 }]],
+            [secondText, [{ x: 2 * CHAR_W, y: 0 }, { x: 3 * CHAR_W, y: 0 }]],
+        ]));
+
+        native().setBaseAndExtent(firstText, 2, firstText, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        const verified = withShadowedWrite((sel, apply) => { apply(secondText, 0, secondText, 0); },
+            () => session.selectionRestore());
+
+        expect(verified.ok).toBe(true);
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('published');
+        expect(summary.counters.readbackMismatches).toBe(0);
+        // Both endpoints of this collapsed caret are checked, so the decision is made twice and costs four boxes.
+        expect(summary.counters.readbackLineChecks).toBe(2);
+        expect(summary.counters.readbackGeometryQueries).toBe(4);
+        expect(measuredGeometry).toBe(4);
+        expect(summary.anchorOffset).toBe(2);
+        expect(summary.focusOffset).toBe(2);
+        // The published affinity stays the one the proposal carried: verification does not re-derive it.
+        expect(summary.anchorAffinity).toBe('upstream');
+        expect(native().anchorNode).toBe(secondText);
+        removeLayout();
+    });
+
+    test('a host that reports no caret box cannot be shown to be wrong, and the caret verifies', () => {
+        const { session } = stage(ADJACENT);
+        const root = session.projectedRoot()!;
+        const firstText = at(root, [0, 0, 0, 0]) as Text;
+        const secondText = at(root, [0, 0, 1, 0]) as Text;
+        native().setBaseAndExtent(firstText, 2, firstText, 2);
+        expect(session.selectionCapture().ok).toBe(true);
+
+        // No layout is installed: jsdom's `Range` has no caret-box API at all. The absence of a measurement is not
+        // evidence that two carets sit apart, and the accepted P.3 restoration contract does not depend on one, so the
+        // boundary the browser spelled at the next run still verifies.
+        const verified = withShadowedWrite((sel, apply) => { apply(secondText, 0, secondText, 0); },
+            () => session.selectionRestore());
+        expect(verified.ok).toBe(true);
+        const summary = session.selectionSummary();
+        expect(summary.publicationStage).toBe('published');
+        expect(summary.counters.readbackMismatches).toBe(0);
+        expect(summary.counters.readbackLineChecks).toBe(0);
+        removeLayout();
+    });
+
+    test('the visual-line probe passes at its exact allowance and closes on the first declined query', () => {
+        // The wrapped layout is authored by hand rather than derived, so the exact-limit half cannot drift when the
+        // measurement sequence changes: the same publication is replayed against the allowance it actually costs.
+        const wrapped = (session: EditorSession): { firstText: Text; secondText: Text } => {
+            const root = session.projectedRoot()!;
+            const firstText = at(root, [0, 0, 0, 0]) as Text;
+            const secondText = at(root, [0, 0, 1, 0]) as Text;
+            layOut(new Map<Text, { x: number; y: number }[]>([
+                [firstText, [{ x: 0, y: 0 }, { x: CHAR_W, y: 0 }]],
+                [secondText, [{ x: 0, y: LINE_H }, { x: CHAR_W, y: LINE_H }]],
+            ]));
+            native().setBaseAndExtent(firstText, 2, firstText, 2);
+            expect(session.selectionCapture().ok).toBe(true);
+            return { firstText, secondText };
+        };
+
+        // At the allowance: both boxes are charged and performed, and the answer is a visual one.
+        const atLimit = stage(ADJACENT, { maxNavigationGeometryQueries: 2 });
+        const atLimitCaret = wrapped(atLimit.session);
+        const decided = withShadowedWrite((sel, apply) => { apply(atLimitCaret.secondText, 0, atLimitCaret.secondText, 0); },
+            () => atLimit.session.selectionRestore());
+        expect(decided.ok).toBe(false);
+        expect(decided.diagnostic!.code).toBe('selectionStale');
+        expect(decided.diagnostic!.reason).toContain('other side of a line break');
+        expect(decided.diagnostic!.limit).toBe(null);
+        expect(atLimit.session.selectionSummary().counters.readbackGeometryQueries).toBe(2);
+        expect(measuredGeometry).toBe(2);
+        removeLayout();
+
+        // Immediately beyond: the second charge is declined, so the second measurement is never issued. The refusal
+        // names the allowance rather than the caret, and counts only the work that was performed.
+        const tight = stage(ADJACENT, { maxNavigationGeometryQueries: 1 });
+        const tightCaret = wrapped(tight.session);
+        const before = untouched(tight.session);
+        const exhausted = withShadowedWrite((sel, apply) => { apply(tightCaret.secondText, 0, tightCaret.secondText, 0); },
+            () => tight.session.selectionRestore());
+        expect(exhausted.ok).toBe(false);
+        expect(exhausted.diagnostic!.code).toBe('navigationBudgetExceeded');
+        expect(exhausted.diagnostic!.reason).toContain('maxNavigationGeometryQueries');
+        expect(exhausted.diagnostic!.limit).toBe(1);
+        expect(exhausted.diagnostic!.counted).toBe(1);
+        const summary = tight.session.selectionSummary();
+        expect(summary.publicationStage).toBe('restore-failed');
+        expect(summary.counters.readbackGeometryQueries).toBe(1);
+        // The layer's counter and the independent layout model agree on one measurement: a declined charge is not
+        // performed work, and it is not reported as a visual mismatch either.
+        expect(measuredGeometry).toBe(1);
+        expect(summary.counters.readbackLineChecks).toBe(0);
+        // No publication, no document change. The caret the browser is showing is not the retained one, so nothing
+        // independently valid survives the failed verification and the authoritative selection is cleared rather than
+        // the unverified proposal being published.
+        expect(tight.session.currentSelection()).toBe(null);
+        expect(summary.available).toBe(false);
+        expect(untouched(tight.session)).toEqual(before);
+        removeLayout();
     });
 
     test('an element-edge spelling and the same text boundary both still verify', () => {

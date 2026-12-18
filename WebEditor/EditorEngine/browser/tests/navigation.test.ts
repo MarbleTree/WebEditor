@@ -2054,7 +2054,8 @@ describe('P.4.2a WP9: bounded resource accounting and measured navigation worklo
         const header = [
             'workload', 'chars', 'key', 'status', 'geometryQueries', 'lineGroupComparisons', 'traversal', 'hitTests',
             'candidates', 'bridgeConversions', 'delegatedCalls', 'lineCacheHits', 'lineCacheMisses', 'nativeWrites',
-            'nativeReadbacks', 'readbackMismatches', 'allowGeometry', 'allowCandidates', 'allowTraversal',
+            'nativeReadbacks', 'readbackMismatches', 'readbackLineChecks', 'readbackGeometryQueries',
+            'allowGeometry', 'allowCandidates', 'allowTraversal',
             'allowGroup', 'resolutionMs', 'totalMs',
         ];
         rows.push(header.join('\t'));
@@ -2073,6 +2074,8 @@ describe('P.4.2a WP9: bounded resource accounting and measured navigation worklo
                 String(after.nativeWrites - before.nativeWrites),
                 String(after.nativeReadbacks - before.nativeReadbacks),
                 String(after.readbackMismatches - before.readbackMismatches),
+                String(after.readbackLineChecks - before.readbackLineChecks),
+                String(after.readbackGeometryQueries - before.readbackGeometryQueries),
                 String(DEFAULT_ALLOWANCES.maxNavigationGeometryQueries),
                 String(DEFAULT_ALLOWANCES.maxNavigationCandidates),
                 String(DEFAULT_ALLOWANCES.maxNavigationTraversal),
