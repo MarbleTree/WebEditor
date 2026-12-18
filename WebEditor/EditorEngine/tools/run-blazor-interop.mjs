@@ -26,7 +26,9 @@ const repoRoot = resolve(engineRoot, '..', '..');
 // TD-71: the verification host runs on its own port. 5190 is the port `WebEditor/Properties/launchSettings.json`
 // hands to a developer's own `dotnet run --profile http`, so a verification run that shared it could silently measure
 // against whatever that developer happened to have running. 5198 is reserved here for verification only, and can be
-// moved with BLAZOR_HOST_PORT when several runs must coexist.
+// moved with BLAZOR_HOST_PORT when several runs must coexist. Because that launch profile also *sets* ASPNETCORE_URLS
+// for the process it starts, the profile has to be suppressed (`--no-launch-profile`) for this run's own port to take
+// effect at all; see the spawn below.
 const HOST_PORT = Number(process.env.BLAZOR_HOST_PORT ?? 5198);
 const HOST_URL = process.env.BLAZOR_HOST_URL ?? `http://127.0.0.1:${HOST_PORT}`;
 const PAGE_URL = `${HOST_URL}/engine-interop`;
@@ -119,6 +121,24 @@ function spawnAndWait(command, args, options) {
     });
 }
 
+// Starts the host with its output echoed as it would be with `stdio: 'inherit'`, while retaining the addresses the host
+// says it is listening on. A host that bound a different address from this run's verification port is then named in the
+// failure rather than being reported as a timeout (TD-71: "Clear failure when the expected host cannot be established").
+function startHost(command, args, options) {
+    const child = spawn(command, args, options);
+    const listening = new Set();
+    const onChunk = (chunk) => {
+        const text = chunk.toString();
+        process.stdout.write(text);
+        for (const match of text.matchAll(/Now listening on:\s*(\S+)/gi)) {
+            listening.add(match[1]);
+        }
+    };
+    child.stdout.on('data', onChunk);
+    child.stderr.on('data', onChunk);
+    return { child, listening };
+}
+
 async function stopHost(pid) {
     if (process.platform === 'win32') {
         // dotnet run keeps the compiled app as a child process; kill the whole tree.
@@ -137,22 +157,26 @@ async function main() {
     }
 
     const hostArgs = HOST_ASSEMBLY === null
-        ? ['run', '--project', 'WebEditor/WebEditor.csproj', '--property:WebEditorDevTooling=true']
+        // `--no-launch-profile` is what makes the isolated port real: without it, `dotnet run` reads
+        // WebEditor/Properties/launchSettings.json, and that profile's applicationUrl is handed to the app as ASPNETCORE_URLS,
+        // overriding the value set below and pinning the host back to the shared development port 5190. The profile also
+        // sets ASPNETCORE_ENVIRONMENT, which is therefore supplied explicitly, and would try to open a browser.
+        ? ['run', '--project', 'WebEditor/WebEditor.csproj', '--property:WebEditorDevTooling=true', '--no-launch-profile']
         : [HOST_ASSEMBLY];
     // An assembly launched directly resolves its wwwroot from the working directory, so it is started from the host
     // project's own directory; `dotnet run` is started from the repository root as before.
     const hostCwd = HOST_ASSEMBLY === null ? repoRoot : join(repoRoot, 'WebEditor');
     console.log(`[blazor-interop] starting a host this run owns at ${HOST_URL}: dotnet ${hostArgs.join(' ')}`);
-    const host = spawn(
+    const host = startHost(
         'dotnet',
         // WE-M1.4-P.1 (WP1, Q-P04): the verification harness and the /engine-interop page are development-only and
         // excluded from a default host build, so the live interop run has to opt in explicitly.
         hostArgs,
         {
             cwd: hostCwd,
-            stdio: 'inherit',
-            // The `http` launch profile pins 5190, which is the shared development port. Binding through the environment
-            // keeps the run on its own port and keeps the ASPNETCORE_ENVIRONMENT value the profile would have set.
+            stdio: 'pipe',
+            // The launch profile is suppressed above, so binding through the environment keeps the run on its own port
+            // and keeps the ASPNETCORE_ENVIRONMENT value the profile would otherwise have set.
             env: {
                 ...process.env,
                 ASPNETCORE_URLS: HOST_URL,
@@ -162,13 +186,16 @@ async function main() {
     );
 
     try {
-        const hostStartSeconds = await waitForHost(PAGE_URL, host);
+        const hostStartSeconds = await waitForHost(PAGE_URL, host.child);
         if (hostStartSeconds === null) {
-            const died = host.exitCode !== null || host.signalCode !== null;
+            const died = host.child.exitCode !== null || host.child.signalCode !== null;
+            const bound = [...host.listening];
             console.error(`[blazor-interop] no host this run started answered at ${PAGE_URL}`
                 + (died
-                    ? `; the host process exited with code ${host.exitCode ?? 'null'} / signal ${host.signalCode ?? 'none'} during startup - its own output is above`
-                    : `; the host never reached the point of listening within ${Math.round(HOST_WAIT_MS / 1000)} s`));
+                    ? `; the host process exited with code ${host.child.exitCode ?? 'null'} / signal ${host.child.signalCode ?? 'none'} during startup - its own output is above`
+                    : bound.length === 0
+                        ? `; the host never reached the point of listening within ${Math.round(HOST_WAIT_MS / 1000)} s`
+                        : `; within ${Math.round(HOST_WAIT_MS / 1000)} s the host reported listening on ${bound.join(', ')}, which is not this run's verification port ${HOST_PORT} - something overrode the requested address`));
             return 1;
         }
 
@@ -232,15 +259,15 @@ async function main() {
         return code ?? 1;
     } finally {
         // Only the process this run started is ever stopped, and the shutdown is confirmed rather than assumed.
-        await stopHost(host.pid);
+        await stopHost(host.child.pid);
         for (let waited = 0; waited < 30; waited += 1) {
-            if (host.exitCode !== null || host.signalCode !== null) {
+            if (host.child.exitCode !== null || host.child.signalCode !== null) {
                 break;
             }
             await sleep(500);
         }
-        if (host.exitCode === null && host.signalCode === null) {
-            console.error(`[blazor-interop] the host this run started (pid ${host.pid}) is still running after shutdown was requested`);
+        if (host.child.exitCode === null && host.child.signalCode === null) {
+            console.error(`[blazor-interop] the host this run started (pid ${host.child.pid}) is still running after shutdown was requested`);
         } else {
             console.log('[blazor-interop] the host this run started has stopped');
         }
