@@ -21,7 +21,7 @@
 | Baseline CI | run 140 (`49964455804`), successful |
 | Code, test and tooling head | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` — the launch-profile correction to both verification runners, which is the head Linux CI run 142 is green on |
 | Documentation head | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` — the commit carrying this record and the reconciled contracts; its own CI run 141 failed on the tooling defect §13.1 explains |
-| Repository head at delivery | `cd5754a13f0fac0d9e671498b4c83d37600acaf6`, pushed to `origin/master` on branch `master` |
+| Repository head at delivery | the documentation and CI-evidence commit that carries this row. The last commit changing code, tests or tooling is `cd5754a13f0fac0d9e671498b4c83d37600acaf6`; the documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31` and this one, all pushed to `origin/master` on branch `master` |
 
 Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
 
@@ -39,6 +39,9 @@ Intermediate commits, in implementation-stage order (each carries the `Co-author
 | — | `fd22660` | `PLAYGROUND_PLAYWRIGHT_ARGS` pass-through, so narrowed runs keep host ownership |
 | — | `a11a4e8` | this completion record and the contract reconciliation |
 | — | `cd5754a` | `--no-launch-profile` in both verification runners, so the isolated verification ports actually bind (TD-71, §13.1) |
+| — | `7440302` | the Linux CI evidence for runs 141 and 142 |
+| — | `21a01fe` | the Linux CI evidence for run 143 |
+| — | `c41ba31` | the Linux CI evidence for run 144, the delivered head |
 
 WP0 produced one **material difference from the original architectural review**, recorded in §14 rather than silently absorbed. The review's F-P42a-03 wording ("generation checks can prevent reuse of obsolete geometry without releasing the obsolete objects") understated the situation: `releaseGeometry()` existed in `browser/src/navigation.ts` and was **never called from any lifecycle path**. The mechanism was present and entirely unwired, so the correction is wiring plus an inspectable retained-state accessor rather than new release logic.
 
@@ -384,6 +387,7 @@ Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `
 | 142 | `50228467738` | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` | **success** — `engine` job 13/13 steps, `host` job 15/15 steps, first attempt, 04:57:11 → 05:06:41 |
 | 143 | `50240738653` | `74403029bc91caa25abe84de14d4f81855d324a2` | **success** — the head carrying this record and the reconciled contracts, green on the first attempt, 06:32:01 → 06:41:32 |
 | 144 | `50244305576` | `21a01fead220343ecd55dace9476c4ffca5d5696` | **success** — the current repository head, green on the first attempt, 06:58:55 → 07:08:10 |
+| 145 | `50247069055` | `c41ba318ebc76a2e6da67a41655b15f61335d05b` | **success** — the delivered head, green on the first attempt, 07:18:48 → 07:28:23 |
 
 ### 13.1 What run 141 exposed, and the correction
 
@@ -427,7 +431,7 @@ This is verification-infrastructure scope (TD-71), not product scope: no browser
 
 **Line-ending note on the CI figures.** The runner's checkout is LF, so the verification harness there measures **14 202** chars / `a380dd9f…`, against the **14 568** / `d96ca5ed…` of this workspace's CRLF working copy recorded in §12. The two are the same content modulo line endings; each run compares the served bytes with its own checkout, and both comparisons pass.
 
-**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142, 143 and 144 are all green, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
+**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142, 143, 144 and 145 are all green, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
 
 ---
 
