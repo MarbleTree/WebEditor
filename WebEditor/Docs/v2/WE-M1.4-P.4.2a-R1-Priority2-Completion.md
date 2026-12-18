@@ -382,7 +382,8 @@ Source files changed: `browser/src/navigation.ts`, `browser/src/selection.ts`, `
 | 140 | `49964455804` | `0200a3f9c0ffde18e907ab641586db5b6f3c3247` | **success** — the inherited green signal this milestone was baselined on |
 | 141 | `50224034893` | `a11a4e831972a1f045deb6b3ec9a79dac4d5f620` | **failure** — the `engine` job's step 12 "Live Blazor host browser interop test" (04:22:28 → 04:27:30); the `host` job was skipped. Cause and correction below |
 | 142 | `50228467738` | `cd5754a13f0fac0d9e671498b4c83d37600acaf6` | **success** — `engine` job 13/13 steps, `host` job 15/15 steps, first attempt, 04:57:11 → 05:06:41 |
-| 143 | `50240738653` | `74403029bc91caa25abe84de14d4f81855d324a2` | **success** — the current repository head, carrying this record and the reconciled contracts, green on the first attempt, 06:32:01 → 06:41:32 |
+| 143 | `50240738653` | `74403029bc91caa25abe84de14d4f81855d324a2` | **success** — the head carrying this record and the reconciled contracts, green on the first attempt, 06:32:01 → 06:41:32 |
+| 144 | `50244305576` | `21a01fead220343ecd55dace9476c4ffca5d5696` | **success** — the current repository head, green on the first attempt, 06:58:55 → 07:08:10 |
 
 ### 13.1 What run 141 exposed, and the correction
 
@@ -426,7 +427,7 @@ This is verification-infrastructure scope (TD-71), not product scope: no browser
 
 **Line-ending note on the CI figures.** The runner's checkout is LF, so the verification harness there measures **14 202** chars / `a380dd9f…`, against the **14 568** / `d96ca5ed…` of this workspace's CRLF working copy recorded in §12. The two are the same content modulo line endings; each run compares the served bytes with its own checkout, and both comparisons pass.
 
-**Not transcribed:** the run belonging to the commit that adds this CI paragraph itself, following the P.4.1, P.4.1-R1 and P.4.2a precedent. **Run 143 is the current repository head's own run, so directive §9.4 item 13 is satisfied at the head that is delivered, not only at an intermediate one.**
+**Not transcribed:** the run belonging to the commit that adds this sentence. **Runs 142, 143 and 144 are all green, so directive §9.4 item 13 is satisfied at the delivered head and not only at an intermediate one**, following the P.4.1, P.4.1-R1 and P.4.2a precedent for the final evidence commit.
 
 ---
 
