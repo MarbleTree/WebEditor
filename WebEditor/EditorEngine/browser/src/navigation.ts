@@ -1109,12 +1109,12 @@ export class VisualNavigator {
      * "Validate destination membership independently of the original hit-test result").
      *
      * The structural test runs first because it costs nothing and rejects the neighbouring-block case without a
-     * measurement. The vertical test then uses the caret box the coordinate's own affinity selects, which is the accepted
-     * soft-wrap convention from §8.2: at a wrapped boundary one caret has two boxes and its affinity says which line it
-     * belongs to. When that spelling falls outside the target line, the other spelling of the *same* DOM boundary is
-     * offered - the bridge already accepts both, they carry one logical offset, and choosing between them is the existing
-     * disambiguation rather than a new equivalence rule. A genuinely different visual position has a different DOM
-     * boundary, so it is not admitted by this step.
+     * measurement. The vertical test then asks which visual line the caret *begins*, measured through the character its
+     * own affinity points at rather than through the caret's own box (see `ownerBoxOf`), because that is the half of the
+     * accepted soft-wrap convention from §8.2 every browser can evidence. When that spelling falls outside the target
+     * line, the other spelling of the *same* DOM boundary is offered - the bridge already accepts both, they carry one
+     * logical offset, and choosing between them is the existing disambiguation rather than a new equivalence rule. A
+     * genuinely different visual position has a different DOM boundary, so it is not admitted by this step.
      */
     private acceptDestination(found: BridgeCoordinate, line: LineBox, block: HTMLElement,
         metrics: NavigationMetrics): { coordinate: BridgeCoordinate | null; exhausted: boolean;
@@ -1122,7 +1122,7 @@ export class VisualNavigator {
         if (this.flowBlockOf(found.node) !== block) {
             return { coordinate: null, exhausted: false, limit: null };
         }
-        const box = this.caretBox(found.node, found.domOffset, found.affinity, metrics);
+        const box = this.ownerBoxOf(found.node, found.domOffset, found.affinity, metrics);
         if (box === null) {
             return { coordinate: null,
                 exhausted: metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries,
@@ -1146,7 +1146,7 @@ export class VisualNavigator {
             || alternate.coordinate.domOffset !== found.domOffset) {
             return { coordinate: null, exhausted: false, limit: null };
         }
-        const alternateBox = this.caretBox(alternate.coordinate.node, alternate.coordinate.domOffset,
+        const alternateBox = this.ownerBoxOf(alternate.coordinate.node, alternate.coordinate.domOffset,
             alternate.coordinate.affinity, metrics);
         if (alternateBox === null) {
             return { coordinate: null,
@@ -1158,6 +1158,64 @@ export class VisualNavigator {
             return { coordinate: null, exhausted: false, limit: null };
         }
         return { coordinate: alternate.coordinate, exhausted: false, limit: null };
+    }
+
+    /**
+     * The box of the visual line a caret begins, as opposed to the box the browser drew the caret in.
+     *
+     * A caret is the edge between two characters, and the accepted convention (§8.2) is that an upstream caret follows
+     * the previous character and belongs to that character's line while a downstream caret precedes the next one and
+     * belongs to that character's line. Measuring the character the caret's affinity points at reads the same convention
+     * off the character rather than off the caret, and the two agree wherever the browser publishes both spellings of a
+     * wrapped boundary. They do not agree where it publishes only one: Firefox draws the caret at a soft wrap on the line
+     * above whatever its affinity is, so a caret box alone cannot say which line that caret begins - and reading the caret
+     * box alone is what let the caret at the *end* of one line be accepted as a destination for that line when it is really
+     * the start of the line below it. Where there is no character in the direction the affinity points - the paragraph's
+     * own edge, or a caret anchored on an element - the caret's own box is the only evidence there is, and `caretBox` is
+     * used unchanged.
+     *
+     * This costs one geometry query for a text-anchored caret, the same one the caret's own box already paid.
+     */
+    private ownerBoxOf(node: Node, domOffset: number, affinity: BridgeAffinity,
+        metrics: NavigationMetrics): CaretBox | null {
+        const document = node.ownerDocument;
+        if (document === null) {
+            return null;
+        }
+        if (node.nodeType === 3) {
+            const length = (node as Text).data.length;
+            const from = affinity === AFFINITY.upstream ? domOffset - 1 : domOffset;
+            const to = affinity === AFFINITY.upstream ? domOffset : domOffset + 1;
+            if (from >= 0 && to <= length) {
+                const range = document.createRange();
+                try {
+                    range.setStart(node, from);
+                    range.setEnd(node, to);
+                } catch {
+                    return this.caretBox(node, domOffset, affinity, metrics);
+                }
+                metrics.geometryQueries += 1;
+                if (metrics.geometryQueries > this.allowances.maxNavigationGeometryQueries) {
+                    return null;
+                }
+                const rects = range.getClientRects();
+                let chosen: CaretBox | null = null;
+                for (let index = 0; index < rects.length; index += 1) {
+                    const rect = rects[index];
+                    if (rect.height <= 0) {
+                        continue;
+                    }
+                    // A character the browser itself splits across more than one box is read the way the caret's own box
+                    // is read: the affinity decides which of the boxes it belongs to.
+                    if (chosen === null
+                        || (affinity === AFFINITY.upstream ? rect.top < chosen.top : rect.top > chosen.top)) {
+                        chosen = { left: rect.left, top: rect.top, bottom: rect.bottom };
+                    }
+                }
+                return chosen;
+            }
+        }
+        return this.caretBox(node, domOffset, affinity, metrics);
     }
 
     /** Whether a caret box's own vertical centre falls inside one visual line's band. */

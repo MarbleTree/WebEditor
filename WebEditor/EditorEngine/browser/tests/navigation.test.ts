@@ -291,7 +291,13 @@ function installLayout(root: HTMLElement): void {
                 return [];
             }
             const rects: DOMRect[] = [];
-            for (const text of textDescendants(this.commonAncestorContainer)) {
+            // A range whose endpoints sit inside one text node has that text node as its common ancestor, and a real
+            // browser still reports the covered characters' box. The model has to answer that too, because the production
+            // layer measures a caret's neighbouring character exactly this way.
+            const sources = this.commonAncestorContainer.nodeType === 3
+                ? [this.commonAncestorContainer as Text]
+                : textDescendants(this.commonAncestorContainer);
+            for (const text of sources) {
                 const placed = cells.get(text);
                 if (placed === undefined || placed.length === 0) {
                     continue;
@@ -2534,6 +2540,35 @@ function withoutCaretBoxes<T>(operation: () => T): T {
     }
 }
 
+/**
+ * Make a collapsed caret range report only the box belonging to the line above.
+ *
+ * The model above reports a caret at a soft wrap twice, which is what Chromium does. Firefox publishes one rect and it
+ * is the earlier line's, whatever the caret's canonical affinity is, so the production layer's membership proof cannot
+ * rely on the caret's own box alone. This is the second half of the §8.2 convention's evidence, and the layer has to be
+ * correct under both spellings.
+ */
+function oneRectCarets<T>(operation: () => T): T {
+    const descriptor = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+    if (descriptor === undefined || typeof descriptor.value !== 'function') {
+        throw new Error('the layout model must have installed the rect model first');
+    }
+    const model = descriptor.value as (this: Range) => DOMRect[];
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        value: function getClientRects(this: Range): DOMRect[] {
+            const rects = model.call(this);
+            // The model puts the line-above spelling first, so keeping only that rect is the Firefox shape.
+            return this.collapsed && rects.length > 1 ? [rects[0]] : rects;
+        },
+    });
+    try {
+        return operation();
+    } finally {
+        Object.defineProperty(Range.prototype, 'getClientRects', descriptor);
+    }
+}
+
 describe('WE-M1.4-P.4.2a-R1 WP1: visual destination validation (F-P42a-01)', () => {
     test('a bridge-valid hit test returning the wrong visual line is never adopted', () => {
         const { session } = stage(WRAPPED, true);
@@ -2729,6 +2764,37 @@ describe('WE-M1.4-P.4.2a-R1 WP1: visual destination validation (F-P42a-01)', () 
         const off = navigation(session, 'ArrowDown', false);
         expect(off!.status).toBe('moved');
         expect(off!.destinationOffset).toBe(5);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a browser that measures a wrapped caret only on the line above still gets the line below', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 0); // line 0's start, x=0
+
+        // Down asks for line 1. Its first caret is the wrapped boundary at offset 30, and this browser draws that caret
+        // on line 0. Proving membership from the caret's own box would reject the correct answer, then accept the caret
+        // at line 1's end - offset 60, which is really line 2's start - because that one is drawn on line 1. The character
+        // the caret's affinity points at is what says which line the caret begins.
+        const report = oneRectCarets(() => navigation(session, 'ArrowDown', false));
+        expect(report!.status).toBe('moved');
+        expect(report!.destinationOffset).toBe(30);
+        expect(caret(session).focusOffset).toBe(30);
+        expect(transactionInvocations).toBe(0);
+    });
+
+    test('a wrapped boundary caret is not adopted as the line above it under the downstream spelling', () => {
+        const { session } = stage(WRAPPED, true);
+        const text = at(session.projectedRoot()!, [0, 0, 0, 0]) as Text;
+        caretAt(session, text, 5); // inside line 0
+
+        // End targets line 0's right edge, and the browser answers with offset 30 drawn on line 0. Offset 30's downstream
+        // spelling belongs to line 1, so that spelling is refused; the same DOM boundary's upstream spelling, which does
+        // belong to line 0, is what gets published - and the affinity it carries is the evidence of which half was taken.
+        const report = oneRectCarets(() => navigation(session, 'End', false));
+        expect(report!.status).toBe('moved');
+        expect(report!.destinationOffset).toBe(30);
+        expect(report!.destinationAffinity).toBe('upstream');
         expect(transactionInvocations).toBe(0);
     });
 });
