@@ -201,9 +201,15 @@ async function main() {
             console.log(`[playground] /${assetPath} served (${served.body.length} chars), sha256 ${diskDigest} — identical to the artifact on disk`);
         }
 
+        // The Playwright arguments this run passes through. `npm run test:playground` runs the whole suite on the
+        // configured default browser; PLAYGROUND_PLAYWRIGHT_ARGS lets a caller narrow that run — `--browser firefox`,
+        // or `--grep navigation` for the navigation subset — while still getting the host ownership, the port refusal,
+        // the served-artifact proof and the confirmed shutdown this entry point provides. It is a verification-only
+        // convenience: it cannot make the run borrow a host, and it is reported so the recorded command is visible.
+        const playwrightArgs = (process.env.PLAYGROUND_PLAYWRIGHT_ARGS ?? '').trim();
         const code = await spawnAndWait(
             process.execPath,
-            [PLAYWRIGHT_CLI, 'test', '--config', CONFIG],
+            [PLAYWRIGHT_CLI, 'test', '--config', CONFIG, ...(playwrightArgs === '' ? [] : playwrightArgs.split(/\s+/))],
             {
                 cwd: engineRoot,
                 stdio: 'inherit',
