@@ -3,6 +3,11 @@
 // Starts the Blazor host (the same app the .NET tests exercise), waits until it answers,
 // runs the Playwright spec in e2e/blazor against it, then stops the host.
 //
+// WE-M1.4-P.4.2a-R1 (TD-71): the run now owns the host it verifies against. It uses an isolated verification port
+// rather than the shared development port, refuses to proceed if anything is already listening there instead of
+// borrowing or terminating it, notices a host that died during startup rather than waiting out the whole timeout, and
+// shuts down only the process tree it started.
+//
 // Usage: npm run test:blazor
 import process from 'node:process';
 import { spawn } from 'node:child_process';
@@ -12,17 +17,29 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:net';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const engineRoot = resolve(here, '..');
 const repoRoot = resolve(engineRoot, '..', '..');
 
-const HOST_URL = process.env.BLAZOR_HOST_URL ?? 'http://localhost:5190';
+// TD-71: the verification host runs on its own port. 5190 is the port `WebEditor/Properties/launchSettings.json`
+// hands to a developer's own `dotnet run --profile http`, so a verification run that shared it could silently measure
+// against whatever that developer happened to have running. 5198 is reserved here for verification only, and can be
+// moved with BLAZOR_HOST_PORT when several runs must coexist.
+const HOST_PORT = Number(process.env.BLAZOR_HOST_PORT ?? 5198);
+const HOST_URL = process.env.BLAZOR_HOST_URL ?? `http://127.0.0.1:${HOST_PORT}`;
 const PAGE_URL = `${HOST_URL}/engine-interop`;
 // `dotnet run` restores and compiles the whole Blazor host before it starts listening, which on a
 // fresh CI container takes well over a minute. The wait is therefore five minutes by default and
 // can be overridden with BLAZOR_HOST_WAIT_MS.
 const HOST_WAIT_MS = Number(process.env.BLAZOR_HOST_WAIT_MS ?? 300_000);
+// TD-71 escape hatch, opt-in and reported: when this workspace cannot rebuild the host because another session's
+// development host holds the build output, BLAZOR_HOST_ASSEMBLY names an already-compiled assembly to run instead of
+// `dotnet run`. This changes only how the host process is produced - the run still owns the process it starts, still
+// binds its own port, still refuses an occupied port, and still proves below that the host serves the assets this run
+// published. It does not let the run borrow a host it did not start.
+const HOST_ASSEMBLY = process.env.BLAZOR_HOST_ASSEMBLY ?? null;
 const PLAYWRIGHT_CLI = join(engineRoot, 'node_modules', 'playwright', 'cli.js');
 const CONFIG = join(engineRoot, 'playwright.blazor.config.ts');
 
@@ -62,12 +79,32 @@ function get(url) {
     });
 }
 
+/**
+ * True when nothing is listening on `host:port`. Answering that question is what lets this run decline to share an
+ * occupied port - the safe alternative to terminating someone else's host (TD-71: "Do not terminate unrelated user
+ * processes") is to refuse to borrow it.
+ */
+async function portIsFree(host, port) {
+    return await new Promise((done) => {
+        const probe = createServer();
+        probe.once('error', () => done(false));
+        probe.listen({ host, port }, () => {
+            probe.close(() => done(true));
+        });
+    });
+}
+
 // Returns the number of whole seconds the host took to start answering, or null if it never did.
-async function waitForHost(url) {
+async function waitForHost(url, child) {
     const startedAt = Date.now();
     while (Date.now() - startedAt < HOST_WAIT_MS) {
         if (await probe(url)) {
             return Math.round((Date.now() - startedAt) / 1000);
+        }
+        // TD-71: a host that exited during startup would otherwise be waited out in full, and the failure would name
+        // a timeout rather than the build error that already ended the process.
+        if (child.exitCode !== null || child.signalCode !== null) {
+            return null;
         }
         await sleep(1000);
     }
@@ -92,23 +129,50 @@ async function stopHost(pid) {
 }
 
 async function main() {
-    console.log(`[blazor-interop] starting host: dotnet run --profile http with WebEditorDevTooling=true (${HOST_URL})`);
+    // TD-71: own the port or decline. An occupied verification port is reported precisely and left alone.
+    if (!await portIsFree('127.0.0.1', HOST_PORT)) {
+        console.error('[blazor-interop] port ' + HOST_PORT + ' is already in use; this run will not verify against, or '
+            + 'terminate, a host it did not start. Choose another port with BLAZOR_HOST_PORT.');
+        return 1;
+    }
+
+    const hostArgs = HOST_ASSEMBLY === null
+        ? ['run', '--project', 'WebEditor/WebEditor.csproj', '--property:WebEditorDevTooling=true']
+        : [HOST_ASSEMBLY];
+    // An assembly launched directly resolves its wwwroot from the working directory, so it is started from the host
+    // project's own directory; `dotnet run` is started from the repository root as before.
+    const hostCwd = HOST_ASSEMBLY === null ? repoRoot : join(repoRoot, 'WebEditor');
+    console.log(`[blazor-interop] starting a host this run owns at ${HOST_URL}: dotnet ${hostArgs.join(' ')}`);
     const host = spawn(
         'dotnet',
         // WE-M1.4-P.1 (WP1, Q-P04): the verification harness and the /engine-interop page are development-only and
         // excluded from a default host build, so the live interop run has to opt in explicitly.
-        ['run', '--project', 'WebEditor/WebEditor.csproj', '--profile', 'http', '--property:WebEditorDevTooling=true'],
-        { cwd: repoRoot, stdio: 'inherit' },
+        hostArgs,
+        {
+            cwd: hostCwd,
+            stdio: 'inherit',
+            // The `http` launch profile pins 5190, which is the shared development port. Binding through the environment
+            // keeps the run on its own port and keeps the ASPNETCORE_ENVIRONMENT value the profile would have set.
+            env: {
+                ...process.env,
+                ASPNETCORE_URLS: HOST_URL,
+                ASPNETCORE_ENVIRONMENT: 'Development',
+            },
+        },
     );
 
     try {
-        const hostStartSeconds = await waitForHost(PAGE_URL);
+        const hostStartSeconds = await waitForHost(PAGE_URL, host);
         if (hostStartSeconds === null) {
-            console.error(`[blazor-interop] the Blazor host never answered at ${PAGE_URL} within ${Math.round(HOST_WAIT_MS / 1000)} s; the host build (its own output above) never reached the point of listening`);
+            const died = host.exitCode !== null || host.signalCode !== null;
+            console.error(`[blazor-interop] no host this run started answered at ${PAGE_URL}`
+                + (died
+                    ? `; the host process exited with code ${host.exitCode ?? 'null'} / signal ${host.signalCode ?? 'none'} during startup - its own output is above`
+                    : `; the host never reached the point of listening within ${Math.round(HOST_WAIT_MS / 1000)} s`));
             return 1;
         }
 
-        console.log(`[blazor-interop] host is live after ${hostStartSeconds} s; running Playwright spec against ${PAGE_URL}`);
+        console.log(`[blazor-interop] the host this run started is live after ${hostStartSeconds} s; running Playwright spec against ${PAGE_URL}`);
 
         // The Blazor static asset root is compiled into the .NET app, so the published bundle must already
         // be on disk when `dotnet run` compiles it. Checking before any browser work turns a missing or
@@ -167,7 +231,19 @@ async function main() {
 
         return code ?? 1;
     } finally {
+        // Only the process this run started is ever stopped, and the shutdown is confirmed rather than assumed.
         await stopHost(host.pid);
+        for (let waited = 0; waited < 30; waited += 1) {
+            if (host.exitCode !== null || host.signalCode !== null) {
+                break;
+            }
+            await sleep(500);
+        }
+        if (host.exitCode === null && host.signalCode === null) {
+            console.error(`[blazor-interop] the host this run started (pid ${host.pid}) is still running after shutdown was requested`);
+        } else {
+            console.log('[blazor-interop] the host this run started has stopped');
+        }
     }
 }
 
