@@ -1,6 +1,6 @@
 # WebEditor v2 migration log
 
-Revision: 1.66 | Date: 2026-12-18 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively — 1.62 only appends the architectural acceptance entry, 1.63 only appends the WE-M1.4-P.4.2b IME and composition input entry, 1.64 amends that entry with the Playground command-envelope determinism correction and its Linux CI evidence, 1.65 transcribes the green CI run at the corrected head, and 1.66 appends the WE-M1.4-P.4.2b-R1 IME functional correction and architectural closure entry)
+Revision: 1.67 | Date: 2026-12-19 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively — 1.63 only appends the WE-M1.4-P.4.2b IME and composition input entry, 1.64 amends that entry with the Playground command-envelope determinism correction and its Linux CI evidence, 1.65 transcribes the green CI run at the corrected head, 1.66 appends the WE-M1.4-P.4.2b-R1 IME functional correction and architectural closure entry, and 1.67 transcribes the green CI run at the R1 delivered head)
 
 ## Initial planning entry
 Architecture package prepared; no implementation or repository verification performed in this entry. WE-M0 awaits owner authorization. Approved contract revision and baseline commit: pending discovery (resolved by the WE-M0 entry below: no approved revision exists; baseline commit `499488f9de65c04aba8a9bebae4e6628741199f9`).

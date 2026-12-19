@@ -394,6 +394,19 @@ succeeded.** Product-owner usability acceptance is pending.
 
 ## 18. Linux CI evidence
 
-*Filled in after the push, in the CI-evidence commit that follows this record (the established pattern for this milestone):
-the run identities for the implementation head and for the documentation head, with the inherited run 156 (`50469193588`) as
-the comparison baseline.*
+**Both commits were pushed in one push (`0210d71..8cd6abe`), so GitHub created a single run, at the delivered documentation head. That run builds and verifies the implementation source, so it is the CI evidence for both heads.**
+
+| Head | Commit | Run | Engine job | Host job | Result |
+|---|---|---|---|---|---|
+| Implementation | `0563a9f34be8538f05c6d40f89af9f294d714002` | no separate run (same push) | — | — | covered by run 157 below |
+| Delivered (documentation) | `8cd6abe292e32af68e65f184d622a09c21b147f1` | **157 (`50537218647`)** | `155936723303` | `155937163277` | **green, both jobs, attempt 1** |
+
+**Run 157 timeline.** Started `2026-12-19T20:41:03Z`; the engine job completed `20:42:29Z` and the host job completed `20:50:36Z`, both `ubuntu-24.04`, both `success`, no re-run and no attempt 2.
+
+**Engine job steps, all `success`:** strict TypeScript type check; editor engine build; upstream fixture provenance; **Vitest unit tests — `Tests 2842 passed`, `Test Files 113 passed`**; Chromium install; **Playwright browser smoke tests — `4 passed`**; **live Blazor host browser interop — `9 passed`**. The interop step logged the served engine asset as **389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` — identical to the bundle built this run**, which is the CI-side confirmation that the canonical engine is unchanged.
+
+**Host job steps, all `success`:** engine bundle published into the Blazor asset root; development-only browser and Playground artifacts published; .NET restore, host build with development tooling, publish, **.NET tests**, Chromium install, step 14 **"Playground browser integration tests" — `208 passed (6.3m)`**, and step 15 **"Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)" — `success`**, which **ran rather than being skipped**. The isolation step logged `the engine asset is published unchanged: 389556 bytes sha256 ab2cf4e5…`, then `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` each **not served (HTTP 404)** while `/js/engine/index.mjs` **is served (HTTP 200)**, closing with `the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the accepted engine asset`.
+
+**Comparison baseline.** Inherited run **156 (`50469193588`)** at the P.4.2b delivery head `0210d713c797fd50320466d6aaf3270321dab5a0` was green with **2 807** unit tests and **204** Playground cases. Run 157 is green with **2 842** unit tests and **208** Playground cases: **+35 unit tests and +4 browser cases, no inherited case removed**, and the same engine asset identity on both runs.
+
+**What CI does and does not establish here.** CI establishes the deterministic layers: typecheck, unit and .NET suites, fixture provenance, engine smoke and live interop tests, the Chromium Playground suite, and production isolation. It does **not** exercise a real operating-system Korean IME, and it does not run the Firefox suite. **Product-owner native IME usability acceptance remains the §13 procedure's to satisfy, and architectural acceptance remains the Project Lead's to grant.**
