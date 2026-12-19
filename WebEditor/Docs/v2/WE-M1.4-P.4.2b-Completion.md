@@ -478,6 +478,7 @@ the accepted baseline was preserved and no PL guidance was requested.
 |---|---|---|
 | 153 (`50420269514`) | `9212353ea426c64042385f069d699b54839b62ca` | the directive's inherited CI baseline, **green** |
 | 154 (`50457626106`) | `6baf3c3da293e422129d26af49d2be699c652859` | **engine job `155689646142` success**, **host job `155690116117` failure** |
+| 155 (`50466460588`) | `093fa3533ade7886c3af645ea059e54820300c96` | **green** — engine job `155717607959` and host job `155718136630` both success |
 
 Run 154 carries both delivered heads, so one run covers the implementation and the documentation. The engine job is green end
 end — strict type check, engine build, fixture provenance, **2 807** unit tests, Chromium install, engine smoke tests and live
@@ -506,6 +507,8 @@ count stays **204**, and no product file changed. The full account is verificati
 
 **Re-executed evidence at the corrected head:** `layout.spec.ts` alone **19 passed** in five consecutive runs; the full Chromium
 Playground suite **204 passed, 0 failed** in six consecutive runs; the full Firefox suite **193 passed / 11 failed**, the identical
-inherited `editing.spec.ts` set, with no `layout.spec.ts` failure on Firefox; strict type check exit **0**. **The run belonging
-to the commit that carries this correction is not transcribed**, following the §18.6, §19.6, §22.6 and §22.8 precedent: it is
-confirmed green when it concludes and recorded against the next head if it is not.
+inherited `editing.spec.ts` set, with no `layout.spec.ts` failure on Firefox; strict type check exit **0**. **Linux CI run
+155 (`50466460588`) at the corrected head is green**: the engine job (`155717607959`) and the host job (`155718136630`) both
+succeed, step 14 "Playground browser integration tests" completes **success** in 6 m 16 s, and step 15 default-production
+isolation runs rather than being skipped. **The run belonging to the commit that transcribes this stands where the §18.6,
+§19.6, §22.6 and §22.8 precedent leaves it.**
