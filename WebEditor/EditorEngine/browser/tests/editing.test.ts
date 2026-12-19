@@ -145,6 +145,39 @@ class Rig implements EditingContext {
     record(code: PlaygroundCode): void {
         this.codes.push(code);
     }
+
+    // WE-M1.4-P.4.2b: the composition seams. `holdsComposition` stands in for the session's single-slot record, so a
+    // second `beginComposition` answers the way the real session answers it - false - and the rig can report how often
+    // that happened.
+    holdsComposition = false;
+    readonly compositionIds: number[] = [];
+    compositionEnds = 0;
+    compositionBeginRefusals = 0;
+    compositionContext = false;
+    textUnits = 1024;
+
+    beginComposition(id: number): boolean {
+        if (this.holdsComposition) {
+            this.compositionBeginRefusals += 1;
+            return false;
+        }
+        this.holdsComposition = true;
+        this.compositionIds.push(id);
+        return true;
+    }
+
+    endComposition(): void {
+        this.holdsComposition = false;
+        this.compositionEnds += 1;
+    }
+
+    compositionTextUnits(): number {
+        return this.textUnits;
+    }
+
+    setCompositionContext(active: boolean): void {
+        this.compositionContext = active;
+    }
 }
 
 /**

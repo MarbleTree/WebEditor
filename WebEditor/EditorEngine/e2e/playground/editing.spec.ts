@@ -1728,36 +1728,179 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
     });
 
     // ---------------------------------------------------------------------- 10.2 case 27
-    test('composition and native history are refused without adopting anything', async ({ page }) => {
+    // WE-M1.4-P.4.2b supersedes the inherited form of this case, which asserted that every valid composition is refused.
+    // That behaviour is exactly what this milestone exists to replace, and directive §9 requires the supersession to be
+    // explicit while preserving the safety guarantees the refusal carried. They are preserved below as positive
+    // assertions rather than dropped: an event this layer cannot serve is still cancelled and its projection recovered
+    // rather than trusted, nothing composed reaches the document except through one canonical transaction, and the
+    // projection is never read back as an authority. Native history is untouched by this milestone and stays refused.
+    test('a composition this layer cannot serve is refused, and native history stays refused', async ({ page }) => {
         await openDocument(page, singleParagraph('abc'));
         await enableEditing(page);
         const before = JSON.stringify(await exportedDocument(page));
 
         // Composition events cannot be produced by ordinary interaction with a headless browser, so they are dispatched
-        // directly; every other case in this file comes from a real pointer or a real key (directive 9.1).
+        // directly; every other case in this file comes from a real pointer or a real key (directive 9.1). Only
+        // `compositionstart` is cancelable under the Composition Events specification, and it is the one this layer
+        // cancels: declining to serve a composition means not letting the browser write into a projection this editor
+        // owns and will not account for. The inherited case marked all three cancelable, which is not what a browser
+        // sends; the shape here is the spec shape.
+        //
+        // The first sequence belongs to a node outside this projection. The directive requires a foreign control to leave
+        // the active editor's composition lifecycle alone, so this layer does not touch those events at all - the page
+        // behaves exactly as it would with no editor on it - and no composition session is opened.
+        const foreign = await page.evaluate(() => {
+            const target = document.getElementById('we-playground-stage')!;
+            return {
+                start: target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true })),
+                update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true })),
+                end: target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true })),
+            };
+        });
+        expect(foreign).toEqual({ start: true, update: true, end: true });
+
+        let editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionStarts: 0, compositionCommits: 0, dispatched: 0, compositionRefusals: 0,
+        });
+
+        // The second sequence is a composition this layer cannot serve: the target is inside this projection, but the
+        // caret is outside it, so there is no validated canonical selection to commit into. The P.3 guarantee is kept
+        // in full - the cancelable event is cancelled and the projection is recovered from the accepted snapshot rather
+        // than trusted. Cancelling `compositionstart` also ends the browser's own composition, so a real browser stops
+        // sending the two later events; they are dispatched anyway, and the recovery has already retired the node they
+        // name, which is the ownership boundary declining them rather than the composition counters.
         const refused = await page.evaluate(() => {
             const target = document.querySelector('#we-playground-stage div.we-flow')!;
             return {
                 start: target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true })),
-                update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true, cancelable: true })),
-                end: target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true, cancelable: true })),
+                update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true })),
+                end: target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true })),
             };
         });
-        expect(refused).toEqual({ start: false, update: false, end: false });
+        expect(refused).toEqual({ start: false, update: true, end: true });
+
+        editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        // No composition session was opened and no canonical transaction stands behind any of it.
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionRefusals: 1, ownershipRefusals: 1, dispatched: 0, compositionStarts: 0, compositionCommits: 0,
+        });
 
         // Native undo through the beforeinput path, and through the keyboard shortcut.
         expect(await page.evaluate(() => {
             const target = document.querySelector('#we-playground-stage div.we-flow')!;
-            return target.dispatchEvent(new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true }));
+            return target.dispatchEvent(new InputEvent('beforeinput', {
+                inputType: 'historyUndo', bubbles: true, cancelable: true,
+            }));
         })).toBe(false);
         await page.keyboard.press('Control+z');
 
-        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
-        expect(editing).toMatchObject({ compositionRefusals: 3, dispatched: 0 });
+        editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
         expect(editing.historyRefusals).toBeGreaterThanOrEqual(2);
         // Nothing composed and nothing undone reached the document, and the projection was recovered rather than read.
         expect(JSON.stringify(await exportedDocument(page))).toBe(before);
         expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('abc');
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27a (WE-M1.4-P.4.2b)
+    test('a composition over a caret commits exactly one insertion', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+
+        // Chromium's order: `compositionstart`, composing updates, the terminal non-composing `insertCompositionText`
+        // input, then `compositionend`. The events are synthetic - headless Chromium cannot be made to run an operating-
+        // system IME - and they are not offered as evidence of native IME support. That evidence is the manual acceptance
+        // procedure in the completion report, which a person carries out with a real Korean keyboard.
+        const served = await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            const composing = (type: string, data: string, isComposing: boolean) => {
+                const event = new InputEvent(type, {
+                    inputType: 'insertCompositionText', data, bubbles: true, cancelable: true,
+                });
+                Object.defineProperty(event, 'isComposing', { value: isComposing });
+                return target.dispatchEvent(event);
+            };
+            return {
+                start: target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true })),
+                update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true })),
+                progress: composing('beforeinput', '\uAC03', true),
+                terminal: composing('input', '\uAC03', false),
+                end: target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true })),
+            };
+        });
+        // Nothing in the sequence is cancelled: the browser has to be allowed to render the composing text, because that
+        // is what positions the operating system's candidate window. The integrity cost of that is paid at termination,
+        // by re-projecting the accepted snapshot before the commit rather than by exempting the region from the check.
+        expect(served).toEqual({ start: true, update: true, progress: true, terminal: true, end: true });
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionStarts: 1, compositionUpdates: 2, compositionCommits: 1, dispatched: 1,
+            // Exactly one canonical transaction for the whole sequence, whichever of the two terminal events arrives
+            // first. In a real browser the follow-on event names a node the pre-commit recovery has already retired,
+            // so the ownership boundary is what declines it; the bounded terminal record is what declines it when the
+            // node survives, which is the path the unit-level duplicate case exercises.
+            compositionEventsSuppressed: 0,
+            lastGesture: 'insertText', lastCommand: 'insertText', lastStatus: 'applied',
+        });
+
+        // Exactly one canonical transaction, and the composed character landed where the caret was.
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03bc']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27b (WE-M1.4-P.4.2b)
+    test('a composition over a selection replaces it, and Escape cancels without changing the document', async ({ page }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 1 }, { path: [0, 0, 0, 0], offset: 3 });
+        await settle(page);
+        expect((await nativeSelection(page)).text).toBe('bc');
+
+        await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true }));
+            target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true }));
+        });
+
+        let editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        // A noncollapsed composition goes through `replaceSelection`, never a deletion plus an insertion (contract C-05).
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionStarts: 1, compositionCommits: 1, dispatched: 1, lastCommand: 'replaceSelection',
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03def']);
+
+        // A second composition, cancelled with a real Escape keystroke. The directive requires that cancellation publish
+        // nothing and, over a selection, not consume it.
+        await dragCaret(page, { path: [0, 0, 0, 0], offset: 1 }, { path: [0, 0, 0, 0], offset: 3 });
+        await settle(page);
+        const before = JSON.stringify(await exportedDocument(page));
+
+        await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true }));
+            target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true }));
+        });
+        await page.keyboard.press('Escape');
+        // The terminal event a browser may still deliver after an Escape must not turn the cancellation into a commit.
+        await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true }));
+        });
+
+        editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionStarts: 2, compositionCommits: 1, compositionCancellations: 1, dispatched: 1,
+        });
+        expect(JSON.stringify(await exportedDocument(page))).toBe(before);
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('a\uAC03def');
+
+        // WP4: ordinary typing and navigation resume the moment the composition terminates.
+        await clickCaret(page, [0, 0, 0, 0], 2);
+        await settle(page);
+        await page.keyboard.type('Q');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03Qdef']);
     });
 
     // ---------------------------------------------------------------------- 10.2 case 28

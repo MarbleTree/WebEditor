@@ -10,7 +10,8 @@
 // and the editing handler read this table, so putting it anywhere else would create an import cycle.
 //
 // What the table records, per browser event:
-//   - `owner`: which handler is authoritative for the intent - `editing`, `navigation`, `history` or `none`;
+//   - `owner`: which handler is authoritative for the intent - `editing`, `navigation`, `history`, `clipboard`,
+//     `composition` or `none`;
 //   - `gesture`: the intent's name, shared by every event path that can express it. This is the identity the
 //     generation-qualified intent slot compares, and it is what makes a secondary event recognisable as a duplicate
 //     of an intent already dispatched (directive §9.4);
@@ -33,6 +34,10 @@ export const INTENT_OWNER = {
     navigation: 'navigation',
     history: 'history',
     clipboard: 'clipboard',
+    // WE-M1.4-P.4.2b: the composition session is a handler of its own. Naming it here is what keeps WP4 honest - an
+    // IME-owned key or inputType is not an editing intent and not a navigation intent, so neither of those handlers may
+    // act on it while a composition is in progress - without making either handler guess at the other's scope.
+    composition: 'composition',
     none: 'none',
 } as const;
 
@@ -265,8 +270,15 @@ export function keyIntentOf(event: KeyboardEvent): KeyIntent {
             'tab authoring is deferred; a literal tab character is not a canonical inline structure');
     }
 
-    // Escape clears modifier tracking state only (contract §3.3), and a printable character carries no keydown intent
-    // because text is taken from `beforeinput` (contract §3.3: "do not rely solely on keydown for text input").
+    // WE-M1.4-P.4.2b: Escape is the composition-cancel key. It is owned by the composition session, and it carries no
+    // intent at all when no composition is in progress - the handler that reads this row checks that and leaves the key
+    // completely alone otherwise, which is what preserves the P.3 behaviour contract §3.3 recorded for it.
+    if (key === 'Escape') {
+        return answer(INTENT_OWNER.composition, 'escape', INTENT_SUPPORT.supported, '');
+    }
+
+    // A printable character carries no keydown intent because text is taken from `beforeinput` (contract §3.3: "do not
+    // rely solely on keydown for text input").
     return answer(INTENT_OWNER.none, '', INTENT_SUPPORT.supported, '');
 }
 
@@ -330,33 +342,39 @@ const BEFORE_INPUT_TABLE: readonly {
         support: INTENT_SUPPORT.deferred,
         reason: 'soft-break insertion is deferred; a literal newline is not a canonical inline structure',
     },
+    // WE-M1.4-P.4.2b supersedes the P.3 rows for these four inputTypes, and the supersession is recorded rather than
+    // silently applied. They were `refused` because P.3 had no composition session; they are now owned by the composition
+    // session and `supported`, which is a statement about ownership only - the composition session still dispatches no
+    // canonical transaction for an intermediate update (directive §3.4), and the single dispatch it makes is built from
+    // the terminal event's own data. Cancelling these events is not an option: the browser renders the composing text
+    // they carry, and that rendering is what the operating system's candidate window is positioned against.
     {
         inputType: 'insertCompositionText',
-        owner: INTENT_OWNER.editing,
+        owner: INTENT_OWNER.composition,
         gesture: 'composition',
-        support: INTENT_SUPPORT.refused,
-        reason: 'IME composition is not implemented in this milestone',
+        support: INTENT_SUPPORT.supported,
+        reason: '',
     },
     {
         inputType: 'deleteCompositionText',
-        owner: INTENT_OWNER.editing,
+        owner: INTENT_OWNER.composition,
         gesture: 'composition',
-        support: INTENT_SUPPORT.refused,
-        reason: 'IME composition is not implemented in this milestone',
+        support: INTENT_SUPPORT.supported,
+        reason: '',
     },
     {
         inputType: 'deleteCompositionTextBackward',
-        owner: INTENT_OWNER.editing,
+        owner: INTENT_OWNER.composition,
         gesture: 'composition',
-        support: INTENT_SUPPORT.refused,
-        reason: 'IME composition is not implemented in this milestone',
+        support: INTENT_SUPPORT.supported,
+        reason: '',
     },
     {
         inputType: 'deleteCompositionTextForward',
-        owner: INTENT_OWNER.editing,
+        owner: INTENT_OWNER.composition,
         gesture: 'composition',
-        support: INTENT_SUPPORT.refused,
-        reason: 'IME composition is not implemented in this milestone',
+        support: INTENT_SUPPORT.supported,
+        reason: '',
     },
     {
         // The `paste` event is the authority for this intent (directive §2.2, §8.3). The editing handler cancels it and
@@ -514,9 +532,11 @@ export function inputIntentOf(event: InputEvent): InputIntent {
             continue;
         }
         // A data-less `insertText` is the IME candidate channel rather than an insertion of the empty string, so
-        // it is reclassified as composition and refused rather than dispatched as a zero-length edit.
+        // it is reclassified as composition and refused rather than dispatched as a zero-length edit. WE-M1.4-P.4.2b
+        // keeps the reclassification and moves the ownership: the composition session owns the event, and it is refused
+        // only when no composition session is in progress, which is the orphan case the contract §4 names.
         if (inputType === 'insertText' && (event.data === null || event.data.length === 0)) {
-            return answer(row.owner, row.gesture, INTENT_SUPPORT.refused,
+            return answer(INTENT_OWNER.composition, 'composition', INTENT_SUPPORT.refused,
                 'a data-less insertText is the IME candidate channel, not ordinary typing',
                 INPUT_CLASSIFICATION.composition);
         }

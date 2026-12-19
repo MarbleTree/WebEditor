@@ -479,6 +479,26 @@ export interface EditingReport {
     historyRefusals: number;
     mutationsRecovered: number;
     idsAuthored: number;
+    /**
+     * WE-M1.4-P.4.2b §8: the bounded composition diagnostics.
+     *
+     * Every field below is a scalar, and none of them retains composed text, an event or a DOM reference - which is what
+     * the directive's "do not retain unrestricted input text or event histories" requirement comes down to in a form a
+     * developer can actually read. `compositionRefusals` keeps its P.3 meaning: a composition event this layer declined
+     * to serve because it could not own it.
+     */
+    /** Whether one composition session is active in this editor right now. */
+    compositionActive: boolean;
+    compositionStarts: number;
+    compositionUpdates: number;
+    compositionCommits: number;
+    compositionCancellations: number;
+    /** IME-owned keys suppressed rather than navigated or dispatched (WP4). */
+    compositionKeysSuppressed: number;
+    /** Terminal or follow-on composition events suppressed as duplicates of one already handled (WP3). */
+    compositionEventsSuppressed: number;
+    /** Compositions terminated by the reviewed text allowance rather than by truncation (WP5). */
+    compositionExhaustions: number;
     lastGesture: string;
     /** The accepted canonical command the last intent dispatched, or empty when nothing was dispatched. */
     lastCommand: string;
@@ -2058,6 +2078,14 @@ export class PlaygroundHost {
             historyRefusals: counters.historyRefusals,
             mutationsRecovered: counters.mutationsRecovered,
             idsAuthored: counters.idsAuthored,
+            compositionActive: this.session.compositionActive(),
+            compositionStarts: counters.compositionStarts,
+            compositionUpdates: counters.compositionUpdates,
+            compositionCommits: counters.compositionCommits,
+            compositionCancellations: counters.compositionCancellations,
+            compositionKeysSuppressed: counters.compositionKeysSuppressed,
+            compositionEventsSuppressed: counters.compositionEventsSuppressed,
+            compositionExhaustions: counters.compositionExhaustions,
             lastGesture: last === null ? '' : last.gesture,
             lastCommand: last === null ? '' : last.command,
             lastOwner: last === null ? '' : last.owner,

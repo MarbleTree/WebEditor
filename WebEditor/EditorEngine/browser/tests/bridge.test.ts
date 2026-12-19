@@ -972,10 +972,13 @@ describe('projection-wide resource accounting', () => {
 
     // P.4.2a WP9: the inventory grows from ten to fifteen because the milestone registers five browser-local navigation
     // gates. WE-M1.4-P.4.2a-R1 (F-P42a-04) adds a sixteenth, `maxNavigationLineGroupComparisons`, which bounds the visual
-    // line grouping work that previously fell outside every allowance. This is a structural fact about the record: no
-    // inherited allowance moved, and the bridge still enforces the same index and conversion gates it did when P.2b closed.
-    test('the allowance inventory has sixteen keys', () => {
-        expect(PRESENTATION_ALLOWANCE_KEYS.length).toBe(16);
+    // line grouping work that previously fell outside every allowance. WE-M1.4-P.4.2b adds a seventeenth,
+    // `maxCompositionTextUnits`, which bounds the temporary text one composition session retains - the directive requires
+    // typed exhaustion rather than silent truncation, and an allowance is what makes exhaustion a decidable question.
+    // This is a structural fact about the record: no inherited allowance moved, and the bridge still enforces the same
+    // index and conversion gates it did when P.2b closed.
+    test('the allowance inventory has seventeen keys', () => {
+        expect(PRESENTATION_ALLOWANCE_KEYS.length).toBe(17);
     });
 });
 

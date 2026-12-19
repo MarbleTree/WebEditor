@@ -52,6 +52,12 @@ export interface PresentationAllowances {
     readonly maxNavigationLineGroupComparisons: number;
     /** P.4.2a WP11 - layout queries one navigation may issue for caret-visibility scrolling before it gives up. */
     readonly maxNavigationScrollQueries: number;
+    /**
+     * WE-M1.4-P.4.2b WP5 - UTF-16 code units of temporary composition text one composition session may retain.
+     * This bounds the composition session's own copy of what the browser is composing; it does not bound the canonical
+     * document, which the engine's own text allowance already governs at commit.
+     */
+    readonly maxCompositionTextUnits: number;
 }
 
 /** The complete allowance inventory, in the order the resolver walks it. */
@@ -76,6 +82,9 @@ export const PRESENTATION_ALLOWANCE_KEYS: readonly (keyof PresentationAllowances
     'maxNavigationTraversal',
     'maxNavigationLineGroupComparisons',
     'maxNavigationScrollQueries',
+    // WE-M1.4-P.4.2b WP5: the composition retention gate. It bounds a new resource class - the browser's in-flight
+    // composing text - without touching the projection or engine allowances.
+    'maxCompositionTextUnits',
 ]);
 
 export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
@@ -131,6 +140,11 @@ export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
     // navigation result, so exhausting this gate is not an error: the navigation still succeeded and the scroll is
     // simply skipped and reported.
     maxNavigationScrollQueries: 2,
+    // WE-M1.4-P.4.2b WP5. One composition session is one word or one sentence of in-flight composing text; 1 024 UTF-16
+    // code units is far past any IME candidate string a user can see in a candidate window, while still bounding what a
+    // single retained composition can hold. Exhausting it is reported as typed exhaustion and the composition is
+    // terminated, never truncated (directive §8: "Report typed exhaustion rather than silently truncating input").
+    maxCompositionTextUnits: 1_024,
 });
 
 /**
@@ -159,6 +173,9 @@ export const PRESENTATION_CEILINGS: PresentationAllowances = Object.freeze({
     // enumeration it bounds rather than becoming an independent policy knob.
     maxNavigationLineGroupComparisons: 131_072,
     maxNavigationScrollQueries: 32,
+    // WE-M1.4-P.4.2b WP5: sixteen times the reviewed default. A development host may tighten the gate to make the
+    // exhaustion path easy to reach; no host may retain an unbounded composing string.
+    maxCompositionTextUnits: 16_384,
 });
 
 /**

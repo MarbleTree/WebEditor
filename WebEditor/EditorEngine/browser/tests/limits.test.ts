@@ -63,6 +63,11 @@ const ALL_KEYS = [
     // which is how a declared-but-unregistered gate would be caught.
     'maxNavigationLineGroupComparisons',
     'maxNavigationScrollQueries',
+    // WE-M1.4-P.4.2b WP5 adds this gate. It bounds a new resource class - the temporary composing text one composition
+    // session retains - and bounds nothing that was already bounded, so no inherited figure changes. As with every key
+    // above, the inventory test asserts the complete list by equality, which is how a declared-but-unregistered gate
+    // would be caught here rather than leaving composition unbounded.
+    'maxCompositionTextUnits',
 ];
 
 describe('allowance record ownership (R1 F01)', () => {

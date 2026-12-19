@@ -137,6 +137,30 @@ export const PLAYGROUND_CODES = [
     // otherwise. Compatibility: a host that only reads `ok` sees the same refusal it always did; a host that switches on
     // the code gains a third restoration-failure name alongside `positionUnmappable` and `selectionStale`.
     'selectionRestoreUnverified',
+    // WE-M1.4-P.4.2b: a canonical editing request arrived while a composition session was active, so it was refused
+    // rather than dispatched against a projection the browser was still writing into. Composition-owned gestures are
+    // answered by the composition session; nothing else may mutate the document until it terminates
+    // (composition contract §5, §9).
+    'compositionActive',
+    // WE-M1.4-P.4.2b: a composition event named a control this session does not own - a foreign contenteditable, another
+    // editor instance, or a node outside the addressable projection. It neither starts nor modifies the active
+    // composition session (composition contract §4).
+    'compositionOwnershipLost',
+    // WE-M1.4-P.4.2b: the temporary composition text exceeded the presentation allowance. The composition is terminated
+    // and nothing is published; the text is never silently truncated (composition contract §7, directive §8).
+    'compositionBudgetExceeded',
+    // WE-M1.4-P.4.2b: a composition reached its terminal event but the commit could not be completed - the captured
+    // selection no longer qualified, the generations were superseded, or the canonical transaction refused. No partial
+    // content is published and the original selection is not deleted (composition contract §6, §8).
+    'compositionCommitRefused',
+    // WE-M1.4-P.4.2b: a composition session reached its terminal event and committed through exactly one canonical
+    // transaction - `insertText` over a caret, `replaceSelection` over a selection - with the resulting selection restored
+    // and verified (composition contract §6).
+    'compositionCommitted',
+    // WE-M1.4-P.4.2b: the composition session was cancelled - Escape, an empty canceled composition, focus loss,
+    // document or projection replacement, editing being switched off, or session disposal. The document is unchanged and
+    // the selection the user had before composing is restored (composition contract §8, §10).
+    'compositionCancelled',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

@@ -1022,7 +1022,12 @@ describe('WE-M1.4-P.2c WP1 projection integrity through interaction', () => {
         // and `readbackMismatches`. R1-FINAL adds two more for the visual-line readback comparison: `readbackLineChecks`
         // and `readbackGeometryQueries`. All five are plain counters, so the property this test exists to protect - that
         // repeated interaction retains nothing but scalars - is unchanged; only the pinned shape count moves 14 -> 19.
-        expect(Object.keys(counters).length).toBe(19);
+        // WE-M1.4-P.4.2b adds one more, `compositionSuppressed`: the events this controller declined to act on because a
+        // composition session owned the caret. It is a plain counter and holds no text, node or event, so the protected
+        // property is again unchanged and only the count moves 19 -> 20. Read-only interaction never composes, so it is
+        // 0 here exactly as every other interaction-only counter is.
+        expect(Object.keys(counters).length).toBe(20);
+        expect(counters.compositionSuppressed).toBe(0);
         expect(counters.ownershipRefusals).toBe(0);
         expect(counters.unsupportedNavigation).toBe(0);
         // Read-only interaction: the canonical bytes never moved.

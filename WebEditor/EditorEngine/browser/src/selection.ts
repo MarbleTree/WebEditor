@@ -112,6 +112,13 @@ export interface SelectionCounters {
     readbackLineChecks: number;
     /** R1-FINAL: geometry queries those visual-line decisions performed, charged against the navigation allowance. */
     readbackGeometryQueries: number;
+    /**
+     * WE-M1.4-P.4.2b: events this controller declined to act on because a composition session owns the caret.
+     *
+     * Both halves of the gate count here: a `selectionchange` the browser caused by writing composing text into the
+     * projection, and an IME-owned key such as an arrow key that is navigating a candidate rather than a caret.
+     */
+    compositionSuppressed: number;
 }
 
 /** The bounded selection inspector record (WP6). Scalars and engine addresses only - never DOM nodes or snapshots. */
@@ -465,12 +472,23 @@ export class SelectionController {
     /** P.3 F-P3-02: set by the session when the projection becomes a controlled editing host. */
     private inEditingContext = false;
 
+    /**
+     * WE-M1.4-P.4.2b: set by the editing host while a composition session owns the caret.
+     *
+     * The host is the only thing that can start or end a composition; the controller reads this for exactly one decision
+     * per event. While it is true neither handler acts: capturing the caret the browser moves through composing text
+     * would import projected DOM content into the canonical document, and navigating an arrow key would take a candidate-
+     * navigation keystroke away from the operating system's IME.
+     */
+    private inCompositionContext = false;
+
     private counters: SelectionCounters = {
         eventsSeen: 0, selfEvents: 0, staleSelfEvents: 0, externalEvents: 0,
         captures: 0, captureRefusals: 0, restores: 0, restoreRefusals: 0,
         navigations: 0, navigationRefusals: 0, navigationNoChanges: 0, recoveries: 0,
         ownershipRefusals: 0, unsupportedNavigation: 0,
         nativeWrites: 0, nativeReadbacks: 0, readbackMismatches: 0, readbackLineChecks: 0, readbackGeometryQueries: 0,
+        compositionSuppressed: 0,
     };
 
     /**
@@ -527,6 +545,9 @@ export class SelectionController {
         this.restoreStatus = 'none';
         this.last = null;
         this.lastNavigation = null;
+        // WE-M1.4-P.4.2b: a withdrawn controller holds no composition context either. The flag is state, and state that
+        // outlives the thing that justified it is exactly what the lifecycle table forbids.
+        this.inCompositionContext = false;
         // R1-03 (F-P42a-03): withdrawing the retained selection also withdraws the navigation geometry that was measured
         // against it. `releasePreferred()` drops the preferred horizontal position; `releaseGeometry()` drops the measured
         // line boxes and the projected element they were measured against, so neither can outlive the state that justified
@@ -1676,6 +1697,15 @@ export class SelectionController {
         const authority = this.authority();
         if (authority === null) return;
 
+        // WE-M1.4-P.4.2b: a composition session owns the caret while it is active. The browser writes composing text
+        // into the projection and moves the native caret through it on every update; capturing any of those carets would
+        // turn projected DOM content into a canonical selection, which is the authority inversion the directive forbids.
+        // The composition session retains the selection the user had before composing and restores it at termination.
+        if (this.inCompositionContext) {
+            this.counters.compositionSuppressed += 1;
+            return;
+        }
+
         const token = this.token;
         if (token === null) {
             this.counters.externalEvents += 1;
@@ -1758,6 +1788,13 @@ export class SelectionController {
      */
     private readonly onKeyDown = (event: KeyboardEvent): void => {
         if (this.authority() === null) return;
+        // WE-M1.4-P.4.2b WP4: an arrow key pressed while a composition is active is navigating the IME's candidate
+        // text, not the document's caret. It is neither navigated nor cancelled: the browser keeps its own behaviour,
+        // and the canonical selection the composition captured at start is left as the only selection authority.
+        if (this.inCompositionContext) {
+            this.counters.compositionSuppressed += 1;
+            return;
+        }
         // One authority per intent, decided by the published table rather than by which listener was attached first
         // (F-P3-02). A key this handler does not own is left entirely alone here, whatever the other handler does with
         // it.
@@ -1805,6 +1842,18 @@ export class SelectionController {
      */
     setEditingContext(inEditing: boolean): void {
         this.inEditingContext = inEditing;
+    };
+
+    /**
+     * WE-M1.4-P.4.2b: record whether a composition session currently owns the caret.
+     *
+     * The editing host owns this flag - it is the only thing that can start or end a composition - and the controller
+     * only reads it. Releasing the composition context is part of every composition termination path, so ordinary typing
+     * and navigation resume the moment a composition ends; `release()` and `dispose()` clear it as well, so a withdrawn
+     * or disposed controller cannot be left holding a composition context that no longer exists.
+     */
+    setCompositionContext(active: boolean): void {
+        this.inCompositionContext = active;
     };
 
     /**

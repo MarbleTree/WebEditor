@@ -139,8 +139,19 @@ export interface TransactionRequest {
      * `intent` - an editing, keyboard or clipboard intent whose selection came through the caret ownership gate, and
      * which therefore requires the selection this session currently owns. `command-target` - a toolbar command acting
      * on the retained target, which is accepted only against the session's own revalidated record of that target.
+     * `composition` - WE-M1.4-P.4.2b: the one transaction a composition session commits, accepted only against this
+     * session's own record of the composition it started. It is the only origin exempt from the native re-derivation the
+     * `intent` path performs, for a reason that has to be stated rather than assumed: a composition commit re-projects the
+     * accepted snapshot first, so the native selection at dispatch time sits on nodes that generation has already retired.
+     * The exemption costs the check nothing it could have made, and the composition record is what replaces it - the
+     * selection is still the single one the selection controller owns, re-qualified against the recovered projection.
      */
-    origin: 'intent' | 'command-target';
+    origin: 'intent' | 'command-target' | 'composition';
+    /**
+     * WE-M1.4-P.4.2b: the composition identity this request claims, required by the `composition` origin and absent
+     * for every other one. The dispatcher matches it against its own record rather than taking the caller's word for it.
+     */
+    compositionId?: number;
 }
 
 /**
@@ -300,6 +311,21 @@ export class EditorSession {
         projectionGeneration: number;
     } | null = null;
     /**
+     * WE-M1.4-P.4.2b: this session's own record of the composition it started, bounded at one entry.
+     *
+     * The editing host holds the composition session itself - the listeners are its state - but the dispatcher has to be
+     * able to check a request claiming composition authority against something this session holds, exactly as F-P3-08
+     * requires of a request claiming a command target. The record is not a second selection authority: it names the
+     * composition's identity and the generations it was started against, and the selection the commit acts on is the
+     * single one the selection controller owns. It is released on commit, on cancellation, on document replacement,
+     * on projection replacement, when editing is withdrawn, and on disposal.
+     */
+    private compositionRecord: {
+        id: number;
+        snapshotGeneration: number;
+        projectionGeneration: number;
+    } | null = null;
+    /**
      * The session-local counter behind `splitBlock.newId` (Architecture Q-P06, contract §7). Deterministic, bounded and
      * collision-checked against the current snapshot through the published identity query; no random or timestamp-derived
      * authored identity is produced anywhere in this layer.
@@ -368,6 +394,15 @@ export class EditorSession {
             authorNewId: () => this.authorNewId(),
             record: (code, detail) => this.diagnostics.record('editing', code, detail,
                 this.snapshotGeneration, this.renderer.projectionId()),
+            // WE-M1.4-P.4.2b: the composition seams. `beginComposition` and `endComposition` are the session's half of the
+            // one composition this session may hold, so the dispatcher can check a commit against a record it owns rather
+            // than against the host's assertion. `compositionTextUnits` hands the host the reviewed allowance rather than
+            // a figure of its own, and `setCompositionContext` tells the selection controller that the composition - not
+            // the browser's caret inside the composing text - owns the selection for the duration.
+            beginComposition: (id) => this.beginComposition(id),
+            endComposition: () => this.endComposition(),
+            compositionTextUnits: () => this.allowances.maxCompositionTextUnits,
+            setCompositionContext: (active) => this.selection.setCompositionContext(active),
         });
         this.formatting = new FormattingController({
             snapshot: () => this.snapshot,
@@ -526,6 +561,12 @@ export class EditorSession {
         this.formatting.invalidateTarget();
         this.selection.release();
         this.commandTarget = null;
+        // WE-M1.4-P.4.2b WP5: a document replacement terminates an in-flight composition. The composition's captured
+        // selection belongs to the superseded snapshot, so it must not be able to commit into the document the page is
+        // now showing - the directive states this as a requirement rather than a consequence. The host's own session is
+        // cancelled first, so its listeners cannot act on a composition event that arrives after the replacement.
+        this.editingHost.withdrawComposition('document replaced');
+        this.compositionRecord = null;
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
         this.applyEditingHost(render.root);
@@ -585,6 +626,11 @@ export class EditorSession {
             // else is cleared rather than retained as active state. A snapshot replacement is different, and releases the
             // selection outright (see `open`).
             this.selection.requalifyForProjection();
+            // WE-M1.4-P.4.2b WP5: a caller-driven projection replacement is one of the occasions the lifecycle table names
+            // for deterministic composition termination. The browser was writing composing text into the projection this
+            // call just replaced, so the composition is ended rather than left pointing at a surface that no longer exists.
+            this.editingHost.withdrawComposition('projection replaced');
+            this.compositionRecord = null;
         }
         return outcome;
     }
@@ -695,6 +741,10 @@ export class EditorSession {
 
     /** Detach the controlled editing listeners without disposing the session. */
     detachEditing(): void {
+        // WE-M1.4-P.4.2b WP5: withdrawing the editing listeners terminates the composition they were serving. A
+        // composition left active under detached listeners would retain a canonical selection and a composition record
+        // for a surface this session is no longer observing.
+        this.editingHost.cancelComposition('editing listeners detached');
         this.editingHost.release();
     }
 
@@ -755,6 +805,14 @@ export class EditorSession {
         }
         this.editing = enabled;
         this.editingSuspended = false;
+        // WE-M1.4-P.4.2b WP5: switching editing off terminates an active composition. The directive names "editing mode
+        // disabled" among the occasions needing deterministic termination, and the reason is concrete: without the
+        // contenteditable attribute the browser stops writing composing text into the projection, so a composition that
+        // stayed active would be retaining state for an input surface that has just been taken away.
+        if (!enabled) {
+            this.editingHost.withdrawComposition('editing mode disabled');
+            this.compositionRecord = null;
+        }
         // F-P3-02 scopes unsupported-navigation cancellation to the editing context, so the navigation handler has to
         // learn about the same switch the editing host does.
         this.selection.setEditingContext(enabled);
@@ -774,6 +832,10 @@ export class EditorSession {
             this.painter(outcome.root);
         }
         this.selection.requalifyForProjection();
+        // WE-M1.4-P.4.2b WP5: enabling the editing host re-projects, which replaces the projection a composition in flight
+        // was writing into. The composition is ended for the same reason `render` ends one.
+        this.editingHost.withdrawComposition('editing host re-projected');
+        this.compositionRecord = null;
         return true;
     }
 
@@ -805,6 +867,11 @@ export class EditorSession {
             return;
         }
         this.editingSuspended = true;
+        // WE-M1.4-P.4.2b WP5: the safe non-editable state admits no in-flight composition. A composition whose commit
+        // would have to run against a projection this session no longer has is terminated here rather than left to fail
+        // at its terminal event.
+        this.editingHost.withdrawComposition('editing suspended');
+        this.compositionRecord = null;
         this.diagnostics.record('editing', 'projectionFailed',
             'editing suspended: ' + reason, this.snapshotGeneration, this.renderer.projectionId());
         // The attribute is taken off a *replacement* root rather than off the one on the page. Writing `contenteditable`
@@ -913,6 +980,61 @@ export class EditorSession {
         this.commandTarget = null;
     }
 
+    /**
+     * WE-M1.4-P.4.2b: begin the session's half of a composition.
+     *
+     * The editing host owns the composition session; this is the record the dispatcher checks a composition commit
+     * against, and it is written here so the host cannot assert an authority this session does not hold. One entry only.
+     * The generations are the ones the composition was started against, which is what makes a commit into a replacement
+     * document impossible: a snapshot replacement releases the record outright, and a projection replacement re-qualifies
+     * it only while the same snapshot is in force.
+     */
+    beginComposition(id: number): boolean {
+        if (this.disposed || this.snapshot === null || this.compositionRecord !== null) {
+            return false;
+        }
+        this.compositionRecord = {
+            id,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+        };
+        return true;
+    }
+
+    /**
+     * WE-M1.4-P.4.2b: end the session's half of a composition, without dispatching anything.
+     *
+     * Idempotent, because cancellation and a terminal event can both reach it, and the directive requires cancellation to
+     * be safe to repeat across browsers that differ on whether Escape itself delivers `compositionend`.
+     */
+    endComposition(): void {
+        this.compositionRecord = null;
+    }
+
+    /** Whether this session started a composition it has not yet ended. */
+    compositionActive(): boolean {
+        return this.compositionRecord !== null;
+    }
+
+    /**
+     * WE-M1.4-P.4.2b WP5: the composition record belongs to a projection generation, not to a DOM.
+     *
+     * A controlled projection recovery keeps the snapshot and replaces the projection, so the record is re-qualified onto
+     * the projection now in force rather than retired - which is what lets a commit proceed against the recovered
+     * projection the contract describes. A snapshot replacement is a different act and retires the record outright (see
+     * `open`), and so do editing withdrawal, projection failure and disposal.
+     */
+    private requalifyCompositionRecord(): void {
+        if (this.compositionRecord === null) {
+            return;
+        }
+        this.compositionRecord = {
+            id: this.compositionRecord.id,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+        };
+    }
+
     formattingCounters(): ReturnType<FormattingController['countersSummary']> {
         return this.formatting.countersSummary();
     }
@@ -962,6 +1084,14 @@ export class EditorSession {
        if (this.editingSuspended) {
            return this.transactionRefusal('projectionFailed',
                'editing is suspended until the projection is recovered', empty, started);
+       }
+       // WE-M1.4-P.4.2b §5: while a composition session is active, the browser is writing into the projection and the
+       // composition session is the only thing allowed to reach the document. An editing intent, a toolbar mark command
+       // or a clipboard dispatch that arrives mid-composition is refused here, before the engine is reached, rather than
+       // dispatched into a projection the user is still typing into and silently reordered against the commit.
+       if (this.compositionRecord !== null && request.origin !== 'composition') {
+           return this.transactionRefusal('compositionActive',
+               'a composition session is active, so this request cannot dispatch a canonical transaction', empty, started);
        }
        if (commands.length === 0) {
            return this.transactionRefusal('intentUnsupported', 'no command was constructed for the intent',
@@ -1016,7 +1146,40 @@ export class EditorSession {
        // owns, which is the selection the caret ownership gate established for it. A toolbar command may act without an
        // active native selection, but only through the command-target path, and only against this session's own
        // revalidated record of that target - which is consumed exactly once.
-       if (request.origin === 'command-target') {
+       if (request.origin === 'composition') {
+           // WE-M1.4-P.4.2b §6: the composition commit, consumed exactly once. The record is this session's own, written
+           // when the composition started, so a request cannot claim composition authority for a composition this session
+           // never began, and a second commit for the one it did begin. The generations are checked against the session
+           // rather than assumed, which is what stops a stale composition committing into a replacement document: `open`
+           // releases the record, and a projection recovery re-qualifies it only while the same snapshot is in force.
+           const record = this.compositionRecord;
+           this.compositionRecord = null;
+           if (record === null
+               || record.id !== request.compositionId
+               || record.snapshotGeneration !== this.snapshotGeneration
+               || record.projectionGeneration !== this.renderer.projectionId()) {
+               return this.transactionRefusal('compositionCommitRefused',
+                   'the request claims a composition session this session does not currently hold', empty, started);
+           }
+           // The selection authority stays the single one the selection controller owns. The composition captured it at
+           // start; the recovery the commit performs re-qualified it against the projection now in force, and this is the
+           // same comparison an ordinary intent makes. What the composition path does not do is re-derive the *native*
+           // selection: the commit re-projected first, so the browser's caret is sitting on nodes that generation has
+           // already retired, and requiring it to name the selection would refuse every composition this layer can commit.
+           // Nothing is skipped that could have been satisfied - the native caret inside a composition is composing text
+           // that is not in the canonical document at all, and is deliberately not an authority anywhere on this path.
+           const current = this.selection.currentSelection();
+           if (current === null) {
+               return this.transactionRefusal('compositionCommitRefused',
+                   'the selection this composition captured could not be re-established in the recovered projection',
+                   empty, started);
+           }
+           if (!sameSelection(current, pre)) {
+               return this.transactionRefusal('compositionCommitRefused',
+                   'the selection this composition commits is not the selection this session currently owns',
+                   empty, started);
+           }
+       } else if (request.origin === 'command-target') {
            const target = this.commandTarget;
            this.commandTarget = null;
            if (target === null
@@ -1486,6 +1649,10 @@ export class EditorSession {
         // generation-qualified canonical selection reachable through a closure.
         this.formatting.dispose();
         this.commandTarget = null;
+        // WE-M1.4-P.4.2b: the composition record goes with the session. `editingHost.dispose()` releases the host's own
+        // composition state; the record is the session's to hold, and an owned resource must not depend on a collaborator's
+        // disposal order to be released.
+        this.compositionRecord = null;
         // P.3 WP6: the clipboard listeners and the last clipboard report go away with the session. The report holds
         // bounded scalars rather than clipboard text, but releasing it keeps disposal free of any retained content.
         this.clipboard.dispose();
@@ -1544,6 +1711,11 @@ export class EditorSession {
         // on the page. A revalidation that ran before the painter had placed the root could only ever be refused by the
         // bridge's on-page check, so a recovery could never preserve a selection whose logical coordinates are still valid.
         this.selection.requalifyForProjection();
+        // WE-M1.4-P.4.2b: this is the controlled recovery a composition commit performs on its own behalf, so the
+        // composition record is re-qualified onto the projection now in force rather than retired. The snapshot did not
+        // move, so the record's snapshot qualification is unchanged and still true; a snapshot replacement retires it
+        // outright (see `open`).
+        this.requalifyCompositionRecord();
         return true;
     }
 
