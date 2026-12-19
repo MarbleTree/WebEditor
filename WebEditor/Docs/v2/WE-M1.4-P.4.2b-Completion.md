@@ -19,6 +19,7 @@ product-owner native IME verification, which is a gate carried out by a person w
 | Baseline | `9212353ea426c64042385f069d699b54839b62ca` | The WE-M1.4-P.4.2a / P.4.2a-R1 formal acceptance head named by the directive; inherited CI baseline run **153 (`50420269514`)** |
 | Implementation head | `3caa5293c5009086b2e735320a4cad95c6430b19` | Source, the 24 new unit cases, the superseded Playground case, the preserved directive and the composition contract |
 | Documentation head | the commit carrying this record | This record, verification plan §23, and the roadmap, migration-log and technical-debt reconciliations |
+| Determinism and CI-evidence head | the commit carrying §18 below | The `e2e/playground/layout.spec.ts` command-envelope correction and the transcription of CI run 154 |
 
 No file outside `WebEditor/EditorEngine/**` and `WebEditor/Docs/v2/**` changed. `WebEditor/wwwroot/**` is git-ignored; the
 served artifacts are published by `npm run publish:playground` and their identities are recorded in §11.
@@ -319,7 +320,7 @@ and existing production v1 editor behaviour are all preserved; the isolation che
 | Live Blazor integration tests | 9 | **9** | unchanged |
 | Playground browser tests, Chromium | 202 | **204** | +2: the case-27 supersession replaces one case with three |
 | Navigation subset, per engine | 80 | **80** | reproduced unchanged on both engines |
-| Full Firefox Playground attempt | 189 passed / 13 failed | **193 passed / 11 failed** | the suite grew by 2 and the two run-varying `layout.spec.ts` cases did not reproduce in this run; the 11 remaining failures are the identical inherited `editing.spec.ts` set |
+| Full Firefox Playground attempt | 189 passed / 13 failed | **193 passed / 11 failed** | the suite grew by 2 and the two run-varying `layout.spec.ts` cases did not reproduce in this run; they are made deterministic at the §18 head, and the 11 remaining failures are the identical inherited `editing.spec.ts` set |
 
 The inherited figures in the directive are reproduced exactly: 2 807 − 24 = **2 783** across 113 − 1 = **112** files, and
 204 − 2 = **202** Playground cases. Per-file counts at the baseline head and in the working tree confirm no other test file
@@ -438,7 +439,7 @@ milestones were not started.
 | L-P42b-05 | **Native IME support is unverified by automation.** The served-browser cases use synthetic composition events. §13 is the only evidence for real operating-system IME behaviour, and it is pending the product owner |
 | L-P42b-06 | Bidirectional and vertical-writing composition is out of scope (directive §10) and is not claimed |
 | E-P42b-01 | The full Firefox Playground suite is **not green**: 11 inherited `editing.spec.ts` failures remain. They are the §21.4 / §22.3 / §23.3 signature, none is navigation, selection or composition, and no assertion was relaxed for them |
-| E-P42b-02 | `layout.spec.ts` developer-panel cases are **run-varying** under concurrent load, as §§21.4 and §22.3 already record. One such failure appeared in the first composition-focused run and did not reproduce in the clean full Chromium run. Browser suites in this repository must be run one at a time (TD-71 residual) |
+| E-P42b-02 | `layout.spec.ts` command-envelope cases were **run-varying** under concurrent load, as §§21.4 and §22.3 already recorded, and that variance turned Linux CI run 154 red. It is **inherited** — reproduced at the baseline with an identical signature — and is corrected in this delivery by a test-only determinism change described in §18; the case count stays **204** and no assertion was weakened. Browser suites in this repository must still be run one at a time (TD-71 residual) |
 | E-P42b-03 | The Playground verification host was owned on an isolated port and the served artifacts were digest-verified before any browser work; the TD-71 residual stands — the run does not build the host it verifies, and the Razor markup and host binary are not digested |
 
 ## 16. Documentation reconciliation
@@ -453,6 +454,7 @@ milestones were not started.
 | `ROADMAP.md` | — | the P.4.2b entry: implemented and verified, awaiting PL architectural acceptance and product-owner native IME verification |
 | `migration-log-v2.md` | — | the P.4.2b migration entry |
 | `WE-TECHNICAL-DEBT.md` | — | the new allowance, the recorded limitations and the disposition of TD-71, TD-70 and TD-67 at this head |
+| `e2e/playground/layout.spec.ts` | amended | the two command helpers wait for the clicked control's own envelope kind instead of for any report change, which is what makes the inherited run-varying cases deterministic (§18). No assertion changed and the case count is unchanged |
 
 ## 17. Governance
 
@@ -472,5 +474,38 @@ the accepted baseline was preserved and no PL guidance was requested.
 
 ## 18. Linux CI evidence
 
-To be recorded against the head carrying this record, following the precedent of §§19–21 of the P.4.2a completion record:
-the run is transcribed once it concludes, and the run belonging to the commit that records it is not transcribed.
+| Run | Head | Result |
+|---|---|---|
+| 153 (`50420269514`) | `9212353ea426c64042385f069d699b54839b62ca` | the directive's inherited CI baseline, **green** |
+| 154 (`50457626106`) | `6baf3c3da293e422129d26af49d2be699c652859` | **engine job `155689646142` success**, **host job `155690116117` failure** |
+
+Run 154 carries both delivered heads, so one run covers the implementation and the documentation. The engine job is green end
+end — strict type check, engine build, fixture provenance, **2 807** unit tests, Chromium install, engine smoke tests and live
+Blazor interop. The host job fails at step 14, "Playground browser integration tests", with **1 failed, 203 passed**:
+`e2e/playground/layout.spec.ts:363 › clicking a developer control cannot mutate the document`, `Error: the inspect control
+answered`, `Expected: not "export"`. Step 15, default-production isolation, is **skipped** because the step before it failed —
+the gate itself is not what failed, and it was re-executed green locally at this head.
+
+**The failure is inherited, proved by reproduction rather than argued.** With the engine sources, Playground sources, e2e
+specs and unit tests reverted to the inherited baseline `9212353…` — every P.4.2b file removed — the full Chromium suite was
+run six times: **202 passed**; then a run failing at `layout.spec.ts:322`; then three further runs failing at `:322`; then a
+run failing at `:363` with the **identical** `the inspect control answered` / `Expected: not "export"` signature; then **202
+passed**. The same case, message and expectation occur with no P.4.2b code present, so the red run cannot be attributed to
+this milestone. §§21.4 and §22.3 of the verification plan already recorded these two cases as run-varying; CI is where that
+variance became blocking, and a re-run alone would have left a latent red CI.
+
+**What was done about it.** The inherited helper is genuinely wrong, not merely unlucky: its "the report changed" test compared
+`JSON.stringify(value)` against the report's raw text, which the Blazor page escapes as `\u0022`, so the comparison could never
+be equal and the wait accepted whatever envelope was already on screen. The page can re-publish that earlier envelope while the
+clicked control's envelope is in flight — the failure's accessibility snapshot shows the report holding the `inspect` envelope
+the click did produce, one read after the helper had taken the stale `export` one. Both helpers in `layout.spec.ts` now wait
+for the envelope **the clicked control produces**, by expected top-level `kind` plus a raw-text change, following the accepted
+`clickCommandAwaitingKind` precedent in `playground.spec.ts`. **This is test-only and meaning-preserving**: the `not.toBe('export')`
+expectation, the byte-identical canonical-document comparison and the projection node-count comparison all remain, the case
+count stays **204**, and no product file changed. The full account is verification plan **§23.8**.
+
+**Re-executed evidence at the corrected head:** `layout.spec.ts` alone **19 passed** in five consecutive runs; the full Chromium
+Playground suite **204 passed, 0 failed** in six consecutive runs; the full Firefox suite **193 passed / 11 failed**, the identical
+inherited `editing.spec.ts` set, with no `layout.spec.ts` failure on Firefox; strict type check exit **0**. **The run belonging
+to the commit that carries this correction is not transcribed**, following the §18.6, §19.6, §22.6 and §22.8 precedent: it is
+confirmed green when it concludes and recorded against the next head if it is not.

@@ -24,19 +24,23 @@ async function reportText(page: import('@playwright/test').Page): Promise<string
     return (await page.locator(REPORT).first().textContent()) ?? '';
 }
 
-async function report(page: import('@playwright/test').Page): Promise<Record<string, unknown>> {
-    return JSON.parse(await reportText(page)) as Record<string, unknown>;
-}
-
 /**
  * Press one of the page's document or inspector controls and wait for the page to publish the result.
  *
  * Issued programmatically: a real click on one of these would move Chromium's caret into the button. The formatting
  * controls, where the directive demands a real pointer, use `pressToolbar` instead.
+ *
+ * The envelope `kind` the control produces is part of the wait, exactly as in the accepted `clickCommandAwaitingKind`
+ * helper in `playground.spec.ts`. Waiting only for "the report changed" is not enough: while the clicked control's
+ * envelope is in flight the page can re-publish the envelope an earlier control produced, and a caller that accepted
+ * that envelope would then be asserting about the wrong control. The report text is compared as text, because the
+ * page escapes its JSON differently from `JSON.stringify`, and the kind is read only at the top level, because an
+ * outcome envelope carries nested records that have their own `kind` fields.
  */
 async function clickCommand(
     page: import('@playwright/test').Page,
     command: string,
+    kind: string,
     argument?: string,
 ): Promise<Record<string, unknown>> {
     const selector = argument === undefined
@@ -48,25 +52,33 @@ async function clickCommand(
         if (button === null) throw new Error(`no ${target} command button`);
         button.click();
     }, selector);
-    await expect.poll(async () => {
-        const value = await report(page);
-        const kind = typeof value.kind === 'string' ? value.kind : '';
-        return kind !== 'palette' && JSON.stringify(value) !== before ? kind : '';
-    }, { timeout: 20_000 }).not.toBe('');
+    await expect.poll(async () => awaitedKind(page, before, kind), { timeout: 20_000 }).toBe(kind);
     return JSON.parse(await reportText(page)) as never;
 }
 
-/** Press a toolbar control with a real mouse pointer (directive §7.4). */
-async function pressToolbar(page: import('@playwright/test').Page, selector: string):
+/** Press a toolbar control with a real mouse pointer (directive §7.4), waiting for its own envelope kind. */
+async function pressToolbar(page: import('@playwright/test').Page, selector: string, kind: string):
     Promise<Record<string, unknown>> {
     const before = await reportText(page);
     await page.locator(selector).first().click();
-    await expect.poll(async () => {
-        const value = await report(page);
-        const kind = typeof value.kind === 'string' ? value.kind : '';
-        return kind !== 'palette' && JSON.stringify(value) !== before ? kind : '';
-    }, { timeout: 20_000 }).not.toBe('');
+    await expect.poll(async () => awaitedKind(page, before, kind), { timeout: 20_000 }).toBe(kind);
     return JSON.parse(await reportText(page)) as never;
+}
+
+/**
+ * The report's top-level envelope kind, or the empty string when the report is not yet this control's answer: an
+ * empty report means the page is still working, a report identical to the one seen before the click means the page
+ * re-published an earlier control's envelope, and a report of another kind belongs to another control.
+ */
+async function awaitedKind(page: import('@playwright/test').Page, before: string, kind: string): Promise<string> {
+    const text = await reportText(page);
+    if (text === '' || text === before) return '';
+    try {
+        const value = JSON.parse(text) as { kind?: unknown };
+        return typeof value.kind === 'string' ? value.kind : '';
+    } catch {
+        return '';
+    }
 }
 
 /**
@@ -85,13 +97,13 @@ async function supplyDocument(page: import('@playwright/test').Page, text: strin
 
 async function openDocument(page: import('@playwright/test').Page, text: string): Promise<void> {
     await supplyDocument(page, text);
-    const envelope = await clickCommand(page, 'openSupplied');
+    const envelope = await clickCommand(page, 'openSupplied', 'outcome');
     expect((envelope.outcome as Record<string, unknown>).ok, JSON.stringify(envelope)).toBe(true);
 }
 
 /** The canonical document behind an export envelope's download URL. */
 async function exportedText(page: import('@playwright/test').Page): Promise<string> {
-    const envelope = await clickCommand(page, 'export');
+    const envelope = await clickCommand(page, 'export', 'export');
     expect(envelope.kind).toBe('export');
     const url = String(envelope.downloadUrl);
     expect(url).toMatch(/^blob:/);
@@ -99,7 +111,7 @@ async function exportedText(page: import('@playwright/test').Page): Promise<stri
 }
 
 async function enableEditing(page: import('@playwright/test').Page): Promise<void> {
-    const envelope = await clickCommand(page, 'editOn');
+    const envelope = await clickCommand(page, 'editOn', 'outcome');
     expect((envelope.outcome as Record<string, unknown>).ok, JSON.stringify(envelope)).toBe(true);
     expect(await page.locator(FLOW_ROOT).first().getAttribute('contenteditable')).toBe('true');
 }
@@ -365,9 +377,21 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
         await openDocument(page, flowDocument());
         const before = await exportedText(page);
 
-        for (const command of ['inspect', 'diagnostics', 'probe', 'selection', 'refresh', 'toolbar', 'editing', 'clipboard', 'captureTarget']) {
-            const envelope = await clickCommand(page, command);
-            expect(envelope.kind, `the ${command} control answered`).not.toBe('export');
+        const expectedKinds: Record<string, string> = {
+            inspect: 'inspect',
+            diagnostics: 'diagnostics',
+            probe: 'probe',
+            selection: 'selection',
+            refresh: 'outcome',
+            toolbar: 'toolbar',
+            editing: 'editing',
+            clipboard: 'clipboard',
+            captureTarget: 'outcome',
+        };
+        for (const command of Object.keys(expectedKinds)) {
+            const envelope = await clickCommand(page, command, expectedKinds[command]);
+            const kind = typeof envelope.kind === 'string' ? envelope.kind : '';
+            expect(kind, `the ${command} control answered`).not.toBe('export');
         }
 
         expect(await exportedText(page), 'no diagnostic control changed the canonical document').toBe(before);
@@ -466,7 +490,7 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
         const selected = await page.evaluate(() => document.getSelection()?.toString() ?? '');
         expect(selected.length).toBeGreaterThan(0);
 
-        const applied = await pressToolbar(page, '[data-role="playground-format"][data-argument="italic"]');
+        const applied = await pressToolbar(page, '[data-role="playground-format"][data-argument="italic"]', 'format');
         expect((applied.format as Record<string, unknown>).ok, JSON.stringify(applied)).toBe(true);
 
         const exported = JSON.parse(await exportedText(page)) as { sections: { blocks: { content?: { marks?: unknown[] }[] }[] }[] };
@@ -513,7 +537,7 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
         // The readout is the browser layer's report, so it moves when the page issues a command - never from what the
         // projection happens to look like. `inspect` is a read that changes nothing, which is what makes it the right
         // control to refresh with.
-        await clickCommand(page, 'inspect');
+        await clickCommand(page, 'inspect', 'inspect');
         const range = await page.evaluate(() => Array.from(document.querySelectorAll('[data-role="playground-state-chip"]'))
             .map((chip) => ({ control: chip.getAttribute('data-control'), state: chip.getAttribute('data-state') })));
         expect(range.some((row) => row.state === 'applied'), `the bold run inside the drag shows as applied: ${JSON.stringify(range)}`).toBe(true);
