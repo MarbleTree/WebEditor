@@ -178,6 +178,10 @@ class Rig implements EditingContext {
     setCompositionContext(active: boolean): void {
         this.compositionContext = active;
     }
+
+    restoreSelection(): boolean {
+        return true;
+    }
 }
 
 /**

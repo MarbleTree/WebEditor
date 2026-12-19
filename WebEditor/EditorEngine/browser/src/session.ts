@@ -40,7 +40,7 @@ import { FormattingController, inspectionOptions, FORMAT_ACTION } from './format
 import type { FormatOutcome, ToolbarSummary } from './formatting';
 import { ClipboardController } from './clipboard';
 import type { ClipboardReport } from './clipboard';
-import { SelectionController, sameEndpoints } from './selection';
+import { SelectionController, sameEndpoints, sameEndpointPosition, sameAddress } from './selection';
 import type { CanonicalSelection, CaretOwnership, InteractionOutcome, NavigationReport, SelectionCounters,
     SelectionSummary } from './selection';
 import { VisualNavigator } from './navigation';
@@ -169,6 +169,43 @@ function sameSelection(a: CanonicalSelection, b: CanonicalSelection): boolean {
         return false;
     }
     return sameEndpoints(a, b);
+}
+
+/**
+ * WE-M1.4-P.4.2b-R1 F-P42b-04: whether a composition commit's commands are the ones the captured selection dictates.
+ *
+ * The editing layer builds the command, but the dispatcher is the place that decides whether the canonical engine runs, so
+ * it verifies the shape rather than trusting the caller's construction. A composition commits exactly one command, and its
+ * kind follows from the captured selection's own collapsedness: `insertText` at the caret for a collapsed selection,
+ * `replaceSelection` over the range for a noncollapsed one. A request that claims composition authority while carrying a
+ * deletion, a split, a second command, or a target the session never captured is refused here, before the engine is reached.
+ *
+ * @returns the fault message, or null when the commands match the captured selection.
+ */
+function compositionCommandFault(commands: TransactionCommand[], selection: CanonicalSelection): string | null {
+    if (commands.length !== 1) {
+        return 'a composition commit must carry exactly one canonical command';
+    }
+    const command = commands[0];
+    if (selection.collapsed) {
+        if (command.kind !== 'insertText') {
+            return 'a composition over a collapsed selection must insert text';
+        }
+        if (!sameAddress(command.container, selection.focus.container)
+            || command.offset !== selection.focus.offset
+            || command.affinity !== selection.focus.affinity) {
+            return 'the composition insert does not name the caret this composition captured';
+        }
+    } else {
+        if (command.kind !== 'replaceSelection') {
+            return 'a composition over a noncollapsed selection must replace that selection';
+        }
+        if (!sameEndpointPosition(command.selection.anchor, selection.anchor)
+            || !sameEndpointPosition(command.selection.focus, selection.focus)) {
+            return 'the composition replacement does not name the selection this composition captured';
+        }
+    }
+    return null;
 }
 
 /**
@@ -403,6 +440,7 @@ export class EditorSession {
             endComposition: () => this.endComposition(),
             compositionTextUnits: () => this.allowances.maxCompositionTextUnits,
             setCompositionContext: (active) => this.selection.setCompositionContext(active),
+            restoreSelection: () => this.restoreAndVerifyNativeSelection(),
         });
         this.formatting = new FormattingController({
             snapshot: () => this.snapshot,
@@ -755,6 +793,16 @@ export class EditorSession {
 
     editingCounters(): ReturnType<EditingHost['countersSummary']> {
         return this.editingHost.countersSummary();
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R1 §8: the bounded composition event sequence, forwarded from the editing host.
+     *
+     * Fixed vocabulary tokens, newest last, capped at the host's own limit - never composed text and never an event object
+     * - which is what lets a developer read the ordering this layer actually saw without the page retaining an event history.
+     */
+    compositionTrace(): ReturnType<EditingHost['compositionTrace']> {
+        return this.editingHost.compositionTrace();
     }
 
     /**
@@ -1119,8 +1167,26 @@ export class EditorSession {
        // longer sits under the host it was published into is the same class of damage. Directive §3.3 forbids editing
        // against either, so the transaction is refused here rather than derived from a projection the page has changed
        // underneath. Nothing is repaired and nothing mutated is imported into the canonical snapshot.
+       //
+       // WE-M1.4-P.4.2b-R1 F-P42b-02 and F-P42b-05: the pending deviation is classified before it is judged, because one
+       // deviation is this layer's own work and another is not. A native composition writes its composing text into the
+       // text node the caret sits in, which the observer reports as `characterData` records with no node added, removed
+       // or reattributed; that is the composition this session is holding, at the generations it captured, and the commit
+       // transaction's own re-projection replaces it. A structural deviation is not attributable to the IME, so the
+       // refusal stands for it unchanged. The exemption is scoped to one composition at the current generations and to
+       // text-only records - it is not a relaxation of the check, and every other request against the same projection
+       // is still refused by the gate above at line 1093.
+       const kinds = this.bridge.projectionMutationKinds();
+       const heldComposition = this.compositionRecord;
+       const compositionMutation = request.origin === 'composition'
+           && heldComposition !== null
+           && heldComposition.snapshotGeneration === this.snapshotGeneration
+           && heldComposition.projectionGeneration === this.renderer.projectionId()
+           && kinds.childList === 0
+           && kinds.attributes === 0
+           && kinds.characterData > 0;
        const integrity = this.bridge.projectionIntegrity();
-       if (!integrity.ok) {
+       if (!integrity.ok && !compositionMutation) {
            return this.transactionRefusal('projectionStale',
                'the projection in force has changed outside this session' +
                (integrity.reason === '' ? '' : ': ' + integrity.reason), empty, started);
@@ -1181,7 +1247,15 @@ export class EditorSession {
                    'the selection this composition commits is not the selection this session currently owns',
                    empty, started);
            }
-       } else if (request.origin === 'command-target') {
+           // WE-M1.4-P.4.2b-R1 F-P42b-04: the commit's shape, verified independently of the layer that built it. Exactly
+           // one command, of the kind the captured selection's collapsedness dictates, naming that captured selection.
+           // An unauthorized command kind, a mismatched target, a stale request and a replayed authorization are all
+           // rejected here rather than reaching the canonical engine.
+           const fault = compositionCommandFault(commands, pre);
+           if (fault !== null) {
+               return this.transactionRefusal('compositionCommitRefused', fault, empty, started);
+           }
+           } else if (request.origin === 'command-target') {
            const target = this.commandTarget;
            this.commandTarget = null;
            if (target === null
@@ -1514,6 +1588,35 @@ export class EditorSession {
     /** P.2c WP4: write the canonical selection back to the current projection. */
     selectionRestore(): InteractionOutcome {
         return this.selection.restore();
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R1 F-P42b-04: restore the canonical selection into the page and report whether the browser established
+     * it.
+     *
+     * Directive §6 is explicit that re-qualifying the *canonical* selection is not proof the native one was restored, so the
+     * write and its independent readback are both performed here. `SelectionController.restore` already refuses to publish
+     * a selection it could not verify, so its verdict is the answer rather than a second guess. Focus is not stolen: when
+     * the page's current focus sits outside this projection, the interaction belongs to another control and this session
+     * reports the refusal instead of moving a caret into its own surface.
+     */
+    private restoreAndVerifyNativeSelection(): boolean {
+        const root = this.projectedRoot();
+        if (root === null) {
+            return false;
+        }
+        const active = root.ownerDocument.activeElement;
+        // F-P42b-04: focus that belongs to another control is not this editor's to disturb. `body` and the document
+        // element are what a document reports when no control holds focus at all, so they are not foreign controls and
+        // do not decline the write; a node outside this projection that is neither of them is.
+        const neutral = active === null
+            || active === root
+            || active === root.ownerDocument.body
+            || active === root.ownerDocument.documentElement;
+        if (!neutral && this.renderer.provenanceOf(active) === null) {
+            return false;
+        }
+        return this.selection.restore().ok;
     }
 
     /**

@@ -79,6 +79,14 @@ export interface EditingCounters {
     compositionEventsSuppressed: number;
     /** Compositions terminated by the retained-text allowance rather than by truncation (WP5). */
     compositionExhaustions: number;
+    /** A second `compositionstart` superseded an open session, so the older one was terminated unpublished (R1). */
+    compositionRestarts: number;
+    /** Projection recoveries done because a composition commit did not publish (R1 F-P42b-02). */
+    compositionCommitRecoveries: number;
+    /** Native selections restored and independently verified after a composition terminated without publishing. */
+    compositionSelectionRestored: number;
+    /** Terminations where the native selection could not be restored and verified (R1 F-P42b-04). */
+    compositionSelectionRestoreFailed: number;
 }
 
 export interface EditingOutcome {
@@ -123,6 +131,13 @@ export interface EditingContext {
     endComposition(): void;
     compositionTextUnits(): number;
     setCompositionContext(active: boolean): void;
+    /**
+     * WE-M1.4-P.4.2b-R1 F-P42b-04: write the session's canonical selection back into the page and confirm the browser
+     * actually reports it. The directive is explicit that re-qualifying the *canonical* selection is not proof the native
+     * one was restored, so the session - which owns the selection controller and the bridge - performs both halves and
+     * returns the verdict. This host never reads the DOM itself.
+     */
+    restoreSelection(): boolean;
 }
 
 // One bounded ownership record for the intent the session is handling. A secondary event carrying the same gesture
@@ -160,6 +175,17 @@ const COMPOSITION_PRESENTATION = {
     none: 'none',
     region: 'region',
 } as const;
+
+/**
+ * WE-M1.4-P.4.2b-R1 §8: the bound on the development-only composition event trace.
+ *
+ * The directive asks for a bounded diagnostic that can show a developer the *shape* of a composition - which events arrived,
+ * in which order, and what this layer did with them - without retaining input text or an event history. Each entry is a short
+ * token naming one lifecycle step, and the ring drops the oldest entry once the limit is reached, so a long IME session costs
+ * a fixed number of tokens rather than growing. This is the record the product owner's real Windows Korean IME session is
+ * captured into: the token sequence is the evidence the F-P42b-05 root cause needs, and no composed character is ever stored.
+ */
+const COMPOSITION_TRACE_LIMIT = 32;
 
 /**
  * One active composition session (WP2).
@@ -216,6 +242,20 @@ export class EditingHost {
      * is cleared whenever a new session opens, so it can never hide a genuinely new act.
      */
     private compositionCancelledAt: { snapshotGeneration: number; projectionGeneration: number; } | null = null;
+    /**
+     * WE-M1.4-P.4.2b-R1 F-P42b-02: the generation pair at which this editor last saw a printable keystroke, or null
+     * when no keystroke has been observed at all.
+     *
+     * A real keystroke is what separates a user act from the echo a browser emits after committing a composition, so
+     * this is the evidence the follow-on gate uses. It is two numbers, overwritten on every printable keydown; no key,
+     * event or DOM reference is retained.
+     */
+    private keydownAt: { snapshotGeneration: number; projectionGeneration: number; } | null = null;
+    /**
+     * WE-M1.4-P.4.2b-R1 §8: the bounded composition event trace, oldest-first, capped at `COMPOSITION_TRACE_LIMIT` entries.
+     * Every entry is a lifecycle token; no composed text, event object or DOM reference is retained.
+     */
+    private compositionTraceTokens: string[] = [];
     private counters: EditingCounters = {
         events: 0,
         dispatched: 0,
@@ -234,6 +274,10 @@ export class EditingHost {
         compositionKeysSuppressed: 0,
         compositionEventsSuppressed: 0,
         compositionExhaustions: 0,
+        compositionRestarts: 0,
+        compositionCommitRecoveries: 0,
+        compositionSelectionRestored: 0,
+        compositionSelectionRestoreFailed: 0,
     };
     private last: EditingOutcome | null = null;
 
@@ -295,21 +339,36 @@ export class EditingHost {
 
     // ------------------------------------------------------------------ handlers
 
-    /**
-     * `keydown` is the primary authority for Backspace, Delete and Enter (F-P3-02).
-     *
-     * Rows owned by navigation are left to the selection controller; rows with no owner are left completely alone.
-     * Everything else is an editor-owned mutation intent: it is cancelled before dispatch, so the browser never
-     * mutates the projection, and then dispatched through the session.
-     *
-     * WE-M1.4-P.4.2b WP4: while a composition session is active it owns the keyboard instead. The gate sits ahead of
-     * the intent dispatch, so an editor-owned key cannot cancel or dispatch a canonical transaction on the composition's
-     * behalf. Only Escape is acted on, and only by terminating the composition - the browser's own candidate handling is
-     * never intercepted, and arrow keys never reach this host at all because the intent table assigns them to navigation,
-     * which the selection controller already suppresses in a composition context.
-     */
+     /**
+      * `keydown` is the primary authority for Backspace, Delete and Enter (F-P3-02).
+      *
+      * Rows owned by navigation are left to the selection controller; rows with no owner are left completely alone.
+      * Everything else is an editor-owned mutation intent: it is cancelled before dispatch, so the browser never
+      * mutates the projection, and then dispatched through the session.
+      *
+      * WE-M1.4-P.4.2b WP4: while a composition session is active it owns the keyboard instead. The gate sits ahead of
+      * the intent dispatch, so an editor-owned key cannot cancel or dispatch a canonical transaction on the composition's
+      * behalf. Only Escape is acted on, and only by terminating the composition - the browser's own candidate handling is
+      * never intercepted, and arrow keys never reach this host at all because the intent table assigns them to navigation,
+      * which the selection controller already suppresses in a composition context.
+      *
+      * WE-M1.4-P.4.2b-R1 F-P42b-01: ownership is established before *any* composition-related keyboard handling, because
+      * cancelling Escape is an act on this editor. A key event whose target this session does not own belongs to a foreign
+      * control or another editor instance, and this layer leaves it completely untouched - it neither cancels it nor counts
+      * it as one of its own suppressions. Outside an active composition the accepted P.3 behaviour is unchanged.
+      */
     private readonly onKeyDown = (event: KeyboardEvent): void => {
         const intent = keyIntentOf(event);
+        // WE-M1.4-P.4.2b-R1 F-P42b-02: a printable keydown is recorded before the intent table can discard it, because the
+        // keydown is the only thing that separates a genuinely new keystroke from the follow-on `insertText` a browser
+        // delivers after a composition this layer already committed. Navigation-owned keys are excluded: they carry no text
+        // and cannot be that follow-on.
+        if (intent.owner === INTENT_OWNER.none && event.key.length === 1) {
+            this.keydownAt = {
+                snapshotGeneration: this.context.snapshotGeneration(),
+                projectionGeneration: this.context.projectionGeneration(),
+            };
+        }
         if (intent.owner === INTENT_OWNER.none || intent.owner === INTENT_OWNER.navigation) {
             return;
         }
@@ -319,13 +378,22 @@ export class EditingHost {
         this.counters.events += 1;
 
         if (this.composition !== null) {
+            // F-P42b-01: a key this editor does not own is not this editor's to cancel, however useful cancelling it
+            // would look. The composition belongs to this projection; an event targeted elsewhere cannot act on it.
+            if (this.context.nodeOwnership(event.target) === 'foreign') {
+                this.counters.ownershipRefusals += 1;
+                this.traceComposition('foreign');
+                return;
+            }
             if (intent.key === 'Escape') {
+                this.traceComposition('escape');
                 this.cancelComposition('Escape');
                 if (event.cancelable) {
                     event.preventDefault();
                 }
             } else {
                 this.counters.compositionKeysSuppressed += 1;
+                this.traceComposition('key');
             }
             return;
         }
@@ -381,6 +449,18 @@ export class EditingHost {
         }
         if (this.composition !== null) {
             this.counters.compositionEventsSuppressed += 1;
+            return;
+        }
+        // WE-M1.4-P.4.2b-R1 F-P42b-02: a composition-related `insertText` a browser delivers after the commit this layer
+        // already performed. `insertText` is classified as ordinary typing, so the composition's own duplicate window -
+        // which is keyed on the composition id - never reaches it, and the text alone cannot tell it apart from a new
+        // keystroke. The keydown can, so it is the discriminator; the retired DOM target is deliberately not consulted.
+        if (intent.inputType === GESTURE_INSERT && this.isCompositionFollowOn(event)) {
+            this.counters.compositionEventsSuppressed += 1;
+            this.traceComposition('follow-on');
+            if (event.cancelable) {
+                event.preventDefault();
+            }
             return;
         }
 
@@ -464,6 +544,11 @@ export class EditingHost {
             this.counters.compositionEventsSuppressed += 1;
             return;
         }
+        if (intent.inputType === GESTURE_INSERT && this.isCompositionFollowOn(event)) {
+            this.counters.compositionEventsSuppressed += 1;
+            this.traceComposition('follow-on');
+            return;
+        }
         if (this.isDuplicate(intent.gesture) || this.isDuplicate(intent.inputType)) {
             this.counters.duplicatesSuppressed += 1;
             return;
@@ -473,29 +558,40 @@ export class EditingHost {
 
     // ------------------------------------------------------------------ composition (WE-M1.4-P.4.2b)
 
-    /**
-     * `compositionstart` opens the one composition session this editor session may hold.
-     *
-     * The ownership gate runs first and in the same two parts the rest of this layer uses: an event whose target is a
-     * node this session does not own belongs to a foreign control or another editor instance, and is left completely
-     * untouched - the browser serves it exactly as it would have with no editor on the page. An event this editor owns
-     * but whose caret cannot be resolved is refused, because a composition with no validated canonical selection behind
-     * it has nothing to commit into.
-     *
-     * A second `compositionstart` while one is open terminates the older session without publishing rather than nesting
-     * one, because the directive allows exactly one and the older one is by construction the stale one.
-     */
+     /**
+      * `compositionstart` opens the one composition session this editor session may hold.
+      *
+      * The ownership gate runs first and in the same two parts the rest of this layer uses: an event whose target is a
+      * node this session does not own belongs to a foreign control or another editor instance, and is left completely
+      * untouched - the browser serves it exactly as it would have with no editor on the page. An event this editor owns
+      * but whose caret cannot be resolved is refused, because a composition with no validated canonical selection behind
+      * it has nothing to commit into.
+      *
+      * A second `compositionstart` while one is open terminates the older session without publishing rather than nesting
+      * one, because the directive allows exactly one and the older one is by construction the stale one.
+      *
+      * WE-M1.4-P.4.2b-R1 F-P42b-05: that overlap is counted and traced rather than silent. Chromium and Firefox both end
+      * a composition before starting the next one, so an overlap is not expected; if a real operating-system IME does
+      * produce one, the discarded text is the character loss the product owner reported, and the trace is what turns that
+      * suspicion into evidence. The behaviour itself stays a cancellation - committing an unqualified overlap would be a
+      * change this directive does not authorize.
+      */
     private readonly onCompositionStart = (event: CompositionEvent): void => {
         if (!this.context.isEditing()) {
             return;
         }
         if (this.context.nodeOwnership(event.target) === 'foreign') {
+            this.traceComposition('foreign-start');
             return;
         }
         this.counters.events += 1;
 
         if (this.composition !== null) {
+            this.counters.compositionRestarts += 1;
+            this.traceComposition('restart');
             this.cancelComposition('a second compositionstart superseded the open session');
+        } else {
+            this.traceComposition('start');
         }
 
         const caret = this.context.establishCaret(event);
@@ -571,6 +667,7 @@ export class EditingHost {
             // An update with no session behind it. Inventing a composition from a mid-stream event would mean adopting a
             // selection this layer never validated, so the event is refused instead, and the projection it may already
             // have been written into is recovered rather than trusted.
+            this.traceComposition('orphan-update');
             this.counters.compositionRefusals += 1;
             if (event.cancelable) {
                 event.preventDefault();
@@ -583,53 +680,68 @@ export class EditingHost {
         }
         if (this.composition.cancelled) {
             this.counters.compositionEventsSuppressed += 1;
+            this.traceComposition('suppress');
             return;
         }
+        this.traceComposition('update');
         this.retainCompositionText(event.data ?? '');
     };
 
     /**
-     * `compositionend` is one of the two terminal events; the other is the non-composing `insertCompositionText` input
-     * event, and Chromium and Firefox disagree about which arrives first.
-     *
-     * Both therefore run the same idempotent termination, and the terminal record makes the second one a suppression
-     * rather than a second commit.
-     */
+      * `compositionend` is the terminal event Chromium sends, and one of the two this layer supports.
+      *
+      * WE-M1.4-P.4.2b-R1 F-P42b-02: the event model was measured against real Chromium rather than assumed. Chromium fires
+      * the terminal `beforeinput`/`input` pair for a composition still carrying `isComposing=true`, and only then fires
+      * `compositionend`; the pair is therefore an update to the retained text and this event is the commit. Firefox is the
+      * other order: its terminal `insertCompositionText` input arrives with `isComposing=false`, commits through
+      * `onCompositionIntent`, and the `compositionend` that follows is the duplicate this path must not commit twice. Both
+      * orders run the same idempotent termination, and the terminal record makes the second one a suppression.
+      */
     private readonly onCompositionEnd = (event: CompositionEvent): void => {
         if (!this.context.isEditing()) {
             return;
         }
         if (this.context.nodeOwnership(event.target) === 'foreign') {
+            this.traceComposition('foreign-end');
             return;
         }
         this.counters.events += 1;
+        this.traceComposition('end');
         this.finishComposition(event.data ?? '', event);
     };
 
-    /**
-     * A composition-classified `beforeinput` or `input` event.
-     *
-     * While a session is active these events are the composition's own progress reports: a composing one updates the
-     * retained text, a non-composing one is the terminal act. They are deliberately not cancelled - the browser has to
-     * be allowed to render the composing text, because that is what positions the operating system's candidate window,
-     * and the resulting suspect projection generation is what the contract's recovery policy pays for at termination.
-     *
-     * A composing event with no session behind it opens one late rather than losing the composition: the caret is still
-     * owned and the projection is still this one, and the browsers do not agree on whether `compositionstart` always
-     * precedes the first composing input. A *terminal* event with no session behind it belongs to `finishComposition`,
-     * which is where both the bounded suppression and the orphan refusal live.
-     */
+     /**
+      * A composition-classified `beforeinput` or `input` event.
+      *
+      * While a session is active these events are the composition's own progress reports: a composing one updates the
+      * retained text, a non-composing one is the terminal act. They are deliberately not cancelled - the browser has to
+      * be allowed to render the composing text, because that is what positions the operating system's candidate window,
+      * and the resulting suspect projection generation is what the contract's recovery policy pays for at termination.
+      *
+      * A composing event with no session behind it opens one late rather than losing the composition: the caret is still
+      * owned and the projection is still this one, and the browsers do not agree on whether `compositionstart` always
+      * precedes the first composing input. A *terminal* event with no session behind it belongs to `finishComposition`,
+      * which is where both the bounded suppression and the orphan refusal live.
+      *
+      * WE-M1.4-P.4.2b-R1 F-P42b-02: `isComposing` is the discriminator, and it is the browser's own answer rather than a
+      * text comparison, so a follow-on event of a composition this layer already committed and a genuinely new keystroke
+      * carrying the same string are told apart. Both `insertCompositionText` and a data-carrying `insertText` reach this
+      * path; neither is ever dispatched as an ordinary insertion while a composition is in flight.
+      */
     private onCompositionIntent(event: InputEvent): void {
         if (this.composition === null) {
             if (event.isComposing) {
+                this.traceComposition('late-start');
                 this.beginCompositionFromIntent(event);
             } else {
+                this.traceComposition('terminal-input');
                 this.finishComposition(event.data ?? '', event);
             }
             return;
         }
         if (this.composition.cancelled) {
             this.counters.compositionEventsSuppressed += 1;
+            this.traceComposition('suppress');
             return;
         }
         if (event.isComposing) {
@@ -638,15 +750,25 @@ export class EditingHost {
             // update established, and the commit still comes from the terminal event's own data.
             if (event.inputType === GESTURE_INSERT && (event.data ?? '').length === 0) {
                 this.counters.compositionEventsSuppressed += 1;
+                this.traceComposition('candidate');
                 return;
             }
+            this.traceComposition('input-update');
             this.retainCompositionText(event.data ?? '');
             return;
         }
+        this.traceComposition('terminal-input');
         this.finishComposition(event.data ?? '', event);
     }
 
-    /** Open a composition session from a composing input event that arrived without a `compositionstart`. */
+    /**
+      * Open a composition session from a composing input event that arrived without a `compositionstart`.
+      *
+      * WE-M1.4-P.4.2b-R1 F-P42b-03: this is a second way into the same state, and it was the one path that retained
+      * `event.data` without consulting the reviewed allowance. The check now runs before any session is opened, so an
+      * over-limit late start is a typed refusal that retains nothing at all rather than a composition that silently carries
+      * more text than the presentation budget allows. No allowance is raised anywhere for this.
+      */
     private beginCompositionFromIntent(event: InputEvent): void {
         const caret = this.context.establishCaret(event);
         if (caret.targetOwnership === 'foreign' || caret.focusOwnership === 'outside') {
@@ -661,6 +783,16 @@ export class EditingHost {
                 event.preventDefault();
             }
             this.diagnose(event.inputType, 'compositionUnsupported', 'a composing event whose caret this projection cannot resolve');
+            return;
+        }
+        const allowance = this.context.compositionTextUnits();
+        const text = event.data ?? '';
+        if (text.length > allowance) {
+            this.counters.compositionExhaustions += 1;
+            this.counters.compositionRefusals += 1;
+            this.traceComposition('exhaust');
+            this.diagnose(event.inputType, 'compositionBudgetExceeded',
+                `a late composition start carried ${text.length} code units against the ${allowance} allowance`);
             return;
         }
         const id = this.compositionId + 1;
@@ -683,7 +815,6 @@ export class EditingHost {
         this.counters.compositionStarts += 1;
         this.diagnose(event.inputType, 'compositionActive', 'composition opened from a composing input event');
     }
-
     /**
      * Retain the temporary composition text against the reviewed allowance (WP5).
      *
@@ -697,6 +828,7 @@ export class EditingHost {
         const allowance = this.context.compositionTextUnits();
         if (data.length > allowance) {
             this.counters.compositionExhaustions += 1;
+            this.traceComposition('exhaust');
             this.cancelComposition('the composition text exceeded the reviewed allowance');
             this.diagnose(GESTURE_INSERT, 'compositionBudgetExceeded', `${data.length} code units exceeds the ${allowance} allowance`);
             return;
@@ -706,21 +838,29 @@ export class EditingHost {
     }
 
     /**
-     * Terminate a composition, committing it when it has something to commit (WP3).
-     *
-     * The order is the directive's, and every step short of the transaction can only terminate the composition - none
-     * of them can publish partial content. Duplicate suppression runs first, so the second of the two terminal events is
-     * a count and nothing else. The captured selection is then re-checked against the current generations: a snapshot or
-     * projection superseded mid-composition makes the commit refuse rather than write into a document the user is no
-     * longer pointing at.
-     *
-     * The projection is recovered *before* the transaction rather than after it. That is the integrity recovery policy
-     * the contract names: the bridge observes the whole projection, the browser really did write into it, and the honest
-     * way to satisfy the check is to replace the projection from the accepted snapshot instead of exempting this region
-     * from it. Recovery re-qualifies the selection through the engine's own position mapping, which is why the selection
-     * handed to the transaction is the one the controller republishes afterwards and not the object captured at start:
-     * the two carry different projection generations, and the engine - not this layer - decides that mapping.
-     */
+      * Terminate a composition, committing it when it has something to commit (WP3).
+      *
+      * The order is the directive's, and every step short of the transaction can only terminate the composition - none
+      * of them can publish partial content. Duplicate suppression runs first, so the second of the two terminal events is
+      * a count and nothing else. The captured selection is then re-checked against the current generations: a snapshot or
+      * projection superseded mid-composition makes the commit refuse rather than write into a document the user is no
+      * longer pointing at.
+      *
+      * WE-M1.4-P.4.2b-R1 F-P42b-05 and F-P42b-02: the projection is no longer recovered *before* the transaction, and the
+      * reason is measured rather than assumed. Driving real Chromium against the live Playground page showed that a commit
+      * which re-projects first destroys the contenteditable host element and its entire subtree, and that the transaction
+      * then destroys it again - two rebuilds, both synchronous, both inside the terminal composition event, while the
+      * operating system's IME is already starting the next syllable. The native caret is restored correctly after each one,
+      * which is why the defect is not caret restoration; the IME session is not, and the keystroke in flight when the host
+      * element vanished is the missing initial consonant the product owner reported.
+      *
+      * The commit's own transaction already re-projects the accepted snapshot, so one rebuild is enough. What the pre-commit
+      * recovery was paying for - the bridge's integrity verdict on a projection the browser really did write into - is
+      * settled by attribution instead: this session holds a composition at the current generations, and the pending deviation
+      * is text-only, so the deviation *is* this composition's composing text and the commit's re-projection is its recovery.
+      * A structural deviation is not attributable and still refuses the transaction, and a composition whose generations
+      * moved on was refused above. The integrity check is scoped to one composition; it is not disabled.
+      */
     private finishComposition(data: string, event: InputEvent | CompositionEvent | null): void {
         const composition = this.composition;
         if (composition === null) {
@@ -776,13 +916,8 @@ export class EditingHost {
             return;
         }
 
-        if (!this.context.recoverProjection()) {
-            this.counters.compositionRefusals += 1;
-            this.cancelComposition('the projection this composition wrote into could not be recovered');
-            this.diagnose(GESTURE_INSERT, 'compositionCommitRefused', 'projection recovery failed before the composition commit');
-            return;
-        }
-
+        // F-P42b-05: no projection recovery here. The commit's own transaction re-projects the accepted snapshot, and a
+        // rebuild before it would destroy the editing host a second time inside the terminal composition event.
         const recovered = this.context.currentSelection();
         if (recovered === null || !sameEndpoints(recovered, composition.selection)) {
             this.counters.compositionRefusals += 1;
@@ -820,6 +955,15 @@ export class EditingHost {
         } else {
             this.counters.compositionRefusals += 1;
             this.counters.refused += 1;
+            // F-P42b-02: the commit did not publish, so the composing text the browser wrote into the projection is still
+            // there and the projection is still suspect. Recovering it here is the single rebuild the commit did not perform;
+            // leaving it would let unaccounted native DOM mutation stand behind the next transaction.
+            if (!this.context.recoverProjection()) {
+                this.context.suspendEditing('the projection a refused composition commit wrote into could not be recovered');
+            } else {
+                this.counters.compositionCommitRecoveries += 1;
+                this.traceComposition('recover');
+            }
         }
 
         // The diagnostic goes out before the outcome record, because `publish` replaces it: the code is a transient
@@ -843,9 +987,10 @@ export class EditingHost {
         };
 
         // WP3 step 8: release the composition resources whatever the transaction did. A refused transaction publishes
-        // nothing, and the projection this composition wrote into has already been replaced above, so the document is left
-        // exactly as it was - the original selection is not deleted by a composition the engine declined. No second
-        // recovery is attempted: a second one would replace the projection the terminal record was just qualified against.
+        // nothing, and the projection the composition wrote into was replaced either by the commit's own re-projection or
+        // by the recovery above, so the document is left exactly as it was - the original selection is not deleted by a
+        // composition the engine declined. No further recovery is attempted: another one would replace the projection the
+        // terminal record was just qualified against.
         this.releaseComposition(transaction.status === 'applied' ? 'committed' : 'the canonical transaction refused', false);
     }
 
@@ -891,7 +1036,14 @@ export class EditingHost {
         this.diagnose(GESTURE_INSERT, 'compositionCancelled', `composition withdrawn: ${reason}`);
     }
 
-    /** Drop the composition session and its session-side record, optionally recovering the projection it wrote into. */
+    /**
+     * Drop the composition session and its session-side record, optionally recovering the projection it wrote into.
+     *
+     * WE-M1.4-P.4.2b-R1 F-P42b-04: where a recovery happens, the native selection is restored and *independently verified*
+     * as well. Re-qualifying the canonical selection proves the session still knows where the caret was; it does not prove
+     * the browser put it back, and the directive asks for the latter. The session owns both halves, and it declines to write
+     * when focus currently belongs to a foreign control - a terminated composition must not steal that focus.
+     */
     private releaseComposition(reason: string, recover = true): void {
         if (this.composition === null) {
             return;
@@ -899,11 +1051,55 @@ export class EditingHost {
         this.composition = null;
         this.context.setCompositionContext(false);
         this.context.endComposition();
-        if (recover) {
-            if (!this.context.recoverProjection()) {
-                this.context.suspendEditing(`composition ${reason} could not be recovered from the accepted snapshot`);
-            }
+        if (!recover) {
+            return;
         }
+        if (!this.context.recoverProjection()) {
+            this.context.suspendEditing(`composition ${reason} could not be recovered from the accepted snapshot`);
+            return;
+        }
+        if (this.context.restoreSelection()) {
+            this.counters.compositionSelectionRestored += 1;
+            this.traceComposition('restore-ok');
+        } else {
+            this.counters.compositionSelectionRestoreFailed += 1;
+            this.traceComposition('restore-fail');
+        }
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R1 F-P42b-02: is this input event the echo of the composition this layer just committed?
+     *
+     * Chromium's measured terminal sequence is `beforeinput`/`input` as `insertCompositionText` with `isComposing`
+     * still true, then `compositionend`. Firefox closes the composition first and then emits the terminal pair with
+     * `isComposing` false, so neither the flag nor the event kind identifies the follow-on. What does identify it is
+     * that no keystroke happened in between: a browser cannot type without a keydown, so a keydown-less insertion
+     * event carrying the committed text at the generation pair of an applied terminal is the echo.
+     *
+     * Only insertion types are considered - a deletion is never the echo of a commit, and Backspace or Delete right
+     * after a composition is a genuine act. Text equality alone is not the test: the directive forbids suppressing a
+     * genuinely new act that happens to repeat the previous one, and a repeated act always starts with a keydown.
+     * Retired DOM target identity is not the test either, because the commit replaces the projected nodes. A terminal
+     * that was refused, or that belongs to an older generation pair, never suppresses anything.
+     */
+    private isCompositionFollowOn(event: InputEvent): boolean {
+        if (event.inputType !== 'insertText' && event.inputType !== 'insertCompositionText') {
+            return false;
+        }
+        const terminal = this.compositionTerminal;
+        if (terminal === null) {
+            return false;
+        }
+        if (terminal.snapshotGeneration !== this.context.snapshotGeneration()
+            || terminal.projectionGeneration !== this.context.projectionGeneration()) {
+            return false;
+        }
+        if (this.keydownAt !== null
+            && this.keydownAt.snapshotGeneration === this.context.snapshotGeneration()
+            && this.keydownAt.projectionGeneration === this.context.projectionGeneration()) {
+            return false;
+        }
+        return terminal.text === (event.data ?? '');
     }
 
     /**
@@ -1384,6 +1580,26 @@ export class EditingHost {
     /** Whether this host currently holds a composition session. */
     compositionActive(): boolean {
         return this.composition !== null;
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R1 §8: the composition event trace, oldest first.
+     *
+     * Development-only in the sense the directive means: it is bounded, it holds no input text, and it exists so a product
+     * owner running a real operating-system IME can report the sequence this layer saw. The token vocabulary is fixed:
+     * `start`, `late-start`, `update`, `end`, `commit`, `cancel`, `withdraw`, `suppress`, `refuse`, `restart`, `exhaust`,
+     * `attributed`, `recover`, `restore-ok`, `restore-fail`.
+     */
+    compositionTrace(): string[] {
+        return [...this.compositionTraceTokens];
+    }
+
+    /** Append one composition lifecycle token, dropping the oldest once the bound is reached. */
+    private traceComposition(step: string): void {
+        this.compositionTraceTokens.push(step);
+        if (this.compositionTraceTokens.length > COMPOSITION_TRACE_LIMIT) {
+            this.compositionTraceTokens.shift();
+        }
     }
 
     summary(): {

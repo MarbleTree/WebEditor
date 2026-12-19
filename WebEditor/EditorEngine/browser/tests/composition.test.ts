@@ -100,6 +100,8 @@ class Rig implements EditingContext {
     recoverable = true;
     /** The reviewed allowance for retained composition text. */
     textUnits = 1024;
+    /** Whether the native selection restoration succeeds. */
+    restoreOk = true;
 
     readonly requests: TransactionRequest[] = [];
     readonly codes: PlaygroundCode[] = [];
@@ -109,6 +111,7 @@ class Rig implements EditingContext {
     compositionBegins = 0;
     compositionEnds = 0;
     beginRefusals = 0;
+    restores = 0;
 
     constructor() {
         this.ownership = {
@@ -173,6 +176,11 @@ class Rig implements EditingContext {
         this.compositionContext = active;
     }
 
+    restoreSelection(): boolean {
+        this.restores += 1;
+        return this.restoreOk;
+    }
+
     transact(request: TransactionRequest): TransactionOutcome {
         this.requests.push(request);
 
@@ -186,6 +194,13 @@ class Rig implements EditingContext {
                 || record.projectionGeneration !== this.projectionGen
                 || request.selection === null
                 || !sameShape(this.selection, request.selection)) {
+                return this.refusal('compositionCommitRefused');
+            }
+            // F-P42b-04: the commit's shape, attested the way the real dispatcher attests it - one command, of the kind
+            // the captured selection's collapsedness dictates.
+            const commands = request.commands;
+            const expected = this.selection.collapsed ? 'insertText' : 'replaceSelection';
+            if (commands.length !== 1 || commands[0].kind !== expected) {
                 return this.refusal('compositionCommitRefused');
             }
         }
@@ -443,11 +458,19 @@ describe('terminal events are idempotent across browser orderings', () => {
         expect(r.host.countersSummary().compositionEventsSuppressed).toBe(1);
     });
 
-    test('a plain insertion with the same text as the last commit is not suppressed', () => {
+    /*
+     * WE-M1.4-P.4.2b-R1 F-P42b-02 supersedes this case's premise, not its guarantee. It asserted that a keydown-less
+     * `insertText` carrying the last committed text must still dispatch; that premise cannot hold, because the terminal
+     * echo a browser emits after a commit is precisely such an event, and publishing it would duplicate the composition.
+     * The guarantee is preserved in the form a browser actually produces: a genuine act begins with a keystroke, and a
+     * keystroke is never a reason to suppress. The echo side is covered by the R1 case further down this file.
+     */
+    test('a keystroke-initiated insertion with the same text as the last commit is not suppressed', () => {
         const r = rig();
         document.dispatchEvent(compositionStart());
         document.dispatchEvent(compositionEnd('안'));
 
+        document.dispatchEvent(keyDown('안'));
         document.dispatchEvent(plainInput('insertText', '안'));
 
         expect(r.requests.length).toBe(2);
@@ -660,9 +683,15 @@ describe('a composition that can no longer be trusted terminates without publish
     });
 
     test('a projection that cannot be recovered suspends editing rather than committing', () => {
+        // WE-M1.4-P.4.2b-R1: the commit no longer recovers the projection ahead of itself, so this case is reached the way
+        // a projection this layer cannot rebuild is actually detected - the generations this composition started at are gone,
+        // the composition cancels, and the recovery the cancellation needs fails. The guarantee is unchanged: editing is
+        // suspended and nothing is published. Only the route to it moved.
         const r = rig();
-        r.recoverable = false;
         document.dispatchEvent(compositionStart());
+        r.projectionGen += 1;
+        r.selection = selectionAt(3, 8, 0, 0);
+        r.recoverable = false;
 
         document.dispatchEvent(compositionEnd('안'));
 
@@ -696,6 +725,258 @@ describe('a composition that can no longer be trusted terminates without publish
         expect(r.requests.length).toBe(0);
         expect(r.held).toBeNull();
         expect(r.compositionEnds).toBe(1);
+        expect(r.host.compositionActive()).toBe(false);
+    });
+});
+
+// ------------------------------------------------------------------ WE-M1.4-P.4.2b-R1: the corrective findings
+
+describe('R1 F-P42b-05: continuous composition leaves the editing host alone until the commit', () => {
+    test('a committed composition performs no projection recovery of its own', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionUpdate('한'));
+        document.dispatchEvent(compositionEnd('한'));
+
+        expect(r.requests.length).toBe(1);
+        expect(r.host.countersSummary().compositionCommits).toBe(1);
+        // The commit's own transaction is the only re-projection. A recovery ahead of it destroys the contenteditable host
+        // element while the operating system's IME is already starting the next syllable, which is the measured root cause
+        // of the lost initial consonants.
+        expect(r.recoveries).toBe(0);
+    });
+
+    test('back-to-back Korean syllables commit separately with no caret repositioning between them', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionUpdate('한'));
+        document.dispatchEvent(compositionEnd('한'));
+
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionUpdate('글'));
+        document.dispatchEvent(compositionEnd('글'));
+
+        const counters = r.host.countersSummary();
+        expect(counters.compositionStarts).toBe(2);
+        expect(counters.compositionCommits).toBe(2);
+        expect(counters.compositionCancellations).toBe(0);
+        expect(counters.compositionRestarts).toBe(0);
+        expect(r.requests.length).toBe(2);
+        expect(committedText(r.requests[0].commands[0])).toBe('한');
+        expect(committedText(r.requests[1].commands[0])).toBe('글');
+        expect(r.recoveries).toBe(0);
+    });
+
+    test('a compositionstart arriving over an open session is counted as a restart, not silently discarded', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionUpdate('한'));
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionUpdate('글'));
+        document.dispatchEvent(compositionEnd('글'));
+
+        const counters = r.host.countersSummary();
+        expect(counters.compositionRestarts).toBe(1);
+        expect(counters.compositionCancellations).toBe(1);
+        expect(counters.compositionCommits).toBe(1);
+        expect(r.requests.length).toBe(1);
+        expect(committedText(r.requests[0].commands[0])).toBe('글');
+        expect(r.host.compositionTrace()).toContain('restart');
+    });
+
+    test('the composition trace is bounded and holds no composed text', () => {
+        const r = rig();
+        for (let index = 0; index < 60; index += 1) {
+            document.dispatchEvent(compositionStart());
+            document.dispatchEvent(compositionUpdate('한글'));
+            document.dispatchEvent(compositionEnd('한글'));
+        }
+        const trace = r.host.compositionTrace();
+        expect(trace.length).toBeLessThanOrEqual(32);
+        for (const step of trace) {
+            expect(step).not.toContain('한');
+            expect(step.length).toBeLessThanOrEqual(16);
+        }
+    });
+});
+
+describe('R1 F-P42b-02: terminal-event authority, measured against real Chromium', () => {
+    test('the Chromium order - composing terminal input pair, then compositionend - commits exactly once', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(composingInput('beforeinput', '한', true));
+        document.dispatchEvent(composingInput('input', '한', true));
+        document.dispatchEvent(compositionEnd('한'));
+        // The follow-on pair a browser may deliver after the commit, at a retired node or a live one.
+        document.dispatchEvent(composingInput('beforeinput', '한', false));
+        document.dispatchEvent(composingInput('input', '한', false));
+
+        const counters = r.host.countersSummary();
+        expect(r.requests.length).toBe(1);
+        expect(counters.compositionCommits).toBe(1);
+        expect(counters.compositionEventsSuppressed).toBe(2);
+    });
+
+    test('the Firefox order - non-composing terminal input, then compositionend - commits exactly once', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionUpdate('한'));
+        document.dispatchEvent(composingInput('beforeinput', '한', false));
+        document.dispatchEvent(composingInput('input', '한', false));
+        document.dispatchEvent(compositionEnd('한'));
+
+        const counters = r.host.countersSummary();
+        expect(r.requests.length).toBe(1);
+        expect(counters.compositionCommits).toBe(1);
+        expect(counters.compositionEventsSuppressed).toBe(2);
+    });
+
+    test('suppression keys on composition identity and keystrokes, never on text equality', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionEnd('한'));
+        // A genuinely new keystroke carrying the text the previous composition committed is a new act, and dispatches.
+        document.dispatchEvent(keyDown('한'));
+        document.dispatchEvent(plainInput('insertText', '한'));
+
+        expect(r.requests.length).toBe(2);
+        expect(r.host.countersSummary().duplicatesSuppressed).toBe(0);
+    });
+
+    test('a keydown-less repeat of the committed text is the terminal echo, and does not insert twice', () => {
+        const r = rig();
+        const before = r.host.countersSummary();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionEnd('한'));
+        const afterCommit = r.host.countersSummary();
+        expect(afterCommit.compositionCommits).toBe(before.compositionCommits + 1);
+
+        // F-P42b-02: a browser that closes the composition first emits a non-composing `insertText` pair afterwards.
+        // No keystroke can have produced it, so publishing it again would duplicate the composition.
+        document.dispatchEvent(plainInput('insertText', '한'));
+        document.dispatchEvent(plainInput('insertText', '한'));
+
+        expect(r.requests.length).toBe(1);
+        const after = r.host.countersSummary();
+        expect(after.compositionCommits).toBe(afterCommit.compositionCommits);
+        expect(after.compositionEventsSuppressed).toBe(before.compositionEventsSuppressed + 2);
+    });
+
+    test('a refused composition commit recovers the projection the browser wrote into', () => {
+        const r = rig();
+        r.selection = selectionAt(3, 7, 1, 4);
+        r.transactionStatus = 'refused';
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionEnd('안'));
+
+        // F-P42b-02: the commit did not publish, so the single rebuild has to happen here rather than being skipped.
+        expect(r.recoveries).toBe(1);
+        expect(r.host.countersSummary().compositionCommitRecoveries).toBe(1);
+        expect(r.selection.anchor.offset).toBe(1);
+        expect(r.selection.focus.offset).toBe(4);
+        expect(r.host.compositionActive()).toBe(false);
+    });
+
+    test('a composition request carrying an unauthorized command kind is refused', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        const outcome = r.transact({
+            commands: [{ kind: 'deleteSelection', selection: { anchor: caretAt(1), focus: caretAt(4) } }],
+            gesture: 'insertText',
+            selection: r.selection,
+            origin: 'composition',
+            compositionId: 1,
+        } as TransactionRequest);
+
+        expect(outcome.status).toBe('refused');
+        expect(r.held).toBeNull();
+    });
+});
+
+describe('R1 F-P42b-01: ownership of composition-related keyboard events', () => {
+    test('a foreign Escape during an owned composition is neither cancelled nor acted on', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        r.target = 'foreign';
+        const event = keyDown('Escape');
+        document.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(false);
+        expect(r.host.compositionActive()).toBe(true);
+        expect(r.host.countersSummary().compositionCancellations).toBe(0);
+        expect(r.host.countersSummary().ownershipRefusals).toBe(1);
+    });
+
+    test('an owned Escape cancels the composition and restores the native selection', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        const event = keyDown('Escape');
+        document.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(r.host.compositionActive()).toBe(false);
+        expect(r.recoveries).toBe(1);
+        expect(r.restores).toBe(1);
+        expect(r.host.countersSummary().compositionSelectionRestored).toBe(1);
+    });
+
+    test('a foreign control that cannot restore focus has its focus left alone', () => {
+        const r = rig();
+        r.restoreOk = false;
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(keyDown('Escape'));
+
+        expect(r.restores).toBe(1);
+        expect(r.host.countersSummary().compositionSelectionRestoreFailed).toBe(1);
+        expect(r.host.compositionActive()).toBe(false);
+    });
+
+    test('ordinary typing and navigation resume immediately after a composition terminates', () => {
+        const r = rig();
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionEnd('한'));
+
+        document.dispatchEvent(plainInput('insertText', 'a'));
+        // A selection with content in it, so the backspace has a command to build without consulting a snapshot.
+        r.selection = selectionAt(r.snapshotGen, r.projectionGen, 1, 4);
+        const backspace = keyDown('Backspace');
+        document.dispatchEvent(backspace);
+
+        expect(r.requests.length).toBe(3);
+        expect(r.host.countersSummary().compositionKeysSuppressed).toBe(0);
+    });
+});
+
+describe('R1 F-P42b-03: the reviewed allowance on every path that retains composition text', () => {
+    test('a late composition start at exactly the allowance opens', () => {
+        const r = rig();
+        r.textUnits = 4;
+        document.dispatchEvent(composingInput('beforeinput', '한글한글', true));
+
+        expect(r.host.compositionActive()).toBe(true);
+        expect(r.host.countersSummary().compositionExhaustions).toBe(0);
+    });
+
+    test('a late composition start one unit over the allowance refuses and retains nothing', () => {
+        const r = rig();
+        r.textUnits = 4;
+        document.dispatchEvent(composingInput('beforeinput', '한글한글한', true));
+
+        expect(r.host.compositionActive()).toBe(false);
+        expect(r.held).toBeNull();
+        expect(r.compositionBegins).toBe(0);
+        expect(r.requests.length).toBe(0);
+        expect(r.host.countersSummary().compositionExhaustions).toBe(1);
+    });
+
+    test('terminal data over the allowance is refused before the duplicate-suppression record is written', () => {
+        const r = rig();
+        r.textUnits = 2;
+        document.dispatchEvent(compositionStart());
+        document.dispatchEvent(compositionEnd('한글한'));
+
+        expect(r.requests.length).toBe(0);
+        expect(r.host.countersSummary().compositionExhaustions).toBe(1);
         expect(r.host.compositionActive()).toBe(false);
     });
 });

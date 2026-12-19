@@ -499,6 +499,27 @@ export interface EditingReport {
     compositionEventsSuppressed: number;
     /** Compositions terminated by the reviewed text allowance rather than by truncation (WP5). */
     compositionExhaustions: number;
+    /**
+     * WE-M1.4-P.4.2b-R1 §8: the corrective findings' diagnostics.
+     *
+     * `compositionRestarts` names the case the product owner's continuous typing can produce - a `compositionstart` arriving
+     * while this layer is still holding one. `compositionCommitRecoveries` counts the rebuilds this layer performs because a
+     * commit did not publish, which is the recovery the single-rebuild design moved from before the transaction to after it.
+     * The pair of selection counters is the difference between "the canonical document is intact" and "the caret the user
+     * was looking at is back", which F-P42b-04 requires to be proved separately. `compositionTrace` is the bounded event
+     * sequence - at most COMPOSITION_TRACE_LIMIT tokens of fixed vocabulary, never composed text and never an event object -
+     * which is what a product owner needs in order to produce the trace this environment cannot generate on its own.
+     */
+    /** A second `compositionstart` superseded an open composition session. */
+    compositionRestarts: number;
+    /** Projection recoveries performed because a composition commit did not publish. */
+    compositionCommitRecoveries: number;
+    /** Native selections restored and independently verified after a composition terminated without publishing. */
+    compositionSelectionRestored: number;
+    /** Terminations where the native selection could not be restored and verified. */
+    compositionSelectionRestoreFailed: number;
+    /** The bounded composition event sequence: fixed tokens, newest last, no composed text. */
+    compositionTrace: string[];
     lastGesture: string;
     /** The accepted canonical command the last intent dispatched, or empty when nothing was dispatched. */
     lastCommand: string;
@@ -2086,6 +2107,11 @@ export class PlaygroundHost {
             compositionKeysSuppressed: counters.compositionKeysSuppressed,
             compositionEventsSuppressed: counters.compositionEventsSuppressed,
             compositionExhaustions: counters.compositionExhaustions,
+            compositionRestarts: counters.compositionRestarts,
+            compositionCommitRecoveries: counters.compositionCommitRecoveries,
+            compositionSelectionRestored: counters.compositionSelectionRestored,
+            compositionSelectionRestoreFailed: counters.compositionSelectionRestoreFailed,
+            compositionTrace: this.session.compositionTrace(),
             lastGesture: last === null ? '' : last.gesture,
             lastCommand: last === null ? '' : last.command,
             lastOwner: last === null ? '' : last.owner,

@@ -1736,18 +1736,51 @@ export class CoordinateBridge {
      * is published and at the start of every coordinate-sensitive operation.
      */
     private drainPendingRecords(): number {
+        return this.pendingRecords().length;
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R1 F-P42b-02: the pending deviation classified into its mutation kinds.
+     *
+     * `projectionIntegrity` answers whether the projection may be trusted; this answers *what* the browser did to it. A
+     * native composition writes the composing text into the text node the caret sits in, which is a `characterData` deviation
+     * with no node added or removed, while a stray paste, a drag or a browser restructure rebuilds the subtree. The transaction
+     * dispatcher uses the distinction to decide whether a composition commit may proceed against a projection whose only
+     * deviation is the composing text itself - the case in which the commit's own re-projection is the recovery, rather than
+     * a rebuild of the editing host inside the terminal composition event.
+     *
+     * @returns the pending record counts per mutation kind. Every field is a scalar; no record, node or text is retained.
+     */
+    projectionMutationKinds(): { characterData: number; childList: number; attributes: number } {
+        const kinds = { characterData: 0, childList: 0, attributes: 0 };
+        for (const record of this.pendingRecords()) {
+            if (record.type === 'characterData') kinds.characterData += 1;
+            else if (record.type === 'attributes') kinds.attributes += 1;
+            else kinds.childList += 1;
+        }
+        return kinds;
+    }
+
+    /**
+     * R1-02: drain the observer's pending records without enumerating or retaining them.
+     *
+     * `takeRecords()` is the only synchronous way to clear the queue, and the count is all the generation needs: a mutation
+     * is a verdict, not a work item, so no record is walked, stored or inspected. Called before the generation is published
+     * and at the start of every coordinate-sensitive operation.
+     */
+    private pendingRecords(): MutationRecord[] {
         if (this.projectionObserver === null) {
-            return 0;
+            return [];
         }
         const pending = this.projectionObserver.takeRecords();
         if (pending.length === 0) {
-            return 0;
+            return [];
         }
         this.verification.drainRecords += pending.length;
         this.mutationDetected = true;
         // The whole-projection proof covered the generation as it was published; any change clears it.
         this.proofEstablished = false;
-        return pending.length;
+        return pending;
     }
 
     /**

@@ -2730,3 +2730,77 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
         expect(unicode.bridge.verificationSummary().textComparisons).toBe(1);
     });
 });
+
+// ------------------------------------------------------------------ WE-M1.4-P.4.2b-R1 F-P42b-02: the pending deviation classified
+//
+// `projectionIntegrity` says whether the projection may be trusted; the counts say *what* the browser did to it, which is
+// what lets the transaction dispatcher tell a composition's own composing text apart from a restructure. The classification
+// must not become a way of trusting a damaged projection, so each case below also asserts that the verdict itself is unchanged.
+
+describe('WE-M1.4-P.4.2b-R1 projection mutation kinds', () => {
+    test('an untouched projection reports no deviation of any kind', () => {
+        const f = project(HELLO);
+        expect(f.bridge.projectionMutationKinds()).toEqual({ characterData: 0, childList: 0, attributes: 0 });
+        expect(f.bridge.verificationSummary().integrityProved).toBe(true);
+    });
+
+    test('a native composition writes text in place, which is a text-only deviation', () => {
+        const f = project(HELLO);
+        const run = at(f.root, [0, 0, 0, 0]) as Text;
+        // The shape of what an IME does to the projection: the text node the caret sits in changes, and no node is added,
+        // removed or reattributed anywhere in the observed subtree.
+        run.data = 'Hello한';
+
+        expect(f.bridge.projectionMutationKinds()).toEqual({ characterData: 1, childList: 0, attributes: 0 });
+        // Classifying the deviation does not excuse it: the generation's proof is still released, and the integrity verdict
+        // is still not-ok. The dispatcher's exemption is a separate, narrower decision made against its own record.
+        expect(f.bridge.verificationSummary().integrityProved).toBe(false);
+        expect(f.bridge.projectionIntegrity().ok).toBe(false);
+    });
+
+    test('a structural deviation is reported as structure, not text', () => {
+        const f = project(HELLO);
+        (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
+
+        const kinds = f.bridge.projectionMutationKinds();
+        expect(kinds.childList).toBe(1);
+        expect(kinds.characterData).toBe(0);
+        expect(kinds.attributes).toBe(0);
+    });
+
+    test('a presentation attribute change is reported as an attribute deviation', () => {
+        const f = project(HELLO);
+        (at(f.root, [0, 0]) as HTMLElement).setAttribute('data-probe', '1');
+
+        const kinds = f.bridge.projectionMutationKinds();
+        expect(kinds.attributes).toBe(1);
+        expect(kinds.characterData).toBe(0);
+        expect(kinds.childList).toBe(0);
+    });
+
+    test('the classification drains the queue, so a deviation is counted once', () => {
+        const f = project(HELLO);
+        const run = at(f.root, [0, 0, 0, 0]) as Text;
+        run.data = 'Hello한';
+        expect(f.bridge.projectionMutationKinds().characterData).toBe(1);
+        // `takeRecords()` is the only synchronous way to clear the queue, and the classification is the drain: a second
+        // call sees the generation as it now stands rather than counting the same change twice.
+        expect(f.bridge.projectionMutationKinds()).toEqual({ characterData: 0, childList: 0, attributes: 0 });
+        // The verdict is sticky for the generation even though the records are gone, which is what keeps the integrity
+        // gate refusing after the classification has been taken.
+        expect(f.bridge.projectionIntegrity().ok).toBe(false);
+    });
+
+    test('mixed deviations are counted per kind rather than collapsed into one total', () => {
+        const f = project(HELLO);
+        (at(f.root, [0, 0, 0, 0]) as Text).data = 'Hello한';
+        (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
+
+        const kinds = f.bridge.projectionMutationKinds();
+        expect(kinds.characterData).toBe(1);
+        expect(kinds.childList).toBe(1);
+        // A composition commit may only proceed when the structural and attribute counts are zero, so a mixed deviation
+        // of this shape is refused even with a composition held.
+        expect(kinds.childList === 0 && kinds.attributes === 0).toBe(false);
+    });
+});

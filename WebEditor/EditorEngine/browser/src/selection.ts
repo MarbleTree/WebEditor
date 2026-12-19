@@ -302,7 +302,7 @@ function sameCaretPosition(a: DocumentPosition, b: DocumentPosition): boolean {
     return a.offset === b.offset && sameAddress(a.container, b.container);
 }
 
-function sameAddress(a: SnapshotAddress, b: SnapshotAddress): boolean {
+export function sameAddress(a: SnapshotAddress, b: SnapshotAddress): boolean {
     if (a.snapshotId !== b.snapshotId || a.path.length !== b.path.length) {
         return false;
     }
@@ -314,7 +314,7 @@ function sameAddress(a: SnapshotAddress, b: SnapshotAddress): boolean {
     return true;
 }
 
-function sameEndpointPosition(a: DocumentPosition, b: DocumentPosition): boolean {
+export function sameEndpointPosition(a: DocumentPosition, b: DocumentPosition): boolean {
     if (a.offset !== b.offset || a.affinity !== b.affinity
         || a.container.snapshotId !== b.container.snapshotId
         || a.container.path.length !== b.container.path.length) {

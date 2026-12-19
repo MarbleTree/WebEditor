@@ -16,6 +16,7 @@ import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
 import type { DeleteSelectionCommand, InsertTextCommand, SplitBlockCommand } from '../../src/transactions/types';
+import type { TransactionRequest } from '../src/session';
 
 // The capability surface P.2c's engine proof requires (plan §11 PR-01, R1-05): only the entry points the browser
 // layer actually calls are claimed. P.3 extends the proof with the transaction, mapping, selection-content and
@@ -1311,5 +1312,287 @@ describe('command-target ownership at the dispatch boundary (F-P3-08)', () => {
         expect(applied.ok).toBe(true);
         expect(applied.status).toBe('applied');
         expect(fixture.invocations()).toBe(1);
+    });
+});
+
+// ------------------------------------------------------------------ WE-M1.4-P.4.2b-R1 F-P42b-04: composition transaction authority
+//
+// The editing layer builds a composition commit, but the dispatcher is the thing that decides whether the canonical
+// engine runs, so the commit's authority and its shape are both verified here. Every refusal below is asserted against
+// the engine invocation counter: an unauthorized composition request never reaches the canonical boundary at all.
+
+describe('composition transaction authority (R1 F-P42b-04)', () => {
+    test('an authorized commit over a collapsed caret inserts exactly once', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        expect(s.beginComposition(7)).toBe(true);
+        const caret = s.currentSelection()!.focus;
+
+        const applied = s.transact({
+            commands: [{
+                kind: 'insertText',
+                container: caret.container,
+                offset: caret.offset,
+                affinity: caret.affinity,
+                text: '한',
+            }],
+            gesture: 'insertText',
+            selection: s.currentSelection()!,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(applied.canonicalAdvanced).toBe(true);
+        expect(fixture.invocations()).toBe(1);
+        // The authorization is single-use: the session no longer holds a composition.
+        expect(s.compositionActive()).toBe(false);
+    });
+
+    test('a replayed authorization for the composition it consumed is refused', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const caret = s.currentSelection()!.focus;
+        const commit: TransactionRequest = {
+            commands: [{ kind: 'insertText', container: caret.container, offset: caret.offset,
+                affinity: caret.affinity, text: '한' }],
+            gesture: 'insertText',
+            selection: s.currentSelection()!,
+            origin: 'composition',
+            compositionId: 7,
+        };
+
+        expect(s.transact(commit).ok).toBe(true);
+
+        // The commit moved the generations, so a byte-for-byte replay is caught by the generation gate before it gets
+        // anywhere near the composition branch. To test the single-use authorization itself, the replay is re-qualified
+        // against the generations now in force: the only thing left that can refuse it is the record this session consumed.
+        const now = s.currentSelection()!;
+        const replay = s.transact({
+            commands: [{ kind: 'insertText', container: now.focus.container, offset: now.focus.offset,
+                affinity: now.focus.affinity, text: '한' }],
+            gesture: 'insertText',
+            selection: now,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(replay.ok).toBe(false);
+        expect(replay.code).toBe('compositionCommitRefused');
+        expect(fixture.invocations()).toBe(1);
+    });
+
+    test('a composition id this session never began cannot claim composition authority', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const caret = s.currentSelection()!.focus;
+
+        const refused = s.transact({
+            commands: [{ kind: 'insertText', container: caret.container, offset: caret.offset,
+                affinity: caret.affinity, text: '한' }],
+            gesture: 'insertText',
+            selection: s.currentSelection()!,
+            origin: 'composition',
+            compositionId: 8,
+        });
+
+        expect(refused.code).toBe('compositionCommitRefused');
+        expect(fixture.invocations()).toBe(0);
+        // The claim is consumed even when it is refused, so a mismatched id cannot be retried into a pass.
+        expect(s.compositionActive()).toBe(false);
+    });
+
+    test('a composition request carrying no composition at all is refused', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        const caret = s.currentSelection()!.focus;
+
+        const refused = s.transact({
+            commands: [{ kind: 'insertText', container: caret.container, offset: caret.offset,
+                affinity: caret.affinity, text: '한' }],
+            gesture: 'insertText',
+            selection: s.currentSelection()!,
+            origin: 'composition',
+            compositionId: 1,
+        });
+
+        expect(refused.code).toBe('compositionCommitRefused');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a deletion cannot be smuggled in under composition authority', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const pre = s.currentSelection()!;
+
+        const refused = s.transact({
+            commands: [{ kind: 'deleteSelection', selection: { anchor: pre.anchor, focus: pre.focus } }],
+            gesture: 'insertText',
+            selection: pre,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(refused.code).toBe('compositionCommitRefused');
+        expect(refused.detail).toContain('noncollapsed selection must replace');
+        expect(fixture.invocations()).toBe(0);
+        // The document is untouched: the selection the composition captured is still exactly what it was.
+        expect(s.currentSelection()!.anchor.offset).toBe(0);
+        expect(s.currentSelection()!.focus.offset).toBe(3);
+    });
+
+    test('two commands in one composition commit are refused', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const caret = s.currentSelection()!.focus;
+        const one: InsertTextCommand = { kind: 'insertText', container: caret.container, offset: caret.offset,
+            affinity: caret.affinity, text: '한' };
+
+        const refused = s.transact({
+            commands: [one, one],
+            gesture: 'insertText',
+            selection: s.currentSelection()!,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(refused.code).toBe('compositionCommitRefused');
+        expect(refused.detail).toContain('exactly one canonical command');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('an insert that does not name the caret this composition captured is refused', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const caret = s.currentSelection()!.focus;
+
+        const refused = s.transact({
+            commands: [{ kind: 'insertText', container: caret.container, offset: caret.offset + 2,
+                affinity: caret.affinity, text: '한' }],
+            gesture: 'insertText',
+            selection: s.currentSelection()!,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(refused.code).toBe('compositionCommitRefused');
+        expect(refused.detail).toContain('does not name the caret');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('a replacement that does not name the selection this composition captured is refused', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const pre = s.currentSelection()!;
+
+        const refused = s.transact({
+            commands: [{
+                kind: 'replaceSelection',
+                selection: { anchor: pre.anchor,
+                    focus: { container: pre.focus.container, offset: 1, affinity: pre.focus.affinity } },
+                text: '안',
+            }],
+            gesture: 'insertText',
+            selection: pre,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(refused.code).toBe('compositionCommitRefused');
+        expect(refused.detail).toContain('does not name the selection');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('an authorized replacement over a noncollapsed selection replaces exactly once', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const pre = s.currentSelection()!;
+
+        const applied = s.transact({
+            commands: [{ kind: 'replaceSelection', selection: { anchor: pre.anchor, focus: pre.focus }, text: '안' }],
+            gesture: 'insertText',
+            selection: pre,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(applied.status).toBe('applied');
+        expect(fixture.invocations()).toBe(1);
+    });
+
+    test('an ordinary intent cannot dispatch while a composition is held', () => {
+        const fixture = stagedSession(0, 0);
+        const s = fixture.session;
+        s.beginComposition(7);
+        const identity = s.summary().snapshotIdentity!;
+
+        const refused = s.transact({
+            commands: insertCommands(identity, 'x'),
+            gesture: 'type',
+            selection: s.currentSelection()!,
+            origin: 'intent',
+        });
+
+        expect(refused.code).toBe('compositionActive');
+        expect(fixture.invocations()).toBe(0);
+    });
+
+    test('the composing text the browser wrote into the projection is attributed to the composition', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const run = fixture.container.querySelector('span');
+        if (run === null || run.firstChild === null) {
+            throw new Error('the projection must contain a text run');
+        }
+        // The IME writes its candidate into the text node the caret sits in, in place: no node is added, removed or
+        // reattributed. That is the deviation this layer may attribute, at the generations it captured.
+        run.firstChild.nodeValue = 'firstfirst';
+        s.beginComposition(7);
+        const pre = s.currentSelection()!;
+
+        const applied = s.transact({
+            commands: [{ kind: 'replaceSelection', selection: { anchor: pre.anchor, focus: pre.focus }, text: '안' }],
+            gesture: 'insertText',
+            selection: pre,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(applied.ok).toBe(true);
+        expect(fixture.invocations()).toBe(1);
+    });
+
+    test('a structural deviation is not attributable to the IME and is still refused', () => {
+        const fixture = stagedSession(0, 3);
+        const s = fixture.session;
+        const root = fixture.container.querySelector('.we-flow');
+        if (root === null) {
+            throw new Error('the projection root must be on the page');
+        }
+        // A node this renderer did not author, inside the observed projection. The composition exemption is scoped to
+        // text-only records, so the integrity gate stands for this unchanged.
+        root.appendChild(document.createElement('p'));
+        s.beginComposition(7);
+        const pre = s.currentSelection()!;
+
+        const refused = s.transact({
+            commands: [{ kind: 'replaceSelection', selection: { anchor: pre.anchor, focus: pre.focus }, text: '안' }],
+            gesture: 'insertText',
+            selection: pre,
+            origin: 'composition',
+            compositionId: 7,
+        });
+
+        expect(refused.code).toBe('projectionStale');
+        expect(fixture.invocations()).toBe(0);
     });
 });

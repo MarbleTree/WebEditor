@@ -1809,10 +1809,12 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         await clickCaret(page, [0, 0, 0, 0], 1);
         await settle(page);
 
-        // Chromium's order: `compositionstart`, composing updates, the terminal non-composing `insertCompositionText`
-        // input, then `compositionend`. The events are synthetic - headless Chromium cannot be made to run an operating-
-        // system IME - and they are not offered as evidence of native IME support. That evidence is the manual acceptance
-        // procedure in the completion report, which a person carries out with a real Korean keyboard.
+        // WE-M1.4-P.4.2b-R1 F-P42b-02 supersedes the inherited event shape, which put `isComposing: false` on the terminal
+        // input. That is not what Chromium sends. The order below is the one measured against this live editor page over
+        // Chrome DevTools Protocol: `compositionupdate` with the final text, then the terminal `beforeinput`/`input` pair
+        // still carrying `isComposing: true`, and only then `compositionend`. The events are still synthetic - headless
+        // Chromium cannot be made to run an operating-system IME - and they are not offered as evidence of native IME
+        // support. That evidence is the manual acceptance procedure in the completion report.
         const served = await page.evaluate(() => {
             const target = document.querySelector('#we-playground-stage div.we-flow')!;
             const composing = (type: string, data: string, isComposing: boolean) => {
@@ -1826,7 +1828,7 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
                 start: target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true })),
                 update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true })),
                 progress: composing('beforeinput', '\uAC03', true),
-                terminal: composing('input', '\uAC03', false),
+                terminal: composing('input', '\uAC03', true),
                 end: target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true })),
             };
         });
@@ -1837,11 +1839,11 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
 
         const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
         expect(editing, JSON.stringify(editing)).toMatchObject({
-            compositionStarts: 1, compositionUpdates: 2, compositionCommits: 1, dispatched: 1,
-            // Exactly one canonical transaction for the whole sequence, whichever of the two terminal events arrives
-            // first. In a real browser the follow-on event names a node the pre-commit recovery has already retired,
-            // so the ownership boundary is what declines it; the bounded terminal record is what declines it when the
-            // node survives, which is the path the unit-level duplicate case exercises.
+            // On the measured order neither terminal input is the commit: both carry `isComposing: true`, so both are
+            // progress reports on the retained text, and `compositionend` is the single commit. Nothing in the sequence
+            // needs suppressing, which is the F-P42b-02 reconciliation - the duplicate window exists for the other order,
+            // not for this one.
+            compositionStarts: 1, compositionUpdates: 3, compositionCommits: 1, dispatched: 1,
             compositionEventsSuppressed: 0,
             lastGesture: 'insertText', lastCommand: 'insertText', lastStatus: 'applied',
         });
@@ -1901,6 +1903,233 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         await settle(page);
         await page.keyboard.type('Q');
         expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03Qdef']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27c (WE-M1.4-P.4.2b-R1 F-P42b-05)
+    test('two syllables composed back to back commit twice without the caret moving', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+
+        // F-P42b-05 is the product-owner-reported failure: continuous Korean input loses the first letter of each
+        // syllable after the first. The shape that reproduces the suspicion is a second composition opened immediately
+        // after the first terminated, with no pointer interaction in between, because that is exactly the moment the
+        // previous commit is replacing the editing host the operating system's IME is about to write into.
+        //
+        // These are still synthetic events and are not offered as proof of native IME support; they pin the layer's
+        // behaviour at the syllable boundary so a real trace can be compared against it.
+        const served = await page.evaluate(() => {
+            const syllable = (text: string) => {
+                // The node has to be re-read for each syllable. A commit replaces the projection, so a reference held
+                // across a commit names a retired node, and an event dispatched at a retired node is foreign by the
+                // ownership gate - which is the F-P42b-05 hazard in miniature, and why keeping the IME's editing host
+                // alive across the commit is what the single rebuild protects.
+                const target = document.querySelector('#we-playground-stage div.we-flow')!;
+                const composing = (type: string, isComposing: boolean) => {
+                    const event = new InputEvent(type, {
+                        inputType: 'insertCompositionText', data: text, bubbles: true, cancelable: true,
+                    });
+                    Object.defineProperty(event, 'isComposing', { value: isComposing });
+                    return target.dispatchEvent(event);
+                };
+                return {
+                    start: target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true })),
+                    update: target.dispatchEvent(new CompositionEvent('compositionupdate', { data: text, bubbles: true })),
+                    progress: composing('beforeinput', true),
+                    terminal: composing('input', true),
+                    end: target.dispatchEvent(new CompositionEvent('compositionend', { data: text, bubbles: true })),
+                };
+            };
+            return { first: syllable('\uAC03'), second: syllable('\uAC74') };
+        });
+        for (const syllable of [served.first, served.second]) {
+            expect(syllable).toEqual({ start: true, update: true, progress: true, terminal: true, end: true });
+        }
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            // Two compositions, two canonical transactions, and no overlap: the second `compositionstart` did not
+            // supersede an open session, which is the path that would discard a syllable.
+            compositionStarts: 2, compositionCommits: 2, dispatched: 2, compositionRestarts: 0, compositionRefusals: 0,
+            // Each syllable's terminal input pair is a progress report and each `compositionend` is its commit, so
+            // neither syllable is suppressed and neither is committed twice.
+            compositionUpdates: 6, compositionEventsSuppressed: 0,
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03\uAC74bc']);
+
+        // No caret relocation and no requirement to reposition between compositions: the caret sits inside the projection
+        // immediately after the second syllable, which is where the second commit left it. The offset is measured as the
+        // text the projection contains before the caret, so it does not depend on which text node the caret landed in.
+        const caret = await page.evaluate(() => {
+            const flow = document.querySelector('#we-playground-stage div.we-flow')!;
+            const selection = document.getSelection();
+            if (selection === null || selection.anchorNode === null || selection.rangeCount === 0
+                || !flow.contains(selection.anchorNode)) {
+                return null;
+            }
+            const range = document.createRange();
+            range.selectNodeContents(flow);
+            range.setEnd(selection.anchorNode, selection.anchorOffset);
+            return { collapsed: selection.isCollapsed, chars: range.toString().length, text: flow.textContent };
+        });
+        expect(caret).toEqual({ collapsed: true, chars: 3, text: 'a\uAC03\uAC74bc' });
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27d (WE-M1.4-P.4.2b-R1 F-P42b-02)
+    test('a composition the browser wrote into the projection in place commits once and leaves the projection canonical', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+
+        // F-P42b-02 requires the regression to include an actual temporary DOM mutation rather than only synthetic
+        // events. Measured against this live page over Chrome DevTools Protocol, Chromium composes by changing the
+        // projected *text* node's data in place - `characterData` only, no node added or removed - and leaves the caret
+        // after the composing text. The write is performed here directly, in the middle of the composition, so the
+        // projection is genuinely suspect when the terminal event arrives.
+        const wrote = await page.evaluate(() => {
+            const flow = document.querySelector('#we-playground-stage div.we-flow')!;
+            let node: Node = flow;
+            while (node.firstChild !== null) {
+                node = node.firstChild;
+            }
+            const target = flow;
+            target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true }));
+            node.textContent = 'a\uAC03bc';
+            const selection = document.getSelection();
+            if (selection !== null) {
+                selection.setBaseAndExtent(node, 3, node, 3);
+            }
+            target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true }));
+            const end = target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true }));
+            const live = document.querySelector('#we-playground-stage div.we-flow')!;
+            return {
+                end,
+                text: live.textContent,
+                // The commit re-projects the accepted snapshot, so the node the browser wrote into is retired rather
+                // than trusted: the projection is rebuilt from canonical state, not patched. The comparison is made
+                // against the live projection, because the detached subtree the mutation happened in is untouched either
+                // way and would prove nothing.
+                replaced: live.firstChild !== flow.firstChild,
+            };
+        });
+        expect(wrote.end).toBe(true);
+        expect(wrote.replaced).toBe(true);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionStarts: 1, compositionCommits: 1, dispatched: 1, compositionRefusals: 0,
+            // The browser's in-place write is attributed to the composition in flight, so the integrity check is
+            // satisfied by that attribution rather than skipped; the commit's own re-projection is the recovery.
+            lastStatus: 'applied',
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03bc']);
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('a\uAC03bc');
+
+        // And the composition-related follow-on pair a browser emits after the commit cannot insert a second time.
+        const followOn = await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            const before = target.textContent;
+            const pair = ['beforeinput', 'input'].map((type) => {
+                const event = new InputEvent(type, { inputType: 'insertText', data: '\uAC03', bubbles: true, cancelable: true });
+                return target.dispatchEvent(event);
+            });
+            return { pair, before, after: target.textContent };
+        });
+        // The `beforeinput` echo is cancelled; no keystroke preceded it, so it is the echo rather than a new act.
+        expect(followOn.pair[0]).toBe(false);
+        expect(followOn.before).toBe(followOn.after);
+
+        const afterFollowOn = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(afterFollowOn, JSON.stringify(afterFollowOn)).toMatchObject({
+            compositionCommits: 1, dispatched: 1,
+            // Both halves of the echo pair are declined: cancelling the `beforeinput` is what a real browser needs so
+            // the native write does not stand, and the `input` that a harness still sends is declined by the same
+            // keystroke evidence rather than by the node the commit replaced.
+            compositionEventsSuppressed: 2,
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03bc']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27e (WE-M1.4-P.4.2b-R1 F-P42b-01)
+    test('Escape cancels this editor\'s composition and never a foreign control\'s event', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+
+        await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true }));
+            target.dispatchEvent(new CompositionEvent('compositionupdate', { data: '\uAC03', bubbles: true }));
+        });
+        let editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({ compositionStarts: 1, compositionActive: true });
+
+        // A key event aimed at a node this editor does not own belongs to another control or another editor instance.
+        // The directive requires that this editor neither cancel it nor redirect it, so the page behaves exactly as it
+        // would with no editor on it.
+        const foreign = await page.evaluate(() => {
+            const stage = document.getElementById('we-playground-stage')!;
+            const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+            stage.dispatchEvent(event);
+            return { prevented: event.defaultPrevented };
+        });
+        expect(foreign).toEqual({ prevented: false });
+
+        editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionCancellations: 0, compositionKeysSuppressed: 0, compositionActive: true,
+        });
+
+        // The editor's own Escape does act on the composition, and cancels it without publishing anything.
+        await page.keyboard.press('Escape');
+        editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionCancellations: 1, compositionCommits: 0, dispatched: 0, compositionActive: false,
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['abc']);
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('abc');
+
+        // A terminated composition must not block ordinary editing or navigation. The envelope is read first so the
+        // interaction state behind the document is visible rather than inferred from it.
+        await page.keyboard.type('Q');
+        editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            enabled: true, dispatched: 1, compositionCancellations: 1, lastCommand: 'insertText', lastStatus: 'applied',
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['aQbc']);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.type('Z');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['aZQbc']);
+    });
+
+    // ---------------------------------------------------------------------- 10.2 case 27f (WE-M1.4-P.4.2b-R1 F-P42b-05)
+    test('ordinary typing and arrow navigation work immediately after a composition commits', async ({ page }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+
+        await page.evaluate(() => {
+            const target = document.querySelector('#we-playground-stage div.we-flow')!;
+            target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, cancelable: true }));
+            target.dispatchEvent(new CompositionEvent('compositionend', { data: '\uAC03', bubbles: true }));
+        });
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03bc']);
+
+        // Real keystrokes and a real arrow key, with no repositioning and no settle between them and the composition.
+        // The arrow key moves the caret the composition left behind, so the second character lands before the first.
+        await page.keyboard.type('X');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.type('Y');
+        expect(texts(paragraphs(await exportedDocument(page)))).toEqual(['a\uAC03YXbc']);
+
+        const editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            compositionCommits: 1, dispatched: 3, compositionKeysSuppressed: 0, compositionRefusals: 0,
+        });
     });
 
     // ---------------------------------------------------------------------- 10.2 case 28
