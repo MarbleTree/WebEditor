@@ -1,6 +1,6 @@
 # WebEditor v2 migration log
 
-Revision: 1.65 | Date: 2026-12-18 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively — 1.61 only appends the readback equivalence closure entry, 1.62 only appends the architectural acceptance entry, 1.63 only appends the WE-M1.4-P.4.2b IME and composition input entry, 1.64 amends that entry with the Playground command-envelope determinism correction and its Linux CI evidence, and 1.65 transcribes the green CI run at the corrected head)
+Revision: 1.66 | Date: 2026-12-18 | Status: active record (entries are appended per milestone; historical entries are never edited retroactively — 1.62 only appends the architectural acceptance entry, 1.63 only appends the WE-M1.4-P.4.2b IME and composition input entry, 1.64 amends that entry with the Playground command-envelope determinism correction and its Linux CI evidence, 1.65 transcribes the green CI run at the corrected head, and 1.66 appends the WE-M1.4-P.4.2b-R1 IME functional correction and architectural closure entry)
 
 ## Initial planning entry
 Architecture package prepared; no implementation or repository verification performed in this entry. WE-M0 awaits owner authorization. Approved contract revision and baseline commit: pending discovery (resolved by the WE-M0 entry below: no approved revision exists; baseline commit `499488f9de65c04aba8a9bebae4e6628741199f9`).
@@ -971,3 +971,100 @@ Architecture package prepared; no implementation or repository verification perf
 
 - Linux CI evidence: run **154 (`50457626106`)** at the documentation head **`6baf3c3da293e422129d26af49d2be699c652859`** — **engine job `155689646142` success** (typecheck, engine build, fixture provenance, **2 807** unit tests, Chromium install, engine smoke tests, live Blazor interop) and **host job `155690116117` failure** at step 14 "Playground browser integration tests": **1 failed, 203 passed**, `e2e/playground/layout.spec.ts:363 › clicking a developer control cannot mutate the document`, `Error: the inspect control answered`, `Expected: not "export"`, with step 15 default-production isolation **skipped** because the step before it failed. **The failure is inherited, proved by reproduction:** with every P.4.2b file reverted to the baseline `9212353…`, six full Chromium runs gave 202 passed, then failures at `layout.spec.ts:322` and one at `:363` with the **identical** message, then 202 passed. The inherited helper's "the report changed" test compared `JSON.stringify(value)` against the report's raw text, which the page escapes as `\u0022`, so it was always true and the helper could accept an earlier control's envelope; both helpers now wait for the clicked control's own envelope **kind** plus a raw-text change, following the accepted `clickCommandAwaitingKind` precedent. At the corrected head: `layout.spec.ts` alone **19 passed** five times, the full Chromium suite **204 passed, 0 failed** six times, and the full Firefox suite **193 passed / 11 failed** with no `layout.spec.ts` failure. The run belonging to the commit that carries this correction is not transcribed, following the P.4.1, P.4.1-R1, P.4.2a, Priority 1, Priority 2 and readback-closure precedent. **Run 155 (`50466460588`) at the corrected head `093fa3533ade7886c3af645ea059e54820300c96` is green**: engine job `155717607959` success, host job `155718136630` success, step 14 "Playground browser integration tests" **success** and step 15 default-production isolation **success** rather than skipped.
 
+## WE-M1.4-P.4.2b-R1 IME functional correction and architectural closure (appended)
+
+**Directive:** `milestones/WE-M1.4-P.4.2b-R1-Directive.md` (revision 1.1).
+**Baseline:** `0210d713c797fd50320466d6aaf3270321dab5a0` — the P.4.2b delivery
+head, whose CI run 156 (`50469193588`) is the inherited CI baseline.
+**Implementation head:** `0563a9f34be8538f05c6d40f89af9f294d714002`.
+**Record:** `WE-M1.4-P.4.2b-R1-Completion.md`; contract amended to revision 1.1
+at `milestones/WE-M1.4-P.4.2b-CompositionContract.md`; plan §23.9.
+
+**Why this corrective exists.** The product owner reported that continuous
+Korean typing loses characters, which fails the primary P.4.2b usability
+requirement. The corrective resolves the five findings F-P42b-05, F-P42b-02,
+F-P42b-01, F-P42b-04 and F-P42b-03.
+
+**What changed.**
+
+- **F-P42b-05 (Critical).** The root cause was established by measurement, not
+  assumption: a Chrome DevTools Protocol probe against the served Playground
+  artifact showed the browser writing into the projected text node in place
+  (`characterData` records only) and the previous commit replacing the published
+  `div.we-flow` element and its whole subtree **twice inside one
+  `compositionend`** — the recovery this layer performed and then the
+  transaction's own re-projection. The first keystroke of the next syllable
+  therefore arrived at a retired node and was classified `foreign`, which is
+  exactly the reported consonant loss. The commit now performs **exactly one
+  rebuild**, its own re-projection, and the suspect projection is admitted by
+  an **attributed integrity gate**: `bridge.projectionMutationKinds()` classifies
+  the pending deviation and it is accepted only when it is `characterData`-only,
+  the request claims composition origin, and this session holds a composition
+  record at the session's own snapshot and projection generations. Structural
+  deviations still refuse with `projectionStale`, and every non-composition
+  request against the same projection is still refused by the accepted gate.
+- **F-P42b-02 (High).** The contract's terminal-event model was reconciled
+  against the measured Chromium order, in which the terminal `beforeinput`/`input`
+  pair carries `isComposing: true` and `compositionend` is therefore the sole
+  commit for a syllable; the 1.0 claim of a terminal `isComposing: false` is
+  explicitly superseded. Two deliberately distinct discriminators replace one
+  text-and-generation test — a second **terminal** event of the same composition,
+  and the **keydown-less follow-on input** a commit produces, keyed on the
+  absence of a printable keydown at the terminal generation pair rather than on
+  text equality or retired DOM target identity. Consecutive identical
+  compositions survive and a genuinely new input is never suppressed. A refused
+  commit now recovers the projection the browser wrote into, and the regression
+  performs actual temporary DOM mutation and recovery.
+- **F-P42b-01 (High).** The ownership test now runs **ahead of** composition
+  keyboard handling, so a foreign control's Escape, Enter, Backspace or arrow
+  key is neither cancelled nor acted on. `body`/`documentElement` are treated as
+  **neutral focus** and do not decline native selection restoration, while a
+  real focusable control outside the projection does.
+- **F-P42b-04 (High).** `compositionCommandFault` at the dispatcher independently
+  verifies one permitted composition command, `insertText` against the captured
+  collapsed selection, `replaceSelection` against the captured noncollapsed
+  selection, identity and generations, and single-use consumption — **before
+  the canonical engine is reached**. `restoreAndVerifyNativeSelection()` proves
+  the native caret by readback, since canonical selection requalification alone
+  is not proof. No second canonical selection authority is introduced.
+- **F-P42b-03 (Medium).** The reviewed `maxCompositionTextUnits` allowance is
+  applied **before retention on all five paths**, including the late-initialization
+  path that previously stored `event.data` unchecked, with exact-limit and
+  beyond-limit cases. **No allowance was increased.**
+- Four bounded counters (`compositionRestarts`, `compositionCommitRecoveries`,
+  `compositionSelectionRestored`, `compositionSelectionRestoreFailed`) and a
+  bounded fixed-token composition trace were added so a product owner can report
+  a usable artifact. The trace retains no composed text and no event history.
+
+**What was verified.** 2 842 TypeScript unit tests across 113 files (+35), 130
+.NET tests, 53 pinned upstream fixtures, 4 engine browser tests, 9 live Blazor
+integration tests and 208 Playground browser tests (+4) green on Chromium; the
+7 composition cases and the 81-case navigation subset green on **both** Chromium
+and Firefox; default-production isolation re-run. The canonical engine asset is
+byte-identical at 389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`;
+the shared browser layer moves to 229 887 bytes `32a152cb2adb6d488531256ad92089110d9b01eeb3087271144da7aaf317bff5`
+(+4 779) and the Playground runtime to 52 840 bytes `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7`
+(+304, bounded scalars and the bounded trace only — no new sample, control or
+UI). The full Firefox Playground attempt is 196 passed / 12 failed: the 11
+inherited `editing.spec.ts` failures reproduced by title, plus one
+`playground.spec.ts` page-load timeout that passes in isolation and under no
+concurrent build; an uncontended earlier run was 197 passed / 11 failed, exactly
+the inherited set.
+
+**Superseded assertions.** The inherited unit case that a plain insertion
+matching the last committed text is suppressed is replaced by a keystroke-discriminated
+pair: a keystroke-initiated insertion with the same text is **not** suppressed,
+and a keydown-less echo with the same text **is**. The inherited browser case
+that modelled a terminal `insertText` with `isComposing: false` is replaced by
+the measured Chromium order. The inherited refusal-of-all-valid-composition
+assertions from before P.4.2b remain superseded, with their safety guarantees
+preserved in the replacement cases.
+
+**Governance.** No DJSON specification change, no canonical engine change, no
+Korean-specific composition implementation, no Hangul reconstruction, no keyboard
+mapping, no second canonical selection authority, no allowance increase, no
+navigation source file change, and no P.4.3, WE-M1.5, WE-M1.6 or later milestone
+work. **Both PL architectural acceptance and product-owner native Korean IME
+usability acceptance are pending** — green CI and synthetic composition tests are
+explicitly not proof of operating-system IME support, and `WE-M1.4-P.4.2b-R1-Completion.md`
+§13 is the manual native IME procedure.
