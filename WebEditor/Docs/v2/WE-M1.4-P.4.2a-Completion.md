@@ -1,11 +1,14 @@
 # WE-M1.4-P.4.2a — Keyboard and Visual-Line Navigation: completion record
 
-**Status:** **implemented and verified.** The authorized navigation capabilities are delivered in the shared browser
-editing layer, the canonical engine is byte-identical to the accepted baseline, navigation is provably independent of
+**Status:** **implemented, verified and formally accepted.** The authorized navigation capabilities are delivered in the shared
+browser editing layer, the canonical engine is byte-identical to the accepted baseline, navigation is provably independent of
 canonical document mutation, resource use is explicitly bounded, and the complete inherited regression baseline is
-satisfied. **Product-owner usability verification remains a separate gate and is pending.**
+satisfied. The Project Lead formally accepted this milestone together with its `WE-M1.4-P.4.2a-R1` corrective delivery
+on 2026-12-18 (see `milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`). **Product-owner usability verification of the wider
+P.4.2a capability set remains a separate gate and is pending; the Priority 1 scenario itself was manually verified by
+the product owner on 2026-12-16.**
 **Date:** 2026-12-16
-**Revision:** 1.2 (1.0 is the delivery record; **1.1 records the corrected head's green Linux CI run 134**; **1.2 records run 135, green on the CI-evidence head**, following the P.4.1 and R1 precedent of appending CI evidence to the same record rather than transcribing a further one)
+**Revision:** 1.3 (1.0 is the delivery record; **1.1 records the corrected head's green Linux CI run 134**; **1.2 records run 135, green on the CI-evidence head**, following the P.4.1 and R1 precedent of appending CI evidence to the same record rather than transcribing a further one; **1.3 records the Project Lead's formal acceptance of the milestone and its R1 corrective delivery**)
 **Directive:** `milestones/WE-M1.4-P.4.2a-Directive.md`, revision 1.0, preserved verbatim by this milestone.
 **Contract:** `milestones/WE-M1.4-P.4.2a-NavigationContract.md` revision 1.0, with the normative amendments recorded in
 `milestones/WE-M1.4-P-InteractionContract.md` §27.
@@ -486,3 +489,21 @@ The step that failed on run 133 — **Playground browser integration tests** —
 The baseline run **132 (`49691327745`)** named by the directive is confirmed green.
 
 **Run 135 (`49870666720`) — the CI-evidence head `5244b251d00bf3aa123f07d16af824ecdce2c15e` — is also green.** Workflow **WE-M1 toolchain verification**, `master` push event, attempt 1, runner **ubuntu-24.04**, started **2026-12-16T18:21:07Z**, completed **2026-12-16T18:29:24Z**, conclusion **success**. The `engine` job is green end to end, and the `host` job is green end to end including **Playground browser integration tests** (18:24:05 → 18:29:18) and **Default-production isolation** (→ 18:29:21). The repository head therefore carries green CI. The documentation-only follow-up that adds this paragraph is not itself transcribed, following the precedent that a record does not start an endless transcription sequence.
+
+---
+
+## 22. Formal acceptance
+
+The Project Lead formally accepted **WE-M1.4-P.4.2a** together with the whole **WE-M1.4-P.4.2a-R1** corrective delivery
+on **2026-12-18**, at acceptance head **`51a8d064aa3973e963f5fd93b6e06badc06f2c9b`**, verified by Linux CI run **152
+(`50411384013`)**. All five R1 findings — **F-P42a-01** visual destination validation, **F-P42a-02** preferred horizontal
+position, **F-P42a-03** geometry cache ownership and release, **F-P42a-04** resource accounting and exhaustion semantics,
+and **F-P42a-05** native selection restoration and publication — are closed, and the navigation contract, interaction
+contract, verification plan, functional-parity document, technical-debt register, roadmap, migration log and ADR-012 are
+reconciled against the delivered implementation.
+
+The recorded acceptance authority, the accepted commit chain and the scope boundaries are in
+`milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`. Acceptance authorises no further milestone: **P.4.2b**, the DJSON
+formatting interoperability milestone, **P.4.3**, **M1.5**, **M1.6** and **M2** remain unauthorized, and **TD-71**
+(verification-host reliability) and **TD-70** (Playground browser-test coverage) stay open in
+`WE-TECHNICAL-DEBT.md`.

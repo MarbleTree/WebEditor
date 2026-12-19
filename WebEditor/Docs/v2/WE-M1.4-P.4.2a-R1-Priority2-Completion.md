@@ -1,13 +1,13 @@
 # WE-M1.4-P.4.2a-R1 Priority 2 — Navigation architecture closure: completion record
 
-**Revision:** 1.3 (1.1 carried the R1-FINAL record itself; 1.2 adds only the Linux CI run 149 evidence for the final-correction documentation head; 1.3 adds **§18 — the readback equivalence closure**, which completes F-P42a-05 by deciding visual-line equivalence from rendered geometry)
+**Revision:** 1.4 (1.1 carried the R1-FINAL record itself; 1.2 adds only the Linux CI run 149 evidence for the final-correction documentation head; 1.3 adds **§18 — the readback equivalence closure**, which completes F-P42a-05 by deciding visual-line equivalence from rendered geometry; **1.4 records the Project Lead's formal acceptance of the milestone on 2026-12-18**)
 **Date:** 2026-12-18
-**Authority:** Project Lead / Architect (implementation only — this record does **not** claim architectural acceptance)
+**Authority:** Project Lead / Architect. The directive authorized implementation only, and this record did not claim acceptance when it was written; **the Project Lead has since formally accepted the milestone and its whole R1 corrective delivery on 2026-12-18** (§19).
 **Directive:** `Docs/v2/milestones/WE-M1.4-P.4.2a-R1-Priority2-Directive.md` (revision 1.0, authorized 2026-12-16), plus the **R1-FINAL final-correction directive** (three outstanding acceptance findings, authorized without a document path)
 **Baseline:** `0200a3f9c0ffde18e907ab641586db5b6f3c3247` — confirmed as the repository head at WP0, clean working tree on `master`
 **Baseline CI:** run 140 (`49964455804`), successful
 
-**Status:** delivered and locally verified, including the **R1-FINAL** final correction round (§17). **WE-M1.4-P.4.2a-R1 remains open** pending the Project Lead's formal acceptance of the completed corrective milestone. **No subsequent milestone is authorized by this directive.**
+**Status:** **delivered, locally verified and formally accepted.** The record covers the **R1-FINAL** final correction round (§17) and the readback equivalence closure (§18). All five findings **F-P42a-01 … F-P42a-05** are closed, and the Project Lead accepted **WE-M1.4-P.4.2a** and this corrective delivery on **2026-12-18** at acceptance head **`51a8d064aa3973e963f5fd93b6e06badc06f2c9b`**, verified by Linux CI run **152 (`50411384013`)**. **No subsequent milestone is authorized by this directive.**
 
 **Priority 1 provenance, recorded as required:** WE-M1.4-P.4.2a-R1 **Priority 1** (F-P42a-02, the preferred horizontal caret position lifecycle) was **manually verified by the product owner and formally accepted by the Project Lead on 2026-12-16**. Its 14 unit cases and 9 real-browser cases are the protected baseline of directive §9.1 and were re-run after every stage of this work.
 
@@ -25,6 +25,7 @@
 | Final-correction documentation head | `d5986e71c363a86cc294b7a066ad179d814a0cfd` — the commit carrying this record at revision 1.1 and the reconciled contracts, green on Linux CI run **149 (`50379910041`)** |
 | Readback equivalence closure — baseline | `0e4a6ae31a2753b96db729aeb1c0d35004a8b009`, the repository head at which the closure instruction was issued |
 | Readback equivalence closure implementation head | `803958d630e236c3dab6c0b6f638ddc088f610bf` — the geometry-based visual-line decision in `browser/src/navigation.ts` and `browser/src/selection.ts` with its 4 unit regressions and the two new performance columns (§18) |
+| Acceptance head | `51a8d064aa3973e963f5fd93b6e06badc06f2c9b` — the documentation head the Project Lead names as the accepted head, green on Linux CI run **152 (`50411384013`)** on the first attempt (§19) |
 | Repository head at delivery | the record-only commit that appends the run 149 evidence above. The last commit changing code, tests or tooling is `2215b3bce5c4547d8704a5634c480c8bf6b9adf4`; the Priority 2 documentation and evidence commits are `a11a4e8`, `7440302`, `21a01fe`, `c41ba31`, `4bc6eec`, `dfcd50d` and `d5986e7`, all pushed to `origin/master` on branch `master` |
 
 Intermediate commits, in implementation-stage order (each carries the `Co-authored-by: Copilot` trailer):
@@ -753,7 +754,9 @@ The Playground page exposes `restoreStatus` (`none` / `restored` / `refused`), `
 
 ## Acceptance state
 
-The implementing agent does **not** declare architectural acceptance. Against directive §14:
+This section records the criteria as the implementing agent verified them. **The implementing agent does not declare architectural
+acceptance; the Project Lead's acceptance is recorded separately in §19 and in
+`milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`.** Against directive §14:
 
 | Criterion | State |
 |---|---|
@@ -770,4 +773,28 @@ The implementing agent does **not** declare architectural acceptance. Against di
 | Linux CI successful | ✔ green on the delivered head — runs 142–151, run 151 on the closure head `803958d` — see §13 and §18.7 |
 | Remaining environment limitations disclosed | ✔ §14.1, with E-R2-01 and E-R2-04 resolved at R1-FINAL |
 
-**WE-M1.4-P.4.2a-R1 remains open until the Project Lead formally accepts the completed corrective milestone. No subsequent milestone is authorized by this directive.**
+**At the time this section was written WE-M1.4-P.4.2a-R1 was open pending the Project Lead's formal acceptance. That acceptance
+has since been granted — see §19 — and no subsequent milestone is authorized by this directive.**
+
+---
+
+## 19. Formal architectural acceptance
+
+On **2026-12-18** the Project Lead formally accepted **WE-M1.4-P.4.2a** and the whole **WE-M1.4-P.4.2a-R1** corrective
+delivery — Priority 1, Priority 2, the Priority 2 final correction and the readback equivalence closure — at acceptance head
+**`51a8d064aa3973e963f5fd93b6e06badc06f2c9b`**, on that lead's confirmation of Linux CI run **152 (`50411384013`)**: workflow
+`WE-M1 toolchain verification` on `ubuntu-24.04`, **success on the first attempt**, started **2026-12-18T23:34:51Z** and
+completed **23:44:08Z**, with the `engine` job **155538417134** (23:34:54 → 23:36:44) and the `host` job **155539250698**
+(23:36:46 → 23:44:07) green step by step and the failure-diagnostics upload skipped because no test failed. The acceptance
+instruction is preserved verbatim at `milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`.
+
+| Finding | Disposition at acceptance |
+|---|---|
+| F-P42a-01 visual destination validation | **Closed** — destination membership (§17.1 stage B) plus the requested boundary direction for Home/End candidates (§17.1, R1-FINAL) |
+| F-P42a-02 preferred horizontal position | **Closed, accepted at Priority 1** and never reopened; the protected §9.1 sequence reproduces unchanged on both engines |
+| F-P42a-03 geometry cache ownership and release | **Closed** — §16.2/§16.3 lifecycle release with the maximum retained state documented and inspectable |
+| F-P42a-04 resource accounting and exhaustion semantics | **Closed** — pre-charge ordering and typed exhaustion (§16.4), with performed-work counters excluding refused work (§17.2) |
+| F-P42a-05 native selection restoration and publication | **Closed** — independent readback in the accepted publication sequence (§16.5), with equivalence decided from **rendered geometry** (§18) |
+
+**What acceptance does not change.** No source, test, contract clause, allowance, bound or assertion was altered by the
+acceptance round: the canonical engine stays byte-identical at **389 556 bytes** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, the shared browser layer stays at **212 330 bytes** `9d7bb56b56af1fb87cbe40e1077dff9b28131d876ba30cd9ea43c421456d8971`, the Playground runtime at **52 115 bytes** `07aee152633484f6cfdf5e75657b0fd4b84f969145cb08a8646c1ee8922daa1a`, and the verification harness at **14 568 bytes** `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153`. **TD-71** remains open with both residuals and **TD-70** remains open; the **Firefox full-Playground coverage limitation (189 passed / 13 failed, all inherited, none navigation)** stays disclosed. Architectural acceptance is distinct from **product-owner usability verification** of the wider P.4.2a capability set, which remains pending, and **P.4.2b**, the DJSON formatting interoperability workstream, **P.4.3**, **WE-M1.5**, **WE-M1.6** and **M2** remain unauthorized.

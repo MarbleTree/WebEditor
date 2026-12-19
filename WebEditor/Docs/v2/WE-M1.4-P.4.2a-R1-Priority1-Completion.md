@@ -1,13 +1,17 @@
 # WE-M1.4-P.4.2a-R1 — Priority 1: Preferred Horizontal Caret Position Correction — completion record
 
-**Status:** **implemented and verified.** The reported defect is reproduced by a failing regression test, the root cause
-is established with measured evidence, the preferred-position lifecycle is corrected in the shared browser editing layer,
-and the complete inherited regression baseline is satisfied. **Product-owner usability verification remains a separate
-gate and is pending.** **This record closes Priority 1 only. The remaining WE-M1.4-P.4.2a-R1 architectural findings stay
-open, and P.4.2a-R1 is not architecturally accepted.**
+**Status:** **implemented, verified and formally accepted.** The reported defect is reproduced by a failing regression test,
+the root cause is established with measured evidence, the preferred-position lifecycle is corrected in the shared browser
+editing layer, and the complete inherited regression baseline is satisfied. The product owner manually verified the
+reported scenario and accepted this priority on **2026-12-16**; the Project Lead formally accepted the whole
+**WE-M1.4-P.4.2a-R1** corrective delivery on **2026-12-18** (see
+`milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`). **This record closes Priority 1. The remaining WE-M1.4-P.4.2a-R1
+architectural findings were open when this record was written and are closed by the Priority 2 and final-correction
+records; product-owner usability verification of the wider P.4.2a capability set remains a separate gate and is pending.**
 
 **Date:** 2026-12-16
-**Revision:** 1.0
+**Revision:** 1.1 (**1.0** is the Priority 1 delivery record; **1.1** records the Project Lead's formal acceptance of the
+corrective milestone)
 **Directive:** WE-M1.4-P.4.2a-R1, revision 1.0, Priority 1, authority Project Lead / Architect.
 **Baseline:** the P.4.2a delivery head **`6bd6fb913c3f4c5ccaf5d3c5f56b4d49f9b45ed0`**, green on Linux CI run **135
 (`49870666720`)**.
@@ -347,5 +351,12 @@ P.4.1-R1 and P.4.2a precedent. The run's UTC timestamps fall on 2026-12-17 while
 (`Get-Date` reports 2026-12-16 18:03 local, 2026-12-17 02:03 UTC); the record keeps the 2026-12-16 date used throughout
 the P.4 arc and quotes the runner's UTC timestamps verbatim.
 
-**Priority 1 is delivered with green CI on the delivery head. Product-owner re-verification using §11 remains the
-acceptance gate, and the remaining P.4.2a-R1 findings stay open.**
+**Priority 1 is delivered with green CI on the delivery head. Product-owner re-verification using §11 was the
+acceptance gate, and the remaining P.4.2a-R1 findings were open when this record was written.** The product owner
+manually verified the reported scenario and accepted Priority 1 on **2026-12-16**; **F-P42a-01**, **F-P42a-03**,
+**F-P42a-04** and **F-P42a-05** are closed by the Priority 2 and final-correction records
+(`WE-M1.4-P.4.2a-R1-Priority2-Completion.md`), and the Project Lead formally accepted **WE-M1.4-P.4.2a** and the whole
+**WE-M1.4-P.4.2a-R1** corrective delivery on **2026-12-18** at acceptance head
+**`51a8d064aa3973e963f5fd93b6e06badc06f2c9b`**, verified by Linux CI run **152 (`50411384013`)**; see
+`milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`. Acceptance authorises no further milestone: **P.4.2b**, the DJSON
+formatting interoperability milestone, **P.4.3**, **M1.5**, **M1.6** and **M2** remain unauthorized.

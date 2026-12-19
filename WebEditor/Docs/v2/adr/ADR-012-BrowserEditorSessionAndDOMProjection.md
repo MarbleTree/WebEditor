@@ -7,13 +7,13 @@ that has not yet been built and reviewed. At P.1 only the read-only session, the
 are implemented; the selection bridge, mutation dispatch, clipboard and identity authorship remain proposed until P.2 and P.3
 are each authorized, delivered and reviewed. **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.11 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
+**Revision:** 1.12 (1.0 was the P.0 proposal; 1.1 records the accepted status and amendments; 1.2 records the P.1 implementation
 status; 1.3 records the WE-M1.4-P.2-CP0 status below; 1.4 records the WE-M1.4-P.2a status; 1.5 records the WE-M1.4-P.2b status
 at the end of this ADR; 1.6 records the WE-M1.4-P.2c-CP0 status at the end of this ADR; 1.7 records the WE-M1.4-P.2c
 implementation status at the end of this ADR; 1.8 records the WE-M1.4-P.2c-R1 status at the end of this ADR, which supersedes
 CP0's per-operation verification memo and P.2c's single-slot memo; 1.9 records the formal architectural acceptance of P.2c
 and P.2c-R1 at the end of this ADR, which turns R1's pending-review governance note into an accepted one and records the four
-findings P.3 planning must carry; 1.10 records the WE-M1.4-P.3 implementation status at the end of this ADR, which closes findings F-P3-01 and F-P3-02 in this ADR terms and makes mutation dispatch, clipboard and identity authorship actual rather than proposed; 1.11 records the formal architectural acceptance of P.3 at the end of this ADR, which turns the pending-review governance note into an accepted one and records the distinction between architectural acceptance and product-owner usability acceptance)
+findings P.3 planning must carry; 1.10 records the WE-M1.4-P.3 implementation status at the end of this ADR, which closes findings F-P3-01 and F-P3-02 in this ADR terms and makes mutation dispatch, clipboard and identity authorship actual rather than proposed; 1.11 records the formal architectural acceptance of P.3 at the end of this ADR, which turns the pending-review governance note into an accepted one and records the distinction between architectural acceptance and product-owner usability acceptance; 1.12 records the formal architectural acceptance of WE-M1.4-P.4.2a and its entire R1 corrective delivery at the end of this ADR, which confirms the navigation layer's ownership of geometry and native selection as this ADR intends and records that navigation performs no document mutation)
 **Decides:** that interactive browser editing is hosted by a browser-local editor session that keeps the engine-owned
 canonical DJSON snapshot as the sole authoritative document state, treats the DOM as a disposable presentation
 projection, and performs all keystroke processing, DOM position resolution, selection maintenance and transaction
@@ -494,3 +494,32 @@ Playground remains pending**, and that verification — not architectural review
 WE-M1.6 and M2 remain unauthorized.** The canonical engine artifact remains **389 556 bytes
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the requirement that a future milestone define the
 interoperability of simultaneous foreground colour and highlighting remains open.
+
+### Status after WE-M1.4-P.4.2a and WE-M1.4-P.4.2a-R1 acceptance (2026-12-18)
+
+The Project Lead formally accepted **WE-M1.4-P.4.2a** and the whole **WE-M1.4-P.4.2a-R1** corrective delivery — Priority 1,
+Priority 2, the Priority 2 final correction and the readback equivalence closure — on **2026-12-18** at acceptance head
+**`51a8d064aa3973e963f5fd93b6e06badc06f2c9b`**, on that lead's confirmation of Linux CI run **152 (`50411384013`)**. All five
+review findings **F-P42a-01 … F-P42a-05** are closed and **no further corrective milestone is required**; the acceptance
+authority is preserved at `milestones/WE-M1.4-P.4.2a-R1-Acceptance.md`.
+
+**The decision is unchanged.** AD-P01 … AD-P08 stand as written, and the acceptance confirms that the navigation layer this
+milestone adds sits *inside* this ADR rather than beside it: the canonical snapshot stays the sole authoritative document state
+and navigation performs **no document mutation** — no `applyTransaction`, no new snapshot, no snapshot or projection generation
+increment, no projection rebuild and no authored DOM change, asserted per case. Two ADR guarantees are now exercised by
+navigation rather than only by editing, and both are accepted as delivered: **projection integrity is checked before a browser
+write is trusted** — every navigation destination is resolved through the accepted coordinate bridge and additionally proved to
+belong to the intended visual line, and every native selection write is verified by **independent readback** before an
+authoritative canonical selection is published — and **browser-owned state has an explicit release boundary**: navigation
+geometry is owned by the session and released at document, projection, mutation, layout, integrity, ownership and disposal
+boundaries rather than merely being rejected as stale. The readback equivalence decision is taken from **rendered geometry**
+under each caret's own affinity, not from container-and-offset identity or character identity, because at a soft wrap both DOM
+spellings convert to the same container and offset while a formatting-run boundary inside one line must still be accepted.
+
+**Governance after acceptance.** WE-M1.4-P.4.2a and its R1 corrective delivery are **architecturally accepted**; **product-owner
+usability verification of the wider P.4.2a capability set remains pending**, and that verification — not architectural review —
+is what gates the next navigation work. **P.4.2b**, the DJSON formatting interoperability workstream, **P.4.3**, **WE-M1.5**,
+**WE-M1.6** and **M2** remain **unauthorized**, and no further corrective milestone is authorized by this acceptance. **TD-71**
+(verification-host reliability) stays open with both residuals and **TD-70** stays open in `WE-TECHNICAL-DEBT.md`; the **Firefox
+full-Playground coverage limitation** stays disclosed. The canonical engine artifact remains **389 556 bytes
+`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, byte-identical to the accepted baseline.
