@@ -4,7 +4,7 @@
 §8. This is the evidence WE-M1.4-P.1 through WE-M1.4-P.4 are required to produce. **P.1 is authorized** and produces the
 P.1 subset recorded in §8; **P.2 through P.4 remain unauthorized**, as do WE-M1.5 and WE-M1.6.
 **Date:** 2026-12-08
-**Revision:** 1.29 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**; **1.18 records the Linux CI evidence for both P.4.1 delivered heads in §18.6**; **1.19 records the WE-M1.4-P.4.1-R1 document-management and editing-mode evidence in §19, which preserves the §17.12 accepted baseline, records the one authorized Playground artifact identity change and adds 10 cases taking the Playground browser suite to 143**; **1.20 records the R1 delivery-head Linux CI evidence in §19.6; 1.21 records the WE-M1.4-P.4.1-R1 closure evidence in §19.7, which closes F-P41R1-01 and F-P41R1-02, adds 4 TypeScript unit cases and 1 Playground browser case taking the inheritable figures to 2 657 and 144, and keeps the canonical engine and shared browser editing layer byte-identical; 1.22 records the closure delivery head's own green Linux CI run 130 (`49687022740`) in §19.7**; **1.23 records the WE-M1.4-P.4.2a keyboard and visual-line navigation evidence in §20, which adds 60 TypeScript unit cases and 41 Playground browser cases taking the inheritable figures to 2 718 in 112 files and 185, runs the navigation suite on both Chromium and Firefox, and keeps the canonical engine byte-identical; 1.24 records the WE-M1.4-P.4.2a-R1 Priority 1 preferred-position evidence in §21, which adds 14 unit cases and 9 browser cases taking the inheritable figures to 2 732 in 112 files and 194, and records the local Firefox suite's pre-existing failures as a coverage limitation; 1.25 records the WE-M1.4-P.4.2a-R1 Priority 2 navigation architecture closure evidence in §22, which adds 41 unit cases and 8 browser cases taking the inheritable figures to 2 773 in 112 files and 202, keeps the canonical engine byte-identical, runs the complete navigation suite green on both Chromium and Firefox at 58 each, records the verification-host ownership work against TD-71, and discloses the two environment limitations that blocked the .NET host build and therefore the default-production isolation re-execution**; **1.26 records the Priority 2 delivery-head Linux CI evidence in §22.6, which names run 141's launch-profile failure and the green run 142 at the corrected head, and re-executes the default-production isolation gate on the runner; 1.27 records the WE-M1.4-P.4.2a-R1 Priority 2 final correction evidence in §22.8, which adds 7 unit cases taking the inheritable figures to 2 780 and 108 navigation cases, re-executes the default-production isolation gate in the delivery workspace, resolves E-R2-01 and E-R2-04 with their corrected root causes, and narrows the TD-71 residual); 1.28 records the final-correction documentation head's own green Linux CI run 149 (`50379910041`) in §22.8; 1.29 records the WE-M1.4-P.4.2a-R1 **readback equivalence closure** evidence in §22.9, which supersedes the §22.8 line-break character evidence with a rendered-geometry decision, adds 3 net unit cases taking the inheritable figures to 2 783 in 112 files and 64 selection cases, introduces no allowance and no code, and is green on Linux CI run 151 (`50404193995`) at the closure head**; **1.30 records the formal architectural acceptance of WE-M1.4-P.4.2a and its entire R1 corrective delivery in §22.10, which adds no case and re-produces no measure**
+**Revision:** 1.29 (1.0 was the P.0 proposal; 1.1 records the accepted amendments; 1.2 records the P.1 evidence in §9; 1.3 records the WE-M1.4-P.1-R1 evidence in §10; 1.4 records the WE-M1.4-P.2-CP0 evidence in §11; 1.5 records the WE-M1.4-P.2a and WE-M1.4-P.2b evidence in §12; 1.6 records the WE-M1.4-P.2b-R1 evidence in §13; 1.7 records the WE-M1.4-P.2c-CP0 evidence in §14; 1.8 records the WE-M1.4-P.2c implementation evidence in §15, which closes the §14.4 interaction gaps; **1.9 records the WE-M1.4-P.2c-R1 evidence in §16, which supersedes two §15 claims and re-authors seven Playground cases; 1.10 records the formal architectural acceptance of WE-M1.4-P.2c and WE-M1.4-P.2c-R1 in §16.8 and corrects the §16.4 complexity wording per acceptance finding F-P3-04; 1.11 records the WE-M1.4-P.3 implementation evidence in §17; 1.12 records the WE-M1.4-P.3 correction delivery in §17.8 and the F-P3-10 timing interpretation in §17.5; 1.13 records the final architectural correction delivery in §17.9, which closes the two findings §17.8 recorded as pending input, and re-produces the whole P.3 evidence set against the resulting head; 1.14 records the final review confirmation in §17.10, which adds the three source-level properties the owner asked to confirm and the measures at that head; 1.15 records the ownership lifecycle closure in §17.11, which adds the two further properties that directive asks to be proved and re-produces the measures at the resulting head; 1.16 records the formal architectural acceptance of P.3 in §17.12, which adopts the §17.11 baseline as the accepted baseline and adds no case**; **1.17 records the WE-M1.4-P.4.1 Playground organization evidence in §18, which preserves the §17.12 accepted baseline unchanged and adds 19 layout, projection-containment and developer-panel-isolation cases taking the Playground browser suite to 133**; **1.18 records the Linux CI evidence for both P.4.1 delivered heads in §18.6**; **1.19 records the WE-M1.4-P.4.1-R1 document-management and editing-mode evidence in §19, which preserves the §17.12 accepted baseline, records the one authorized Playground artifact identity change and adds 10 cases taking the Playground browser suite to 143**; **1.20 records the R1 delivery-head Linux CI evidence in §19.6; 1.21 records the WE-M1.4-P.4.1-R1 closure evidence in §19.7, which closes F-P41R1-01 and F-P41R1-02, adds 4 TypeScript unit cases and 1 Playground browser case taking the inheritable figures to 2 657 and 144, and keeps the canonical engine and shared browser editing layer byte-identical; 1.22 records the closure delivery head's own green Linux CI run 130 (`49687022740`) in §19.7**; **1.23 records the WE-M1.4-P.4.2a keyboard and visual-line navigation evidence in §20, which adds 60 TypeScript unit cases and 41 Playground browser cases taking the inheritable figures to 2 718 in 112 files and 185, runs the navigation suite on both Chromium and Firefox, and keeps the canonical engine byte-identical; 1.24 records the WE-M1.4-P.4.2a-R1 Priority 1 preferred-position evidence in §21, which adds 14 unit cases and 9 browser cases taking the inheritable figures to 2 732 in 112 files and 194, and records the local Firefox suite's pre-existing failures as a coverage limitation; 1.25 records the WE-M1.4-P.4.2a-R1 Priority 2 navigation architecture closure evidence in §22, which adds 41 unit cases and 8 browser cases taking the inheritable figures to 2 773 in 112 files and 202, keeps the canonical engine byte-identical, runs the complete navigation suite green on both Chromium and Firefox at 58 each, records the verification-host ownership work against TD-71, and discloses the two environment limitations that blocked the .NET host build and therefore the default-production isolation re-execution**; **1.26 records the Priority 2 delivery-head Linux CI evidence in §22.6, which names run 141's launch-profile failure and the green run 142 at the corrected head, and re-executes the default-production isolation gate on the runner; 1.27 records the WE-M1.4-P.4.2a-R1 Priority 2 final correction evidence in §22.8, which adds 7 unit cases taking the inheritable figures to 2 780 and 108 navigation cases, re-executes the default-production isolation gate in the delivery workspace, resolves E-R2-01 and E-R2-04 with their corrected root causes, and narrows the TD-71 residual); 1.28 records the final-correction documentation head's own green Linux CI run 149 (`50379910041`) in §22.8; 1.29 records the WE-M1.4-P.4.2a-R1 **readback equivalence closure** evidence in §22.9, which supersedes the §22.8 line-break character evidence with a rendered-geometry decision, adds 3 net unit cases taking the inheritable figures to 2 783 in 112 files and 64 selection cases, introduces no allowance and no code, and is green on Linux CI run 151 (`50404193995`) at the closure head**; **1.30 records the formal architectural acceptance of WE-M1.4-P.4.2a and its entire R1 corrective delivery in §22.10, which adds no case and re-produces no measure**; **1.31 records the WE-M1.4-P.4.2b IME and composition input evidence in §23, which adds 24 unit cases and 2 Playground browser cases taking the inheritable figures to 2 807 in 113 files and 204, supersedes the one inherited all-composition-refusal browser case with a 1 to 3 split that preserves its safety guarantees, reproduces the 80-case navigation subset and the 3 composition cases green on both Chromium and Firefox, and keeps the canonical engine byte-identical**
 **Authority:** `MarbleTree/DocumentPlatform@main` → `78975aabd08a42ba13f0040e03e40c9b61fbcd0d`; canonical flow profile
 `urn:djson:schema:v2:r0.4:profile:m1-flow`. Baseline authority: `v2/ENGINE_API.md` revision 1.19 and the accepted WE-M1.4
 verification record.
@@ -1667,5 +1667,127 @@ the §9.4 execution environments remain as recorded: the **Firefox full-Playgrou
 stays disclosed rather than resolved. **Product-owner usability verification of the wider P.4.2a capability set is a
 separate gate and is still pending** — architectural acceptance does not close it, and **P.4.2b**, the DJSON formatting
 interoperability workstream, **P.4.3**, **WE-M1.5**, **WE-M1.6** and **M2** remain unauthorized.
+
+## 23. WE-M1.4-P.4.2b IME and composition input (2026-12-18)
+
+**Directive:** `milestones/WE-M1.4-P.4.2b-Directive.md` (revision 1.0, authorized for implementation).
+**Baseline:** `9212353ea426c64042385f069d699b54839b62ca`, the WE-M1.4-P.4.2a / P.4.2a-R1 formal acceptance head of §22.10;
+inherited CI baseline run **153 (`50420269514`)**.
+**Contract:** `milestones/WE-M1.4-P.4.2b-CompositionContract.md` revision 1.0.
+**Completion record:** `WE-M1.4-P.4.2b-Completion.md`.
+
+### 23.1 Verification executed at the delivery head
+
+| Gate | Result |
+|---|---|
+| Strict type check | `tsc --noEmit -p tsconfig.json` exit **0** |
+| TypeScript unit tests | **2 807 passed** across **113 files** — the inherited 2 783 across 112 plus **24** cases in the new `browser/tests/composition.test.ts`. No inherited unit case was removed or weakened |
+| Navigation / selection unit files | **108** and **64** cases, unchanged from §22.9 |
+| .NET tests | **130 passed**, 0 failed, `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` **built from current source** — no `--no-build` was needed at this head |
+| Pinned upstream fixtures | **53 verified** (19 accept, 34 refuse), provenance unchanged |
+| Engine browser tests | **4 passed** |
+| Live Blazor integration tests | **9 passed**, against a host the runner owns on an isolated port, with the served engine asset digest-verified before any browser work |
+| Playground browser suite, Chromium | **204 passed, 0 failed** — the inherited 202 plus the **2** cases the §23.5 case-27 supersession adds |
+| Composition cases, Chromium and Firefox | **3 passed** on each (`--grep composition`), with **identical expectations on both engines** |
+| Navigation suite, Firefox | **80 passed** (`--grep navigation`) — the inherited §22.9 figure, reproduced unchanged |
+| Full Firefox Playground attempt | **204 run: 193 passed, 11 failed** — see §23.3 |
+| Served-artifact identity | the bytes served by the owned host are digest-identical to the on-disk published artifacts, checked before any browser work |
+| Default-production isolation | **executed and green** — `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all **404** while `/js/engine/index.mjs` is **200**, and the engine asset is published unchanged at **389 556 bytes `ab2cf4e5…57c2d`** |
+
+### 23.2 Artifact identities at this head
+
+| Artifact | Bytes | SHA-256 | Change and justification |
+|---|---:|---|---|
+| `wwwroot/js/engine/index.mjs` | **389 556** | `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` | **byte-identical** to the acceptance head. This is the proof that directive §10's "no canonical engine changes" held, not an assertion that it did |
+| `wwwroot/js/browser/index.mjs` | **225 108** | `0903b91dd8e0ee8f470cfe33b9c6ac431646755ccd0c82d494ab676a052e8604` | **changed** from 212 330 / `9d7bb56b…8971` (**+12 778 bytes**). Confined to the shared browser layer the directive authorizes: the composition state machine in `editing.ts`, the single-slot composition record in `session.ts`, the intent-table rows and supersession comment in `intents.ts`, the new allowance in `limits.ts`, the six new codes in `codes.ts` and the composition-context gate in `selection.ts` |
+| `wwwroot/js/playground/index.mjs` | **52 536** | `f33b038d00af05d94e7b6b40380a6152379b17d48d8edd32b1bdfff308ed1881` | **changed** from 52 115 / `07aee152…daa1a` (**+421 bytes**). The eight bounded composition fields on the development report — scalars only, no text or node retention |
+| `wwwroot/js/engine-interop/verification.mjs` | **14 568** | `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | **unchanged** |
+
+### 23.3 Firefox coverage, restated for this head
+
+The **complete navigation suite is green on Firefox**: the **80-case** `--grep navigation` run reproduces the §22.9 figure
+exactly, all **80** pass, comprising the **58** `navigation.spec.ts` cases plus the 22 inherited selection and foundation
+cases the grep also selects. **All three composition cases pass on Firefox with the same expectations as on Chromium**, which
+is the cross-engine requirement directive §11 states for composition and navigation coverage.
+
+The **full** Firefox Playground suite is **193 passed / 11 failed** out of 204. All **11** failures are the `editing.spec.ts`
+cases already recorded as inherited in §21.4 and §22.3, identified by **test title** rather than line number because the
+case-27 supersession shifts their lines by **+143**: the eight at lines 1072, 1121, 1418, 1527, 1631, 1646, 1665 and 1692,
+plus the three formerly at 1863, 1900 and 2002, now at 2006, 2043 and 2145. **No navigation, selection or composition case
+fails on Firefox.** The two run-varying `layout.spec.ts` cases counted in §22.3 did not reproduce in this run, which is the
+same run-variance §§21.4 and §22.3 already describe. **A green navigation and composition subset is not a green full Firefox
+suite**, and that residual limitation stays disclosed rather than resolved.
+
+### 23.4 The 15 mandatory regression cases
+
+Directive §9 items 1–15 and what decides each. Unit cases are in `browser/tests/composition.test.ts` (jsdom, deterministic,
+synthetic events); browser cases are the three in `e2e/playground/editing.spec.ts` (real Chromium and real Firefox, real
+contenteditable, real native selection API).
+
+| # | Case | Decided by |
+|---|---|---|
+| 1 | Multiple updates followed by one committed insertion | unit "several updates followed by one committed insertion"; browser "a composition over a caret commits exactly one insertion", which asserts `compositionUpdates: 2` against `compositionCommits: 1` and `dispatched: 1` |
+| 2 | Composition replacing selected text | unit "a composition replacing selected text uses `replaceSelection`, not `insertText`"; browser "a composition over a selection replaces it" |
+| 3 | Cancellation with no document change | unit "cancelling a composition changes nothing"; the Escape half of the browser case above, which asserts the serialized bytes are unchanged |
+| 4 | Empty cancellation over a noncollapsed selection | unit "an empty cancellation over a selection does not delete it" |
+| 5 | Consecutive identical composed strings | unit "two consecutive identical composed strings both commit"; the browser case above runs two compositions and commits the second |
+| 6 | Duplicate terminal and follow-on input events | units "a terminal input followed by compositionend commits once", "compositionend arriving before the terminal input still commits once", and the negative control "a plain insertion with the same text as the last commit is not suppressed" |
+| 7 | Chromium and Firefox event-order variations | the two ordering units above, plus the three browser cases carrying **identical** expectations on both engines |
+| 8 | IME-owned Backspace, Enter, Escape and arrow keys | units "candidate deletion and candidate confirmation stay with the browser", "arrow keys never reach this host, and the selection controller is already in a composition context", "Escape cancels, and the terminal event a browser sends afterwards is suppressed" |
+| 9 | Stale snapshot and projection generations | unit "a generation that moved underneath the composition refuses the commit" |
+| 10 | Foreign editor and foreign input events | units "a composition event naming a foreign control is left completely alone", "a composition cannot start while another session holds the record", "a composition whose caret sits outside this projection cannot start"; the foreign-node half of browser case 27 |
+| 11 | Document replacement and session disposal during composition | units "a document replacement terminates the composition without recovering or committing", "session disposal mid-composition releases the record and commits nothing" |
+| 12 | Non-cancelable composition-related input | unit "a non-cancelable terminal event is refused without pretending to cancel it" |
+| 13 | Resource exhaustion without partial publication | unit "exhausting the retained-text allowance publishes nothing" |
+| 14 | Transaction refusal and projection recovery | units "a refused transaction leaves the selection and the projection intact", "a projection that cannot be recovered suspends editing rather than committing" |
+| 15 | Ordinary typing and navigation immediately after composition | unit "ordinary typing and navigation resume the moment the composition ends"; and the **80**-case navigation subset is green on both engines in the same run that executes the composition cases |
+
+Two further cases harden the entry path rather than mapping to a directive item: "a composing event that arrives without
+compositionstart opens the session late" and "a terminal event with no composition behind it at all is refused".
+
+### 23.5 The superseded unsupported-composition assertions
+
+Directive §9's closing paragraph requires explicitly superseding inherited tests whose required behaviour was refusal of
+**all** valid composition, while preserving their original safety guarantees. There is exactly one such case, and the
+reconciliation is a **1 → 3** split rather than a deletion:
+
+| File | Change | Why the original safety guarantee is preserved, and preserved more strongly |
+|---|---|---|
+| `e2e/playground/editing.spec.ts` case 27 | the single "every composition event is refused" case becomes two: a **foreign-node** sequence staged outside the projection, and an **owned-target / outside-caret** sequence | the inherited case asserted that a synthetic composition triple was `preventDefault()`-ed and changed nothing. That posture is no longer the requirement, but every property it pinned is now asserted positively: a composition event naming a node this session does not own is left **completely alone** (all three events keep their browser default, and `compositionStarts`, `compositionCommits`, `compositionRefusals` and `dispatched` are all **0**); a composition whose caret this layer cannot own is refused at `compositionstart` with the typed code `playground.compositionOwnershipLost`, counted once in `compositionRefusals` and once in `ownershipRefusals`, with **no transaction dispatched**; and no composition path ever dispatches more than one canonical transaction |
+| `e2e/playground/editing.spec.ts` case 27's event shape | the three synthetic events are no longer all marked cancelable | only `compositionstart` is cancelable in the Composition Events specification, and cancelling it ends the browser's own composition. The inherited shape asked the layer to cancel two events a real browser would never allow to be canceled, and its `compositionRefusals: 3` expectation was an artifact of that shape rather than a behaviour |
+
+Four further inherited assertions moved as **structural facts about an inventory**, with no behavioural assertion removed:
+
+| File | Change | Why |
+|---|---|---|
+| `browser/tests/bridge.test.ts` | the allowance inventory assertion moves **16 → 17** keys | `maxCompositionTextUnits` bounds a new resource class — the temporary text one composition session retains — and bounds nothing that was already bounded. No inherited allowance moved, and the bridge still enforces the same index and conversion gates it did when P.2b closed |
+| `browser/tests/limits.test.ts` | the complete-key inventory gains `maxCompositionTextUnits` | the assertion is by equality over the whole list, which is exactly what catches a declared-but-unregistered gate |
+| `browser/tests/selection.test.ts` | the interaction counter inventory moves **19 → 20** keys, and `compositionSuppressed` is asserted **0** on read-only interaction | the protected property — repeated interaction retains nothing but scalars — is unchanged; the new counter holds no text, node or event, and read-only interaction never composes |
+| `browser/tests/editing.test.ts` | the `Rig` gains the four composition seams (`beginComposition`, `endComposition`, `compositionTextUnits`, `setCompositionContext`) | test scaffolding only; no inherited assertion in that file moved |
+
+### 23.6 What the real-browser composition cases do and do not prove
+
+The three served-browser cases dispatch **synthetic** `CompositionEvent`s and assert counters, canonical text, transaction
+count and native selection. Directive §9 requires exactly this and simultaneously forbids reporting it as proof of
+operating-system IME support. **It is not such a proof.** What the browser cases establish beyond the jsdom units is that
+the layer behaves correctly **inside a real Chromium and a real Firefox**: the events reach the handlers on a real
+contenteditable, the ownership boundary interacts with real node retirement as contract §4 describes, the native selection
+API is the real one, and the expectations hold on both engines. **Native IME support is a product-owner gate**, verified by
+the manual procedure in `WE-M1.4-P.4.2b-Completion.md` §16.
+
+The behavioural difference the two paths expose is recorded in contract §5 and is worth inheriting deliberately. In a real
+browser, a refusal that cancels the cancelable `compositionstart` **ends the browser's own composition**, so the later events
+never arrive; and a commit that re-projects **retires the nodes** the follow-on events name, so the **ownership boundary**
+declines them before the bounded terminal record is consulted. The browser cases therefore report `compositionEventsSuppressed:
+0` and `compositionRefusals: 1` where jsdom reports larger numbers. Both paths satisfy the invariant that matters — **exactly
+one commit** — and the e2e expectations pin the browser path rather than the synthetic one.
+
+### 23.7 The figure a later P milestone must inherit
+
+**204** Playground browser tests, **2 807** TypeScript unit tests in **113** files, **24** composition unit cases, **3**
+composition browser cases per engine, **80** navigation subset cases per engine, **108** navigation and **64** selection unit
+cases, and a shared browser layer of **225 108** bytes. The canonical engine remains **389 556 bytes**
+`ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`. The full Firefox Playground attempt remains **193 passed
+/ 11 failed** with every failure inherited.
 
 

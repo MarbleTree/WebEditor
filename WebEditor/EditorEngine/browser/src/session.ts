@@ -1085,10 +1085,11 @@ export class EditorSession {
            return this.transactionRefusal('projectionFailed',
                'editing is suspended until the projection is recovered', empty, started);
        }
-       // WE-M1.4-P.4.2b §5: while a composition session is active, the browser is writing into the projection and the
-       // composition session is the only thing allowed to reach the document. An editing intent, a toolbar mark command
-       // or a clipboard dispatch that arrives mid-composition is refused here, before the engine is reached, rather than
-       // dispatched into a projection the user is still typing into and silently reordered against the commit.
+       // WE-M1.4-P.4.2b composition contract §6 and §10: while a composition session is active, the browser is writing into
+       // the projection and the composition session is the only thing allowed to reach the document. An editing intent, a
+       // toolbar mark command or a clipboard dispatch that arrives mid-composition is refused here, before the engine is
+       // reached, rather than dispatched into a projection the user is still typing into and silently reordered against
+       // the commit.
        if (this.compositionRecord !== null && request.origin !== 'composition') {
            return this.transactionRefusal('compositionActive',
                'a composition session is active, so this request cannot dispatch a canonical transaction', empty, started);
@@ -1147,11 +1148,12 @@ export class EditorSession {
        // active native selection, but only through the command-target path, and only against this session's own
        // revalidated record of that target - which is consumed exactly once.
        if (request.origin === 'composition') {
-           // WE-M1.4-P.4.2b §6: the composition commit, consumed exactly once. The record is this session's own, written
-           // when the composition started, so a request cannot claim composition authority for a composition this session
-           // never began, and a second commit for the one it did begin. The generations are checked against the session
-           // rather than assumed, which is what stops a stale composition committing into a replacement document: `open`
-           // releases the record, and a projection recovery re-qualifies it only while the same snapshot is in force.
+           // WE-M1.4-P.4.2b composition contract §8 and §9: the composition commit, consumed exactly once. The record is
+           // this session's own, written when the composition started, so a request cannot claim composition authority
+           // for a composition this session never began, and a second commit for the one it did begin. The generations are
+           // checked against the session rather than assumed, which is what stops a stale composition committing into a
+           // replacement document: `open` releases the record, and a projection recovery re-qualifies it only while the
+           // same snapshot is in force.
            const record = this.compositionRecord;
            this.compositionRecord = null;
            if (record === null

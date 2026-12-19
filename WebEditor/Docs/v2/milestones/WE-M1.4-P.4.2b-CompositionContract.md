@@ -232,7 +232,10 @@ Diagnostic detail strings name lengths and reasons; they never quote the compose
 ## 16. Verification claims and their limits
 
 - **Unit suite** (`browser/tests/composition.test.ts`, 24 cases) exercises all fifteen mandatory cases deterministically, including both browser orderings, exhaustion, transaction refusal, document replacement and disposal.
-- **Served-browser suite** (`e2e/playground/editing.spec.ts`) runs the composition cases against the real Chromium-served artifact. The composition events there are **synthetic**: headless Chromium cannot be made to run an operating-system IME. They are regression evidence for this layer's event handling and are explicitly **not** offered as proof of native IME support.
+- **Served-browser suite** (`e2e/playground/editing.spec.ts`, 3 cases) runs the composition cases against the real served
+  artifact on **both Chromium and Firefox**, with identical expectations on each. The composition events there are **synthetic**
+  — headless engines cannot be made to run an operating-system IME — so they are regression evidence for this layer's event
+  handling and are explicitly **not** offered as proof of native IME support.
 - **Native IME support** is claimed only against the manual acceptance procedure in `WE-M1.4-P.4.2b-Completion.md` §Manual verification, which a person carries out with a real Korean input method.
 - The inherited Playground case that asserted refusal of all valid composition is superseded, and the supersession is recorded in place rather than silently applied. Its safety guarantees — an unservable event is cancelled and its projection recovered, nothing reaches the document except through one canonical transaction, the projection is never read back, and native history stays refused — are preserved as positive assertions in the replacement cases.
 
