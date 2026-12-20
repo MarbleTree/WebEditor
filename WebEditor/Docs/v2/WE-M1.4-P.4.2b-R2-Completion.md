@@ -357,7 +357,7 @@ The directive requires the four lanes to be recorded separately. They are, and t
 | Lane | State |
 |---|---|
 | Implementation delivery | **complete** — both root causes corrected, regression cases added, documents delivered |
-| CI verification | **complete** — Linux CI green on the delivered head (§18) |
+| CI verification | **complete** — Linux CI run **159 (`50584466322`)** green on both jobs at the delivered documentation head, which builds and verifies the implementation source (§18) |
 | Native functional acceptance | **not satisfied** — the product owner has not yet confirmed native Korean IME input on the R2 build |
 | Architectural acceptance | **not claimed** — submitted for Project Lead review |
 
@@ -368,4 +368,19 @@ be advanced until formal acceptance is issued.
 
 ## 18. Linux CI evidence
 
-**Two commits are pushed in one push: the implementation head and the documentation head. GitHub creates a single run at the documentation head, and that run builds and verifies the implementation source, so it is the CI evidence for both. The run identity and step detail are recorded in the CI-evidence commit that follows this one.**
+**Both commits were pushed in one push (`25bd740..2a48067`), so GitHub created a single run, at the delivered documentation head. That run builds and verifies the implementation source, so it is the CI evidence for both heads.**
+
+| Head | Commit | Run | Engine job | Host job | Result |
+|---|---|---|---|---|---|
+| Implementation | `5d5d5f86f21157483d1022efc9a1955d9071619f` | no separate run (same push) | — | — | covered by run 159 below |
+| Delivered (documentation) | `2a480679f867f3727aa2c95278a21e4748909cdc` | **159 (`50584466322`)** | `156084576748` | `156084996341` | **green, both jobs, attempt 1** |
+
+**Run 159 timeline.** Started `2026-12-20T05:09:56Z`; the engine job completed `05:11:26Z` and the host job completed `05:19:55Z`, both `ubuntu-24.04`, both `success`, no re-run and no attempt 2.
+
+**Engine job steps, all `success`:** strict TypeScript type check; editor engine build; upstream fixture provenance (**53** fixtures, 19 accept and 34 refuse, every one matching its recorded upstream SHA-256); **Vitest unit tests — `Tests 2846 passed`, `Test Files 113 passed`**; Chromium install; **Playwright browser smoke tests — `4 passed`**; **live Blazor host browser interop — `9 passed`**. The interop step logged the served engine asset as **389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` — identical to the bundle built this run**, which is the CI-side confirmation that the canonical engine is unchanged.
+
+**Host job steps, all `success`:** engine bundle published into the Blazor asset root; development-only browser and Playground artifacts published; .NET restore, host build with development tooling, publish, **.NET tests — `Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130`**, Chromium install, step 14 **"Playground browser integration tests" — `214 passed (6.5m)`**, and step 15 **"Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)" — `success`**, which **ran rather than being skipped**. Before any browser work the Playground step printed the served identity of all three development artifacts: `/js/engine/index.mjs` **389 556 chars** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`, `/js/browser/index.mjs` **231 198 chars** `a11c75e7c7706ae4d5dcb39e89f74562092230e2d828f5e848acc1cf01b388a3` and `/js/playground/index.mjs` **52 766 chars** `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7`, each **identical to the artifact on disk** and each matching §11. The isolation step logged `the engine asset is published unchanged: 389556 bytes sha256 ab2cf4e5…`, then `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` each **not served (HTTP 404)** while `/js/engine/index.mjs` **is served (HTTP 200)**, closing with `the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the accepted engine asset`.
+
+**Comparison baseline.** Inherited run **158 (`50540309300`)** at the R1 delivered head `25bd7409ba93c9f20096cba977fcf5edef5d5b13` was green with **2 842** unit tests and **208** Playground cases. Run 159 is green with **2 846** unit tests and **214** Playground cases: **+4 unit cases and +6 browser cases, no inherited case removed**, and the same engine asset identity on both runs.
+
+**What CI does and does not establish here.** CI establishes the deterministic layers: typecheck, unit and .NET suites, fixture provenance, engine smoke and live interop tests, the Chromium Playground suite — including the 6 DevTools-Protocol composition cases, which are Chromium-only — and production isolation. It does **not** exercise a real operating-system Korean IME, and it does not run the Firefox suite. **Product-owner native IME usability acceptance remains the §13 procedure's to satisfy, and architectural acceptance remains the Project Lead's to grant.**
