@@ -1,11 +1,13 @@
 # WE-M1.4-P.4.2b — Composition Contract
 
-**Status:** **revision 1.1 — normative contract for WE-M1.4-P.4.2b, amended by WE-M1.4-P.4.2b-R1 and delivered with the
-corrective implementation on 2026-12-19. It is submitted for Project Lead architectural review and is not itself a claim
-of acceptance. Sections 7, 8, 9, 10, 11, 12, 13, 15, 16 and 17 carry the R1 corrections; the R1 changes are marked inline
-so a reviewer can see what revision 1.0 claimed and what revision 1.1 now requires.**
+**Status:** **revision 1.2 — normative contract for WE-M1.4-P.4.2b, amended by WE-M1.4-P.4.2b-R1 and again by WE-M1.4-P.4.2b-R2,
+both delivered on 2026-12-19. It is submitted for Project Lead architectural review and is not itself a claim of acceptance.
+Sections 7, 8, 9, 10, 11, 12, 13, 15, 16 and 17 carry the R1 corrections; sections 3, 7, 8, 11, 12, 15, 16 and 17 carry the
+R2 corrections on top of them. R1 changes are marked **R1** and R2 changes **R2**, so a reviewer can see what each revision
+claimed and what revision 1.2 now requires.**
 **Directive:** `milestones/WE-M1.4-P.4.2b-Directive.md` (revision 1.0, baseline `9212353ea426c64042385f069d699b54839b62ca`, inherited CI run 153 `50420269514`).
 **Amending directive:** `milestones/WE-M1.4-P.4.2b-R1-Directive.md` (revision 1.1, baseline `0210d713c797fd50320466d6aaf3270321dab5a0`, baseline CI run 156 `50469193588`), which resolves findings F-P42b-01 … F-P42b-05.
+**Amending directive (R2):** `milestones/WE-M1.4-P.4.2b-R2-Directive.md` (revision 1.0, priority P0, baseline `25bd7409ba93c9f20096cba977fcf5edef5d5b13`, baseline CI run 158 `50540309300`), which corrects the composition layer's own refusal of a valid native commit (F-P42b-R2-01, F-P42b-R2-02) and corrects R1's recorded probe evidence (F-P42b-R2-04).
 **Amends:** `milestones/WE-M1.4-P-InteractionContract.md` §22.3 and the P.3 event-authority rows for the four `*CompositionText` inputTypes, which recorded `owner: editing / support: refused`; and the P.3 composition refusal handlers in `browser/src/editing.ts`. It does **not** amend any P.3 canonical, ownership, transaction, clipboard, integrity or lifecycle clause, and it does not amend `WE-M1.4-P.4.2a-NavigationContract.md` — the accepted navigation behaviour is preserved unchanged outside a composition context.
 **Authority:** the accepted P.3 interaction contract, ADR-012 and the P.4.2a-R1 navigation contract remain in force. This contract adds a composition layer *inside* them. It introduces no new canonical authority, no new selection authority and no new transaction path.
 
@@ -48,6 +50,26 @@ P.3 refused every composition because of one interaction:
 So the first `insertCompositionText` makes the projection suspect, and the commit that follows is refused by the accepted integrity gate. P.3's answer was to cancel `compositionstart` and never reach that state. That is safe and it is also the limitation this milestone exists to remove.
 
 **The gate is not the obstacle it appeared to be.** `bridge.attach()` releases the observer and explicitly clears `mutationDetected`. `EditorSession.recoverProjection()` — `renderer.render(snapshot)`, `applyEditingHost`, `bridge.attach`, `painter`, `selection.requalifyForProjection()` — therefore restores integrity completely, from the accepted snapshot rather than from the DOM. The honest way to satisfy the check is to **replace the projection before dispatching**, not to weaken the check. That is the mechanism this contract selects.
+
+**R2 — the composition layer had its own refusal, and it was the product-owner failure.** Revision 1.1 selected the attributed
+integrity gate, and that gate could not in fact be satisfied by a real browser composition, for two independent reasons:
+
+1. **The evidence was gone by the time the gate asked for it.** The observer callback is delivered at a microtask checkpoint
+   that falls between the terminal `input` event and `compositionend`, and it emptied the record queue. The bridge kept only
+   a boolean — `mutationDetected` — so at commit time the layer knew *that* the projection had changed and could not say
+   *how*. The attribution clause therefore failed, the commit was refused with `projectionStale`, recovery rebuilt the
+   projection from the pre-composition snapshot, and the composing text the browser had written disappeared from the surface
+   while the canonical document still held it. Focused on the directive's failure classes: **Case B**, commit attempted and
+   refused, with a Case D-shaped consequence — recovery left focus on `body` with the native selection outside the editor,
+   so every later keystroke produced no events at all.
+2. **A valid composition sometimes creates a node.** Where the caret's projected run has no text node — an empty paragraph,
+   a caret affordance, the end of a run — Chromium composes into a text node it first *creates*, which is one `childList`
+   record. Revision 1.1's clause required `childList === 0`, so it refused exactly the caret positions where Korean input
+   was expected to work, and accepted the others. That is why the reported failure was intermittent rather than uniform.
+
+Both are corrected without weakening the gate: the classification is taken from every record the callback is handed and
+retained for the generation rather than for the queue, and a `childList` record is admitted only when it is a pure text-node
+creation whose text fits the reviewed allowance. See §8 and §12.
 
 ## 4. Presentation mechanism (WP1)
 
@@ -105,7 +127,7 @@ Nothing else is retained: no timer, no event history, no node, no range, no geom
 
 | Browser | Sequence | Evidence |
 |---|---|---|
-| Chromium | `compositionstart` → (`beforeinput` `insertCompositionText` → `input` `insertCompositionText` → `compositionupdate`)× per candidate keystroke → terminal `beforeinput` `insertCompositionText` **with `isComposing: true`** → terminal `input` `insertCompositionText` **with `isComposing: true`** → `compositionend` carrying the final string → `selectionchange` | **measured** at the R1 head with a DevTools-Protocol probe against the served Playground editor: the events were observed in a real Chromium, with the editable-node identity and the mutation kinds the projection observer recorded |
+| Chromium | `compositionstart` → (`compositionupdate` → `beforeinput` `insertCompositionText` → `input` `insertCompositionText`)× per candidate keystroke → terminal `compositionupdate` → terminal `beforeinput` `insertCompositionText` **with `isComposing: true`** → terminal `input` `insertCompositionText` **with `isComposing: true`** → `compositionend` carrying the final string → `selectionchange` | **measured twice.** At the R1 head the probe used CDP methods that do not exist (`Input.enable`, `Input.imeCommitComposition`) and an unsupported parameter shape, so its measurement is void — see F-P42b-R2-04. At the R2 head the same order was obtained with `Input.imeSetComposition {text, selectionStart, selectionEnd}` for the buffer steps and `Input.insertText {text}` for the commit, against the served Playground editor, with the editable-node identity and the mutation kinds the projection observer recorded |
 | Firefox | The same event set. `compositionend` may be delivered **before** the terminal input pair, `compositionupdate` may be coalesced, and the terminal pair may carry `isComposing: false`. | **not measured** — the DevTools Protocol is Chromium-only, so the Firefox ordering here is the specification's allowance plus what the served-browser cases exercise synthetically. It is recorded as an allowance, not as a measurement |
 
 **Revision 1.0 claimed the Chromium terminal event was `insertCompositionText` with `isComposing: false`, and the inherited
@@ -133,6 +155,12 @@ interleaved by the engines measured here, and this layer treats a `compositionst
 restart — the older session is terminated without publishing and `compositionRestarts` counts it. What mattered was not
 the ordering but what this layer did *inside* `compositionend`: see §8.
 
+**R2 — one ordering fact in that trace is load-bearing for the gate.** The terminal `input` event is dispatched **before**
+`compositionend`, and the projection observer's callback runs at a microtask checkpoint between them. So the record that
+attributes the browser's write to the composition has already been consumed by the time the commit asks for it. A gate that
+reads a queue cannot be satisfied by an event that arrives after the queue was drained; the classification has to be a
+property of the generation. That is §8's attributed gate as revised, and §11's note on why the records are generation-scoped.
+
 
 ## 8. Commit procedure (WP3)
 
@@ -158,17 +186,26 @@ them can publish partial content.
 dispatching, then let the transaction re-project again. The probe showed what that costs: inside one `compositionend` the
 published `div.we-flow` element and its whole subtree are replaced **twice**, so the node the operating system's IME is using
 as its editing host is destroyed and recreated twice in the same task, and the first keystroke of the next syllable arrives
-against a node that has just been retired. That is the mechanism of the reported Korean failure — the first syllable appears,
-later syllables lose their initial consonant — and it is confirmed by evidence rather than assumed: the probe recorded the two
-replacements, the node identities on both sides of each, and the `foreign` classification the ownership gate then gave the
-next syllable's events.
+against a node that has just been retired.
+
+**R2 supersedes what R1 concluded from that observation.** The double replacement is real, but it is not the mechanism of the
+reported Korean failure. At the R1 head a commit never reached a second rebuild, because the attributed gate refused it first
+(§3): the composing text was recovered away rather than published. R2 measured a commit that performs one rebuild, leaves the
+canonical document and the projection agreeing, restores the caret inside the editor, and then composes and commits the **next**
+syllable on the replacement host. Replacing the editing host at termination is therefore **not** by itself an interruption of
+the native IME; the interruption R1 attributed to it was a consequence of the refusal path, which left focus on `body` with the
+native selection outside the editor. The directive's §4.2 question is answered the same way: the accepted transient architecture
+is retained, and no delay, timer or browser-specific timing workaround is introduced.
 
 The commit therefore performs **one** rebuild: the transaction's own re-projection of the accepted snapshot. The suspect
 projection the composing text was written into is satisfied by the **attributed integrity gate** in the dispatcher (§2 and
-§10): a pending deviation is classified by `bridge.projectionMutationKinds()`, and only a `characterData`-only deviation
-attributable to the composition this session is currently holding, at the generations it captured, is allowed through. A
-structural deviation is not attributable to an IME and is still refused with `projectionStale`. The check is scoped to one
-composition; it is not disabled.
+§10): a deviation in the generation being qualified is classified by `bridge.projectionMutationKinds()`, and only a deviation
+attributable to the composition this session is currently holding, at the generations it captured, is allowed through. **R2**
+makes that classification a property of the generation rather than of the record queue, and widens the admitted shape from
+`characterData`-only to `characterData` plus **pure text-node creation**: every `childList` record must add only `#text` nodes
+and remove nothing (bridge's `isTextCreation`), and the created text must fit the allowance in §12. A record that removes a
+node, replaces a node, adds an element, or creates more text than the allowance is still refused with `projectionStale`. The
+check is scoped to one composition and one generation pair; it is not disabled.
 
 **Recovery after a commit happens only when the commit did not publish.** If the transaction refused, the composing text the
 browser wrote is still in the projection and the projection is still suspect, so `finishComposition` recovers it there —
@@ -299,12 +336,20 @@ that holds either way is *exactly one commit*, and the served-browser case that 
 other half of the requirement: when the commit did **not** publish, the composing text the browser wrote is recovered, so no
 unaccounted native DOM mutation stands behind the next transaction.
 
+**R2 — the records are generation-scoped, and that is not incidental.** The terminal record, the cancellation window and the
+mutation classification all qualify against *the generation pair in force*, never against whatever the observer happens to have
+queued: the queue is drained at a microtask checkpoint before the terminal event reaches the dispatcher (§7). A test that read
+the queue would suppress nothing in a real browser and would pass only against synthetic dispatch that never yields. The
+classification is released with the generation, so a replacement projection cannot carry a previous generation's attribution
+forward into a commit it did not earn.
+
 
 ## 12. Resource bounds (WP5)
 
 | Resource | Bound | Exhaustion behaviour |
 |---|---|---|
 | Retained composing text | `maxCompositionTextUnits`, default `1 024` UTF-16 code units, approved ceiling `16 384` | typed exhaustion: `compositionBudgetExceeded`, `compositionExhaustions += 1`, composition terminated. Never truncated. |
+| **R2** Text the browser created inside the projection | the same `maxCompositionTextUnits`, counted by `bridge`'s `insertedTextUnits` over the pure text-node creations in the generation | the deviation is not attributable, so the commit is refused with `projectionStale`. No new allowance, no new counter, no truncation. |
 | Composition sessions held | one per editor session, on both the host and the session side | a second `compositionstart` terminates the older one, counted by `compositionRestarts`. |
 | Terminal / cancellation windows | one record each, qualified by a single generation pair | a mismatch is a new act, not a suppression. |
 | DOM resources | none created, none retained | n/a |
@@ -397,24 +442,19 @@ cases read the same scalars the unit tests assert. The enlarged envelope was re-
 
 Diagnostic detail strings name lengths and reasons; they never quote the composed text.
 
+**R2** adds one field to the attribution detail: the mutation detail now carries `text=<creations>/<created units>`, so a
+developer can tell "the browser created a text node the composition is entitled to" from "the browser restructured the
+projection" without either being quoted as content. Everything else §3.1 of the R2 directive asks for was already carried by
+the R1 diagnostics, and the R2 completion record reproduces a full trace from the served page.
+
 
 ## 16. Verification claims and their limits
 
-- **Unit suite** (`browser/tests/composition.test.ts`, 41 cases at the R1 head) exercises all fifteen mandatory cases deterministically, including both browser orderings, exhaustion on every retention path, transaction refusal, document replacement and disposal.
-- **Served-browser suite** (`e2e/playground/editing.spec.ts`, 7 composition cases at the R1 head) runs the composition cases against the real served
-  artifact on **both Chromium and Firefox**, with identical expectations on each. The composition events there are **synthetic**
-  — headless engines cannot be made to run an operating-system IME — so they are regression evidence for this layer's event
-  handling and are explicitly **not** offered as proof of native IME support.
-- **Browser-driven, not IME, evidence** now includes two things the 1.0 record could not claim: a case that mutates the live
-  projection **in place** the way a real composition does and asserts the recovery and follow-on accounting, and a case that
-  runs **two consecutive syllables** with no pointer repositioning between them.
-- **Measured browser behaviour** comes from a DevTools-Protocol probe against the served Playground editor in real Chromium:
-  the terminal event order, the `isComposing` stamps, the mutation kinds the projection observer recorded, and the double
-  replacement of the editing host. CDP is Chromium-only, so **no Firefox ordering in this contract is measured**; the Firefox
-  rows are specification allowances plus what the synthetic cases exercise.
-- **Native IME support** is claimed only against the manual acceptance procedure in `WE-M1.4-P.4.2b-R1-Completion.md`, which a
-  person carries out with a real Korean input method. **Automation here cannot produce that evidence**, and the R1 record says
-  so rather than inferring it from green suites.
+- **Unit suite** (`browser/tests/composition.test.ts`, 41 cases at the R1 head, unchanged at R2; the projection-attribution cases live in `browser/tests/bridge.test.ts`, **+6 at the R2 head**) exercises all fifteen mandatory cases deterministically, including both browser orderings, exhaustion on every retention path, transaction refusal, document replacement and disposal.
+- **Served-browser suite** (`e2e/playground/editing.spec.ts`, 7 composition cases at the R1 head, **+6 at the R2 head**) runs the composition cases against the real served artifact. The 7 synthetic cases run on **both Chromium and Firefox** with identical expectations; the 6 R2 cases are **Chromium-only**, because the composition primitives they drive are Chromium's, and the Firefox run reports them skipped rather than dropping them silently. The composition events in the 7 are **synthetic** — headless engines cannot be made to run an operating-system IME — so they are regression evidence for this layer's event handling and are explicitly **not** offered as proof of native IME support.
+- **Browser-driven, not IME, evidence** now includes a third kind: the 6 R2 cases drive **Chromium's own composition pipeline** over the DevTools Protocol (`Input.imeSetComposition` for the buffer steps, `Input.insertText` for the commit) against the served Playground editor, so the events, the `isComposing` stamps and the projection mutations are the browser's rather than the test's. They still assert against the browser's own reported `compositionend` data, never against characters the test chose, so they cannot pass on text the browser did not itself compose. This is a native **pipeline**, not an operating-system **IME**.
+- **Measured browser behaviour** comes from a DevTools-Protocol probe against the served Playground editor in real Chromium: the terminal event order, the `isComposing` stamps, the mutation kinds the projection observer recorded, and the editing-host replacement. **R2 corrects R1's claim about that probe:** the R1 probe called `Input.enable` (not a CDP method) and `Input.imeCommitComposition` (which does not exist) with an unsupported parameter shape, so the order it recorded was not obtained that way. The R2 probe's calls returned successfully and reproduced the same order, so the sequence in §7 stands while the R1 evidence statement behind it does not. CDP is Chromium-only, so **no Firefox ordering in this contract is measured**; the Firefox rows are specification allowances plus what the synthetic cases exercise.
+- **Native IME support** is claimed only against the manual acceptance procedure in `WE-M1.4-P.4.2b-R2-Completion.md` §13 (which supersedes the R1 procedure), which a person carries out with a real Korean input method. **Automation here cannot produce that evidence**, and neither completion record infers it from green suites.
 - The inherited Playground case that asserted refusal of all valid composition is superseded, and the supersession is recorded in place rather than silently applied. Its safety guarantees — an unservable event is cancelled and its projection recovered, nothing reaches the document except through one canonical transaction, the projection is never read back, and native history stays refused — are preserved as positive assertions in the replacement cases.
 
 ## 17. Open limitations recorded, not resolved
@@ -424,7 +464,8 @@ Diagnostic detail strings name lengths and reasons; they never quote the compose
 3. `compositionupdate.data` is read as the current string. If a future browser reports the increment instead, the retained text under-reports rather than doubles; the commit is unaffected because it uses the terminal event.
 4. Firefox coverage of the composition and navigation cases is a local run in this delivery; the accepted CI baseline runs Chromium for the Playground suite. The distinction is recorded in the completion report rather than papered over.
 5. Bidirectional and vertical-writing composition is out of scope (directive §10) and is not claimed.
-6. **R1:** one rebuild per commit is what the measured evidence supports, and it removes the double destruction of the editing host. Whether it is *sufficient* for a real Windows Korean IME is **not decidable in this environment** — no automation here can drive an operating-system IME. The trace and counters in §15 are the instrument for the product owner's trace, and the R1 record states this as an open item rather than a resolved one.
+6. **R1, amended by R2:** one rebuild per commit is what the measured evidence supports, and it removes the double destruction of the editing host. **R2 established that the host replacement is not itself the interruption** — a commit that is not refused rebuilds the host and the next syllable still composes and commits. What remains undecidable in this environment is whether the whole layer is sufficient for a real Windows Korean IME, because no automation here can drive an operating-system IME. The trace and counters in §15 are the instrument for the product owner's trace, and the R2 record states this as an open item rather than a resolved one.
 7. **R1:** the follow-on discriminator is the absence of a printable keydown at the terminal's generation pair. It is sound for both engines measured here, and it deliberately errs toward **dispatching** rather than suppressing: an insertion event that did follow a keydown is treated as a new act even if its text repeats. A browser that emitted a composition echo *with* a keydown would be committed twice — no engine measured here does this, and it is recorded rather than defended.
-8. **R1:** the attributed integrity gate admits `characterData`-only deviations attributable to the composition this session holds. A page that edited only text nodes inside the projection, at exactly the generations a composition is holding, would be admitted by that gate for the duration of that one composition. It is scoped to one composition and one generation pair, and every other request is still refused; the residual is recorded here.
+8. **R1, widened by R2:** the attributed integrity gate admits `characterData` deviations **and pure text-node creations** attributable to the composition this session holds, at the generations it captured. A page that edited or created only text nodes inside the projection, at exactly the generations a composition is holding, would be admitted by that gate for the duration of that one composition. It is scoped to one composition and one generation pair, the created text is bounded by the reviewed allowance, and every other request is still refused; the residual is wider than revision 1.1 recorded it, and is recorded here.
+9. **R2:** the composition surface is still transient. R2 proves a transient surface survives continuous composition *when commits are not refused*; it does not make the surface persistent. If a future product-owner trace shows a host-replacement problem under a real IME, that is an architectural proposal for the Project Lead, not a change to make inside this contract.
 
