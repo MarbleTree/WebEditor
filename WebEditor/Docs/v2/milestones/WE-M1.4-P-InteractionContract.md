@@ -1096,6 +1096,20 @@ layer refuses a command that would create it. This section records that as a req
 interoperability. It authorizes no change to the canonical specification, the mark schema, the palette or the engine in
 P.3, and it opens no milestone.
 
+**Forward pointer (2026-12-20).** The requirement recorded above is now the subject of a coordinated cross-repository
+proposal, `WE-M1.4-DJSON-Formatting-Interoperability-CP0.md`, which traces the restriction to its source — the r0.4
+specification defines `color` and `highlight` as separate mark rows and declares mutual exclusion only for subscript and
+superscript, so no precedence was ever defined; DocumentPlatform M1.2 encoded that undefined precedence as a
+`validation.markConflict` **warning** whose own message concedes that "the renderer decides which wins", and WebEditor
+WE-M1.4.3-CP0 amendment **C02 (AD-09)** later promoted the warning into a protection barrier because a successful mutation
+must not introduce a new canonical diagnostic. The proposal identifies the three enforcement layers named here and proposes
+normative **Amendment A4** to the shared specification, to be established first, implemented and verified in DocumentPlatform,
+and only then adopted in WebEditor against the approved contract and shared fixtures. **Nothing in this paragraph changes
+what §24.4 states:** the pair remains **not representable** in the accepted mark model, the pinned validator, the protection
+predicate and the formatting refusal all remain in force, and no milestone is allocated, until architectural approval of
+Amendment A4 is recorded. This section authorizes no change to the canonical specification, the mark schema, the palette or
+the engine, and the proposal itself authorizes investigation and planning only.
+
 ## 25. WE-M1.4-P.3 ownership lifecycle closure (2026-12-14)
 
 The ownership lifecycle closure directive accepts every §24 correction and asks two further properties to be stated normatively:
