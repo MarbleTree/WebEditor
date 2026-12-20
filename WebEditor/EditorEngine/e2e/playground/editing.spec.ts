@@ -2733,3 +2733,528 @@ test.describe('WE-M1.4-P.4.1-R1 editing default (WP2)', () => {
         expect(reopened).toBe(pristine);
     });
 });
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WE-M1.4-P.4.2b-R2 Phase C: Chromium's own composition pipeline, entered over Chrome DevTools Protocol.
+//
+// Every composition case above this line dispatches synthetic events, because a headless browser cannot be made to run
+// an operating-system Korean keyboard. That is exactly why none of them could reproduce the failure the product owner
+// reported: the R2 root cause is an *ordering* property of a real composition. A MutationObserver callback is delivered
+// at a microtask checkpoint, and in a real browser that checkpoint falls between the composing `input` and the terminal
+// `compositionend`, so by the time the transaction dispatcher asked what the browser had done to the projection the
+// record queue was empty and the deviation's mutation kind was unrecoverable. Events dispatched inside one synchronous
+// task never hit that ordering, which is why the synthetic cases passed while the product owner's typing did not.
+//
+// Chromium's composition pipeline can be entered directly: `Input.imeSetComposition` writes the composing buffer into
+// the page's editable region and `Input.insertText` commits it. The cases below therefore exercise the same in-place
+// text-node write, the same terminal event order, the same caret restoration and the same next-syllable handoff a native
+// IME produces, with no synthetic event anywhere in them. They are Chromium-only, and they are still not the acceptance
+// gate: directive §7 is explicit that R2 completes only when the product owner types the acceptance sentence on a real
+// Windows Korean IME. A CDP-driven composition is stronger evidence than a synthetic one and is still not that.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+interface CompositionRecord {
+    type: string;
+    inputType: string | null;
+    data: string | null;
+    composing: boolean | null;
+    target: string;
+}
+
+interface CompositionWindow {
+    events: CompositionRecord[];
+}
+
+// The syllables the directive's required strings are made of, as code points. Escapes are deliberate: this file is
+// read on consoles and in diffs that mangle Hangul, and a mangled literal would silently change the string a case
+// asserts. The completion report carries the strings themselves.
+const SYL_HAN = '\uD55C'; // 한
+const SYL_GUL = '\uAE00'; // 글
+const SYL_I = '\uC774'; // 이
+const SYL_KA = '\uACFC'; // 和 a final vowel, as in the directive's mixed-language string
+const SYL_DA = '\uB300';
+const SYL_RE = '\uBBFC';
+const SYL_NA = '\uAD6D';
+// The five syllables of the directive's greeting string, and the six of its continuous-syllable drill row.
+const HELLO = ['\uC548', '\uB155', '\uD558', '\uC138', '\uC694'];
+const DRILL = ['\uAC00', '\uAC01', '\uAC02', '\uAC03', '\uAC04', '\uAC05'];
+
+/** One paragraph holding nothing at all, so the first composition has no text to be placed against. */
+function emptyParagraphDocument(): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [] }] }],
+    });
+}
+
+/** A heading, a paragraph and a list item, so a composition can be placed in each supported block kind. */
+function structureDocument(): string {
+    return JSON.stringify({
+        schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+        sections: [{
+            id: 's1',
+            blocks: [
+                { id: 'h1', type: 'heading', level: 2, content: [{ text: 'Head' }] },
+                { id: 'p1', type: 'paragraph', content: [{ text: 'Body' }] },
+                {
+                    id: 'l1',
+                    type: 'list',
+                    ordered: false,
+                    items: [
+                        { id: 'li1', blocks: [{ id: 'pla', type: 'paragraph', content: [{ text: 'Item' }] }] },
+                    ],
+                },
+            ],
+        }],
+    });
+}
+
+// ------------------------------------------------------------- the page's own composition events
+
+/**
+ * Record the page's own composition and input events, from the capture phase, without touching the layer.
+ *
+ * Armed after the caret is placed, so the drain that follows holds one composition and nothing else. `selectionchange`
+ * is deliberately not recorded: it is noise for these assertions, and the caret itself is read separately below.
+ */
+async function armCompositionRecorder(page: import('@playwright/test').Page): Promise<void> {
+    await page.evaluate(() => {
+        (window as unknown as CompositionWindow).events = [];
+        const push = (type: string) => (event: Event) => {
+            const detail = event as (CompositionEvent & InputEvent);
+            (window as unknown as CompositionWindow).events.push({
+                type,
+                inputType: detail.inputType ?? null,
+                data: detail.data ?? null,
+                composing: detail.isComposing ?? null,
+                target: event.target === null ? '' : (event.target as Element).nodeName,
+            });
+        };
+        for (const type of ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input']) {
+            document.addEventListener(type, push(type), true);
+        }
+    });
+}
+
+/** The events recorded since the last drain, taken rather than polled for: the caller reads the counters first. */
+async function compositionEvents(page: import('@playwright/test').Page): Promise<CompositionRecord[]> {
+    return page.evaluate(() => {
+        const events = (window as unknown as CompositionWindow).events;
+        const drained = events.slice();
+        events.length = 0;
+        return drained;
+    });
+}
+
+/** The data of the most recent `compositionend` the page has reported, without draining the record. */
+async function terminalCompositionData(page: import('@playwright/test').Page): Promise<string | null> {
+    return page.evaluate(() => {
+        const events = (window as unknown as CompositionWindow).events;
+        for (let index = events.length - 1; index >= 0; index -= 1) {
+            if (events[index].type === 'compositionend') return events[index].data;
+        }
+        return null;
+    });
+}
+
+/**
+ * Type one syllable the way a native IME types one.
+ *
+ * The buffer steps are what the operating system's candidate channel shows before it commits; `Input.insertText` is
+ * Chromium's own commit path, so the terminal events carry the committed text rather than anything the harness chose.
+ * The wait is on the page's own `compositionend`, never on a pause: a real browser delivers the terminal events
+ * asynchronously, and a case that slept instead would pass against a browser that never delivered them at all.
+ */
+async function composeSyllable(
+    ime: import('@playwright/test').CDPSession,
+    page: import('@playwright/test').Page,
+    buffer: string[],
+    committed: string,
+): Promise<void> {
+    for (const step of buffer) {
+        await ime.send('Input.imeSetComposition', {
+            text: step, selectionStart: step.length, selectionEnd: step.length,
+        });
+    }
+    await ime.send('Input.insertText', { text: committed });
+    await expect.poll(() => terminalCompositionData(page), { timeout: 20_000 }).not.toBeNull();
+}
+
+/** Several syllables back to back, with no pointer interaction and no settle between them. */
+async function composeRun(
+    ime: import('@playwright/test').CDPSession,
+    page: import('@playwright/test').Page,
+    syllables: string[],
+): Promise<void> {
+    for (const syllable of syllables) {
+        await composeSyllable(ime, page, ['k'], syllable);
+    }
+}
+
+/** The editing envelope, which is where every composition counter in these cases comes from. */
+async function compositionCounters(page: import('@playwright/test').Page): Promise<Record<string, unknown>> {
+    return envelopeOf(await clickCommand(page, 'editing'), 'editing');
+}
+
+/** The single paragraph's canonical text, read through the page's own export control. */
+async function paragraphText(page: import('@playwright/test').Page): Promise<string> {
+    return texts(paragraphs(await exportedDocument(page)))[0];
+}
+
+/** Where the browser's own caret sits inside the projection, measured as the projection text before it. */
+async function caretInProjection(page: import('@playwright/test').Page):
+    Promise<{ collapsed: boolean; chars: number; text: string } | null> {
+    return page.evaluate(() => {
+        const flow = document.querySelector('#we-playground-stage div.we-flow');
+        const selection = document.getSelection();
+        if (flow === null || selection === null || selection.anchorNode === null || selection.rangeCount === 0
+            || !flow.contains(selection.anchorNode)) {
+            return null;
+        }
+        const range = document.createRange();
+        range.selectNodeContents(flow);
+        range.setEnd(selection.anchorNode, selection.anchorOffset);
+        return { collapsed: selection.isCollapsed, chars: range.toString().length, text: flow.textContent ?? '' };
+    });
+}
+
+test.describe('WE-M1.4-P.4.2b-R2 native composition over Chrome DevTools Protocol', () => {
+    test.beforeEach(async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium',
+            'the composition pipeline is entered over Chrome DevTools Protocol, which Chromium alone provides');
+        // A fresh page per case, so no composition state, caret or recorder survives from one syllable run to another,
+        // and the developer panel open because these cases use the page's own Edit on control.
+        await page.goto(PAGE_URL);
+        await page.waitForSelector('[data-role="playground-root"]');
+        await expect.poll(() => page.locator(ROOT_COUNT).first().textContent(), { timeout: 20_000 }).toBe('1');
+        await openDeveloperTools(page);
+    });
+
+    // ---------------------------------------------------------------------- R2 case 1: the root cause, end to end
+    test('a composition the browser wrote into the projection in place commits, and the next syllable composes', async ({ page, context }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+        await armCompositionRecorder(page);
+
+        const ime = await context.newCDPSession(page);
+
+        // 한 typed as the candidate buffer h, ha, han and then committed. Chromium writes each update into the projected
+        // *text* node in place, which is a `characterData` deviation of the projection this session owns and published.
+        await composeSyllable(ime, page, ['h', 'ha', 'han'], SYL_HAN);
+
+        const first = await compositionCounters(page);
+        expect(first, JSON.stringify(first)).toMatchObject({
+            compositionStarts: 1, compositionCommits: 1, dispatched: 1,
+            compositionRefusals: 0, compositionCommitRecoveries: 0, compositionCancellations: 0,
+            lastStatus: 'applied', lastCommand: 'insertText',
+        });
+
+        const events = await compositionEvents(page);
+        let terminal = '';
+        for (const event of events) {
+            if (event.type === 'compositionend') terminal = event.data ?? '';
+        }
+
+        // The order a real browser sends, which the synthetic cases above could not reproduce: the composition opens with
+        // one `compositionstart`, every composing input carries `isComposing: true` and `insertCompositionText`, the
+        // terminal `compositionend` arrives *after* the terminal input pair, and there is no separate non-composing
+        // `insertText` for the same text anywhere in the sequence.
+        expect(events[0].type, JSON.stringify(events)).toBe('compositionstart');
+        expect(events[events.length - 1].type, JSON.stringify(events)).toBe('compositionend');
+        expect(terminal).toBe(SYL_HAN);
+        for (const event of events.slice(1, -1)) {
+            expect(['compositionupdate', 'beforeinput', 'input'], JSON.stringify(event)).toContain(event.type);
+        }
+        for (const event of events) {
+            if (event.type === 'beforeinput' || event.type === 'input') {
+                expect(event.inputType, JSON.stringify(event)).toBe('insertCompositionText');
+                expect(event.composing, JSON.stringify(event)).toBe(true);
+            }
+        }
+
+        // The committed text is in the canonical document, and the visible projection agrees with it.
+        expect(await paragraphText(page)).toBe('a' + SYL_HAN + 'bc');
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('a' + SYL_HAN + 'bc');
+
+        // The second syllable, with no pointer interaction and no settle in between: this is the handoff the product
+        // owner's failure was about. Measured against the uncorrected build, the terminal event was refused
+        // (`projection-mutation-detected [origin=composition held=1 snap=match proj=match kinds=0/0/0]`), the recovery
+        // replaced the editing host, the syllable visibly disappeared, and this second composition produced no events at
+        // all. Here it opens a composition of its own and commits.
+        await composeSyllable(ime, page, ['g'], SYL_GUL);
+        const second = await compositionCounters(page);
+        expect(second, JSON.stringify(second)).toMatchObject({
+            compositionStarts: 2, compositionCommits: 2, dispatched: 2,
+            compositionRefusals: 0, compositionCommitRecoveries: 0,
+        });
+        expect(await paragraphText(page)).toBe('a' + SYL_HAN + SYL_GUL + 'bc');
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('a' + SYL_HAN + SYL_GUL + 'bc');
+
+        const secondEvents = await compositionEvents(page);
+        expect(secondEvents[0].type, JSON.stringify(secondEvents)).toBe('compositionstart');
+
+        // No caret relocation and no requirement to reposition between compositions: the caret sits inside the projection
+        // immediately after the second commit, collapsed, after the composed text.
+        expect(await caretInProjection(page)).toEqual({
+            collapsed: true, chars: 3, text: 'a' + SYL_HAN + SYL_GUL + 'bc',
+        });
+    });
+
+    // ---------------------------------------------------------------------- R2 case 2: the §5.1 matrix, typed continuously
+    test('the directive Korean matrix types continuously through the native composition pipeline', async ({ page, context }) => {
+        await openDocument(page, emptyParagraphDocument());
+        await enableEditing(page);
+        // The empty paragraph projects an empty span, which is where the caret affordance gives a click a box; the aim
+        // names that span rather than the block, as the inherited empty-paragraph case does.
+        await clickCaret(page, [0, 0, 0], 0);
+        await settle(page);
+        await armCompositionRecorder(page);
+
+        const ime = await context.newCDPSession(page);
+        let expected = '';
+
+        // Row 1: 한 followed by a real Space. The completed syllable has to survive the keystroke that follows it.
+        await composeSyllable(ime, page, ['h'], SYL_HAN);
+        const firstRow = await compositionCounters(page);
+        expect(firstRow, JSON.stringify(firstRow)).toMatchObject({
+            compositionStarts: 1, compositionCommits: 1, dispatched: 1,
+            compositionRefusals: 0, compositionCommitRecoveries: 0,
+        });
+        await page.keyboard.press(' ');
+        expected += SYL_HAN + ' ';
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 2: 漢 - two syllables, the second one the case the product owner reported.
+        await composeRun(ime, page, [SYL_HAN, SYL_GUL]);
+        expected += SYL_HAN + SYL_GUL;
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 3: 漢 - five syllables with no pause between any of them.
+        await composeRun(ime, page, HELLO);
+        expected += HELLO.join('');
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 4: the acceptance sentence, typed continuously: three composed syllables, a real Space, then real Latin.
+        await composeRun(ime, page, [SYL_HAN, SYL_GUL, SYL_I]);
+        await page.keyboard.type(' becomes');
+        expected += SYL_HAN + SYL_GUL + SYL_I + ' becomes';
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 5: 漢 - four syllables, the last of which the product owner reported losing.
+        await composeRun(ime, page, [SYL_DA, SYL_HAN, SYL_RE, SYL_NA]);
+        expected += SYL_DA + SYL_HAN + SYL_RE + SYL_NA;
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 6: the continuous-syllable drill - six syllables of the same series, back to back.
+        await composeRun(ime, page, DRILL);
+        expected += DRILL.join('');
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 7: 漢 - three compositions whose committed text is identical. Directive §4 forbids suppressing a new input
+        // merely because its text equals the previous committed text, so all three have to land.
+        await composeRun(ime, page, [SYL_HAN, SYL_HAN, SYL_HAN]);
+        expected += SYL_HAN + SYL_HAN + SYL_HAN;
+        expect(await paragraphText(page)).toBe(expected);
+
+        // Row 8: 漢 and Latin and digits in one run, caret never relocating.
+        await composeRun(ime, page, [SYL_HAN, SYL_GUL, SYL_KA]);
+        await page.keyboard.type(' English 123');
+        expected += SYL_HAN + SYL_GUL + SYL_KA + ' English 123';
+        expect(await paragraphText(page)).toBe(expected);
+
+        const counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({
+            // One commit per syllable - 27 of them - and nothing refused, cancelled, suppressed or recovered anywhere in
+            // the run. `dispatched` is every canonical transaction the run made, so it also counts the 21 ordinary
+            // keystrokes typed between the compositions (the Space after row 1, ' becomes', ' English 123').
+            compositionCommits: 27,
+            dispatched: 27 + 21,
+            compositionRefusals: 0, compositionCancellations: 0,
+            compositionCommitRecoveries: 0, compositionEventsSuppressed: 0,
+            lastStatus: 'applied',
+        });
+
+        // The visible projection and the canonical document still agree after 27 compositions and the ordinary keystrokes
+        // interleaved with them.
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe(expected);
+    });
+
+    // ---------------------------------------------------------------------- R2 case 3: placement
+    test('a native composition places at a caret inside text, at the end of text, and over a selection', async ({ page, context }) => {
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+        await armCompositionRecorder(page);
+        const ime = await context.newCDPSession(page);
+
+        // Middle of existing text: the caret is placed with a real pointer, as everywhere else in this file.
+        await clickCaret(page, [0], 3);
+        await settle(page);
+        await composeSyllable(ime, page, ['h'], SYL_HAN);
+        expect(await paragraphText(page)).toBe('abc' + SYL_HAN + 'def');
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('abc' + SYL_HAN + 'def');
+
+        // End of existing text, aimed at the block rather than at one run, because the commit above segmented it. The
+        // composed syllable is one code point, so the paragraph is seven characters long at this point.
+        await clickCaret(page, [0], 7);
+        await settle(page);
+        await composeSyllable(ime, page, ['g'], SYL_GUL);
+        expect(await paragraphText(page)).toBe('abc' + SYL_HAN + 'def' + SYL_GUL);
+
+        // Over a noncollapsed selection: the commit is one replacement, never a deletion plus an insertion (contract C-05).
+        await dragCaret(page, { path: [0], offset: 3 }, { path: [0], offset: 7 });
+        await settle(page);
+        expect((await nativeSelection(page)).text).toBe(SYL_HAN + 'def');
+        await composeSyllable(ime, page, ['k'], SYL_I);
+        const counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({
+            compositionStarts: 3, compositionCommits: 3, dispatched: 3,
+            lastCommand: 'replaceSelection', compositionRefusals: 0, compositionCommitRecoveries: 0,
+        });
+        expect(await paragraphText(page)).toBe('abc' + SYL_I + SYL_GUL);
+        expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('abc' + SYL_I + SYL_GUL);
+    });
+
+    // ---------------------------------------------------------------------- R2 case 4: block kinds and a wrapped line
+    test('a native composition commits in a heading, a list item and a wrapped visual line', async ({ page, context }) => {
+        await openDocument(page, structureDocument());
+        await enableEditing(page);
+        await armCompositionRecorder(page);
+        const ime = await context.newCDPSession(page);
+
+        // Heading, paragraph and list item, each aimed at the text run its own block projects: the flow's first child is
+        // the section, and the list item's paragraph sits inside its `li`.
+        await clickCaret(page, [0, 0, 0, 0], 0);
+        await settle(page);
+        await composeSyllable(ime, page, ['h'], SYL_HAN);
+        await clickCaret(page, [0, 1, 0, 0], 4);
+        await settle(page);
+        await composeSyllable(ime, page, ['g'], SYL_GUL);
+        await clickCaret(page, [0, 2, 0, 0, 0], 4);
+        await settle(page);
+        await composeSyllable(ime, page, ['k'], SYL_I);
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expect(blocks.map((block) => [block.id, block.type, block.text])).toEqual([
+            ['h1', 'heading', SYL_HAN + 'Head'],
+            ['p1', 'paragraph', 'Body' + SYL_GUL],
+            ['l1', 'list', ''],
+        ]);
+        // The list item's paragraph is nested, so it is read from the exported structure rather than through the
+        // paragraph helper, which only flattens top-level blocks.
+        const list = (blocks[2] as unknown as { items: { blocks: { content: { text: string }[] }[] }[] }).items;
+        expect(list[0].blocks[0].content.map((run) => run.text).join('')).toBe('Item' + SYL_I);
+
+        const counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({
+            compositionStarts: 3, compositionCommits: 3, dispatched: 3,
+            compositionRefusals: 0, compositionCommitRecoveries: 0,
+        });
+
+        // A wrapped visual line: a paragraph long enough to wrap below the fold, with the caret placed on a later line
+        // the way a person would after scrolling. `clickCaret` re-reads the boundary in scrolled coordinates.
+        const long = 'The quick brown fox keeps repeating until the paragraph has to wrap to more than one line, '.repeat(4);
+        await openDocument(page, singleParagraph(long));
+        await enableEditing(page);
+        await clickCaret(page, [0], long.length - 4);
+        await settle(page);
+        await composeSyllable(ime, page, ['h'], SYL_HAN);
+        expect(await paragraphText(page)).toBe(
+            long.slice(0, long.length - 4) + SYL_HAN + long.slice(long.length - 4));
+        expect((await compositionCounters(page)).compositionCommitRecoveries).toBe(0);
+    });
+
+    // ---------------------------------------------------------------------- R2 case 5: keys around a native composition
+    test('Backspace, Escape and arrow keys behave around a native composition', async ({ page, context }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+        await armCompositionRecorder(page);
+
+        const ime = await context.newCDPSession(page);
+
+        // A composition opened and left mid-buffer, then a real Backspace. The IME owns that key while a composition is
+        // in flight: it shortens its own candidate buffer, and it must not reach the canonical document.
+        await ime.send('Input.imeSetComposition', { text: 'ha', selectionStart: 2, selectionEnd: 2 });
+        await page.keyboard.press('Backspace');
+        let counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({ dispatched: 0, compositionStarts: 1 });
+        // The canonical document is untouched, while the projection still shows the browser's own composing text: that
+        // divergence is the state R2's attribution had to survive, and it is asserted rather than assumed.
+        expect(await paragraphText(page)).toBe('abc');
+        expect(await page.locator(FLOW_ROOT).first().textContent()).not.toBe('abc');
+
+        // Whatever the browser did with the key, ordinary editing has to resume: the composition is committed and lands.
+        await composeSyllable(ime, page, ['han'], SYL_HAN);
+        counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({ compositionCommits: 1, dispatched: 1 });
+        expect(await paragraphText(page)).toBe('a' + SYL_HAN + 'bc');
+
+        // Backspace *after* a composition commit is an ordinary editor deletion, not an IME key. The commit left the caret
+        // immediately after the composed syllable, so this is the syllable that goes away.
+        await page.keyboard.press('Backspace');
+        expect(await paragraphText(page)).toBe('abc');
+        counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({ dispatched: 2, compositionCommits: 1 });
+
+        // A composition cancelled with a real Escape publishes nothing and, over a selection, does not consume it.
+        await openDocument(page, singleParagraph('abcdef'));
+        await enableEditing(page);
+        await dragCaret(page, { path: [0], offset: 1 }, { path: [0], offset: 3 });
+        await settle(page);
+        await ime.send('Input.imeSetComposition', { text: 'ha', selectionStart: 2, selectionEnd: 2 });
+        await page.keyboard.press('Escape');
+        counters = await compositionCounters(page);
+        expect(counters, JSON.stringify(counters)).toMatchObject({
+            compositionCancellations: 1, compositionCommits: 1, dispatched: 2,
+        });
+        expect(await paragraphText(page)).toBe('abcdef');
+        expect((await nativeSelection(page)).text).toBe('bc');
+
+        // Arrow navigation after a composition moves the caret the composition left behind, and the next keystroke lands
+        // where the arrow says it should.
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+        await composeSyllable(ime, page, ['h'], SYL_HAN);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.type('Q');
+        expect(await paragraphText(page)).toBe('aQ' + SYL_HAN + 'bc');
+        const final = await compositionCounters(page);
+        expect(final, JSON.stringify(final)).toMatchObject({
+            compositionRefusals: 0, compositionCommitRecoveries: 0, lastStatus: 'applied',
+        });
+    });
+
+    // ---------------------------------------------------------------------- R2 case 6: canonical persistence
+    test('a composition commit survives save, reload and DJSON readback equivalence', async ({ page, context }) => {
+        await openDocument(page, singleParagraph('abc'));
+        await enableEditing(page);
+        await clickCaret(page, [0, 0, 0, 0], 1);
+        await settle(page);
+        await armCompositionRecorder(page);
+
+        const ime = await context.newCDPSession(page);
+        await composeRun(ime, page, [SYL_HAN, SYL_GUL]);
+        expect(await paragraphText(page)).toBe('a' + SYL_HAN + SYL_GUL + 'bc');
+
+        // The document the page exports is what a save would hand over. Reading it back through the page's own open
+        // control has to produce the same canonical bytes, with the composed text in the same place.
+        const saved = JSON.stringify(await exportedDocument(page));
+        await openDocument(page, saved);
+        const reloaded = JSON.stringify(await exportedDocument(page));
+        expect(reloaded).toBe(saved);
+        expect(await paragraphText(page)).toBe('a' + SYL_HAN + SYL_GUL + 'bc');
+
+        // And the reloaded document still edits: the composition pipeline is not left in a state that blocks ordinary
+        // typing after a replacement document arrives.
+        await clickCaret(page, [0], 0);
+        await settle(page);
+        await composeSyllable(ime, page, ['h'], SYL_HAN);
+        expect(await paragraphText(page)).toBe(SYL_HAN + 'a' + SYL_HAN + SYL_GUL + 'bc');
+        expect((await compositionCounters(page)).compositionCommitRecoveries).toBe(0);
+    });
+});

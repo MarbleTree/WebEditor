@@ -328,6 +328,27 @@ interface IntegrityFault {
 }
 
 /**
+ * WE-M1.4-P.4.2b-R1 F-P42b-02: one deviation classified by mutation kind.
+ *
+ * Three scalars, so the classification can be reported and compared without retaining a record, a node or any text.
+ *
+ * WE-M1.4-P.4.2b-R2 adds two more, because three cannot answer the question the dispatcher has to ask. A native composition
+ * whose caret sits in a projected run that has no text node - an empty paragraph - makes the browser *create* that text
+ * node, which the observer reports as a `childList` record. Counting it as plain structure refused every composition typed
+ * into an empty paragraph, so the two fields below say how much of the structural deviation is text creation and how much
+ * text was created, which is what lets the attribution stay narrow and still be bounded.
+ */
+export interface MutationKindCounts {
+    characterData: number;
+    childList: number;
+    attributes: number;
+    /** How many of the `childList` records removed nothing and added text nodes only (R2, see `noteMutationRecords`). */
+    textInsertions: number;
+    /** UTF-16 code units in the text nodes those records created, so an attribution can be charged against an allowance. */
+    insertedTextUnits: number;
+}
+
+/**
  * P.2c WP1/§10: the projection-integrity accounting line, reported separately from charged, reserved and delegated
  * work. Every field is a bounded scalar, and the whole record belongs to one projection generation: `attach()`
  * starts a fresh one, so a long session that re-projects repeatedly cannot accumulate a history.
@@ -383,6 +404,17 @@ export class CoordinateBridge {
      */
     private projectionObserver: MutationObserver | null = null;
     private mutationDetected = false;
+    /**
+     * WE-M1.4-P.4.2b-R2: the kinds of the deviation seen in the projection generation in force.
+     *
+     * `mutationDetected` is a boolean, and the observer's callback is delivered at a microtask checkpoint. In a real browser
+     * that checkpoint always falls before the terminal composition event reaches the transaction dispatcher, so by the time
+     * the dispatcher asks, `takeRecords()` has an empty queue and the flag is the only trace of the deviation left. Classifying
+     * the records *as they are seen* - whether the callback delivers them or a drain takes them - is what lets the composition
+     * attribution survive that ordering instead of only working when every event is dispatched inside one synchronous task.
+     * The counts belong to one projection generation, exactly like the flag, and are released when that generation is replaced.
+     */
+    private mutationKinds: MutationKindCounts = CoordinateBridge.freshMutationKinds();
     /**
      * R1-01: the generation-wide integrity proof. Established while a candidate projection is prepared - every run's live
      * text compared against the canonical text its offset map was built from, and every projected child slot cross-checked
@@ -460,6 +492,7 @@ export class CoordinateBridge {
         this.releaseProjectionObserver();
         this.projectionObserver = candidateObserver;
         this.mutationDetected = false;
+        this.mutationKinds = CoordinateBridge.freshMutationKinds();
         // R1-02: the candidate was observed for the whole of its preparation, so the records queued at the moment of
         // publication are the preparation's own authorized writes. They are cleared without being enumerated, charged or
         // treated as damage: preparation is synchronous, so nothing else could have written to the candidate inside that
@@ -1704,8 +1737,10 @@ export class CoordinateBridge {
         if (root === null) {
             return null;
         }
-        const observer = new MutationObserver(() => {
-            this.mutationDetected = true;
+        const observer = new MutationObserver((records: MutationRecord[]) => {
+            // R2: the callback is the first witness of the deviation in a real browser, so the kinds are classified here
+            // rather than left to a later drain that would find an empty queue.
+            this.noteMutationRecords(records);
         });
         // Structure, text and presentation attributes are all inside the observed scope. `observe(root, …)` includes the
         // root itself, so a change to the root's own child list is seen; a change to the root's *parent* list is not,
@@ -1726,6 +1761,7 @@ export class CoordinateBridge {
             this.projectionObserver = null;
         }
         this.mutationDetected = false;
+        this.mutationKinds = CoordinateBridge.freshMutationKinds();
     }
 
     /**
@@ -1740,33 +1776,41 @@ export class CoordinateBridge {
     }
 
     /**
-     * WE-M1.4-P.4.2b-R1 F-P42b-02: the pending deviation classified into its mutation kinds.
+     * WE-M1.4-P.4.2b-R1 F-P42b-02 / R2: the deviation of the projection generation in force, classified into its mutation kinds.
      *
      * `projectionIntegrity` answers whether the projection may be trusted; this answers *what* the browser did to it. A
      * native composition writes the composing text into the text node the caret sits in, which is a `characterData` deviation
-     * with no node added or removed, while a stray paste, a drag or a browser restructure rebuilds the subtree. The transaction
-     * dispatcher uses the distinction to decide whether a composition commit may proceed against a projection whose only
-     * deviation is the composing text itself - the case in which the commit's own re-projection is the recovery, rather than
-     * a rebuild of the editing host inside the terminal composition event.
+     * with no node added, removed or reattributed, while a stray paste, a drag or a browser restructure rebuilds the subtree.
+     * The transaction dispatcher uses the distinction to decide whether a composition commit may proceed against a projection
+     * whose only deviation is the composing text itself - the case in which the commit's own re-projection is the recovery, rather
+     * than a rebuild of the editing host inside the terminal composition event.
      *
-     * @returns the pending record counts per mutation kind. Every field is a scalar; no record, node or text is retained.
+     * WE-M1.4-P.4.2b-R2: the counts cover the generation, not merely the records still sitting in the queue. The observer's
+     * callback has already emptied the queue by the time a real browser delivers a terminal composition event, so a reading
+     * limited to `takeRecords()` reports a text-only deviation as no deviation at all and refuses every real composition.
+     * The reading stays conservative in the direction that matters: it never reports *fewer* kinds than the generation has
+     * actually shown, and the integrity verdict below still refuses the generation unchanged.
+     *
+     * @returns the record counts per mutation kind for the generation in force. Every field is a scalar; no record, node or
+     * text is retained.
      */
-    projectionMutationKinds(): { characterData: number; childList: number; attributes: number } {
-        const kinds = { characterData: 0, childList: 0, attributes: 0 };
-        for (const record of this.pendingRecords()) {
-            if (record.type === 'characterData') kinds.characterData += 1;
-            else if (record.type === 'attributes') kinds.attributes += 1;
-            else kinds.childList += 1;
-        }
-        return kinds;
+    projectionMutationKinds(): MutationKindCounts {
+        this.pendingRecords();
+        return { ...this.mutationKinds };
     }
 
     /**
-     * R1-02: drain the observer's pending records without enumerating or retaining them.
+     * R1-02: drain the observer's pending records, classifying them as they are taken.
      *
-     * `takeRecords()` is the only synchronous way to clear the queue, and the count is all the generation needs: a mutation
-     * is a verdict, not a work item, so no record is walked, stored or inspected. Called before the generation is published
-     * and at the start of every coordinate-sensitive operation.
+     * `takeRecords()` is the only synchronous way to clear the queue. The count is all the generation's *verdict* needs - a
+     * mutation is a verdict, not a work item, so no record is stored or inspected after this call - but R2 shows the *kind*
+     * has to outlive the call, because the callback path empties the queue without ever going through here.
+     *
+     * Two things belong to the drain alone. The accounting charge is a charge for records this layer *took*, and the
+     * whole-projection proof is cleared so the coordinate operation that is about to start can re-establish it and report the
+     * narrower divergence it then finds. WE-M1.4-P.4.2b-R1 §10.2 fixed which refusal a developer sees for a projection the
+     * observer's callback has already witnessed change - the sticky mutation verdict, ahead of any text comparison - so the
+     * callback below deliberately does not re-open the proof to change that diagnostic.
      */
     private pendingRecords(): MutationRecord[] {
         if (this.projectionObserver === null) {
@@ -1777,10 +1821,72 @@ export class CoordinateBridge {
             return [];
         }
         this.verification.drainRecords += pending.length;
-        this.mutationDetected = true;
-        // The whole-projection proof covered the generation as it was published; any change clears it.
+        // The whole-projection proof covered the generation as it was published; a drain clears it, and the operation that
+        // drained it re-proves the generation before answering.
         this.proofEstablished = false;
+        this.noteMutationRecords(pending);
         return pending;
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R2: witness one batch of deviation records for the projection generation in force.
+     *
+     * Both paths that can empty the observer's queue report through here: the synchronous drain above, and the observer's
+     * own callback, which a real browser delivers at a microtask checkpoint *before* the terminal composition event reaches
+     * the transaction dispatcher. The flag and the kind counts are the whole verdict, and both are released with the
+     * generation. Nothing is charged or re-proved here, which is what keeps the accepted refusal diagnostic exactly where
+     * R1-02 put it.
+     */
+    private noteMutationRecords(records: MutationRecord[]): void {
+        if (records.length === 0) {
+            return;
+        }
+        this.mutationDetected = true;
+        for (const record of records) {
+            if (record.type === 'characterData') {
+                this.mutationKinds.characterData += 1;
+            } else if (record.type === 'attributes') {
+                this.mutationKinds.attributes += 1;
+            } else {
+                this.mutationKinds.childList += 1;
+                // WE-M1.4-P.4.2b-R2: a composition whose caret sits in a run with no text node has to have one created
+                // before the IME can write into it. That is a structural record, but it is separable from a restructure:
+                // nothing was removed or moved, and what appeared is text alone. Only such records count, and they count
+                // towards `textInsertions` rather than replacing `childList`, so the caller can require the two to agree
+                // and thereby refuse a generation that mixed a text creation with any other structural change. The code
+                // units of the created text are summed so that agreement can be charged against an allowance rather than
+                // accepted without bound. No node and no text is retained.
+                if (CoordinateBridge.isTextCreation(record)) {
+                    this.mutationKinds.textInsertions += 1;
+                    for (const added of record.addedNodes) {
+                        this.mutationKinds.insertedTextUnits += (added as Text).length;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * WE-M1.4-P.4.2b-R2: whether one `childList` record only created text.
+     *
+     * A removal, a move or a non-text node is a restructure of the projection, which is never attributable to the IME. The
+     * test inspects the record and keeps nothing from it.
+     */
+    private static isTextCreation(record: MutationRecord): boolean {
+        if (record.removedNodes.length > 0 || record.addedNodes.length === 0) {
+            return false;
+        }
+        for (const added of record.addedNodes) {
+            if (added.nodeType !== 3) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A projection generation's deviation classification, before it has seen anything (R2). */
+    private static freshMutationKinds(): MutationKindCounts {
+        return { characterData: 0, childList: 0, attributes: 0, textInsertions: 0, insertedTextUnits: 0 };
     }
 
     /**

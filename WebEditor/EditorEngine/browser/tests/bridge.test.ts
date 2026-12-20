@@ -2740,7 +2740,9 @@ describe('WE-M1.4-P.2c WP1 projection-integrity lifecycle', () => {
 describe('WE-M1.4-P.4.2b-R1 projection mutation kinds', () => {
     test('an untouched projection reports no deviation of any kind', () => {
         const f = project(HELLO);
-        expect(f.bridge.projectionMutationKinds()).toEqual({ characterData: 0, childList: 0, attributes: 0 });
+        expect(f.bridge.projectionMutationKinds()).toEqual({
+            characterData: 0, childList: 0, attributes: 0, textInsertions: 0, insertedTextUnits: 0,
+        });
         expect(f.bridge.verificationSummary().integrityProved).toBe(true);
     });
 
@@ -2751,7 +2753,9 @@ describe('WE-M1.4-P.4.2b-R1 projection mutation kinds', () => {
         // removed or reattributed anywhere in the observed subtree.
         run.data = 'Hello한';
 
-        expect(f.bridge.projectionMutationKinds()).toEqual({ characterData: 1, childList: 0, attributes: 0 });
+        expect(f.bridge.projectionMutationKinds()).toEqual({
+            characterData: 1, childList: 0, attributes: 0, textInsertions: 0, insertedTextUnits: 0,
+        });
         // Classifying the deviation does not excuse it: the generation's proof is still released, and the integrity verdict
         // is still not-ok. The dispatcher's exemption is a separate, narrower decision made against its own record.
         expect(f.bridge.verificationSummary().integrityProved).toBe(false);
@@ -2766,6 +2770,38 @@ describe('WE-M1.4-P.4.2b-R1 projection mutation kinds', () => {
         expect(kinds.childList).toBe(1);
         expect(kinds.characterData).toBe(0);
         expect(kinds.attributes).toBe(0);
+        // WE-M1.4-P.4.2b-R2: an added element is structure, and it is not the structure a composition is allowed to
+        // borrow - the counts below are what the dispatcher compares `childList` against.
+        expect(kinds.textInsertions).toBe(0);
+        expect(kinds.insertedTextUnits).toBe(0);
+    });
+
+    test('a composition into a run with no text node creates that node, which is text creation (WE-M1.4-P.4.2b-R2)', () => {
+        const f = project(flowDocument([paragraph('p1', [])]));
+        // The shape Chromium produces when the caret sits in an empty paragraph: it appends a text node to the projected
+        // run, removes nothing, and only then writes the composing buffer into it. Under the R1 rule this deviation was
+        // plain structure, so the composition was refused and its text discarded by the recovery.
+        (at(f.root, [0, 0, 0]) as HTMLElement).appendChild(document.createTextNode('h'));
+
+        const kinds = f.bridge.projectionMutationKinds();
+        expect(kinds.childList).toBe(1);
+        expect(kinds.textInsertions).toBe(1);
+        expect(kinds.insertedTextUnits).toBe(1);
+        // The generation is still refused for every other request; only a composition's own commit may be attributed to it.
+        expect(f.bridge.projectionIntegrity().ok).toBe(false);
+    });
+
+    test('a structural deviation that removes or replaces a node is never text creation (WE-M1.4-P.4.2b-R2)', () => {
+        const f = project(HELLO);
+        const run = at(f.root, [0, 0, 0, 0]) as Text;
+        // A replacement node: the same text appears, but a node was removed, so the projection was restructured rather
+        // than written into.
+        run.parentNode!.replaceChild(document.createTextNode('Hello'), run);
+
+        const kinds = f.bridge.projectionMutationKinds();
+        expect(kinds.childList).toBe(1);
+        expect(kinds.textInsertions).toBe(0);
+        expect(kinds.insertedTextUnits).toBe(0);
     });
 
     test('a presentation attribute change is reported as an attribute deviation', () => {
@@ -2778,29 +2814,64 @@ describe('WE-M1.4-P.4.2b-R1 projection mutation kinds', () => {
         expect(kinds.childList).toBe(0);
     });
 
-    test('the classification drains the queue, so a deviation is counted once', () => {
+    test('the classification belongs to the generation, so it outlives the record queue', () => {
         const f = project(HELLO);
         const run = at(f.root, [0, 0, 0, 0]) as Text;
         run.data = 'Hello한';
         expect(f.bridge.projectionMutationKinds().characterData).toBe(1);
-        // `takeRecords()` is the only synchronous way to clear the queue, and the classification is the drain: a second
-        // call sees the generation as it now stands rather than counting the same change twice.
-        expect(f.bridge.projectionMutationKinds()).toEqual({ characterData: 0, childList: 0, attributes: 0 });
-        // The verdict is sticky for the generation even though the records are gone, which is what keeps the integrity
-        // gate refusing after the classification has been taken.
+        // WE-M1.4-P.4.2b-R1 asserted that the second call saw nothing, because `takeRecords()` is the drain. That reading
+        // only ever worked while every event was dispatched inside one synchronous task: the observer's callback empties the
+        // queue at the next microtask checkpoint, and in a real browser that checkpoint always falls before the terminal
+        // composition event reaches the transaction dispatcher. A queue-limited reading therefore reported a text-only
+        // deviation as *no* deviation, which is what made every real native composition refuse. The classification is now
+        // released with the projection generation instead.
+        expect(f.bridge.projectionMutationKinds()).toEqual({
+            characterData: 1, childList: 0, attributes: 0, textInsertions: 0, insertedTextUnits: 0,
+        });
+        // The safety guarantee the R1 test carried is preserved unchanged: classifying the deviation never excuses it. The
+        // generation's proof is released, the integrity verdict still refuses, and the records are counted once.
+        expect(f.bridge.projectionIntegrity().ok).toBe(false);
+        expect(f.bridge.verificationSummary().integrityProved).toBe(false);
+        expect(f.bridge.verificationSummary().drainRecords).toBe(1);
+    });
+
+    test('a deviation the observer callback delivered is still classified (WE-M1.4-P.4.2b-R2)', async () => {
+        const f = project(HELLO);
+        const run = at(f.root, [0, 0, 0, 0]) as Text;
+        run.data = 'Hello한';
+        // Yield so the observer's own callback is the first witness, which is the order a real browser uses. The queue is
+        // empty by the time the dispatcher asks, so this is the case that used to return {0, 0, 0}.
+        await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+        expect(f.bridge.projectionMutationKinds()).toEqual({
+            characterData: 1, childList: 0, attributes: 0, textInsertions: 0, insertedTextUnits: 0,
+        });
         expect(f.bridge.projectionIntegrity().ok).toBe(false);
     });
 
-    test('mixed deviations are counted per kind rather than collapsed into one total', () => {
+    test('a structural deviation the callback delivered is still structure, and still refuses a commit', async () => {
         const f = project(HELLO);
-        (at(f.root, [0, 0, 0, 0]) as Text).data = 'Hello한';
         (at(f.root, [0]) as HTMLElement).appendChild(document.createElement('div'));
-
+        await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
         const kinds = f.bridge.projectionMutationKinds();
-        expect(kinds.characterData).toBe(1);
         expect(kinds.childList).toBe(1);
-        // A composition commit may only proceed when the structural and attribute counts are zero, so a mixed deviation
-        // of this shape is refused even with a composition held.
-        expect(kinds.childList === 0 && kinds.attributes === 0).toBe(false);
+        expect(kinds.characterData).toBe(0);
+        // The exemption is scoped to text the composition itself created, so a structural deviation that created no text
+        // is refused: `childList === textInsertions` is the gate, and it fails here.
+        expect(kinds.textInsertions).toBe(0);
+        expect(kinds.childList === kinds.textInsertions && kinds.attributes === 0).toBe(false);
+    });
+
+    test('a replacement projection releases the classification with the generation', async () => {
+        const f = project(HELLO);
+        const run = at(f.root, [0, 0, 0, 0]) as Text;
+        run.data = 'Hello한';
+        await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+        expect(f.bridge.projectionMutationKinds().characterData).toBe(1);
+        // The next projection is a different generation: its observer starts fresh, so the previous generation's deviation
+        // cannot be carried into it and cannot be attributed to a composition the new generation never had.
+        f.bridge.attach(f.snapshot, reproject(f, f.snapshot));
+        expect(f.bridge.projectionMutationKinds()).toEqual({
+            characterData: 0, childList: 0, attributes: 0, textInsertions: 0, insertedTextUnits: 0,
+        });
     });
 });

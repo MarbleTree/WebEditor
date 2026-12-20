@@ -30,7 +30,7 @@ import type { TransactionCommand, TransactionOptions, TransactionResult, Transac
 import { FlowRenderer } from './renderer';
 import { CoordinateBridge } from './bridge';
 import type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeIndexSummary,
-    BridgeVerification } from './bridge';
+    BridgeVerification, MutationKindCounts } from './bridge';
 import { DiagnosticSummary, DiagnosticsCollector } from './diagnostics';
 import { PresentationAllowances, allowancesOf, capText, utf8Length } from './limits';
 import { PlaygroundCode, codeText } from './codes';
@@ -206,6 +206,30 @@ function compositionCommandFault(commands: TransactionCommand[], selection: Cano
         }
     }
     return null;
+}
+
+/**
+ * WE-M1.4-P.4.2b-R2 Phase A: the bounded breakdown behind a projection-integrity refusal.
+ *
+ * The integrity gate has five inputs, and a refusal that reports only `projection-mutation-detected` cannot say which one
+ * failed - a stale generation pair and an empty record set look identical in the field, which is exactly the ambiguity that
+ * made the native-IME commit failure hard to classify. The breakdown names the held composition id, whether each generation
+ * matched, and the record-kind counts. It carries no document text and no event history, so it stays inside the diagnostic
+ * budget the composition contract sets.
+ */
+function compositionAttribution(
+    origin: string,
+    held: { id: number; snapshotGeneration: number; projectionGeneration: number; } | null,
+    snapshotGeneration: number,
+    projectionGeneration: number,
+    kinds: MutationKindCounts,
+): string {
+    return ` [origin=${origin}` +
+        ` held=${held === null ? 'none' : held.id}` +
+        ` snap=${held === null ? '-' : (held.snapshotGeneration === snapshotGeneration ? 'match' : held.snapshotGeneration + '!=' + snapshotGeneration)}` +
+        ` proj=${held === null ? '-' : (held.projectionGeneration === projectionGeneration ? 'match' : held.projectionGeneration + '!=' + projectionGeneration)}` +
+        ` kinds=${kinds.childList}/${kinds.attributes}/${kinds.characterData}` +
+        ` text=${kinds.textInsertions}/${kinds.insertedTextUnits}]`;
 }
 
 /**
@@ -1176,20 +1200,33 @@ export class EditorSession {
        // refusal stands for it unchanged. The exemption is scoped to one composition at the current generations and to
        // text-only records - it is not a relaxation of the check, and every other request against the same projection
        // is still refused by the gate above at line 1093.
+       //
+       // WE-M1.4-P.4.2b-R2: the classification had to be widened, and the evidence is in the completion report. A
+       // composition whose caret sits in a projected run that has no text node at all - an empty paragraph, which directive
+       // §5.1 requires - makes the browser create that text node before it can write into it, and the observer reports one
+       // `childList` record that adds a text node and removes nothing. Judged by the R1 rule that is a structural deviation,
+       // so the commit was refused, the recovery replaced the editing host, and the syllable the user had just typed
+       // disappeared. The attribution therefore accepts a structural record only when *every* structural record in the
+       // generation created text and removed nothing (`childList === textInsertions`), and only while the text those records
+       // created stays inside the composition text allowance. A record that removes, moves or reattributes a node, adds an
+       // element, or touches an attribute still refuses, as does a generation that mixes a text creation with either.
        const kinds = this.bridge.projectionMutationKinds();
        const heldComposition = this.compositionRecord;
        const compositionMutation = request.origin === 'composition'
            && heldComposition !== null
            && heldComposition.snapshotGeneration === this.snapshotGeneration
            && heldComposition.projectionGeneration === this.renderer.projectionId()
-           && kinds.childList === 0
            && kinds.attributes === 0
-           && kinds.characterData > 0;
+           && kinds.childList === kinds.textInsertions
+           && kinds.characterData + kinds.textInsertions > 0
+           && kinds.insertedTextUnits <= this.allowances.maxCompositionTextUnits;
        const integrity = this.bridge.projectionIntegrity();
        if (!integrity.ok && !compositionMutation) {
            return this.transactionRefusal('projectionStale',
                'the projection in force has changed outside this session' +
-               (integrity.reason === '' ? '' : ': ' + integrity.reason), empty, started);
+               (integrity.reason === '' ? '' : ': ' + integrity.reason) +
+               compositionAttribution(request.origin, heldComposition, this.snapshotGeneration,
+                   this.renderer.projectionId(), kinds), empty, started);
        }
        // F-P3-08: the selection's own generation qualification, checked against the session rather than assumed. A
        // stale snapshot generation and a stale projection generation are different faults with different recovery, so
