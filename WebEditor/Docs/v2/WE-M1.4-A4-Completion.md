@@ -13,7 +13,7 @@
 |---|---|---|
 | Directive baseline | `c0fcab2c1636cfd03ed5e258a1f5e52f44036452` | the WE-M1.4-P.4.2b native IME deferral and CP0 proposal submission head; also the WebEditor CP0 baseline named in §2 of the directive |
 | Upstream contract | `c7fbb991b8acfafd642e355a09ce659c658a4041` | DocumentPlatform accepted implementation revision; final acceptance revision `84af3e69af3a066ec1e4167cb1eb2c6bbe3bf2ee`; verified CI run `50744462184` |
-| Implementation head | the commit carrying the source, fixture, test and documentation delivery described below | 26 files changed, **+586 / −128**, plus 8 new files |
+| Implementation head | `521f433` | 26 files changed, **+586 / −128**, plus **10** new files (7 fixtures, the matrix suite, this record and the directive) |
 | Archival branch | `archive/WE-M1.4-P.4.2b-R3-ime-prototype` at `c92e3d8` | the suspended R3 IME prototype and diagnostic evidence, committed **outside** the production build; **not** an ancestor of `master` |
 | Canonical engine | **389 325** chars `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` | supersedes **389 556** `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`; the −231 bytes are the retired validator warning block, the retired protection clause and the corrected comments |
 | Shared browser layer | **231 225** chars `431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514` | supersedes **231 198** `a11c75e7c7706ae4d5dcb39e89f74562092230e2d828f5e848acc1cf01b388a3`; **+27** chars, the whole rendering correction |
@@ -211,13 +211,95 @@ The R3 diagnostic evidence and prototypes are **preserved in an isolated archiva
 
 ---
 
-## 9. Exclusions respected
+## 9. Linux CI evidence
+
+The delivered head was pushed and verified by the `WE-M1 toolchain verification` workflow
+(`.github/workflows/we-m1-toolchain.yml`), the repository's Linux CI lane.
+
+| Lane | Run | Job | Runner | Result |
+|---|---|---|---|---|
+| Workflow | 162 (`50871368067`) | attempt 1 | — | success |
+| Engine | — | `157018793943` | `ubuntu-24.04`, 18:38:19Z–18:40:04Z | success |
+| Host | — | `157019950877` | `ubuntu-24.04`, 18:40:07Z–18:48:28Z | success |
+
+The head commit recorded on the run is `521f4332fa6645f57b05fc852f0a7771f3d99e9b`. Every
+step succeeded; the only step that did not run is `Upload browser failure diagnostics`, which
+is skipped whenever no browser failure artifacts exist.
+
+Engine lane output:
+
+```text
+upstream: MarbleTree/DocumentPlatform@c7fbb991b8acfafd642e355a09ce659c658a4041
+corpus: djson-v2-m2 | spec: djson-r0.4 | profile: m1-flow
+files recorded: 61 | files present: 61
+accept fixtures: 23
+refuse fixtures: 37
+provenance verified: every committed fixture matches its recorded upstream SHA-256
+
+Test Files  114 passed (114)
+     Tests  2882 passed (2882)
+  Duration   40.45s
+
+Running 4 tests using 1 worker … 4 passed (1.8s)
+Running 9 tests using 1 worker … 9 passed (6.3s)
+[blazor-interop] engine asset served at /js/engine/index.mjs (389325 chars), sha256
+  fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69 — identical to the
+  bundle built this run
+```
+
+Host lane output:
+
+```text
+Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130, Duration: 11 s - WebEditor.Tests.dll (net10.0)
+
+Running 219 tests using 1 worker … 219 passed (6.8m)
+[playground] /js/engine/index.mjs served (389325 chars), sha256 fb1c5ba4… — identical to the artifact on disk
+[playground] /js/browser/index.mjs served (231225 chars), sha256 431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514
+[playground] /js/playground/index.mjs served (52766 chars), sha256 03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7
+
+ok   the engine asset is published unchanged: 389325 bytes sha256 fb1c5ba4…
+ok   /playground is not served (HTTP 404)
+ok   /engine-interop is not served (HTTP 404)
+ok   /js/browser/index.mjs is not served (HTTP 404)
+ok   /js/playground/index.mjs is not served (HTTP 404)
+ok   /js/engine-interop/verification.mjs is not served (HTTP 404)
+ok   /js/engine/index.mjs is served (HTTP 200)
+```
+
+The served-artifact identity verification and the default-production isolation gate therefore
+both passed in CI against the re-pinned engine digest, and the fixture provenance step verified
+the 61 pinned files against the accepted upstream revision on Linux as well as locally.
+
+Movement against the inherited green run 159 (`50584466322`) at the WE-M1.4-P.4.2b-R2 head:
+
+| Measure | Inherited | This run |
+|---|---|---|
+| Unit test files | 113 | 114 |
+| Unit tests | 2 846 | 2 882 |
+| Upstream fixtures | 53 (19 accept / 34 refuse) | 60 (23 accept / 37 refuse) |
+| Playground cases | 214 | 219 |
+| Engine browser tests | 4 | 4 |
+| Live Blazor interop tests | 9 | 9 |
+| .NET tests | 130 | 130 |
+
+Firefox is not a CI lane. It was reproduced locally at the delivered head: 213 cases run,
+202 passed, 11 failed, 6 skipped, with all 11 failures the inherited `editing.spec.ts`
+cases recorded under E-R1-03 and the same case set as at the inherited head. No new Firefox
+failure was introduced.
+
+The WebEditor CP0 baseline head `c0fcab2c1636cfd03ed5e258a1f5e52f44036452` was itself green in run
+161 (`50655013934`), so the movement above is attributable to this workstream alone rather than to
+drift between the two heads.
+
+---
+
+## 10. Exclusions respected
 
 No DocumentPlatform implementation change, additional DJSON specification amendment, JSON schema or wire-format change, palette expansion, custom colour picker, arbitrary CSS support, native IME correction, keyboard navigation change, undo/redo, pending-mark, rich-clipboard or production v1 change was made. `WebEditor/wwwroot/js/editor/*` (tracked v1 assets) are untouched. WE-M1.4-P.4.3, WE-M1.5 and subsequent milestones were not advanced.
 
 ---
 
-## 10. Acceptance gate
+## 11. Acceptance gate
 
 **Satisfied:** all five work packages delivered; all 60 canonical fixtures verified; the §7.2 matrix proved on the engine and in the browser with exact computed foreground and background values; the regression migration inventoried with its authority; the inherited baseline reproduced with the inherited Firefox limitation reported separately; default-production isolation and served-artifact identity re-run; documentation reconciled; implementation committed and pushed; Linux CI green at the delivered head.
 

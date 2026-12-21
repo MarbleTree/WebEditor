@@ -1975,6 +1975,34 @@ No arbitrary authored CSS is emitted: unsupported values keep the existing defer
 | Canonical engine | **389 325** bytes `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` (was 389 556 bytes `ab2cf4e5…`; the bundle necessarily changes because the canonical validator and the protection predicate changed) |
 | Shared browser editing layer | **231 227** bytes `431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514` (was 231 198 bytes `a11c75e7…`); Playground runtime **52 840** bytes `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7` **unchanged** |
 | Default-production isolation | executed and green, with the pinned accepted-engine identity re-recorded at the A4 revision and the three development assets absent from the publication |
+| Linux CI | run 162 (`50871368067`) **green** at the delivered head `521f4332fa6645f57b05fc852f0a7771f3d99e9b` — engine job `157018793943`, host job `157019950877`, both `ubuntu-24.04` |
+
+### 24.5 Linux CI transcription
+
+The `WE-M1 toolchain verification` workflow (`.github/workflows/we-m1-toolchain.yml`) ran at the
+delivered head on attempt 1 and both lanes succeeded.
+
+| Lane | Job | Runner | Window | Measures |
+|---|---|---|---|---|
+| Engine | `157018793943` | `ubuntu-24.04` | 18:38:19Z–18:40:04Z | fixture provenance `files recorded: 61 \| files present: 61`, `accept fixtures: 23`, `refuse fixtures: 37`, `provenance verified: every committed fixture matches its recorded upstream SHA-256`; `Test Files 114 passed` / `Tests 2882 passed` (40.45s); `4 passed (1.8s)`; `9 passed (6.3s)` |
+| Host | `157019950877` | `ubuntu-24.04` | 18:40:07Z–18:48:28Z | `Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130, Duration: 11 s - WebEditor.Tests.dll (net10.0)`; `219 passed (6.8m)`; isolation `ok the engine asset is published unchanged: 389325 bytes sha256 fb1c5ba4…` |
+
+The provenance step names the pinned upstream revision explicitly
+(`upstream: MarbleTree/DocumentPlatform@c7fbb991b8acfafd642e355a09ce659c658a4041`,
+`corpus: djson-v2-m2 | spec: djson-r0.4 | profile: m1-flow`), so the corpus identity is proved on
+Linux as well as locally. Served-artifact identity was proved in both lanes: engine
+`389325` chars `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` (identical to the
+bundle built in the run), browser `231225` chars `431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514`,
+Playground `52766` chars `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7`, and the
+verification harness `14202` chars `a380dd9f3ab74630c1a4f85d3a8b139886b55181743da51a4628b3ecc8a8b763`. The isolation
+lane additionally proved the five development routes return HTTP 404 while `/js/engine/index.mjs`
+is served HTTP 200. The only step that did not run is `Upload browser failure diagnostics`, skipped
+because no browser failure artifacts were produced.
+
+Movement against the inherited green run 159 (`50584466322`) at the WE-M1.4-P.4.2b-R2 head is **+1**
+unit file, **+36** unit tests, **+7** canonical fixtures (**19 → 23** accepted, **34 → 37** refused)
+and **+5** Playground cases; the .NET, engine browser and live Blazor counts are unchanged and no
+inherited case was removed. Firefox remains outside CI and is reported above as an inherited limitation.
 
 **Inherited browser limitation, reported separately.** The 11 Firefox `editing.spec.ts` failures are the same set recorded at §§21.4, 22.3 and 23.3 and in `WE-FUNCTIONAL-PARITY.md`; none is an A4 case, and the A4 cases are green on Firefox. The full Firefox Playground suite remains **not green** and is not part of CI.
 
