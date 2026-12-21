@@ -3,7 +3,7 @@
 **Revision:** 1.0  
 **Authority:** PL / Architecture  
 **Authorization:** Full implementation within the defined scope  
-**Status:** Authorized
+**Status:** Authorized — §§1–12 are the directive as issued; **§13 records the verification-closure addendum from the PL review of head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`**
 
 ---
 
@@ -300,3 +300,19 @@ Product-owner functional verification must demonstrate that foreground colour an
 Architectural acceptance and coordinated Amendment A4 closure remain reserved for PL review.
 
 Do not advance to WE-M1.4-P.4.3 until formal acceptance is issued.
+
+---
+
+## 13. Verification closure addendum (PL / Architecture)
+
+**Reviewed head:** `5a89642a34488a9d20d24a8feac41a3cc63bedd6`. **Disposition recorded by the review:** implementation architecture accepted; final acceptance pending verification closure. **No production architecture change is requested**, and none was made — the only source change in the closure is the test file `EditorEngine/tests/m14-a4-formatting-matrix.test.ts`.
+
+| Item | Requirement | Status |
+|---|---|---|
+| **C01** | Produce canonical DJSON through an actual WebEditor formatting transaction containing both foreground colour and highlight, and validate it with DocumentPlatform's accepted A4 canonical reader at implementation revision `c7fbb991b8acfafd642e355a09ce659c658a4041`; verify acceptance, both marks preserved, exact values preserved, no colour/highlight conflict diagnostic, and canonical read/write round-trip preservation, with reproducible commands, input identity and results recorded. Do not modify DocumentPlatform production code or add a production dependency. | **Delivered.** The WebEditor side drives the published production engine bundle; the DocumentPlatform side is a scratch console project outside this repository. Export **379** bytes `b62bc44f…`; reader `Accepted: True`, `Classification: accepted`, **`Diagnostics: []`**; marks `hex:ff0000::1` and `hex:ffff00::1`; canonical writer **413** bytes `8c4bd736…`, re-read accepted and byte-stable; reverse direction also accepted with zero diagnostics. Byte identity is claimed **within** an implementation only, because the two canonical writers differ on empty-optional emission. Evidence in `WE-M1.4-A4-Completion.md` §12.1 and VerificationPlan §24.6 |
+| **C02** | Add or strengthen tests for merging compatible adjacent runs with identical colour and highlight marks, preserving distinct runs when either property differs, removing one mark from an actual combined-mark run, splitting a combined-mark run at an interior position, paragraph merging with combined-mark runs, and transaction-authored canonical byte stability after read/write — asserting both mark values, text boundaries, unrelated metadata and existing protection guarantees. Correct completion-report claims to match the evidence actually produced. | **Delivered.** **10** cases added (**30 → 40** in the matrix file, **2 882 → 2 892** unit tests in the same **114** files). Three claims corrected against evidence: the Firefox run size (**213 → 219**), the R3 archive inventory, and the product-owner functional claim; the §7.2 matrix count moves **30 → 40** |
+| **C03** | Record product-owner functional acceptance as pending until the product owner confirms the actual editor behavior; reconcile the R3 archival inventory including `session-probe.mjs` without restarting the IME investigation; preserve TD-72 and all existing IME deferral decisions. | **Delivered.** Product-owner functional acceptance is recorded as **pending** in `WE-M1.4-A4-Completion.md` §11, `migration-log-v2.md`, `ROADMAP.md` and `WE-TECHNICAL-DEBT.md` §46. The archive branch `archive/WE-M1.4-P.4.2b-R3-ime-prototype` (`c92e3d8`) carries **13** paths including the modified `browser/src/index.ts`; **`session-probe.mjs` was never tracked in any revision and is not on disk**, so it is unrecoverable and its loss is recorded. **TD-72 remains 🟠 MEDIUM and open**, the R1 and R2 corrections and the corrected IME wording are preserved, and the investigation is not restarted |
+
+**Delivery.** Targeted and inherited gates re-run at the closure head (strict typecheck exit 0; provenance 61 pinned files, 23 accept / 37 refuse; **114** files / **2 892** unit tests; **130** .NET tests; **4** engine browser tests; **9** live Blazor integration tests; **219** Chromium Playground cases; default-production isolation and served-artifact identity green with the engine asset unchanged at `389 325` bytes `fb1c5ba4…`; Firefox **219 run: 202 passed / 11 failed / 6 skipped** with the inherited failure set and all 5 A4 cases green), then committed, pushed and transcribed from Linux CI.
+
+**Still not claimed.** Product-owner functional acceptance, the architectural acceptance of WE-M1.4-A4 and the coordinated Amendment A4 closure. **WE-M1.4-P.4.3 must not be advanced independently.**

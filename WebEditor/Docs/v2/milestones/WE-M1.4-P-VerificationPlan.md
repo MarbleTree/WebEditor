@@ -1965,13 +1965,13 @@ No arbitrary authored CSS is emitted: unsupported values keep the existing defer
 | Measure | Value |
 |---|---|
 | Strict type check | exit **0** |
-| TypeScript unit tests | **2 882** in **114** files (**+36** net: **30** in the new matrix file, the remainder across the migrated suites and the accepted-fixture loop, which now iterates **23** rather than **19** fixtures) |
+| TypeScript unit tests | **2 882** in **114** files at the delivered head (**+36** net: **30** in the new matrix file, the remainder across the migrated suites and the accepted-fixture loop, which now iterates **23** rather than **19** fixtures); **2 892** in **114** files at the verification-closure head (§24.6, **+10** targeted cases added to the same matrix file) |
 | .NET tests | **130** passed (`dotnet test WebEditor.slnx -p:WebEditorDevTooling=true`) |
 | Pinned DJSON fixtures | **60** verified against the re-pinned provenance, **23** accept / **37** refuse |
 | Engine browser tests | **4** passed |
 | Live Blazor integration tests | **9** passed |
 | Chromium Playground suite | **219 passed, 0 failed** (**+5** cases over the inherited 214), served-artifact identity proved for all three assets |
-| Firefox full suite attempt | **213 run: 202 passed / 11 failed / 6 skipped** — the 11 are the **inherited** `editing.spec.ts` failures reproduced by title (§§21.4/22.3/23.3, E-R1-03); **all 5 new A4 cases pass on Firefox**; the 6 CDP composition cases report skipped |
+| Firefox full suite attempt | **219 run: 202 passed / 11 failed / 6 skipped** — the 11 are the **inherited** `editing.spec.ts` failures reproduced by title (§§21.4/22.3/23.3, E-R1-03); **all 5 new A4 cases pass on Firefox**; the 6 CDP composition cases report skipped *(corrected: an earlier wording said "213 run", which does not reconcile with 202 + 11 + 6)* |
 | Canonical engine | **389 325** bytes `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` (was 389 556 bytes `ab2cf4e5…`; the bundle necessarily changes because the canonical validator and the protection predicate changed) |
 | Shared browser editing layer | **231 227** bytes `431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514` (was 231 198 bytes `a11c75e7…`); Playground runtime **52 840** bytes `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7` **unchanged** |
 | Default-production isolation | executed and green, with the pinned accepted-engine identity re-recorded at the A4 revision and the three development assets absent from the publication |
@@ -2006,4 +2006,28 @@ inherited case was removed. Firefox remains outside CI and is reported above as 
 
 **Inherited browser limitation, reported separately.** The 11 Firefox `editing.spec.ts` failures are the same set recorded at §§21.4, 22.3 and 23.3 and in `WE-FUNCTIONAL-PARITY.md`; none is an A4 case, and the A4 cases are green on Firefox. The full Firefox Playground suite remains **not green** and is not part of CI.
 
-**What this section does not close.** Product-owner functional verification that foreground colour and highlight can be applied independently to one selection remains a separate pending gate, and coordinated Amendment A4 acceptance across both repositories remains reserved for Project Lead review.
+**What this section does not close.** Product-owner functional verification that foreground colour and highlight can be applied independently to one selection remains a separate pending gate, and coordinated Amendment A4 acceptance across both repositories remains reserved for Project Lead review. §24.6 records the verification closure requested by the PL review of the delivered head; it closes neither of those gates.
+
+### 24.6 WE-M1.4-A4 verification closure
+
+The PL / Architecture review of head `5a89642a34488a9d20d24a8feac41a3cc63bedd6` accepted the implementation architecture and requested verification closure — **C01** cross-implementation interoperability, **C02** targeted verification coverage with claim corrections, and **C03** governance reconciliation — with **no production architecture change requested**. The only source change in the closure is the test file `EditorEngine/tests/m14-a4-formatting-matrix.test.ts`.
+
+**C01 — cross-implementation interoperability.** A document authored by an **actual WebEditor `setMarks` transaction** carrying both marks was read by **DocumentPlatform's accepted A4 canonical reader at implementation revision `c7fbb991b8acfafd642e355a09ce659c658a4041`**. The WebEditor side drives the **published production engine artifact** (`wwwroot/js/engine/index.mjs`, `389 325` bytes `fb1c5ba4…`), and the DocumentPlatform side is a scratch console project referencing `src/DocumentPlatform.Core/DocumentPlatform.Core.csproj` at the accepted revision; **both harnesses live outside this repository**, so no production dependency is added to WebEditor and no DocumentPlatform production code is modified. The full reproducible commands and identities are recorded in `WE-M1.4-A4-Completion.md` §12.1.
+
+| Check | Result |
+|---|---|
+| WebEditor export | `status: applied`, `commandsApplied: 1`, `diagnostics: []`; **379** bytes `b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf`, one text run carrying `color: #ff0000` and `highlight: #ffff00` |
+| DocumentPlatform acceptance | `Accepted: True`, `Classification: accepted`, `EncodedBytes: 379`, `NodeCount: 4` |
+| Both marks, exact values | `color value=hex:ff0000::1` and `highlight value=hex:ffff00::1` |
+| No conflict diagnostic | **`Diagnostics: []`** — no `validation.markConflict`, no `validation.colorInvalid`, nothing else emitted |
+| Canonical read/write round-trip | `Written: True`, **413** bytes `8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697`, re-read `Accepted: True` and **byte-stable** |
+| Reverse direction | DocumentPlatform's canonical output is accepted by the WebEditor engine with **zero** diagnostics and re-serializes with both marks intact |
+| Byte identity across implementations | **Not claimed.** DocumentPlatform emits empty optionals (`"minor": 0`, `"meta": {}`) that WebEditor omits, so the WebEditor re-serialization of that document is **393** bytes rather than 413. Byte identity is proved **within** each implementation; cross-implementation identity is document acceptance, both marks, exact values and the absence of the conflict diagnostic |
+
+**C02 — targeted coverage.** **10** cases were added to the matrix file (**30 → 40** cases, **2 882 → 2 892** tests in the same **114** files), covering each named requirement: merging compatible adjacent runs carrying identical colour and highlight marks; preserving distinct runs when either property differs (foreground and highlight separately); removing one mark from an actual combined-mark run; splitting a combined-mark run at an interior position; paragraph merging with combined-mark runs; and transaction-authored canonical byte stability across read and write, asserting both mark values, text boundaries, unrelated metadata (`title`, `styleId`, `attrs`, `version`, `revision`, `annotations`) and the existing protection guarantee.
+
+Two behavioural facts were established by execution rather than assumption and are now what the tests assert: a newly applied mark is **appended after** the marks already on a run, and `mergeBlocks` **concatenates** the paragraphs' runs **without blending** adjacent runs even when their mark sets are identical — compatible-run merging remains a property of the text-mutation paths, not of paragraph merge.
+
+**C03 — governance reconciliation.** Product-owner functional acceptance is recorded as **pending until the product owner confirms the actual editor behavior**, replacing the earlier "is demonstrated by the Playground cases" wording in `WE-M1.4-A4-Completion.md` §11 and `migration-log-v2.md`; `WE-FUNCTIONAL-PARITY.md` already recorded it as pending. The R3 archival inventory is reconciled: the archive branch `archive/WE-M1.4-P.4.2b-R3-ime-prototype` (`c92e3d8`) carries **13** paths including the modified `browser/src/index.ts`, and **`session-probe.mjs` is not among them** — it was never tracked in any revision and is not on disk, so it is unrecoverable and its loss is recorded rather than reconstructed. **TD-72 and all existing IME deferral decisions are preserved unchanged** and the IME investigation is not restarted.
+
+**Closure measures.** Strict typecheck exit **0**; provenance `files recorded: 61 | files present: 61` with **23** accept / **37** refuse; **114 files / 2 892 tests**; .NET **130 passed**; engine browser **4 passed**; live Blazor interop **9 passed**; Chromium Playground **219 passed, 0 failed**; default-production isolation and served-artifact identity green with the engine asset unchanged at `389 325` bytes `fb1c5ba4…`; Firefox **219 run: 202 passed / 11 failed / 6 skipped** with the inherited failure set and all 5 A4 cases green. The inherited browser limitation remains separate from new failures, and the full Firefox suite remains **not green**.

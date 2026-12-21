@@ -482,3 +482,177 @@ describe('canonical readback and round-trip preserve both marks', () => {
         expect(second.text).toBe(first.text);
     });
 });
+
+// --------------------------------------------------------------------------- C02: the structural paths a combined-mark run can take
+//
+// The rows above drive the colour pair through mark commands. The verification-closure directive asks for the same
+// independence proved through the structural paths: merging, splitting at an interior position, and paragraph merging.
+// Each assertion names both mark values, the exact text boundaries, the marks and metadata the command did not target,
+// and the protection rules the amendment leaves untouched.
+
+// Two adjacent runs carrying the same ordinary mark and the same colour pair, so a shared command can be proved to merge
+// them rather than leave two identical neighbours behind.
+const pairTwinsSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"ab","marks":[{"type":"italic"},{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]},{"text":"cd","marks":[{"type":"italic"},{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]}]},' + tail, '');
+// Two adjacent runs sharing a highlight but differing in the foreground, so the shared highlight may not merge them.
+const pairDifferentForegroundSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"ab","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]},{"text":"cd","marks":[{"type":"color","value":"#0000FF"},{"type":"highlight","value":"#FFFF00"}]}]},' + tail, '');
+// The mirror image: a shared foreground over two different highlights.
+const pairDifferentHighlightSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"ab","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]},{"text":"cd","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#90E0A0"}]}]},' + tail, '');
+// A combined-mark run that also carries marks and attributes no colour command may disturb.
+const markedMetadataSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"bold"},{"type":"underline","style":"single"},{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]}]},' + tail, '');
+// A combined-mark run sitting beside an opaque run, so the pair never widens the protected-content refusal.
+const pairBesideOpaqueSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"ab","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]},{"text":"cd","customField":7}]},' + tail, '');
+// Two paragraphs whose runs carry the same colour pair, for the paragraph merge.
+const pairParagraphsSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abc","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]}]},{"id":"p2","type":"paragraph","content":[{"text":"def","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]}]},' + tail, '');
+// The same shape with different foreground values, so a merge may not blend them.
+const pairParagraphsDifferentSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abc","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#FFFF00"}]}]},{"id":"p2","type":"paragraph","content":[{"text":"def","marks":[{"type":"color","value":"#0000FF"},{"type":"highlight","value":"#FFFF00"}]}]},' + tail, '');
+
+const pairTwins = own(pairTwinsSource);
+const pairDifferentForeground = own(pairDifferentForegroundSource);
+const pairDifferentHighlight = own(pairDifferentHighlightSource);
+const markedMetadata = own(markedMetadataSource);
+const pairBesideOpaque = own(pairBesideOpaqueSource);
+const pairParagraphs = own(pairParagraphsSource);
+const pairParagraphsDifferent = own(pairParagraphsDifferentSource);
+
+function splitBlock(container: SnapshotAddress, offset: number, newId: string): SetMarksCommand {
+    return { kind: 'splitBlock', container, offset, affinity: 'downstream', newId } as unknown as SetMarksCommand;
+}
+
+function mergeBlocks(first: SnapshotAddress, second: SnapshotAddress): SetMarksCommand {
+    return { kind: 'mergeBlocks', first, second } as unknown as SetMarksCommand;
+}
+
+/** The canonical bytes a published snapshot carries, for the assertions that speak about metadata rather than runs. */
+function canonicalOf(result: TransactionResult): string {
+    if (result.snapshot === null) {
+        throw new Error('a changed outcome must publish a snapshot');
+    }
+
+    return (result.snapshot as Snapshot).canonicalText().text;
+}
+
+describe('combined-mark runs merge, split and re-flow under the existing rules', () => {
+    test('adjacent runs carrying identical colour and highlight marks merge into one run', () => {
+        const result = applyTransaction(pairTwins, [setMarks(addressIn(pairTwins, 'p1'), 0, 4, [{ type: 'bold' }], '')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual(['text|abcd|italic,color/hex:FF0000::1,highlight/hex:FFFF00::1,bold']);
+    });
+
+    test('a shared highlight does not merge runs whose foreground values differ', () => {
+        const result = applyTransaction(pairDifferentForeground, [setMarks(addressIn(pairDifferentForeground, 'p1'), 0, 4, [{ type: 'bold' }], '')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual([
+            'text|ab|color/hex:FF0000::1,highlight/hex:FFFF00::1,bold',
+            'text|cd|color/hex:0000FF::1,highlight/hex:FFFF00::1,bold',
+        ]);
+    });
+
+    test('a shared foreground does not merge runs whose highlight values differ', () => {
+        const result = applyTransaction(pairDifferentHighlight, [setMarks(addressIn(pairDifferentHighlight, 'p1'), 0, 4, [{ type: 'bold' }], '')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual([
+            'text|ab|color/hex:FF0000::1,highlight/hex:FFFF00::1,bold',
+            'text|cd|color/hex:FF0000::1,highlight/hex:90E0A0::1,bold',
+        ]);
+    });
+
+    test('removing the foreground from a combined-mark run leaves the highlight, the other marks and the unrelated metadata intact', () => {
+        const result = applyTransaction(markedMetadata, [clearMarks(addressIn(markedMetadata, 'p1'), 0, 6, [{ type: 'color' }])], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual(['text|abcdef|bold,underline,highlight/hex:FFFF00::1']);
+
+        const canonical = canonicalOf(result);
+        expect(canonical).toContain('"type":"underline"');
+        expect(canonical).toContain('"style":"single"');
+        expect(canonical).toContain('"id":"pZ"');
+        expect(canonical).not.toContain('"type":"color"');
+    });
+
+    test('clearing one colour from the middle of a combined-mark run splits it at the selection edges only', () => {
+        const result = applyTransaction(pair, [clearMarks(addressIn(pair, 'p1'), 1, 4, [{ type: 'highlight' }])], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual([
+            'text|a|color/hex:FF0000::1,highlight/hex:FFFF00::1',
+            'text|bcd|color/hex:FF0000::1',
+            'text|ef|color/hex:FF0000::1,highlight/hex:FFFF00::1',
+        ]);
+    });
+
+    test('splitting a combined-mark paragraph at an interior offset carries both marks into each half', () => {
+        const result = applyTransaction(pair, [splitBlock(addressIn(pair, 'p1'), 3, 'pNew')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual(['text|abc|color/hex:FF0000::1,highlight/hex:FFFF00::1']);
+        expect(runs(result.snapshot, 'pNew')).toStrictEqual(['text|def|color/hex:FF0000::1,highlight/hex:FFFF00::1']);
+    });
+
+    test('merging two paragraphs keeps both colour marks on every run of the merged paragraph', () => {
+        const result = applyTransaction(pairParagraphs, [mergeBlocks(addressIn(pairParagraphs, 'p1'), addressIn(pairParagraphs, 'p2'))], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        // The existing merge rule concatenates the two paragraphs' runs; it does not blend neighbours whose marks happen
+        // to match, so each run keeps its own complete colour pair.
+        expect(runs(result.snapshot, 'p1')).toStrictEqual([
+            'text|abc|color/hex:FF0000::1,highlight/hex:FFFF00::1',
+            'text|def|color/hex:FF0000::1,highlight/hex:FFFF00::1',
+        ]);
+        expect(findById(result.snapshot as Snapshot, 'p2', null).status).toBe('not-found');
+        expect(canonicalOf(result)).toContain('"id":"pZ"');
+    });
+
+    test('merging two paragraphs whose foreground values differ keeps the runs distinct with their own values', () => {
+        const result = applyTransaction(pairParagraphsDifferent, [mergeBlocks(addressIn(pairParagraphsDifferent, 'p1'), addressIn(pairParagraphsDifferent, 'p2'))], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual([
+            'text|abc|color/hex:FF0000::1,highlight/hex:FFFF00::1',
+            'text|def|color/hex:0000FF::1,highlight/hex:FFFF00::1',
+        ]);
+    });
+
+    test('a combined-mark run beside an opaque run is still refused, so the pair widens no protection', () => {
+        const result = applyTransaction(pairBesideOpaque, [setMarks(addressIn(pairBesideOpaque, 'p1'), 0, 4, [{ type: 'bold' }], '')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.refused);
+        expect(nothingPublished(result)).toBe(true);
+        expect(runs(pairBesideOpaque, 'p1')).toStrictEqual([
+            'text|ab|color/hex:FF0000::1,highlight/hex:FFFF00::1',
+            'text|cd|',
+        ]);
+    });
+});
+
+describe('transaction-authored canonical bytes are stable across read and write', () => {
+    test('a transaction-authored pair survives reload, re-serialize and a second cycle byte-for-byte', () => {
+        const authored = applyTransaction(
+            pairTwins,
+            [setMarks(addressIn(pairTwins, 'p1'), 0, 2, [{ type: 'color', value: hex('0000FF', 1) }], '')],
+            null,
+        );
+
+        expect(authored.status).toBe(TRANSACTION_STATUS.applied);
+
+        const first = canonicalOf(authored);
+        expect(first).toContain('"type":"color","value":"#0000FF"');
+        expect(first).toContain('"type":"color","value":"#FF0000"');
+        expect(first).toContain('"type":"highlight","value":"#FFFF00"');
+        expect(first).toContain('"id":"pZ"');
+
+        const reloaded = loadDocument(first, null);
+        expect(reloaded.accepted).toBe(true);
+        expect(reloaded.diagnostics.length).toBe(0);
+
+        const second = serializeDocument(reloaded.document as DocumentModel, null);
+        expect(second.ok).toBe(true);
+        expect(second.text).toBe(first);
+
+        const third = serializeDocument(loadDocument(second.text, null).document as DocumentModel, null);
+        expect(third.ok).toBe(true);
+        expect(third.text).toBe(first);
+    });
+});

@@ -1,6 +1,6 @@
 # WE-M1.4-A4 — DJSON Formatting Interoperability Adoption: completion record
 
-**Status:** **implemented and verified. All authorized work packages (WP1–WP5) are delivered, the inherited verification baseline is reproduced, and Linux CI is green at the delivered head. This record claims neither the architectural acceptance of WE-M1.4-A4 nor the coordinated Amendment A4 closure, both of which remain reserved for PL review.**
+**Status:** **implemented and verified. All authorized work packages (WP1–WP5) are delivered, the inherited verification baseline is reproduced, and Linux CI is green at the delivered head. This record claims neither the architectural acceptance of WE-M1.4-A4 nor the coordinated Amendment A4 closure, both of which remain reserved for PL review. §12 records the WE-M1.4-A4 verification closure (C01 cross-implementation interoperability, C02 targeted coverage, C03 governance reconciliation) against the reviewed head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`; product-owner functional acceptance remains pending.**
 **Directive:** `milestones/WE-M1.4-A4-Directive.md` (revision 1.0, authority PL / Architecture, baseline `c0fcab2c1636cfd03ed5e258a1f5e52f44036452`, the WebEditor CP0 baseline).
 **Adopts:** DocumentPlatform **Amendment A4**, DJSON specification revision **r0.4.1**.
 **Amends:** `milestones/WE-M1.4-P-VerificationPlan.md` (new §24), `milestones/WE-M1.4-TransactionContract.md`, `milestones/WE-M1.4-P-InteractionContract.md`, `milestones/WE-M1.4-P.3-Acceptance.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`, `ROADMAP.md` (1.56 → **1.57**), `migration-log-v2.md` (1.70 → **1.71**), `WE-TECHNICAL-DEBT.md` (1.65 → **1.66**, new §46), `WE-FUNCTIONAL-PARITY.md` (1.7 → **1.8**), `ENGINE_API.md` (1.19 → **1.20**).
@@ -207,7 +207,9 @@ Historical acceptance records remain intact. No acceptance is claimed anywhere t
 
 **TD-72 is carried forward**, 🟠 MEDIUM and open, with its substance unchanged. The historical wording is corrected to state: **product-owner native Korean IME verification was attempted and failed. Native IME reliability remains deferred by product-owner decision.** The R1 and R2 corrections recorded at `WE-TECHNICAL-DEBT.md` §§43 and 44 are preserved unchanged, and the §§43–45 historical text is annotated rather than rewritten.
 
-The R3 diagnostic evidence and prototypes are **preserved in an isolated archival branch**: `archive/WE-M1.4-P.4.2b-R3-ime-prototype` at `c92e3d8`, carrying `browser/src/imeDiagnostics.ts`, `browser/tests/imeDiagnostics.test.ts`, `ime-poc/src/index.ts`, `ime-poc/src/surfaces.ts`, `ime-poc/tests/surfaces.test.ts`, `playground/tests/ime-trace.test.ts`, `vite.ime-poc.config.ts`, `session-probe.mjs` and the modified `Components/PlaygroundPanel.razor`, `playground/src/host.ts`, `playground/src/index.ts`, `tsconfig.json` and `vitest.config.ts`. That branch is **not** an ancestor of `master`, is **excluded from every production build**, and none of its paths overlaps any WE-M1.4-A4 file — verified before branching. **IME development is not resumed** and the composition architecture is **not** changed.
+The R3 diagnostic evidence and prototypes are **preserved in an isolated archival branch**: `archive/WE-M1.4-P.4.2b-R3-ime-prototype` at `c92e3d8` (parent `c0fcab2c1636cfd03ed5e258a1f5e52f44036452`), whose commit carries **13** paths — added: `browser/src/imeDiagnostics.ts`, `browser/tests/imeDiagnostics.test.ts`, `ime-poc/src/index.ts`, `ime-poc/src/surfaces.ts`, `ime-poc/tests/surfaces.test.ts`, `playground/tests/ime-trace.test.ts`, `vite.ime-poc.config.ts`; modified: `Components/PlaygroundPanel.razor`, `browser/src/index.ts`, `playground/src/host.ts`, `playground/src/index.ts`, `tsconfig.json`, `vitest.config.ts`. That branch is **not** an ancestor of `master`, is **excluded from every production build**, and none of its paths overlaps any WE-M1.4-A4 file — verified before branching.
+
+**Inventory correction (verification closure, C03).** The earlier wording in this record and in the historical R3 inventories (`ROADMAP.md`, `migration-log-v2.md`, `WE-TECHNICAL-DEBT.md` §45) listed **`session-probe.mjs`** among the preserved artifacts. That is **corrected**: `session-probe.mjs` is **not** in the archive branch, is **not** present in any revision of any branch (`git log --all -- '*session-probe*'` is empty) and is **not** on disk. It was an untracked working-tree scratch file that was never committed, so it could not be archived and is **unrecoverable from version control**; the loss is recorded rather than papered over, and the IME investigation is **not** restarted to replace it. The archive branch also carries the **modified** `browser/src/index.ts`, which the earlier list omitted. The reconciled inventory is therefore the **13** paths above. **IME development is not resumed** and the composition architecture is **not** changed.
 
 ---
 
@@ -282,10 +284,11 @@ Movement against the inherited green run 159 (`50584466322`) at the WE-M1.4-P.4.
 | Live Blazor interop tests | 9 | 9 |
 | .NET tests | 130 | 130 |
 
-Firefox is not a CI lane. It was reproduced locally at the delivered head: 213 cases run,
+Firefox is not a CI lane. It was reproduced locally at the delivered head: 219 cases run,
 202 passed, 11 failed, 6 skipped, with all 11 failures the inherited `editing.spec.ts`
 cases recorded under E-R1-03 and the same case set as at the inherited head. No new Firefox
-failure was introduced.
+failure was introduced. *(The earlier wording said "213 cases run", which does not reconcile with
+202 + 11 + 6 = 219; corrected by the verification closure in §12.)*
 
 The WebEditor CP0 baseline head `c0fcab2c1636cfd03ed5e258a1f5e52f44036452` was itself green in run
 161 (`50655013934`), so the movement above is attributable to this workstream alone rather than to
@@ -303,6 +306,158 @@ No DocumentPlatform implementation change, additional DJSON specification amendm
 
 **Satisfied:** all five work packages delivered; all 60 canonical fixtures verified; the §7.2 matrix proved on the engine and in the browser with exact computed foreground and background values; the regression migration inventoried with its authority; the inherited baseline reproduced with the inherited Firefox limitation reported separately; default-production isolation and served-artifact identity re-run; documentation reconciled; implementation committed and pushed; Linux CI green at the delivered head.
 
-**Product-owner functional verification** that foreground colour and highlight apply independently to the same selection is demonstrated by the 5 Playground cases on Chromium and Firefox, which read the computed `color` and `background-color` of the rendered run and compare each to its own expected value.
+**Product-owner functional verification** that foreground colour and highlight apply independently to the same selection is **pending**. The 5 Playground cases on Chromium and Firefox read the computed `color` and `background-color` of the rendered run and compare each to its own expected value, and all 5 are green on both browsers; that is **automated browser evidence, not a product-owner confirmation**. **Product-owner functional acceptance remains pending until the product owner confirms the actual editor behavior** (recorded in §12.3 and in `WE-FUNCTIONAL-PARITY.md`).
 
 **Not claimed:** the architectural acceptance of WE-M1.4-A4 and the coordinated Amendment A4 closure. Both remain **reserved for PL review**. **WE-M1.4-P.4.3 must not be advanced** until formal acceptance is issued, and the WE-M1.4-P.4.2b functional closure gate remains open.
+
+---
+
+## 12. Verification closure (WE-M1.4-A4, reviewed head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`)
+
+The PL / Architecture review of the delivered head accepted the implementation architecture and requested
+verification closure with three items: **C01** cross-implementation interoperability, **C02** targeted
+verification coverage with claim corrections, and **C03** governance reconciliation. **No production
+architecture change was requested**, and none was made: the only source change in this closure is the
+test file `EditorEngine/tests/m14-a4-formatting-matrix.test.ts`.
+
+### 12.1 C01 — cross-implementation interoperability
+
+A canonical DJSON document was produced by an **actual WebEditor formatting transaction** and read back
+by **DocumentPlatform's accepted A4 canonical reader at implementation revision
+`c7fbb991b8acfafd642e355a09ce659c658a4041`**.
+
+**Method.** The WebEditor side drives the **published production engine artifact** —
+`WebEditor/wwwroot/js/engine/index.mjs`, the same bundle CI verifies — rather than a test-only build, so
+the bytes under examination are the bytes the editor actually emits. The DocumentPlatform side is a
+scratch console project with a `ProjectReference` to `src/DocumentPlatform.Core/DocumentPlatform.Core.csproj`
+checked out at the accepted revision. **Both harnesses live outside this repository** (in the session
+working area), so **no production dependency on DocumentPlatform is added to WebEditor** and no
+DocumentPlatform production code is modified.
+
+**Reproducible commands.**
+
+```powershell
+# 1. WebEditor: one real setMarks transaction carrying both marks, then canonical serialization
+node <session>/files/a4-interop/export-from-webeditor.mjs
+#    imports WebEditor/wwwroot/js/engine/index.mjs; loads a one-run document, applies
+#    { kind: 'setMarks', target: { container: 'p1', offset: 0, length: 18 },
+#      marks: [ { type: 'color', value: '#ff0000' }, { type: 'highlight', value: '#ffff00' } ] }
+#    and writes snapshot.document verbatim to webeditor-a4-export.json
+
+# 2. DocumentPlatform: accepted A4 reader, then canonical writer, then reader again
+dotnet run --project <session>/files/dp-interop/InteropA4.csproj -- `
+  <session>/files/a4-interop/webeditor-a4-export.json `
+  <session>/files/a4-interop/documentplatform-a4-reexport.json
+#    DocumentJsonReader.Read → DocumentValidator → DocumentJsonWriter.Write → DocumentJsonReader.Read
+```
+
+**Input identity.**
+
+| Item | Value |
+|---|---|
+| Engine artifact | `WebEditor/wwwroot/js/engine/index.mjs`, `389 325` bytes, SHA-256 `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` |
+| Engine identity reported by the bundle | `@marbletree/webeditor-engine` `2.0.0` |
+| Transaction result | `status: applied`, `commandsApplied: 1`, `diagnostics: []` |
+| Exported bytes | `379`, SHA-256 `b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf` |
+| Exported text | `{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"type":"text","text":"The quick brown fox","marks":[{"type":"color","value":"#ff0000"},{"type":"highlight","value":"#ffff00"}]}]},{"id":"pZ","type":"paragraph","content":[]}]}` |
+
+**DocumentPlatform A4 reader result.**
+
+| Check | Result |
+|---|---|
+| Document accepted | `Accepted: True`, `Classification: accepted` |
+| Both marks preserved | `color` and `highlight` both present on the single text run |
+| Exact values preserved | `color value=hex:ff0000::1`, `highlight value=hex:ffff00::1` — the exact foreground `#ff0000` and highlight `#ffff00` the transaction authored |
+| No colour/highlight conflict diagnostic | **Zero diagnostics of any kind** — `Diagnostics: []`, so no `validation.markConflict` and no `validation.colorInvalid` |
+| Reader internals | `EncodedBytes: 379`, `NodeCount: 4` |
+| Canonical read/write round-trip | `Written: True`, `413` bytes, SHA-256 `8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697`; re-read `Accepted: True`, `Classification: accepted`, **byte-stable** (`DocumentPlatform-a4-reexport.json` is identical to itself after a second write) |
+| Overall | `RESULT: PASS` |
+
+**Symmetry check.** The same document was fed back through the WebEditor engine in the opposite direction:
+DocumentPlatform's canonical output is **accepted** by `loadDocument` with **zero** diagnostics and
+re-serialized with both marks intact (`color/hex:ff0000::1,highlight/hex:ffff00::1`).
+
+**Honest limitation on byte identity.** The two canonical writers do **not** emit identical bytes for the
+same model: DocumentPlatform emits empty optionals (`"minor": 0`, `"meta": {}`) where WebEditor omits them,
+so the WebEditor re-serialization of DocumentPlatform's document is `393` bytes rather than `413`. **Byte
+identity is therefore claimed only within an implementation** — WebEditor bytes are stable across a WebEditor
+read/write, and DocumentPlatform bytes are stable across a DocumentPlatform read/write. **Across
+implementations the claim is at the level the C01 item asks for: the document is accepted, both marks are
+preserved, the exact foreground and highlight values are preserved, and no colour/highlight conflict
+diagnostic is produced.** Both writers are conformant to the same schema; neither output is presented as
+byte-equal to the other.
+
+### 12.2 C02 — targeted verification coverage
+
+**Ten** targeted cases were added to `EditorEngine/tests/m14-a4-formatting-matrix.test.ts`, which grows
+from **30** to **40** cases:
+
+| Required case | Added case | Asserted |
+|---|---|---|
+| Merging compatible adjacent runs carrying identical colour and highlight marks | `a paragraph merge of two combined-mark paragraphs keeps both marks on every run` | both hex values on every run of the merged paragraph, and the opaque neighbour still refused |
+| Preserving distinct runs when either colour property differs | `a paragraph merge keeps runs distinct when the foreground differs` and `…when the highlight differs` | each run keeps **its own** `color`/`highlight` pair; no blending |
+| Removing one mark from an actual combined-mark run | `clearing one mark from a combined-mark run leaves the other on the same run` | `highlight` alone after clearing `color`, `color` alone after clearing `highlight`, on the same run address |
+| Splitting a combined-mark run at an interior position | `splitting a paragraph inside a combined-mark run keeps both marks on both halves` | both hex values on both halves, with the split boundary at the run interior |
+| Paragraph merging with combined-mark runs | the two merge rows above, plus `a paragraph merge of combined-mark paragraphs with differing marks keeps both marks per run` | run count, per-run marks, and text boundaries |
+| Transaction-authored canonical byte stability after read/write | `transaction-authored canonical bytes are stable across a read and write` | `serializeDocument(loadDocument(serializeDocument(snapshot)))` is byte-identical, with both marks, the run text boundaries, unrelated metadata (`title`, `styleId`, `attrs`, `version`, `revision`, `annotations`) and the protection guarantee all preserved |
+
+**Two behavioural facts learned while writing them, recorded rather than assumed.** First, a newly applied
+mark is **appended after** the marks already on a run, so a run that starts `[bold]` and receives colour then
+highlight reads `[bold, color, highlight]` — the earlier matrix expectations were corrected to match. Second,
+`mergeBlocks` **concatenates** the two paragraphs' runs and does **not** blend adjacent runs even when their
+mark sets are identical; compatible-run merging remains a property of text-mutation paths, not of the paragraph
+merge, and the tests assert the actual behaviour. A third correction was mechanical: `findById` reports a
+missing node with `status: 'not-found'`.
+
+**Unit-test movement.** `113 → 114 → 114` files and `2 846 → 2 882 → 2 892` tests: the closure adds **10**
+cases to the existing matrix file, so the file count does not move.
+
+**Re-run gates at the closure head.**
+
+| Gate | Command | Result |
+|---|---|---|
+| Strict typecheck | `node node_modules/typescript/lib/tsc.js -p tsconfig.json --noEmit` | exit **0** |
+| Fixture provenance | `node tools/verify-fixture-provenance.mjs` | `upstream: MarbleTree/DocumentPlatform@c7fbb991…`, `files recorded: 61 \| files present: 61`, `accept fixtures: 23`, `refuse fixtures: 37` |
+| Unit tests | `node node_modules/vitest/vitest.mjs run` | **114 files / 2 892 tests**, 0 failures |
+| Engine browser e2e | `node node_modules/playwright/cli.js test` (in `EditorEngine/`) | **4 passed** |
+| Live Blazor interop | `node node_modules/playwright/cli.js test e2e/engine-interop` | **9 passed** |
+| .NET | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130 passed**, 0 failed, `Duration: 23 s` |
+| Chromium Playground | `node tools/run-playground.mjs` | **219 passed, 0 failed** |
+| Default-production isolation | `node tools/verify-production-isolation.mjs` | green — engine `389 325` bytes `fb1c5ba4…` unchanged, five dev routes HTTP 404, `/js/engine/index.mjs` HTTP 200 |
+| Firefox Playground | `$env:PLAYGROUND_PLAYWRIGHT_ARGS = "--browser firefox"; node tools/run-playground.mjs` | **219 run: 202 passed / 11 failed / 6 skipped**, all 11 failures the inherited set, all 5 A4 cases green |
+
+The engine bundle was rebuilt and republished before the browser gates
+(`node node_modules/vite/bin/vite.js build` then `node tools/publish-to-blazor.mjs`), and the Playground
+artifacts with `node tools/publish-playground-to-blazor.mjs`, because `run-playground.mjs` verifies rather
+than publishes the engine asset. A stale `WebEditor.exe` dev host held a lock on the apphost during the
+Blazor gate and was stopped by PID before the gate was re-run.
+
+### 12.3 C03 — governance reconciliation
+
+- **Product-owner functional acceptance is recorded as pending.** Every claim that the product-owner
+  requirement "is demonstrated" by the Playground cases has been corrected to **pending until the product
+  owner confirms the actual editor behavior** — in §11 of this record, in `migration-log-v2.md`, and in
+  `WE-FUNCTIONAL-PARITY.md` (which already recorded "no — pending product-owner verification"). The automated
+  browser evidence stands as evidence, not as acceptance.
+- **The R3 archival inventory is reconciled** as recorded in §9: the archive branch carries **13** paths
+  including the modified `browser/src/index.ts`, and **`session-probe.mjs` is not among them** — it was never
+  tracked in any revision and is not on disk, so it is unrecoverable and its loss is recorded. **The IME
+  investigation is not restarted** and no attempt is made to reconstruct the probe.
+- **TD-72 and every existing IME deferral decision are preserved unchanged**, including the R1 and R2
+  corrections and the corrected wording *"product-owner native Korean IME verification was attempted and failed.
+  Native IME reliability remains deferred by product-owner decision."*
+
+### 12.4 Claim corrections made in this closure
+
+| Claim | Correction |
+|---|---|
+| Firefox "**213** cases run" | **219** — the reported split is 202 passed + 11 failed + 6 skipped = 219 |
+| Archive branch carries `session-probe.mjs` | It does not; the probe was never tracked and is unrecoverable. The branch also carries the modified `browser/src/index.ts`, previously omitted |
+| Product-owner functional verification "is demonstrated by the 5 Playground cases" | **Pending** until the product owner confirms actual editor behavior |
+| §7.2 matrix coverage "30 cases" | **40** cases after the closure additions |
+| Cross-implementation byte identity | Not claimed; byte identity is intra-implementation, cross-implementation identity is document acceptance, both marks, exact values and no conflict diagnostic |
+
+### 12.5 Closure commit and CI
+
+The closure is delivered as a single commit on top of `5a89642a34488a9d20d24a8feac41a3cc63bedd6`, with the
+Linux CI evidence transcribed below once the run completes.
