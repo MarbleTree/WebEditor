@@ -617,6 +617,82 @@
           "maxDiagnostics": 1
         }
       }
+    },
+    {
+      "id": "accept-mark-color-highlight-both",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-mark-color-highlight-partial-selection",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-mark-color-highlight-with-unrelated-marks",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "accept-mark-color-highlight-roundtrip",
+      "category": "accept",
+      "expect": {
+        "accepted": true,
+        "classification": "accepted",
+        "codes": [],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-mark-duplicate-color",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.markDuplicate"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-mark-color-highlight-plus-sub-sup",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.markConflict"
+        ],
+        "schemaValid": true
+      }
+    },
+    {
+      "id": "refuse-mark-highlight-payload-invalid",
+      "category": "refuse",
+      "expect": {
+        "accepted": false,
+        "classification": "semantic",
+        "codes": [
+          "validation.colorInvalid"
+        ],
+        "schemaValid": false
+      }
     }
   ]
 }

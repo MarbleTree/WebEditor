@@ -363,7 +363,7 @@ describe('upstream fixture provenance', () => {
 });
 
 describe('upstream fixture conformance', () => {
-    test('all 53 upstream fixtures match their expected runtime outcomes', () => {
+    test('all 60 upstream fixtures match their expected runtime outcomes', () => {
         const root = fixturesRoot();
         const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
         const outcome = runCorpus(root);
@@ -386,9 +386,9 @@ describe('upstream fixture conformance', () => {
         for (const failure of outcome.failures) {
             emit('  ' + failure);
         }
-        expect(outcome.runs.length).toBe(53);
-        expect(outcome.runs.filter((run) => run.category === 'accept').length).toBe(19);
-        expect(outcome.runs.filter((run) => run.category === 'refuse').length).toBe(34);
+        expect(outcome.runs.length).toBe(60);
+        expect(outcome.runs.filter((run) => run.category === 'accept').length).toBe(23);
+        expect(outcome.runs.filter((run) => run.category === 'refuse').length).toBe(37);
         expect(outcome.failures).toEqual([]);
     });
 
@@ -488,6 +488,6 @@ describe('upstream fixture conformance', () => {
             expect(model.layout).toBe('flow');
         }
 
-        expect(accepted).toBe(19);
+        expect(accepted).toBe(23);
     });
 });

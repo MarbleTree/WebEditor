@@ -538,20 +538,27 @@ describe('mark combinations the pinned contract reports as an error or a warning
         expect(loaded.diagnostics[0].code).toBe('validation.markConflict');
     });
 
-    test('a simultaneous color and highlight pair is protected, so a command that would change it refuses', () => {
+    // WE-M1.4-A4 adopts DocumentPlatform Amendment A4 (DJSON r0.4.1), which retires the `validation.markConflict`
+    // warning for a simultaneous `color`/`highlight` pair. Such a run is therefore an ordinary unprotected run and a
+    // command may change it. This expectation replaces the refusal the superseded r0.4 contract required; the authority
+    // for the change is the accepted amendment. The two colour marks are asserted unchanged so the proof is that only
+    // the requested kind changed.
+    test('a simultaneous color and highlight pair is an ordinary run, so a command that changes it applies', () => {
         const pairSource = own(wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#00FF00"}]}]},' + tail, ''));
         const result = applyTransaction(pairSource, [setMarks(addressIn(pairSource, 'p1'), 0, 6, [{ type: 'bold' }], '')], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
-        expect(nothingPublished(result)).toBe(true);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot, 'p1')).toStrictEqual(['text|abcdef|color/hex:FF0000::1,highlight/hex:00FF00::1,bold']);
     });
 
     test('a command that provably changes nothing on a warning-bearing run keeps it untouched', () => {
-        const pairSource = own(wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#00FF00"}]}]},' + tail, ''));
-        const result = applyTransaction(pairSource, [clearMarks(addressIn(pairSource, 'p1'), 0, 6, [{ type: 'bold' }])], null);
+        // The no-op guarantee belongs to genuinely warning-bearing content, which under Amendment A4 means an unknown
+        // mark rather than the colour pair. Clearing a kind the run does not carry still commits as a no-change and
+        // keeps the protected run verbatim.
+        const unknownSource = own(wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"bogus"}]}]},' + tail, ''));
+        const result = applyTransaction(unknownSource, [clearMarks(addressIn(unknownSource, 'p1'), 0, 6, [{ type: 'bold' }])], null);
 
         expect(result.status).toBe(TRANSACTION_STATUS.noChange);
-        expect(result.snapshot).toBe(pairSource);
+        expect(result.snapshot).toBe(unknownSource);
     });
 });

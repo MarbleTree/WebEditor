@@ -828,6 +828,26 @@ function expectMarks(block: Paragraph, kinds: string[], covered?: string): void 
         .toBe(covered ?? block.text);
 }
 
+/**
+ * The computed foreground and background of one projected element, read independently.
+ *
+ * WE-M1.4-A4 (Amendment A4) makes `color` and `highlight` independent canonical marks, and the directive requires the
+ * browser evidence to name the exact expected value of each property rather than merely showing that the two differ:
+ * a renderer that painted a foreground into a background would still pass a "the values differ" assertion. The
+ * flow container's own computed pair is the baseline an unmarked run inherits, so a removal can be proved against an
+ * exact value rather than a guess.
+ */
+async function computedColours(page: import('@playwright/test').Page, selector: string): Promise<{ color: string; background: string }> {
+    return page.evaluate((target: string) => {
+        const element = document.querySelector(target) as HTMLElement | null;
+        if (element === null) {
+            throw new Error(`no element matches ${target}`);
+        }
+        const style = window.getComputedStyle(element);
+        return { color: style.color, background: style.backgroundColor };
+    }, selector);
+}
+
 /** One row of the toolbar state report. */
 function reportRow(report: Record<string, unknown>, control: string):
     { control: string; enabled: boolean; state: string } {
@@ -1219,6 +1239,155 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').count()).toBe(0);
     });
 
+    // ---------------------------------------------------------------- WE-M1.4-A4 (DocumentPlatform Amendment A4, DJSON r0.4.1)
+    //
+    // Amendment A4 declares the canonical `color` and `highlight` marks independent, so one run may carry both at once
+    // and neither may overwrite, suppress or substitute the other. The directive requires the browser assertions to
+    // compare the exact expected computed foreground and background values independently: proving only that the two
+    // values differ would still pass a renderer that painted the foreground into the background, which is precisely the
+    // defect A4 corrects (`ffff00` used to resolve to the yellow *background* token).
+    test('a foreground colour and a highlight render independently on the same run', async ({ page }) => {
+        await openDocument(page, flowDocument());
+        await enableEditing(page);
+
+        // The exact value an unmarked run carries, captured before anything is applied, so the removal assertion below
+        // compares against a measured value rather than an assumed one.
+        const base = await computedColours(page, FLOW_ROOT);
+
+        await chooseColour(page, 'color', 'ff0000');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format'))
+            .toMatchObject({ ok: true, mark: 'color', action: 'setMarks', status: 'applied' });
+
+        // The same selection with the highlight control. Under the superseded r0.4 contract this second command was
+        // refused; under Amendment A4 it is an ordinary mark application that must leave the foreground untouched.
+        await chooseColour(page, 'highlight', 'ffff00');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format'))
+            .toMatchObject({ ok: true, mark: 'highlight', action: 'setMarks', status: 'applied' });
+
+        let blocks = paragraphs(await exportedDocument(page));
+        expectMarks(blocks[1], ['color', 'highlight'], 'gamma');
+        expect(JSON.stringify(markOf(blocks, 'color'))).toContain('ff0000');
+        expect(JSON.stringify(markOf(blocks, 'highlight'))).toContain('ffff00');
+
+        // Both renderer classes are on the one projected run, and each computed property holds its own authored value.
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').allTextContents()).toEqual(['gamma']);
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').allTextContents()).toEqual(['gamma']);
+        expect(await computedColours(page, FLOW_ROOT + ' .we-accentRed'))
+            .toEqual({ color: 'rgb(255, 0, 0)', background: 'rgb(255, 255, 0)' });
+
+        // Clearing the foreground leaves the highlight exactly as it was.
+        await chooseColour(page, 'color', '');
+        await dragCaret(page, { path: [0, 1, 0, 0], offset: 0 }, { path: [0, 1, 0, 0], offset: 5 });
+        await settle(page);
+        expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="color"]'), 'format'))
+            .toMatchObject({ ok: true, action: 'clearMarks', status: 'applied' });
+
+        blocks = paragraphs(await exportedDocument(page));
+        expect(markOf(blocks, 'color')).toBeNull();
+        expect(JSON.stringify(markOf(blocks, 'highlight'))).toContain('ffff00');
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').count()).toBe(0);
+        expect(await computedColours(page, FLOW_ROOT + ' .we-highlightYellow'))
+            .toEqual({ color: base.color, background: 'rgb(255, 255, 0)' });
+    });
+
+    test('an imported yellow foreground renders as text colour, never as a yellow background', async ({ page }) => {
+        // The value is deliberately absent from the foreground toolbar palette, so it can only arrive by import. Before
+        // A4 the renderer resolved `ffff00` through the colour table to `we-highlightYellow`, a background rule, and
+        // painted yellow text with a yellow background.
+        await openDocument(page, JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{
+                id: 's1',
+                blocks: [{
+                    id: 'p1',
+                    type: 'paragraph',
+                    content: [{ text: 'amber', marks: [{ type: 'color', value: '#ffff00' }] }],
+                }],
+            }],
+        }));
+        await enableEditing(page);
+
+        expect(await page.locator(FLOW_ROOT + ' .we-colorYellow').allTextContents()).toEqual(['amber']);
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').count()).toBe(0);
+        expect(await computedColours(page, FLOW_ROOT + ' .we-colorYellow'))
+            .toEqual({ color: 'rgb(255, 255, 0)', background: 'rgba(0, 0, 0, 0)' });
+    });
+
+    test('identical foreground and highlight values are both represented and both rendered', async ({ page }) => {
+        await openDocument(page, JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{
+                id: 's1',
+                blocks: [{
+                    id: 'p1',
+                    type: 'paragraph',
+                    content: [{ text: 'same', marks: [{ type: 'color', value: '#ffff00' }, { type: 'highlight', value: '#ffff00' }] }],
+                }],
+            }],
+        }));
+        await enableEditing(page);
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expectMarks(blocks[0], ['color', 'highlight'], 'same');
+        expect(await computedColours(page, FLOW_ROOT + ' .we-colorYellow'))
+            .toEqual({ color: 'rgb(255, 255, 0)', background: 'rgb(255, 255, 0)' });
+    });
+
+    test('an unsupported foreground is reported as a limitation while the highlight still renders', async ({ page }) => {
+        // §6.3: a colour the renderer cannot display stays in the canonical document, uses the existing unmapped
+        // affordance, is never silently substituted, and never blocks the independently supported highlight.
+        await openDocument(page, JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{
+                id: 's1',
+                blocks: [{
+                    id: 'p1',
+                    type: 'paragraph',
+                    content: [{ text: 'partial', marks: [{ type: 'color', value: '#123456' }, { type: 'highlight', value: '#ffff00' }] }],
+                }],
+            }],
+        }));
+        await enableEditing(page);
+
+        const base = await computedColours(page, FLOW_ROOT);
+        const blocks = paragraphs(await exportedDocument(page));
+        expectMarks(blocks[0], ['color', 'highlight'], 'partial');
+        expect(JSON.stringify(markOf(blocks, 'color')), 'the unsupported colour is preserved canonically').toContain('123456');
+
+        expect(await page.locator(FLOW_ROOT + ' [data-we-color="unmapped"]').allTextContents()).toEqual(['partial']);
+        expect(await page.locator(FLOW_ROOT + ' .we-highlightYellow').allTextContents()).toEqual(['partial']);
+        expect(await computedColours(page, FLOW_ROOT + ' .we-highlightYellow'))
+            .toEqual({ color: base.color, background: 'rgb(255, 255, 0)' });
+    });
+
+    test('an unsupported highlight is reported as a limitation while the foreground still renders', async ({ page }) => {
+        await openDocument(page, JSON.stringify({
+            schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
+            sections: [{
+                id: 's1',
+                blocks: [{
+                    id: 'p1',
+                    type: 'paragraph',
+                    content: [{ text: 'partial', marks: [{ type: 'color', value: '#ff0000' }, { type: 'highlight', value: '#123456' }] }],
+                }],
+            }],
+        }));
+        await enableEditing(page);
+
+        const blocks = paragraphs(await exportedDocument(page));
+        expectMarks(blocks[0], ['color', 'highlight'], 'partial');
+        expect(JSON.stringify(markOf(blocks, 'highlight')), 'the unsupported highlight is preserved canonically').toContain('123456');
+
+        expect(await page.locator(FLOW_ROOT + ' [data-we-highlight="unmapped"]').allTextContents()).toEqual(['partial']);
+        expect(await page.locator(FLOW_ROOT + ' .we-accentRed').allTextContents()).toEqual(['partial']);
+        expect(await computedColours(page, FLOW_ROOT + ' .we-accentRed'))
+            .toEqual({ color: 'rgb(255, 0, 0)', background: 'rgba(0, 0, 0, 0)' });
+    });
+
     // ---------------------------------------------------------------------- 10.2 case 17
     test('a safe hyperlink is applied and removed without ever becoming navigable', async ({ page }) => {
         await openDocument(page, flowDocument());
@@ -1419,9 +1588,9 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         // F-P3-09 makes removal an explicit act for the three payload kinds: the observed state must not decide it, so a
         // range that already carries a value has to lose that value. The Playground reaches removal through its one
         // clear-formatting control, which now emits `clearMarks` for these kinds whatever the range holds.
-        // The three kinds are placed on three different runs because the pinned contract protects a run carrying a
-        // simultaneous `color` and `highlight` pair (`validation.markConflict`), so stacking them on one run is canonical
-        // refusal rather than something this milestone may arrange.
+        // The three kinds are placed on three different runs so the clear control is proved per run. Under Amendment A4
+        // (DJSON r0.4.1, adopted by WE-M1.4-A4) a `color` and `highlight` pair on one run is legal and is covered by its
+        // own case below; this case deliberately keeps the runs separate so each removal is attributable on its own.
         await openDocument(page, JSON.stringify({
             schema: 'djson', version: 2, minor: 0, layoutMode: 'flow', features: ['styles', 'sections'],
             sections: [{
@@ -1448,8 +1617,7 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
         expect(envelopeOf(await pressToolbar(page, COLOR_APPLY + '[data-argument="highlight"]'), 'format'))
             .toMatchObject({ ok: true, mark: 'highlight', action: 'setMarks', status: 'applied' });
 
-        // A highlight and a link may share a run - only the colour pair is protected - and this is the state the clear
-        // control has to remove in one act.
+        // A highlight and a link share one run here, which is the state the clear control has to remove in one act.
         await setLinkControl(page, 'https://example.com/first');
         await clickCaret(page, [0, 0, 0, 0], 1);
         await dragCaret(page, { path: [0, 0, 2, 0], offset: 0 }, { path: [0, 0, 2, 0], offset: 5 });

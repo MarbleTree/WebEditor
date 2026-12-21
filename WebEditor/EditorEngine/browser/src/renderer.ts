@@ -345,6 +345,10 @@ export const RENDERER_STYLESHEET = [
     '.we-ink{color:#000000}.we-paper{color:#ffffff}.we-accentRed{color:#ff0000}',
     '.we-accentBlue{color:#0000ff}.we-accentGreen{color:#008000}.we-accentGrey{color:#808080}',
     '.we-accentPurple{color:#800080}.we-accentOrange{color:#ff8c00}.we-accentTeal{color:#008080}',
+    // WE-M1.4-A4 (Amendment A4): `color` and `highlight` are independent canonical marks, so a yellow foreground needs
+    // a foreground token of its own. Before A4 the colour table pointed `ffff00` at `we-highlightYellow`, which painted
+    // yellow text with a yellow background. `we-highlightYellow` stays exactly as it was for background highlighting.
+    '.we-colorYellow{color:#ffff00}',
     // P.3 §6.3: a highlight is a canonical mark with its own colour value, so each supported value needs a background of
     // its own. Before P.3 only `we-highlightYellow` existed and the renderer applied it for every highlight colour,
     // which stored a colour it never displayed.

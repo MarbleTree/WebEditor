@@ -1426,10 +1426,6 @@ function validateMarkSet(context: ValidationContext, marks: MarkModel[], path: s
             context.add(CODE.markConflict, SEVERITY_ERROR, 'subscript and superscript cannot both apply to one run.', path);
         }
 
-        if (seen.has('color') && seen.has('highlight')) {
-            context.add(CODE.markConflict, SEVERITY_WARNING, 'color and highlight both set a colour; the renderer decides which wins.', path);
-        }
-
         markPayload(context, mark, markPath);
     }
 }

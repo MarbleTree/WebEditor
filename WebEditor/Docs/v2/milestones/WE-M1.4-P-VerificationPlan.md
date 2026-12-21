@@ -1920,3 +1920,62 @@ exist so that the product owner's trace can settle the first question.
 
 
 **Linux CI at the R2 head.** Both commits were pushed in one push (`25bd740..2a48067`), so a single run covers the implementation head `5d5d5f86f21157483d1022efc9a1955d9071619f` and the documentation head: run **159 (`50584466322`)** at `2a480679f867f3727aa2c95278a21e4748909cdc` is **green on both jobs** — engine `156084576748` and host `156084996341`, both `ubuntu-24.04`, attempt 1, started `2026-12-20T05:09:56Z`, host completed `05:19:55Z`. The engine job reports **`Tests 2846 passed`** across **`Test Files 113 passed`**, the **4** engine browser smoke tests and the **9** live Blazor interop tests, and logs the served engine asset as **389 556 bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d` — identical to the bundle built this run**. Host step 12 ".NET tests (xUnit, bUnit, Blazor JS interop)" reports **`Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130`**, step 14 "Playground browser integration tests" reports **`214 passed (6.5m)`** after printing the served identity of the browser layer (**231 198 chars** `a11c75e7c7706ae4d5dcb39e89f74562092230e2d828f5e848acc1cf01b388a3`) and the Playground runtime (**52 766 chars** `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7`) as identical to the artifacts on disk, and step 15 "Default-production isolation (WE-M1.4-P.1, WP1, Q-P04, TD-67)" **succeeds rather than being skipped**, with the five development paths **HTTP 404**, the engine asset **HTTP 200** and `the engine asset is published unchanged: 389556 bytes sha256 ab2cf4e5…`. Against inherited run **158 (`50540309300`)** at `25bd7409ba93c9f20096cba977fcf5edef5d5b13` — green at **2 842** unit tests and **208** Playground cases — this is **+4 unit cases and +6 browser cases with no inherited case removed**, and the same engine identity on both runs. **CI exercises no operating-system IME and no Firefox suite**, so it advances neither acceptance gate; the 6 CDP composition cases are Chromium-only and CI runs Chromium.
+
+---
+
+## 24. WE-M1.4-A4 DJSON formatting interoperability adoption evidence (2026-12-21)
+
+**What this section covers.** The WebEditor adoption of the accepted DocumentPlatform **Amendment A4** (DJSON specification revision **r0.4.1**), which declares the canonical `color` and `highlight` marks independent so that one text run may carry both at once. The scope is the amended contract end to end: the pinned fixture corpus, the canonical validator, the protection predicate, the mark and text/structural transaction surface, the browser rendering layer, and the served Playground page. No new verification method is introduced — every measure below is one the P-series already runs.
+
+### 24.1 Canonical contract verification
+
+| Check | Result |
+|---|---|
+| Fixture provenance | `EditorEngine/fixtures/upstream/` re-pinned to DocumentPlatform implementation revision `c7fbb991b8acfafd642e355a09ce659c658a4041`; **61** pinned files (60 fixtures + `manifest.json`), each verified against its authoritative Git blob content and digest; the manifest's own blob is `9a82a76721a9c70e85313dc56dc2a483eb97182a` |
+| Corpus size | **60** fixtures — **23** `accept-*`, **37** `refuse-*` (inherited 53 / 19 / 34, with all 53 inherited fixtures and their expectations byte-unchanged) |
+| Corpus conformance | `tests/fixtures-conformance.test.ts` runs all 60 against the pinned validator and asserts each fixture's recorded `accepted`, `classification`, `codes` and `schemaValid` |
+| Colour pair accepted alone and together | `accept-mark-color-highlight-both` — one run carrying both marks in object form, `accepted: true`, `codes: []`, `schemaValid: true` |
+| Per-run scope | `accept-mark-color-highlight-partial-selection` — one run with both, the neighbour with `color` only |
+| Unrelated marks and metadata | `accept-mark-color-highlight-with-unrelated-marks` — the pair plus `bold`, `link`, `styleId` and non-empty `x`/`unknown` carriers |
+| Round-trip | `accept-mark-color-highlight-roundtrip` — the writer emits both marks, a second read yields an identical model hash |
+| Duplicate marks still refused | `refuse-mark-duplicate-color` → `validation.markDuplicate`, `schemaValid: true` |
+| Subscript/superscript still refused **with the pair present** | `refuse-mark-color-highlight-plus-sub-sup` → `validation.markConflict` only |
+| Invalid highlight payload still refused | `refuse-mark-highlight-payload-invalid` → `validation.colorInvalid` **and** `schemaValid: false` — the fixture's own expectation, adopted verbatim rather than the CP0 proposal's earlier `validation.markPayloadInvalid` wording |
+| Wire format unchanged | `schema: "djson"`, `version: 2`, the `m1-flow` profile, the JSON schema shape and contents, and the schema identifier `urn:djson:schema:v2:r0.4:profile:m1-flow` are unchanged; the fixture manifest header stays `"spec": "djson-r0.4"` because it names the **schema**, not the prose revision **r0.4.1** |
+
+### 24.2 Engine verification of the formatting matrix
+
+`tests/m14-a4-formatting-matrix.test.ts` (**30** cases) covers the directive's §7.2 matrix at the canonical layer: canonical-contract independence including the four negative controls; applying, replacing and clearing either property while the other is preserved; partial and mixed-format selection run boundaries; compatible-run merging under the existing equivalence rule and distinctness when either value differs; palette-external values preserved rather than substituted; protection and atomicity for opaque, unknown, extension and revision-family content unchanged; and canonical readback with byte-stable round-trip. Text and structural participation — insertion, deletion, selection replacement, partial-run formatting, run splitting, compatible merging, paragraph split and merge — is asserted over combined-mark runs in the same file and in the migrated `m14-4-*` suites.
+
+### 24.3 Browser verification
+
+| Case group | Assertion |
+|---|---|
+| Both marks on one run | the projected element carries the foreground class **and** the highlight class, and the **computed `color` and `backgroundColor` are each compared to their own exact expected value** — `rgb(255, 0, 0)` and `rgb(255, 255, 0)` — never merely to each other |
+| Yellow foreground correction | an imported `color: ffff00` run renders `rgb(255, 255, 0)` as **text colour** with a background equal to the measured unmarked baseline, and carries no `.we-highlightYellow` wrapper |
+| Identical foreground and highlight values | both canonical marks present, both computed properties equal to the same authored value |
+| Unsupported foreground, supported highlight | the highlight renders at its exact value while the foreground element carries `we-mark-deferred` with `data-we-color="unmapped"` |
+| Supported foreground, unsupported highlight | the mirror case, with `data-we-highlight="unmapped"` |
+| Removal independence | clearing one property leaves the other's computed value and canonical mark unchanged |
+
+No arbitrary authored CSS is emitted: unsupported values keep the existing deferred mechanism and its `data-we-*` affordance.
+
+### 24.4 Measures at the A4 head
+
+| Measure | Value |
+|---|---|
+| Strict type check | exit **0** |
+| TypeScript unit tests | **2 882** in **114** files (**+36** net: **30** in the new matrix file, the remainder across the migrated suites and the accepted-fixture loop, which now iterates **23** rather than **19** fixtures) |
+| .NET tests | **130** passed (`dotnet test WebEditor.slnx -p:WebEditorDevTooling=true`) |
+| Pinned DJSON fixtures | **60** verified against the re-pinned provenance, **23** accept / **37** refuse |
+| Engine browser tests | **4** passed |
+| Live Blazor integration tests | **9** passed |
+| Chromium Playground suite | **219 passed, 0 failed** (**+5** cases over the inherited 214), served-artifact identity proved for all three assets |
+| Firefox full suite attempt | **213 run: 202 passed / 11 failed / 6 skipped** — the 11 are the **inherited** `editing.spec.ts` failures reproduced by title (§§21.4/22.3/23.3, E-R1-03); **all 5 new A4 cases pass on Firefox**; the 6 CDP composition cases report skipped |
+| Canonical engine | **389 325** bytes `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` (was 389 556 bytes `ab2cf4e5…`; the bundle necessarily changes because the canonical validator and the protection predicate changed) |
+| Shared browser editing layer | **231 227** bytes `431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514` (was 231 198 bytes `a11c75e7…`); Playground runtime **52 840** bytes `03e56ec5a3dc6ceef6c2756d733e7fe79d66bbf7b4d41cf5b2a4ab76c78d1da7` **unchanged** |
+| Default-production isolation | executed and green, with the pinned accepted-engine identity re-recorded at the A4 revision and the three development assets absent from the publication |
+
+**Inherited browser limitation, reported separately.** The 11 Firefox `editing.spec.ts` failures are the same set recorded at §§21.4, 22.3 and 23.3 and in `WE-FUNCTIONAL-PARITY.md`; none is an A4 case, and the A4 cases are green on Firefox. The full Firefox Playground suite remains **not green** and is not part of CI.
+
+**What this section does not close.** Product-owner functional verification that foreground colour and highlight can be applied independently to one selection remains a separate pending gate, and coordinated Amendment A4 acceptance across both repositories remains reserved for Project Lead review.

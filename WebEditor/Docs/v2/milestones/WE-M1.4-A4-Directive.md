@@ -1,0 +1,302 @@
+# WE-M1.4-A4 — DJSON Formatting Interoperability Adoption
+
+**Revision:** 1.0  
+**Authority:** PL / Architecture  
+**Authorization:** Full implementation within the defined scope  
+**Status:** Authorized
+
+---
+
+## 1. Background
+
+DJSON Formatting Interoperability CP0 was architecturally accepted with mandatory implementation amendments **F-FI-01** through **F-FI-07**.
+
+DocumentPlatform has completed **Amendment A4**, **A4-R1** and the A4-R1 closure patch. The complete DocumentPlatform delivery is architecturally accepted and Linux CI verified.
+
+WebEditor is now authorized to adopt the amended canonical contract.
+
+---
+
+## 2. Authoritative baselines
+
+### DocumentPlatform
+
+- Repository: `MarbleTree/DocumentPlatform`
+- Accepted implementation revision: `c7fbb991b8acfafd642e355a09ce659c658a4041`
+- Final acceptance revision: `84af3e69af3a066ec1e4167cb1eb2c6bbe3bf2ee`
+- Verified CI run: `50744462184`
+- Specification revision: **r0.4.1**
+- Canonical fixture count: **60**
+- Accepted fixtures: **23**
+- Refused fixtures: **37**
+
+### WebEditor
+
+- Repository: `MarbleTree/WebEditor`
+- CP0 baseline: `c0fcab2c1636cfd03ed5e258a1f5e52f44036452`
+
+### Authoritative documents
+
+Read before implementation:
+
+DocumentPlatform:
+
+- `Docs/DJSON_v2_A4_WebEditor_Handoff.md`
+- `Docs/DJSON_v2_r0.4_Mark_Independence_Amendment.md`
+- `Docs/Document_JSON_Specification_v2_r0.4.1.md`
+- `Docs/DJSON_v2_A4_Completion_Report.md`
+
+WebEditor:
+
+- `Docs/v2/WE-M1.4-DJSON-Formatting-Interoperability-CP0.md`
+- `Docs/v2/ENGINE_API.md`
+- `Docs/v2/milestones/WE-M1.4-TransactionContract.md`
+- `Docs/v2/milestones/WE-M1.4-P-InteractionContract.md`
+- `Docs/v2/milestones/WE-M1.4-P-VerificationPlan.md`
+
+The accepted DocumentPlatform handoff **supersedes the original CP0 proposal** wherever implementation details differ.
+
+---
+
+## 3. Objective
+
+Enable simultaneous foreground colour and background highlight on the same canonical text run.
+
+These properties must be independent for:
+
+- Application.
+- Replacement.
+- Removal.
+- Rendering.
+- Text and structural editing.
+- Canonical serialization.
+- Save and reload.
+
+---
+
+## 4. WP1 — Authoritative contract adoption
+
+### 4.1 Specification
+
+Adopt DJSON **r0.4.1** and Amendment **A4**. Preserve the historical r0.4 specification.
+
+The following remain unchanged:
+
+- `schema: "djson"`
+- `version: 2`
+- the M1 flow profile
+- Schema identifier `urn:djson:schema:v2:r0.4:profile:m1-flow`
+- JSON schema shape and contents.
+
+Do not introduce a new wire-format version.
+
+### 4.2 Fixture provenance
+
+Re-pin `EditorEngine/fixtures/upstream/` to the accepted DocumentPlatform implementation revision.
+
+Expected authoritative manifest Git blob: `9a82a76721a9c70e85313dc56dc2a483eb97182a`.
+
+Import all **60** canonical fixtures and the manifest, producing **61** pinned files. Verify every upstream file against its authoritative Git blob content and digest.
+
+The **53** inherited fixtures and their expectations remain unchanged. Do not independently modify fixture contents or expected outcomes.
+
+Distinguish the normative specification revision **r0.4.1** from the fixture manifest's unchanged schema designation **djson-r0.4**.
+
+### 4.3 Validator synchronization
+
+In `EditorEngine/src/validation/validator.ts`, remove **only** the warning emitted for simultaneous `color` and `highlight` marks.
+
+Re-pinning fixtures is not sufficient to synchronize the validator. The semantic source change must be implemented and verified explicitly.
+
+Preserve:
+
+- Subscript/superscript conflict errors.
+- Duplicate mark detection.
+- Mark payload validation.
+- Unknown mark preservation.
+- Extension-name validation.
+- All unrelated diagnostics.
+
+The new upstream fixture `refuse-mark-highlight-payload-invalid` expects `validation.colorInvalid` and `schemaValid: false`. Adopt the actual fixture expectation, not the earlier CP0 proposal wording.
+
+---
+
+## 5. WP2 — Canonical transaction interoperability
+
+### 5.1 Protection predicate
+
+Update `EditorEngine/src/transactions/protection.ts`. Remove **only** the colour/highlight conflict clause from `markSetSemanticallySafe()`.
+
+Preserve existing protection for opaque content, unknown marks, unknown and extension carriers, extension marks, revision-family content and all other protected content.
+
+This amendment does not authorize modifying previously protected runs.
+
+### 5.2 Mark transaction semantics
+
+Review `EditorEngine/src/transactions/markMutation.ts` and its dependent transaction paths.
+
+Required behaviour:
+
+- Applying colour preserves existing highlight.
+- Applying highlight preserves existing colour.
+- Replacing colour preserves highlight.
+- Replacing highlight preserves colour.
+- Clearing colour leaves highlight unchanged.
+- Clearing highlight leaves colour unchanged.
+- Clear Formatting retains its existing authorized removal scope.
+
+Correct obsolete source comments and documentation that describe the colour pair as prohibited.
+
+Preserve diagnostic inheritance, transaction atomicity, resource accounting, position mapping and selection ownership.
+
+### 5.3 Text and structural editing
+
+Verify combined-mark runs can participate normally in text insertion, text deletion, selection replacement, partial-run formatting, run splitting, compatible run merging, and paragraph splitting and merging.
+
+Preserve the existing formatting-inheritance rules.
+
+No new pending-mark, undo/redo or clipboard capability is authorized.
+
+---
+
+## 6. WP3 — Browser rendering and formatting interaction
+
+### 6.1 Independent rendering
+
+A run containing both marks must simultaneously render foreground colour and background highlight. Neither mark may overwrite, suppress or substitute the other.
+
+### 6.2 Yellow foreground correction
+
+Correct `EditorEngine/browser/src/coverage.ts` and `renderer.ts`. The existing foreground token mapping incorrectly associates `ffff00` with `we-highlightYellow`.
+
+Create an independent foreground token `we-colorYellow { color: #ffff00 }`. Preserve `we-highlightYellow` for background highlighting. Verify imported DJSON containing yellow foreground colour, even though this value is not exposed in the foreground toolbar palette.
+
+### 6.3 Palette policy
+
+Keep the existing foreground and highlight palettes unchanged. Do not restrict canonical validation to the WebEditor authoring palettes.
+
+Unsupported renderer colour representations must remain preserved in canonical DJSON, use the existing deferred or unmapped rendering mechanism, report the presentation limitation explicitly, never silently substitute another colour, and never prevent the independently supported foreground or highlight property from rendering.
+
+Do not introduce arbitrary authored CSS.
+
+### 6.4 Formatting interaction
+
+Use the existing production-capable shared browser formatting implementation. Do not introduce Playground-only formatting logic. Preserve command-target capture, selection validation, focus ownership and transaction dispatch.
+
+---
+
+## 7. WP4 — Verification
+
+### 7.1 Canonical validation
+
+Verify all **60** upstream fixtures. Demonstrate that colour alone is accepted, highlight alone is accepted, both marks together are accepted with zero diagnostics, duplicate marks remain refused, the subscript/superscript conflict remains refused even when both colour marks are present, and invalid highlight values remain refused.
+
+### 7.2 Formatting verification matrix
+
+| Case | Expected result |
+|---|---|
+| Apply red, then yellow highlight | Red text on yellow background |
+| Apply highlight, then foreground colour | Both marks present |
+| Replace red with blue | Highlight unchanged |
+| Replace yellow highlight with green | Foreground unchanged |
+| Remove foreground colour | Highlight unchanged |
+| Remove highlight | Foreground unchanged |
+| Apply to partial selection | Correct run boundaries |
+| Apply to mixed-format selection | Correct independent per-run results |
+| Merge adjacent runs with identical marks | Compatible runs merge under existing rules |
+| Merge runs with different foreground or highlight values | Distinct formatting preserved |
+| Imported yellow foreground | Actual yellow text, not yellow background |
+| Identical foreground and highlight values | Both properties represented |
+| Unsupported foreground with supported highlight | Highlight renders; foreground limitation reported |
+| Supported foreground with unsupported highlight | Foreground renders; highlight limitation reported |
+| Protected content | Existing refusal behaviour preserved |
+| Save and reload | Both canonical marks preserved |
+| Export to DocumentPlatform | Accepted against upstream A4 contract |
+
+Browser assertions must compare **exact** expected computed foreground and background values independently. Merely asserting that the two values differ is insufficient.
+
+### 7.3 Regression test migration
+
+Identify existing tests that enforce the superseded colour/highlight warning or protection restriction. Replace obsolete refusal expectations with positive A4 behaviour tests where appropriate. Record each intentional test expectation change and its authority. Do not remove unrelated safety assertions from those tests.
+
+### 7.4 Inherited verification baseline
+
+Preserve the accepted regression scope:
+
+- **2 846** TypeScript unit tests across **113** files.
+- **130** .NET tests.
+- **4** engine browser tests.
+- **9** live Blazor integration tests.
+- **214** Chromium Playground tests.
+- All inherited canonical fixtures, expanded from **53** to **60**.
+
+Reproduce the appropriate Chromium and Firefox verification coverage. Report inherited browser limitations separately from new failures. Re-run default-production isolation and served-artifact identity verification.
+
+---
+
+## 8. WP5 — Governance and documentation
+
+Record the formal CP0 architectural acceptance and its mandatory amendments, the adoption of the accepted DocumentPlatform Amendment A4 revision, updated canonical fixture provenance, revised validation and transaction semantics, updated rendering coverage, and revised functional parity and technical debt dispositions.
+
+Reconcile affected documentation, including `ROADMAP.md`, `migration-log-v2.md`, `ENGINE_API.md`, `WE-FUNCTIONAL-PARITY.md`, `WE-TECHNICAL-DEBT.md`, the TransactionContract, InteractionContract and VerificationPlan, and relevant ADRs.
+
+Historical acceptance records remain intact, with supersession annotations where necessary.
+
+Do not claim the coordinated Amendment A4 acceptance until PL review.
+
+---
+
+## 9. IME deferral reconciliation
+
+Carry forward **TD-72**. Correct the historical wording to state:
+
+> Product-owner native Korean IME verification was attempted and failed. Native IME reliability remains deferred by product-owner decision.
+
+Preserve existing R1 and R2 corrections. Preserve R3 diagnostic evidence and prototypes in an isolated archival branch or other committed archive outside the production build. Do not resume IME development or change the composition architecture.
+
+---
+
+## 10. Explicit exclusions
+
+The following are not authorized:
+
+- DocumentPlatform implementation changes.
+- Additional DJSON specification amendments.
+- New JSON schema or wire-format changes.
+- Expanded colour palettes or custom colour pickers.
+- Arbitrary CSS support.
+- Native IME corrections.
+- Keyboard navigation changes.
+- Undo/redo.
+- Pending marks.
+- Rich clipboard.
+- Production v1 editor changes.
+- WE-M1.4-P.4.3.
+- WE-M1.5 or subsequent milestones.
+
+---
+
+## 11. Required deliverables
+
+1. WE-M1.4-A4 implementation directive of record.
+2. Updated upstream specification and fixture provenance.
+3. Canonical validator and transaction implementation.
+4. Browser rendering correction.
+5. Regression test inventory and results.
+6. Canonical readback and round-trip evidence.
+7. Documentation reconciliation.
+8. `WE-M1.4-A4-Completion.md`.
+9. Committed and pushed implementation.
+10. Successful Linux CI evidence.
+
+---
+
+## 12. Acceptance gate
+
+Implementation completion requires all authorized work packages and verification requirements to be satisfied.
+
+Product-owner functional verification must demonstrate that foreground colour and highlight can be applied independently to the same text selection in WebEditor.
+
+Architectural acceptance and coordinated Amendment A4 closure remain reserved for PL review.
+
+Do not advance to WE-M1.4-P.4.3 until formal acceptance is issued.

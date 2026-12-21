@@ -27,9 +27,12 @@ const HOST_PORT = Number(process.env.PRODUCTION_ISOLATION_PORT ?? 5291);
 const HOST_URL = `http://localhost:${HOST_PORT}`;
 const HOST_WAIT_MS = Number(process.env.PRODUCTION_ISOLATION_WAIT_MS ?? 300_000);
 
-// The accepted WE-M1.4 engine artifact identity (WE-M1.4-P.1 directive section 6).
-const ENGINE_BYTES = 389_556;
-const ENGINE_SHA256 = 'ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d';
+// The accepted WE-M1.4 engine artifact identity (WE-M1.4-P.1 directive section 6), re-recorded at the WE-M1.4-A4
+// engine revision: Amendment A4 changes the canonical validator and the protection predicate, so the bundle the
+// gate pins necessarily changes. The superseded identity was 389 556 bytes
+// `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
+const ENGINE_BYTES = 389_325;
+const ENGINE_SHA256 = 'fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69';
 
 // Development-only assets that a default publication must not contain.
 const EXCLUDED_ASSETS = [

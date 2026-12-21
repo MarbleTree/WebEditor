@@ -94,12 +94,13 @@
 //
 //   Protected occurrences: a text run the accepted CP0 predicates protect - one carrying an extension carrier
 //   or unknown payload bag in its own `x`/`unknown` fields, one carrying a mark with its own carrier or
-//   payload bag, one carrying an unknown or extension mark type, or one carrying a simultaneous `color`
-//   and `highlight` pair - may only be kept whole and untouched. A command that would change such a run's
-//   mark set refuses with `transaction.resultInvalid`; a command that provably changes nothing on it keeps
-//   the run verbatim, so protected occurrences survive untouched rather than being refused wholesale. WE-M1.4.4-R1
-//   (F03) adds the revision-family kinds to the mark command's own protection predicate; the accepted predicate
-//   stays as the text and structural commands established it.
+//   payload bag, or one carrying an unknown or extension mark type - may only be kept whole and untouched.
+//   A command that would change such a run's mark set refuses with `transaction.resultInvalid`; a command that
+//   provably changes nothing on it keeps the run verbatim, so protected occurrences survive untouched rather
+//   than being refused wholesale. WE-M1.4.4-R1 (F03) adds the revision-family kinds to the mark command's own
+//   protection predicate; the accepted predicate stays as the text and structural commands established it. A
+//   run carrying both a `color` and a `highlight` mark is no longer in that set: Amendment A4 (DJSON r0.4.1)
+//   declares the two marks independent, so the pair is neither warning-bearing nor protected.
 //
 //   Zero-length text runs: the accepted reader tolerates them and reports `validation.textEmpty` for each.
 //   A half-open interval never selects one, so it stays in the result verbatim, never takes part in a merge
@@ -454,11 +455,12 @@ function applyMarkOperation(marks: MarkModel[], requests: MarkRequest[], built: 
 
 /**
  * Why the mark set the command would leave on a run introduces a canonical error or a new warning, or ''
- * when it introduces neither. The accepted predicate already refuses an unknown or extension mark type, a
- * mark carrying its own payload and a simultaneous `color`/`highlight` pair - the last of which is the only
- * warning the pinned mark-set rules can raise for an otherwise clean set - and the pinned `markConflict`
- * error for `subscript` together with `superscript` is the additional case checked here. A duplicate type
- * cannot arise: both operations address a kind at most once.
+ * when it introduces neither. The accepted predicate refuses an unknown or extension mark type and a mark
+ * carrying its own payload - the warnings the pinned mark-set rules can raise for an otherwise clean set - and
+ * the pinned `markConflict` error for `subscript` together with `superscript` is the additional case checked
+ * here. A duplicate type cannot arise: both operations address a kind at most once. Amendment A4 (DJSON r0.4.1)
+ * removed the third former case, the simultaneous `color`/`highlight` pair, from the validator's warning set,
+ * so a set carrying both colour marks is now accepted with no finding and this predicate answers '' for it.
  */
 function resultingSetFault(marks: MarkModel[]): string {
     if (!markSetSemanticallySafe(marks)) {
@@ -1216,10 +1218,11 @@ function executeMarkMutation(workingModel: DocumentModel, origin: SnapshotSurfac
     // The mark half of the argument is WE-M1.4.3-CP0 (C02) plus the plan above. `validation.markUnknown` and
     // `validation.extensionNameInvalid` are raised per occurrence for an unknown or extension mark type, and a
     // run carrying one is protected, so it is never reconstructed, never sliced and never merged: its warning
-    // stays exactly once. `validation.markConflict` for a simultaneous `color`/`highlight` pair is likewise
-    // warning-bearing and likewise protected, and `resultingSetFault` refuses a command that would create such
-    // a pair on an unprotected run. `validation.markDuplicate`, `validation.markPayloadInvalid`, `validation.colorInvalid`,
-    // `validation.linkSchemeInvalid`, `validation.danglingReference` and `validation.styleKindMismatch` are
+    // stays exactly once. `validation.markConflict` is now raised only for `subscript` together with `superscript`
+    // (Amendment A4 retired the `color`/`highlight` warning), and `resultingSetFault` refuses a command that
+    // would create that conflicting pair, so no command can manufacture the error either. `validation.markDuplicate`,
+    // `validation.markPayloadInvalid`, `validation.colorInvalid`, `validation.linkSchemeInvalid`, `validation.danglingReference`
+    // and `validation.styleKindMismatch` are
     // errors the plan already refused through the pinned validator's own payload tables. Every mark set this
     // code does build is one the accepted validator reports no finding for. The accepted snapshot construction
     // path then refuses whenever the finding count exceeds the inherited `maxDiagnostics` allowance, because

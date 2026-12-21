@@ -1110,6 +1110,20 @@ predicate and the formatting refusal all remain in force, and no milestone is al
 Amendment A4 is recorded. This section authorizes no change to the canonical specification, the mark schema, the palette or
 the engine, and the proposal itself authorizes investigation and planning only.
 
+**Adoption (2026-12-21, WE-M1.4-A4).** DocumentPlatform approved Amendment A4 and delivered it as specification revision
+**r0.4.1** with the shared fixtures, so the condition this section describes no longer holds in WebEditor. The pair is now
+an ordinary mark set: the pinned validator emits no finding for it, `markSetSemanticallySafe()` no longer treats a run
+carrying it as warning-bearing, and `resultingSetFault()` accepts a command that creates it. The wire format is unchanged —
+`schema: "djson"`, `version: 2`, the `m1-flow` profile, the JSON schema shape and the schema identifier
+`urn:djson:schema:v2:r0.4:profile:m1-flow` are all exactly as they were, and no new schema or wire-format version was
+introduced. Duplicate marks, the subscript/superscript error, mark payload validation, unknown-mark and extension-name
+warnings, and protection for opaque, unknown, extension and revision-family content are unchanged, as is the rule that a
+successful mutation must not introduce a new canonical diagnostic — it simply has no new diagnostic to avoid here. The
+paragraphs above are preserved as the record of what P.3 established and of what the CP0 proposal authorized at the time.
+The amended contract, its fixture provenance and its evidence are recorded in `WE-M1.4-A4-Directive.md` and
+`WE-M1.4-A4-Completion.md`; **coordinated Amendment A4 acceptance across both repositories remains reserved for Project
+Lead review.**
+
 ## 25. WE-M1.4-P.3 ownership lifecycle closure (2026-12-14)
 
 The ownership lifecycle closure directive accepts every §24 correction and asks two further properties to be stated normatively:

@@ -938,8 +938,8 @@ function executeTextMutation(workingModel: DocumentModel, origin: SnapshotSurfac
     // always `type: 'text'` with null `x` and `unknown` carriers and marks copied from an existing run -
     // so `inlineTypeUnknown`, `extensionUnknown`, `extensionNameInvalid` and `imageAltMissing` cannot
     // grow. WE-M1.4.3-CP0 (C02) closes the mark half of that argument: a run whose mark set is not
-    // semantically safe to copy or partition (an unknown or extension mark type, a simultaneous
-    // color/highlight pair, or a mark carrying its own payload) is protected, so it is never sliced,
+    // semantically safe to copy or partition (an unknown or extension mark type, or a mark carrying its
+    // own payload) is protected, so it is never sliced,
     // merged, removed, or used as an inheritance source, and the warning it carries stays exactly once
     // in the result. Every mark set this code does copy is one the validator reports no warning for.
     // The accepted snapshot construction path then refuses whenever the finding count exceeds the

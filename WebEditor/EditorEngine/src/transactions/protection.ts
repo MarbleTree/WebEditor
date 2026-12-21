@@ -12,8 +12,9 @@
 //     copying, slicing or merging opaque metadata would duplicate a payload whose partitioning semantics the
 //     pinned contract does not define;
 //   - its mark set cannot be proved safe to copy or partition, because the pinned validator raises a warning
-//     from the mark set itself for an unknown type, an extension name or a simultaneous `color`/`highlight`
-//     pair, and duplicating that condition on a fresh run would introduce a canonical violation;
+//     from the mark set itself for an unknown type or an extension name, and duplicating that condition on a
+//     fresh run would introduce a canonical violation (Amendment A4 removed the third former condition, the
+//     simultaneous `color`/`highlight` pair, from the validator's warning set);
 //   - one of its marks is a revision-family kind, whose meaning is contextual to the text around it.
 //
 // The third condition is the reconciliation. It used to belong to mark mutation alone, which left the text and
@@ -93,22 +94,26 @@ function carriersPresentAsRecord(record: unknown): boolean {
  * a partitioned occurrence, without changing what the accepted validator reports for the document?
  * Absence of an opaque payload is not enough, because the pinned validator raises warnings from the
  * mark set itself: an unknown mark type is reported as `validation.markUnknown` for every occurrence
- * that carries it, a malformed extension mark name as `validation.extensionNameInvalid`, and a set
- * holding both `color` and `highlight` as `validation.markConflict`. Copying such a set onto a new run
- * duplicates the warning-bearing condition, so the set is only safe to carry over when every mark type
- * is in the validator's known vocabulary, no mark carries its own payload, and no conflicting pair is
- * present. Extension marks are refused either way: a malformed name is warning-bearing outright, and a
- * well-formed `ext:<vendor>.<name>` has no canonical semantics at all, so nothing proves a copy safe.
+ * that carries it, and a malformed extension mark name as `validation.extensionNameInvalid`. Copying such
+ * a set onto a new run duplicates the warning-bearing condition, so the set is only safe to carry over when
+ * every mark type is in the validator's known vocabulary and no mark carries its own payload. Extension
+ * marks are refused either way: a malformed name is warning-bearing outright, and a well-formed
+ * `ext:<vendor>.<name>` has no canonical semantics at all, so nothing proves a copy safe.
  * Conservative refusal is the authorized policy, and the predicate is exported so structural and mark
  * primitives reuse this decision instead of restating it.
+ *
+ * Amendment A4 (DJSON r0.4.1) narrows what counts as a conflicting pair. A set holding both `color` and
+ * `highlight` used to be reported by the validator as `validation.markConflict` at severity `warning`, which
+ * made the pair warning-bearing and therefore protected here. The amendment declares the two marks independent
+ * - a run's text colour and the marker colour behind it are different properties - and removes that diagnostic,
+ * so a set carrying both is no longer warning-bearing and is no longer protected. The subscript/superscript
+ * conflict is an `error`, not a warning, and is refused where the mark command builds the set (`resultingSetFault`)
+ * rather than here, so this predicate's shape is unchanged by it.
  */
 export function markSetSemanticallySafe(marks: MarkModel[]): boolean {
     if (markCarriersOpaque(marks)) {
         return false;
     }
-
-    let hasColor = false;
-    let hasHighlight = false;
 
     for (const mark of marks) {
         const type = mark.type;
@@ -116,17 +121,9 @@ export function markSetSemanticallySafe(marks: MarkModel[]): boolean {
         if (isExtensionName(type) || KNOWN_MARK_TYPES.indexOf(type) < 0) {
             return false;
         }
-
-        if (type === 'color') {
-            hasColor = true;
-        }
-
-        if (type === 'highlight') {
-            hasHighlight = true;
-        }
     }
 
-    return !hasColor || !hasHighlight;
+    return true;
 }
 
 /**

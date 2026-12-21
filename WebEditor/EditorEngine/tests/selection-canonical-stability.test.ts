@@ -100,7 +100,9 @@ describe('canonical serialization survives the whole logical layer', () => {
 });
 
 describe('the accepted fixture count is the pinned one', () => {
-    test('nineteen accepted fixtures are present', () => {
-        expect(ACCEPTED.length).toBe(19);
+    // Amendment A4 adds four accepted color/highlight fixtures to the corpus, taking the accepted count from 19 to
+    // 23. The authority is the re-pinned upstream manifest at the accepted DocumentPlatform revision.
+    test('twenty-three accepted fixtures are present', () => {
+        expect(ACCEPTED.length).toBe(23);
     });
 });

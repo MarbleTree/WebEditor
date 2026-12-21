@@ -33,7 +33,8 @@ const unknownMarkSource = wrap('{"id":"p1","type":"paragraph","content":[{"text"
 const extMarkSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"ext:acme.bold"}]}]},' + tail, '');
 // A malformed extension mark name, which the accepted validator reports as a warning.
 const badExtSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"ext:acme"}]}]},' + tail, '');
-// A simultaneous color and highlight pair: a warning the mark set itself carries.
+// Under Amendment A4 (DJSON r0.4.1) a simultaneous color and highlight pair carries no diagnostic at all, so it is
+// an ordinary unprotected mark set rather than a warning-bearing one. It is kept here as the positive control.
 const colorPairSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#00FF00"}]}]},' + tail, '');
 // A protected run and an ordinary run in one container, so a command can be proved to touch only one of them.
 const mixedSource = wrap('{"id":"p1","type":"paragraph","content":[{"text":"abcdef","customField":7},{"text":"ghij"}]},' + tail, '');
@@ -245,21 +246,40 @@ describe('unknown and extension mark payloads are protected', () => {
     });
 });
 
-describe('a mark set the pinned contract reports as a warning is protected rather than repaired', () => {
-    test('setting a mark over a simultaneous color and highlight pair refuses', () => {
-        const result = applyTransaction(colorPair, [setMarks(addressIn(colorPair, 'p1'), 0, 6, [{ type: 'bold' }])], null);
-
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
-        expect(nothingPublished(result)).toBe(true);
+// WE-M1.4-A4 adopts DocumentPlatform Amendment A4 (DJSON r0.4.1), which removes the color/highlight conflict warning
+// from the canonical contract. The pair therefore stops being protected, and the two marks are independent: applying,
+// replacing or clearing one leaves the other untouched. These expectations replace the refusals the superseded r0.4
+// contract required; the authority for the change is the accepted amendment, and the surrounding protection tests for
+// opaque carriers, unknown marks, extension marks and revision-family content are deliberately left asserting refusal.
+describe('a simultaneous color and highlight pair is an ordinary mark set under Amendment A4', () => {
+    test('the pair carries no diagnostic, which is why it is no longer protected', () => {
+        expect(warningCodes(colorPair)).toStrictEqual([]);
     });
 
-    test('clearing one half of the pair is refused too, because the run is protected outright', () => {
+    test('setting a mark over the pair applies and keeps both colour marks', () => {
+        const result = applyTransaction(colorPair, [setMarks(addressIn(colorPair, 'p1'), 0, 6, [{ type: 'bold' }])], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(contentOf(result.snapshot, 'p1')).toStrictEqual([
+            {
+                type: 'text',
+                text: 'abcdef',
+                marks: [{ type: 'color', value: '#FF0000' }, { type: 'highlight', value: '#00FF00' }, { type: 'bold' }],
+            },
+        ]);
+    });
+
+    test('clearing one half of the pair leaves the other half unchanged', () => {
         const result = applyTransaction(colorPair, [clearMarks(addressIn(colorPair, 'p1'), 0, 6, [{ type: 'color' }])], null);
 
-        expect(result.status).toBe(TRANSACTION_STATUS.refused);
-        expect(firstCode(result)).toBe(TRANSACTION_CODE.resultInvalid);
-        expect(nothingPublished(result)).toBe(true);
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(contentOf(result.snapshot, 'p1')).toStrictEqual([
+            {
+                type: 'text',
+                text: 'abcdef',
+                marks: [{ type: 'highlight', value: '#00FF00' }],
+            },
+        ]);
     });
 });
 

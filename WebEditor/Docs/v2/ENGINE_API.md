@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision: 1.19 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction, the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`), and the **WE-M1.4 final architectural acceptance** — the surface documented here is the accepted, frozen WE-M1.4 public API
+Revision 1.19 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction, the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`), and the **WE-M1.4 final architectural acceptance** — the surface documented here is the accepted, frozen WE-M1.4 public API. **Superseded for the mark-set colour rule by revision 1.20 (WE-M1.4-A4, 2026-12-21)**, which adopts DocumentPlatform Amendment A4; the entry points, signatures and result shapes are unchanged by it.**
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -34,7 +34,8 @@ of global defaults. The four entry points, their signatures and their result sha
 Revision 1.9 records the WE-M1.4.3-CP0 transaction foundation prerequisites on the same surface: the result snapshot's
 diagnostic allowance is narrowed by the origin snapshot's allowance so a transaction can never widen it, and the semantic
 protection of a text run now also covers mark sets that the pinned validator turns into warnings (unknown mark types,
-`ext:` mark types, simultaneous `color` + `highlight` pairs). No entry point, signature or result shape changes.
+`ext:` mark types, and — as recorded at the time — simultaneous `color` + `highlight` pairs, a condition retired at revision
+1.20 when Amendment A4 made the pair independent). No entry point, signature or result shape changes.
 Revision 1.10 records the WE-M1.4.3 structural mutation primitives on the same surface: `applyTransaction` now also
 executes `splitBlock` and `mergeBlocks` for paragraph blocks, `mapPosition` and `mapSelection` replay structural steps and
 structural address corrections, and the exported validator mark vocabulary became runtime-immutable. No entry point,
@@ -112,6 +113,21 @@ bundle is byte-identical to the one WP1 audited and WP4 exercised in the browser
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`). Forward compatibility note for later milestones: history,
 undo/redo and inverse mapping are **not** part of this surface and their architecture is still an open WE-M1.5 decision, so callers
 must not infer a reverse mapping from the published forward mapping. See `WE-M1.4.6-Completion.md` §13 and ADR-011.
+
+Revision 1.20 records the **WE-M1.4-A4 DJSON formatting interoperability adoption** (2026-12-21). **No entry point, signature,
+allowance key, diagnostic code or public record shape changes, and no public surface is added or removed.** The change is inside
+the accepted surface: the pinned canonical validator no longer emits `validation.markConflict` for a simultaneous `color` +
+`highlight` pair, because DocumentPlatform **Amendment A4** (specification revision **r0.4.1**) establishes that the two marks
+set different properties and are independent; `markSetSemanticallySafe()` therefore no longer treats such a run as warning-bearing
+and protected, and a `setMarks`/`clearMarks` command that creates the pair is accepted rather than refused. The wire format is
+unchanged — `schema: "djson"`, `version: 2`, the `m1-flow` profile, the JSON schema shape and contents and the schema identifier
+`urn:djson:schema:v2:r0.4:profile:m1-flow` are exactly as before, and no new schema or wire-format version is introduced. The
+pinned fixture corpus moves from 53 to **60** fixtures (23 accept / 37 refuse) at DocumentPlatform revision
+`c7fbb991b8acfafd642e355a09ce659c658a4041`. Duplicate marks, the subscript/superscript conflict error, mark payload validation,
+unknown-mark and extension-name warnings, and protection for opaque payloads, unknown and extension mark types and the revision
+family are unchanged. The engine bundle necessarily changes with the canonical validator: **389 325** bytes
+`fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69`, superseding the 1.19 identity above. See
+`WE-M1.4-A4-Directive.md` and `WE-M1.4-A4-Completion.md`.
 
 ---
 
@@ -705,9 +721,10 @@ cannot introduce or worsen a tolerated canonical violation.
 
 WE-M1.4.3-CP0 stays inside exactly the same scope and adds no command, no structural or mark primitive and no public
 entry point. It extends the protection rule so that a text run is protected when its mark set contains an unknown mark
-type, an `ext:` mark type (well formed or malformed) or a simultaneous `color` + `highlight` pair — the conditions the
-pinned validator reports as `validation.markUnknown`, `validation.extensionNameInvalid` and `validation.markConflict`
-— so a warning-bearing mark set can never be duplicated or partitioned by a text mutation. The predicate is exported
+type, an `ext:` mark type (well formed or malformed) or — as recorded at the time — a simultaneous `color` + `highlight`
+pair, the conditions the pinned validator reports as `validation.markUnknown`, `validation.extensionNameInvalid` and
+`validation.markConflict` (the third condition no longer holds from revision 1.20, where Amendment A4 makes the pair an
+ordinary mark set), so a warning-bearing mark set can never be duplicated or partitioned by a text mutation. The predicate is exported
 from the text-mutation module so the future structural and mark primitives reuse one policy instead of restating it.
 
 WE-M1.4.3 implements the two structural commands on the same entry point: `applyTransaction` executes `splitBlock`
@@ -741,8 +758,9 @@ pinned payload rules and the 8 bare kinds refuse any payload attribute. The 11 d
 **readable** — an existing document carrying them loads, and their records are preserved by unrelated operations — but **both**
 commands refuse a request naming one with `transaction.markInvalid`. `ext:`-prefixed and unknown kinds also refuse before any mark
 is copied. Non-text occurrences inside the selection (atomic, opaque, `ext:`, `av:`) are preserved verbatim and receive no mark;
-a text run protected by the accepted CP0 predicates (its own `x`/`unknown` payload, a mark payload bag, an unknown or `ext:`
-mark type, or a simultaneous `color` + `highlight` pair) may only be kept whole and untouched, so a command that would change
+a text run protected by the accepted CP0 predicates (its own `x`/`unknown` payload, a mark payload bag, or an unknown or `ext:`
+mark type — the simultaneous `color` + `highlight` pair named in the original wording is no longer a protected state from
+revision 1.20) may only be kept whole and untouched, so a command that would change
 its mark set refuses `transaction.resultInvalid`; a run carrying a revision-family mark is additionally a partition and merge
 barrier for these commands. A collapsed mark command refuses `selection.selectionInvalid`, a cross-container selection refuses
 `transaction.crossContainerUnsupported`, and a request that would create a canonical mark conflict or duplicate refuses

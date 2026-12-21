@@ -3,17 +3,22 @@
 // The CP01 protection predicate only looked at `x` and `unknown` carriers, so a run whose marks carry no
 // payload at all was still free to be sliced, merged, removed, or used as a formatting-inheritance source.
 // The pinned validator raises warnings from the mark set itself: an unknown mark type is reported as
-// `validation.markUnknown` for every occurrence that carries it, a malformed extension mark name as
-// `validation.extensionNameInvalid`, and a set holding both `color` and `highlight` as
-// `validation.markConflict`. A mutation can copy such a set onto a run it builds without inventing a new
-// mark value, and that duplicates the warning-bearing condition.
+// `validation.markUnknown` for every occurrence that carries it, and a malformed extension mark name as
+// `validation.extensionNameInvalid`. A mutation can copy such a set onto a run it builds without inventing a
+// new mark value, and that duplicates the warning-bearing condition.
 //
 // The correction extends the existing semantic protection policy: a mark set is only safe to carry over
-// when every mark type is in the validator's known vocabulary, no mark carries its own payload, and no
-// conflicting pair is present. Extension marks are refused either way, because a malformed name is
-// warning-bearing outright and a well-formed `ext:<vendor>.<name>` has no canonical semantics at all.
-// Conservative refusal is the authorized policy, and the predicate is exported so structural and mark
-// primitives reuse this decision instead of restating it.
+// when every mark type is in the validator's known vocabulary and no mark carries its own payload. Extension
+// marks are refused either way, because a malformed name is warning-bearing outright and a well-formed
+// `ext:<vendor>.<name>` has no canonical semantics at all. Conservative refusal is the authorized policy, and
+// the predicate is exported so structural and mark primitives reuse this decision instead of restating it.
+//
+// Amendment A4 (DJSON r0.4.1, adopted by WE-M1.4-A4) narrows the warning set this predicate guards. A mark set
+// holding both `color` and `highlight` used to be reported as `validation.markConflict` at severity `warning`,
+// which made the pair warning-bearing and therefore protected; the amendment declares the two marks independent
+// and removes that diagnostic. The pair is now an ordinary known mark set, so the block below asserts the
+// positive behaviour instead of the refusal the superseded contract required. The unknown-mark, extension-name
+// and opaque-payload protections asserted by the rest of this file are unchanged by the amendment.
 import { describe, test, expect } from 'vitest';
 
 import { loadDocument, validateDocument, createSnapshot, findById } from '../src/api';
@@ -56,8 +61,9 @@ const extSource = '{"schema":"djson","version":2,"layoutMode":"flow","features":
 // A malformed extension mark name, which the accepted validator reports as a warning.
 const badExtSource = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"ext:acme"}]}]}]}]}';
 
-// A simultaneous color and highlight pair, each with a well-formed colour payload. The canonical colour
-// literal form is a string, so the payload carries no unknown member of its own.
+// A simultaneous color and highlight pair, each with a well-formed colour payload. Under Amendment A4 this
+// is an ordinary known mark set carrying no diagnostic at all, so the run is neither warning-bearing nor
+// protected; the block near the end of this file asserts that positively.
 const colorSource = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"text":"abcdef","marks":[{"type":"color","value":"#FF0000"},{"type":"highlight","value":"#00FF00"}]}]}]}]}';
 
 // Two runs whose marks are equivalent extension marks and carry no payload: nothing about the pair is
@@ -247,34 +253,59 @@ describe('extension mark kinds are protected whatever their name', () => {
     });
 });
 
-describe('a simultaneous color and highlight pair is protected', () => {
+describe('a simultaneous color and highlight pair is an ordinary mark set under Amendment A4', () => {
     const origin = snapshotOf(colorSource);
-    const originContent = contentOf(origin, 'p1');
     const originText = origin.canonicalText().text;
 
-    test('the origin carries the markConflict warning once', () => {
-        expect(warningCodes(origin)).toStrictEqual([MARK_CONFLICT]);
+    // WE-M1.4-A4 adopts Amendment A4 (DJSON r0.4.1), which retires the `validation.markConflict` warning for this
+    // pair. The run is therefore neither warning-bearing nor protected, and the four expectations below replace the
+    // refusal expectations the superseded r0.4 contract required. The authority for the change is the accepted
+    // DocumentPlatform amendment, not a WebEditor-side relaxation.
+    const pairMarks = [{ type: 'color', value: '#FF0000' }, { type: 'highlight', value: '#00FF00' }];
+
+    test('the origin carries no diagnostic, and specifically no markConflict', () => {
+        expect(warningCodes(origin)).toStrictEqual([]);
+        expect(warningCodes(origin)).not.toContain(MARK_CONFLICT);
     });
 
-    test('shortening the protected run refuses', () => {
-        refusal(applyTransaction(origin, [deleteOver(origin, 0, 1)], null), origin, originText);
+    test('shortening the run applies and keeps both marks', () => {
+        const result = applyTransaction(origin, [deleteOver(origin, 0, 1)], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+
+        const items = contentOf(result.snapshot as Snapshot, 'p1');
+
+        expect(items.length).toBe(1);
+        expect(items[0]).toStrictEqual({ type: 'text', text: 'bcdef', marks: pairMarks });
+        expect(warningCodes(result.snapshot as Snapshot)).toStrictEqual([]);
     });
 
-    test('replacing part of the protected run refuses', () => {
-        refusal(applyTransaction(origin, [replaceOver(origin, 2, 4, 'ZZ')], null), origin, originText);
+    test('replacing part of the run applies and keeps both marks', () => {
+        const result = applyTransaction(origin, [replaceOver(origin, 2, 4, 'ZZ')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+
+        const items = contentOf(result.snapshot as Snapshot, 'p1');
+
+        expect(items.length).toBe(1);
+        expect(items[0]).toStrictEqual({ type: 'text', text: 'abZZef', marks: pairMarks });
+        expect(warningCodes(result.snapshot as Snapshot)).toStrictEqual([]);
     });
 
-    test('insertion at the container start applies without inheriting the colour pair', () => {
+    test('insertion at the container start inherits the colour pair', () => {
         const result = applyTransaction(origin, [insertAt(origin, 0, 'Q', 'downstream')], null);
 
         expect(result.status).toBe(TRANSACTION_STATUS.applied);
 
         const items = contentOf(result.snapshot as Snapshot, 'p1');
 
-        expect(items.length).toBe(2);
-        expect(items[0]).toStrictEqual({ type: 'text', text: 'Q' });
-        expect(items[1]).toStrictEqual(originContent[0]);
-        expect(warningCodes(result.snapshot as Snapshot)).toStrictEqual([MARK_CONFLICT]);
+        expect(items.length).toBe(1);
+        expect(items[0]).toStrictEqual({ type: 'text', text: 'Qabcdef', marks: pairMarks });
+        expect(warningCodes(result.snapshot as Snapshot)).toStrictEqual([]);
+    });
+
+    test('the origin is unchanged when nothing is applied to it', () => {
+        expect(origin.canonicalText().text).toBe(originText);
     });
 });
 
@@ -338,7 +369,10 @@ describe('known marks stay inheritable and mergeable', () => {
 });
 
 describe('the origin is unchanged after every protected refusal', () => {
-    const cases = [unknownSource, extSource, badExtSource, colorSource];
+    // `colorSource` is deliberately absent: Amendment A4 makes the colour pair an ordinary mark set, so it is
+    // no longer one of the protected documents. The unknown-mark, extension and malformed-extension sources
+    // stay, because the amendment authorizes no change to those protections.
+    const cases = [unknownSource, extSource, badExtSource];
 
     test('no refusal leaves any of the protected documents altered', () => {
         for (const text of cases) {

@@ -1,0 +1,57 @@
+{
+  "schema": "djson",
+  "version": 2,
+  "minor": 0,
+  "layoutMode": "flow",
+  "features": [
+    "styles",
+    "sections"
+  ],
+  "sections": [
+    {
+      "id": "s1",
+      "blocks": [
+        {
+          "id": "p1",
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "colour, marker, emphasis and script together",
+              "marks": [
+                "bold",
+                "italic",
+                {
+                  "type": "underline",
+                  "style": "single"
+                },
+                {
+                  "type": "color",
+                  "value": "#7f3f00"
+                },
+                {
+                  "type": "highlight",
+                  "value": "#ff8000"
+                },
+                "superscript"
+              ]
+            },
+            {
+              "text": " and a subscript run with the same pair",
+              "marks": [
+                "subscript",
+                {
+                  "type": "color",
+                  "value": "#7f3f00"
+                },
+                {
+                  "type": "highlight",
+                  "value": "#ff8000"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

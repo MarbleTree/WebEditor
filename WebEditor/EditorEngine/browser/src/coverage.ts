@@ -138,7 +138,11 @@ export const COLOR_TOKENS: Record<string, string> = {
     '800080': 'we-accentPurple',
     'ff8c00': 'we-accentOrange',
     '008080': 'we-accentTeal',
-    'ffff00': 'we-highlightYellow',
+    // WE-M1.4-A4 (Amendment A4): this value used to borrow `we-highlightYellow`, a background rule, so an imported
+    // yellow foreground was painted as a yellow background. The token below is a foreground rule of its own. The value
+    // is deliberately absent from `COLOR_PALETTE` - the toolbar still does not offer yellow text - but an imported
+    // canonical colour is rendered, not refused.
+    'ffff00': 'we-colorYellow',
 };
 
 /**

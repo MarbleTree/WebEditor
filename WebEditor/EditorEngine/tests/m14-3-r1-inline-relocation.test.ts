@@ -212,7 +212,7 @@ describe('carriers and registry edges refuse relocation', () => {
 });
 
 describe('warning-bearing mark sets refuse relocation', () => {
-    for (const id of ['pMarkUnknown', 'pMarkConflict']) {
+    for (const id of ['pMarkUnknown']) {
         test('a run whose mark set ' + id + ' cannot be carried is not re-hosted', () => {
             const result = applyTransaction(splitDoc, [split(addressIn(splitDoc, id), 0, 'pTail' + id)], null);
 
@@ -221,6 +221,19 @@ describe('warning-bearing mark sets refuse relocation', () => {
             expect(nothingPublished(result)).toBe(true);
         });
     }
+
+    // WE-M1.4-A4: `pMarkConflict` used to be in the loop above. Amendment A4 (DJSON r0.4.1) retires the
+    // `validation.markConflict` warning for a simultaneous `color`/`highlight` pair, so the run is no longer
+    // warning-bearing, no longer protected, and a structural command may re-host it whole. The authority for the
+    // change is the accepted DocumentPlatform amendment.
+    test('a run carrying both a colour and a highlight mark is re-hosted whole', () => {
+        const result = applyTransaction(splitDoc, [split(addressIn(splitDoc, 'pMarkConflict'), 0, 'pTailMarkConflict')], null);
+
+        expect(result.status).toBe(TRANSACTION_STATUS.applied);
+        expect(runs(result.snapshot as Snapshot, 'pMarkConflict')).toStrictEqual([]);
+        expect(runs(result.snapshot as Snapshot, 'pTailMarkConflict')).toStrictEqual(['text|ab|2', 'text|cd|0']);
+        expect(warningCodes(result.snapshot as Snapshot)).not.toContain('validation.markConflict');
+    });
 
     test('a retired paragraph holding a warning-bearing run is not merged into the retained one', () => {
         const result = applyTransaction(mergeDoc, [merge(addressIn(mergeDoc, 'm5'), addressIn(mergeDoc, 'm6'))], null);
