@@ -64,6 +64,13 @@ export type { KeyIntent, InputIntent } from './intents';
 export { EditingHost } from './editing';
 export type { EditingContext, EditingCounters, EditingOutcome } from './editing';
 
+// WE-M1.4-P.4.2b-R3 Phase A: the passive native-IME recorder. Published here for the same reason as every other
+// browser-layer module: the Playground reaches it through this entry so the shared-module rule (D-P01-02) keeps one
+// copy in the browser artifact rather than a second in the Playground artifact.
+export { ImeDiagnostics, ZERO_STATE as IME_ZERO_STATE, EMPTY_COUNTERS as IME_EMPTY_COUNTERS } from './imeDiagnostics';
+export type { ImeProbe, ImeEventRecord, ImeEpisodeRecord, ImeGapRecord, ImeRecorderCounters, ImeTraceReport }
+    from './imeDiagnostics';
+
 export { FormattingController, MARK_STATE, FORMAT_ACTION, FORMAT_GESTURE, inspectionOptions } from './formatting';
 export type { FormattingContext, CommandTarget, FormatOutcome, ToolbarStateEntry, ToolbarSummary } from './formatting';
 

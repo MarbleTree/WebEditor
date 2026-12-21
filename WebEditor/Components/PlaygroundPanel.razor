@@ -686,6 +686,21 @@
                         <button type="button" class="toolbar-text" data-role="playground-clipboard-state" data-command="clipboard"
                                 title="Read the clipboard controller's state" aria-label="Show clipboard state"
                                 disabled="@(_playground is null)" @onclick="ClipboardAsync">Clipboard state</button>
+                        @* WE-M1.4-P.4.2b-R3 (Phase A): the native-IME diagnostic recorder. It is a passive observer only
+                            - it never cancels, reorders or replaces a native event, and it writes nothing into the
+                            projection - and it is attached only while armed, so a page that never arms it runs exactly
+                            the code it ran before. The report is the episode comparison the product owner's native Korean
+                            run has to produce: the first composition against the second, and the boundary where a
+                            syllable's delivered units failed to reach the canonical document. *@
+                        <button type="button" class="toolbar-text" data-role="playground-ime-trace" data-command="imeTrace"
+                                title="Arm the passive native-IME diagnostic recorder" aria-label="Arm IME recorder"
+                                disabled="@(_playground is null)" @onclick="ImeTraceArmAsync">IME recorder on</button>
+                        <button type="button" class="toolbar-text" data-role="playground-ime-trace" data-command="imeTrace"
+                                title="Read the composition episode comparison" aria-label="Read IME trace"
+                                disabled="@(_playground is null)" @onclick="ImeTraceReportAsync">IME trace</button>
+                        <button type="button" class="toolbar-text" data-role="playground-ime-trace" data-command="imeTrace"
+                                title="Remove the diagnostic recorder's listeners" aria-label="Disarm IME recorder"
+                                disabled="@(_playground is null)" @onclick="ImeTraceDisarmAsync">IME recorder off</button>
                         <button type="button" class="toolbar-text" data-role="playground-command" data-command="refresh"
                                 title="Re-project the accepted snapshot without changing the document" aria-label="Re-project"
                                 disabled="@(_playground is null)" @onclick="RefreshCommandAsync">Re-project</button>
@@ -935,6 +950,13 @@
 
     private async Task ToolbarAsync() => await RunAsync("toolbar", null);
     private async Task ClipboardAsync() => await RunAsync("clipboard", null);
+
+    // WE-M1.4-P.4.2b-R3 (Phase A): the three recorder actions. The action is the whole argument - no typed text, no
+    // composition buffer and no DOM reference crosses the interop boundary in either direction, which is what lets the
+    // product owner's native run be observed without the observation itself becoming an input.
+    private async Task ImeTraceArmAsync() => await RunAsync("imeTrace", "arm");
+    private async Task ImeTraceReportAsync() => await RunAsync("imeTrace", "report");
+    private async Task ImeTraceDisarmAsync() => await RunAsync("imeTrace", "disarm");
 
     // P.3 §7.2: retain the current selection as a transient command target. A diagnostic, not part of the editing path:
     // a stale target can only be observed by capturing one and then replacing the document.

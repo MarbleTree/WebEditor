@@ -35,6 +35,7 @@ import {
     PlaygroundCode, codeText, BridgeAffinity,
     FormatOutcome, ToolbarSummary,
     COLOR_PALETTE, HIGHLIGHT_PALETTE,
+    ImeDiagnostics, ImeProbe, ImeTraceReport,
 } from '../../browser/src/index';
 import { projectInspectorJson, InspectorOutcome, inspectorCodeText } from './inspectorJson';
 import { SAMPLE_NAMES, SAMPLE_DESCRIPTIONS, sampleText } from './samples';
@@ -146,6 +147,8 @@ export const FORMAT_WRAPPER_BYTES = wrapperBytes('format', 'format');
 export const TOOLBAR_WRAPPER_BYTES = wrapperBytes('toolbar', 'toolbar');
 export const EDITING_WRAPPER_BYTES = wrapperBytes('editing', 'editing');
 export const CLIPBOARD_WRAPPER_BYTES = wrapperBytes('clipboard', 'clipboard');
+// WE-M1.4-P.4.2b-R3 (Phase A): the wrapper the IME trace envelope costs once its single text field is removed.
+export const IME_WRAPPER_BYTES = wrapperBytes('text', 'text');
 
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
@@ -2177,6 +2180,83 @@ export class PlaygroundHost {
         return report;
     }
 
+    // WE-M1.4-P.4.2b-R3 (Phase A): the page's native-IME diagnostic recorder. It exists only while armed, is armed
+    // only by an explicit command, and is released with the host. Nothing in the normal editing path refers to it, so
+    // an unarmed page runs the same code it ran before this milestone.
+    private ime: ImeDiagnostics | null = null;
+
+    /**
+     * The read-only view of the session the recorder reads through (R3 Phase A).
+     *
+     * Every method is a scalar read of state the session already keeps. The probe deliberately does not expose the
+     * bridge's mutation queue: draining it would change the integrity verdicts the recorder is there to observe.
+     */
+    private imeProbe(): ImeProbe {
+        const session = this.session;
+        return {
+            counters: () => session.editingCounters(),
+            state: () => {
+                const summary = session.summary();
+                return {
+                    snapshotGeneration: summary.snapshotGeneration,
+                    projectionGeneration: summary.projectionGeneration,
+                    projectedTextUnits: summary.projectedTextUnits ?? 0,
+                };
+            },
+            trace: () => session.compositionTrace(),
+            host: () => session.projectedRoot(),
+            // R3 Phase A asks for the canonical document read independently of the visible DOM. The session exposes
+            // canonical text through one route, so both reads go through it; the recorder calls the length once per
+            // event and the text only while phrase capture is armed, and a Playground document is bounded by the
+            // import allowance the session already enforces.
+            canonicalLength: () => {
+                const exported = session.exportCanonical();
+                return exported.ok ? exported.text.length : 0;
+            },
+            canonicalText: () => {
+                const exported = session.exportCanonical();
+                return exported.ok ? exported.text : null;
+            },
+        };
+    }
+
+    /**
+     * R3 Phase A: arm, disarm or read the native-IME recorder.
+     *
+     * Arming attaches the recorder's passive document listeners; disarming removes them. The recorder never cancels,
+     * reorders or replaces a native event, and it writes nothing into the projection, so what it observes is the same
+     * lifecycle the person's keyboard drives. `report` returns the episode comparison - the first composition against
+     * the second, and the boundary where a syllable's delivered units failed to reach the canonical document - which
+     * is the evidence the product owner's native run has to produce.
+     */
+    imeTrace(action: 'arm' | 'disarm' | 'report'): {
+        ok: boolean; code: string; reason: string; report: ImeTraceReport | null;
+    } {
+        if (action === 'arm') {
+            if (this.container === null) {
+                return { ok: false, code: 'sessionDisposed', reason: 'the IME recorder cannot be armed on a detached host', report: null };
+            }
+            if (this.ime !== null) {
+                return { ok: true, code: 'alreadyArmed', reason: 'the IME recorder was already armed', report: null };
+            }
+            this.ime = new ImeDiagnostics();
+            this.ime.attach(this.container.ownerDocument, this.imeProbe());
+            return { ok: true, code: 'armed', reason: 'the IME recorder is observing the document', report: null };
+        }
+        if (action === 'disarm') {
+            if (this.ime === null) {
+                return { ok: true, code: 'alreadyDisarmed', reason: 'the IME recorder was not armed', report: null };
+            }
+            this.ime.detach();
+            this.ime = null;
+            return { ok: true, code: 'disarmed', reason: 'the IME recorder listeners are removed', report: null };
+        }
+        if (this.ime === null) {
+            return { ok: false, code: 'notArmed', reason: 'the IME recorder is not armed, so there is no trace', report: null };
+        }
+        return { ok: true, code: 'reported', reason: 'the IME trace is reported', report: this.ime.report() };
+    }
+
     /**
      * Take the host off the page (R1 F05).
      *
@@ -2196,6 +2276,12 @@ export class PlaygroundHost {
         if (this.toolbarControl !== null) {
             this.toolbarControl.removeEventListener('mousedown', this.onToolbarPress);
             this.toolbarControl = null;
+        }
+        // R3 Phase A: the recorder's listeners belong to this host exactly as the file and toolbar listeners do, so
+        // replacing a host cannot leave an obsolete observer on the document.
+        if (this.ime !== null) {
+            this.ime.detach();
+            this.ime = null;
         }
         // P.3 §7.2: a retained toolbar command target is released when the document is replaced or the host is disposed,
         // so it cannot outlive the interaction it was captured for.

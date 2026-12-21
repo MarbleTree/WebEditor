@@ -21,7 +21,7 @@ import { EngineModule, isEngineModule, utf8Length, DEFAULT_ALLOWANCES, capText, 
 import {
     PlaygroundHost, HostOutcome, HostSummary, ProbeReport, SelectionReport,
     FormatReport, ToolbarReport, EditingReport, ClipboardReport,
-    fitFindingsList, fitTextResponse, wrapperBytes,
+    fitFindingsList, fitTextResponse, wrapperBytes, IME_WRAPPER_BYTES,
 } from './host';
 
 /** The one host the page drives. A page has one Playground, so a second attach of the same page reuses it. */
@@ -304,6 +304,7 @@ export async function wePlaygroundCommand(
     | { kind: 'clipboard'; clipboard: ClipboardReport }
     | { kind: 'palette'; palette: { color: string[]; highlight: string[] } }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
+    | { kind: 'imeTrace'; imeTrace: { ok: boolean; code: string; reason: string; text: string; responseBytes: number; charsOmitted: number } }
     | { kind: 'refusal'; code: string; detail: string; detailTruncated: boolean }
 > {
     // CP0 C02: disposal is handled before the attached guard, and before the engine-URL guard, because an obsolete
@@ -541,6 +542,37 @@ export async function wePlaygroundCommand(
         }
         case 'summary':
             return { kind: 'summary', summary: host.summary() };
+        case 'imeTrace': {
+            // WE-M1.4-P.4.2b-R3 (Phase A): the native-IME diagnostic recorder. The argument selects one of three
+            // actions, and no text the person typed crosses the boundary in either direction: the recorder reads the
+            // document inside the browser layer. The report is published as one serialized text field so the existing
+            // byte budget governs it, and the trace is the newest-first window the recorder keeps rather than a
+            // transcript of the whole session. `charsOmitted` says how much of the report the budget left out.
+            const action = argument === 'arm' || argument === 'disarm' || argument === 'report' ? argument : '';
+            if (action === '') {
+                return refusal('commandUnknown', 'the IME trace command needs arm, disarm or report');
+            }
+            const traced = host.imeTrace(action as 'arm' | 'disarm' | 'report');
+            const envelope = {
+                ok: traced.ok,
+                code: traced.code,
+                reason: traced.reason,
+                text: traced.report === null ? '' : JSON.stringify(traced.report),
+                responseBytes: 0,
+                charsOmitted: 0,
+            };
+            if (!fitTextResponse(envelope, host.responseBudget(), IME_WRAPPER_BYTES)) {
+                // The fixed part alone exceeds the budget, which only a configuration already reported as
+                // unsupportable can produce. The report is dropped and the omission said, rather than an oversized
+                // response published.
+                envelope.ok = false;
+                envelope.code = 'oversizeImport';
+                envelope.reason = 'the IME trace report does not fit the interop response budget';
+                envelope.text = '';
+                fitTextResponse(envelope, host.responseBudget(), IME_WRAPPER_BYTES);
+            }
+            return { kind: 'imeTrace', imeTrace: envelope };
+        }
         default:
             // CP0 C02: `detach` never reaches the switch - it is answered by the ownership check above, so it stays
             // available when no host is published. `commandUnknown` is the only way this arm is reached.
