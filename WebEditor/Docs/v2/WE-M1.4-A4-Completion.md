@@ -459,5 +459,13 @@ Blazor gate and was stopped by PID before the gate was re-run.
 
 ### 12.5 Closure commit and CI
 
-The closure is delivered as a single commit on top of `5a89642a34488a9d20d24a8feac41a3cc63bedd6`, with the
-Linux CI evidence transcribed below once the run completes.
+The closure is delivered as commit `a744314a104f2e3b8a6f1734b18f8098aa6366e9` on top of `5a89642a34488a9d20d24a8feac41a3cc63bedd6`.
+
+**Linux CI run 164 (`50899982079`)** of the `WE-M1 toolchain verification` workflow (`.github/workflows/we-m1-toolchain.yml`) is **green** at that head, attempt 1, on two `ubuntu-24.04` jobs: engine job `157117677376` (21:11:02Z–21:12:49Z) and host job `157118895415` (21:12:52Z–21:20:37Z). Every step succeeded; the only step that did not run is `Upload browser failure diagnostics`, skipped because no browser failure artifacts exist.
+
+| Lane | Reported measures |
+|---|---|
+| Engine | `upstream: MarbleTree/DocumentPlatform@c7fbb991b8acfafd642e355a09ce659c658a4041`, `corpus: djson-v2-m2 \| spec: djson-r0.4 \| profile: m1-flow`, `files recorded: 61 \| files present: 61`, `accept fixtures: 23`, `refuse fixtures: 37`, `provenance verified: every committed fixture matches its recorded upstream SHA-256`; `Test Files 114 passed` / `Tests 2892 passed` (37.78s); `4 passed (1.8s)` engine browser tests; `9 passed (7.1s)` live Blazor interop tests, with the engine asset served at `389325` chars `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` identical to the bundle built in the run and the verification harness at `14202` chars `a380dd9f3ab74630c1a4f85d3a8b139886b55181743da51a4628b3ecc8a8b763` |
+| Host | `Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130, Duration: 9 s - WebEditor.Tests.dll (net10.0)`; `219 passed (6.2m)` Playground cases with served identities engine `389325` chars `fb1c5ba4…`, browser `231225` chars `431596372f7c7eb87e5008f774fd2019a6c396f7477567285032ea7037ce7514` and Playground `52766` chars `03e56ec5…`; isolation gate `ok the engine asset is published unchanged: 389325 bytes sha256 fb1c5ba4…` with `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all HTTP 404 |
+
+Movement against run 163 (`50878546999`) at the previous head is **+10 unit tests only** (2 882 → 2 892): unit files, .NET, engine browser, live Blazor, Playground cases, fixture counts and all three served artifact identities are **unchanged**, which is the expected signature of a closure that adds tests and documentation and changes no production source. Firefox remains outside CI and was reproduced locally at the closure head as **219 run: 202 passed / 11 failed / 6 skipped** with the inherited failure set and all 5 A4 cases green.
