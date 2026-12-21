@@ -1,6 +1,6 @@
 # WE-M1.4-A4 — DJSON Formatting Interoperability Adoption: completion record
 
-**Status:** **implemented and verified. All authorized work packages (WP1–WP5) are delivered, the inherited verification baseline is reproduced, and Linux CI is green at the delivered head. This record claims neither the architectural acceptance of WE-M1.4-A4 nor the coordinated Amendment A4 closure, both of which remain reserved for PL review. §12 records the WE-M1.4-A4 verification closure (C01 cross-implementation interoperability, C02 targeted coverage, C03 governance reconciliation) against the reviewed head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`; product-owner functional acceptance remains pending.**
+**Status:** **implemented and verified. All authorized work packages (WP1–WP5) are delivered, the inherited verification baseline is reproduced, and Linux CI is green at the delivered head. This record claims neither the architectural acceptance of WE-M1.4-A4 nor the coordinated Amendment A4 closure, both of which remain reserved for PL review. §12 records the WE-M1.4-A4 verification closure (C01 cross-implementation interoperability, C02 targeted coverage, C03 governance reconciliation) against the reviewed head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`; product-owner functional acceptance was pending there and is now confirmed — the product owner reports all six manual acceptance scenarios passing. §13 records the final evidence reconciliation against the reviewed head `c21a5e72995c5f133c3a0a0531ebc86c6db32f32`: the C01 exported-JSON transcription is corrected, the actual artifacts and harnesses are preserved under `verification/WE-M1.4-A4/`, and their byte counts and SHA-256 digests are re-verified. No production implementation change was made in either closure.**
 **Directive:** `milestones/WE-M1.4-A4-Directive.md` (revision 1.0, authority PL / Architecture, baseline `c0fcab2c1636cfd03ed5e258a1f5e52f44036452`, the WebEditor CP0 baseline).
 **Adopts:** DocumentPlatform **Amendment A4**, DJSON specification revision **r0.4.1**.
 **Amends:** `milestones/WE-M1.4-P-VerificationPlan.md` (new §24), `milestones/WE-M1.4-TransactionContract.md`, `milestones/WE-M1.4-P-InteractionContract.md`, `milestones/WE-M1.4-P.3-Acceptance.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`, `ROADMAP.md` (1.56 → **1.57**), `migration-log-v2.md` (1.70 → **1.71**), `WE-TECHNICAL-DEBT.md` (1.65 → **1.66**, new §46), `WE-FUNCTIONAL-PARITY.md` (1.7 → **1.8**), `ENGINE_API.md` (1.19 → **1.20**).
@@ -306,7 +306,7 @@ No DocumentPlatform implementation change, additional DJSON specification amendm
 
 **Satisfied:** all five work packages delivered; all 60 canonical fixtures verified; the §7.2 matrix proved on the engine and in the browser with exact computed foreground and background values; the regression migration inventoried with its authority; the inherited baseline reproduced with the inherited Firefox limitation reported separately; default-production isolation and served-artifact identity re-run; documentation reconciled; implementation committed and pushed; Linux CI green at the delivered head.
 
-**Product-owner functional verification** that foreground colour and highlight apply independently to the same selection is **pending**. The 5 Playground cases on Chromium and Firefox read the computed `color` and `background-color` of the rendered run and compare each to its own expected value, and all 5 are green on both browsers; that is **automated browser evidence, not a product-owner confirmation**. **Product-owner functional acceptance remains pending until the product owner confirms the actual editor behavior** (recorded in §12.3 and in `WE-FUNCTIONAL-PARITY.md`).
+**Product-owner functional verification** that foreground colour and highlight apply independently to the same selection was **pending** when this section was written. The 5 Playground cases on Chromium and Firefox read the computed `color` and `background-color` of the rendered run and compare each to its own expected value, and all 5 are green on both browsers; that is **automated browser evidence, not a product-owner confirmation**. *(Superseded: the product owner has since confirmed the actual editor behavior — all six manual acceptance scenarios passed — as recorded in §13 and in `WE-FUNCTIONAL-PARITY.md`.)*
 
 **Not claimed:** the architectural acceptance of WE-M1.4-A4 and the coordinated Amendment A4 closure. Both remain **reserved for PL review**. **WE-M1.4-P.4.3 must not be advanced** until formal acceptance is issued, and the WE-M1.4-P.4.2b functional closure gate remains open.
 
@@ -328,27 +328,37 @@ by **DocumentPlatform's accepted A4 canonical reader at implementation revision
 
 **Method.** The WebEditor side drives the **published production engine artifact** —
 `WebEditor/wwwroot/js/engine/index.mjs`, the same bundle CI verifies — rather than a test-only build, so
-the bytes under examination are the bytes the editor actually emits. The DocumentPlatform side is a
-scratch console project with a `ProjectReference` to `src/DocumentPlatform.Core/DocumentPlatform.Core.csproj`
-checked out at the accepted revision. **Both harnesses live outside this repository** (in the session
-working area), so **no production dependency on DocumentPlatform is added to WebEditor** and no
-DocumentPlatform production code is modified.
+the bytes under examination are the bytes the editor actually emits. The DocumentPlatform side is a scratch
+console project with a `ProjectReference` to `src/DocumentPlatform.Core/DocumentPlatform.Core.csproj`
+checked out at the accepted revision. The harnesses were originally run in the session working area; they and
+both artifacts are now **preserved in this repository under `verification/WE-M1.4-A4/`** (see §13), a
+verification-only tree that no build or test lane references. **No production dependency on DocumentPlatform
+is added to WebEditor** and no DocumentPlatform production code is modified.
 
 **Reproducible commands.**
 
 ```powershell
 # 1. WebEditor: one real setMarks transaction carrying both marks, then canonical serialization
-node <session>/files/a4-interop/export-from-webeditor.mjs
-#    imports WebEditor/wwwroot/js/engine/index.mjs; loads a one-run document, applies
-#    { kind: 'setMarks', target: { container: 'p1', offset: 0, length: 18 },
-#      marks: [ { type: 'color', value: '#ff0000' }, { type: 'highlight', value: '#ffff00' } ] }
-#    and writes snapshot.document verbatim to webeditor-a4-export.json
+node verification/WE-M1.4-A4/export-from-webeditor.mjs
+#    imports WebEditor/wwwroot/js/engine/index.mjs; loads a two-paragraph flow document
+#    (p1 = "The quick brown fox", pZ = "untouched neighbour"), resolves p1 with findById and
+#    applies one command
+#    { kind: 'setMarks',
+#      selection: { anchor: { container: <p1 address>, offset: 0,    affinity: 'downstream' },
+#                   focus:  { container: <p1 address>, offset: 19,   affinity: 'downstream' } },
+#      marks: [ { type: 'color',     value: { kind: 'hex', hex: 'ff0000', theme: '', tint: 1 } },
+#              { type: 'highlight', value: { kind: 'hex', hex: 'ffff00', theme: '', tint: 1 } } ] }
+#    and writes result.snapshot.canonicalText() verbatim to webeditor-a4-export.json
 
 # 2. DocumentPlatform: accepted A4 reader, then canonical writer, then reader again
-dotnet run --project <session>/files/dp-interop/InteropA4.csproj -- `
-  <session>/files/a4-interop/webeditor-a4-export.json `
-  <session>/files/a4-interop/documentplatform-a4-reexport.json
-#    DocumentJsonReader.Read → DocumentValidator → DocumentJsonWriter.Write → DocumentJsonReader.Read
+dotnet run --project verification/WE-M1.4-A4/interop/InteropA4.csproj `
+  "-p:DocumentPlatformA4Dir=<DocumentPlatform checkout at c7fbb991…>" -- `
+  verification/WE-M1.4-A4/webeditor-a4-export.json
+#    DocumentJsonReader.Read → DocumentValidator → DocumentJsonWriter.Write → DocumentJsonReader.Read,
+#    writing documentplatform-a4-reexport.json next to the input
+
+# 3. WebEditor reads DocumentPlatform's canonical output back (symmetry check)
+node verification/WE-M1.4-A4/read-back-in-webeditor.mjs
 ```
 
 **Input identity.**
@@ -359,18 +369,20 @@ dotnet run --project <session>/files/dp-interop/InteropA4.csproj -- `
 | Engine identity reported by the bundle | `@marbletree/webeditor-engine` `2.0.0` |
 | Transaction result | `status: applied`, `commandsApplied: 1`, `diagnostics: []` |
 | Exported bytes | `379`, SHA-256 `b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf` |
-| Exported text | `{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"type":"text","text":"The quick brown fox","marks":[{"type":"color","value":"#ff0000"},{"type":"highlight","value":"#ffff00"}]}]},{"id":"pZ","type":"paragraph","content":[]}]}` |
+| Exported text | `{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"type":"text","text":"The quick brown fox","marks":[{"type":"color","value":"#ff0000"},{"type":"highlight","value":"#ffff00"}]}]},{"id":"pZ","type":"paragraph","content":[{"type":"text","text":"untouched neighbour"}]}]}]` |
+| Artifact in the repository | `verification/WE-M1.4-A4/webeditor-a4-export.json` — the exact bytes above, pinned to LF by `.gitattributes` |
 
 **DocumentPlatform A4 reader result.**
 
 | Check | Result |
 |---|---|
 | Document accepted | `Accepted: True`, `Classification: accepted` |
-| Both marks preserved | `color` and `highlight` both present on the single text run |
+| Both marks preserved | `color` and `highlight` both present on the formatted text run; the neighbour run carries none |
 | Exact values preserved | `color value=hex:ff0000::1`, `highlight value=hex:ffff00::1` — the exact foreground `#ff0000` and highlight `#ffff00` the transaction authored |
 | No colour/highlight conflict diagnostic | **Zero diagnostics of any kind** — `Diagnostics: []`, so no `validation.markConflict` and no `validation.colorInvalid` |
 | Reader internals | `EncodedBytes: 379`, `NodeCount: 4` |
-| Canonical read/write round-trip | `Written: True`, `413` bytes, SHA-256 `8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697`; re-read `Accepted: True`, `Classification: accepted`, **byte-stable** (`DocumentPlatform-a4-reexport.json` is identical to itself after a second write) |
+| Canonical read/write round-trip | `Written: True`, `413` bytes, SHA-256 `8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697`; re-read `Accepted: True`, `Classification: accepted`, **byte-stable** (`documentplatform-a4-reexport.json` is identical to itself after a second write) |
+| Artifact in the repository | `verification/WE-M1.4-A4/documentplatform-a4-reexport.json` — the exact bytes above, pinned to LF by `.gitattributes` |
 | Overall | `RESULT: PASS` |
 
 **Symmetry check.** The same document was fed back through the WebEditor engine in the opposite direction:
@@ -434,11 +446,14 @@ Blazor gate and was stopped by PID before the gate was re-run.
 
 ### 12.3 C03 — governance reconciliation
 
-- **Product-owner functional acceptance is recorded as pending.** Every claim that the product-owner
+- **Product-owner functional acceptance was recorded as pending.** Every claim that the product-owner
   requirement "is demonstrated" by the Playground cases has been corrected to **pending until the product
   owner confirms the actual editor behavior** — in §11 of this record, in `migration-log-v2.md`, and in
   `WE-FUNCTIONAL-PARITY.md` (which already recorded "no — pending product-owner verification"). The automated
-  browser evidence stands as evidence, not as acceptance.
+  browser evidence stands as evidence, not as acceptance. *(Superseded at the final evidence reconciliation:
+  the product owner has confirmed the actual editor behavior, all six manual acceptance scenarios passing —
+  see §13. The correction itself stands; it was the claim of acceptance on automated evidence that was wrong,
+  and automated evidence is still not acceptance.)*
 - **The R3 archival inventory is reconciled** as recorded in §9: the archive branch carries **13** paths
   including the modified `browser/src/index.ts`, and **`session-probe.mjs` is not among them** — it was never
   tracked in any revision and is not on disk, so it is unrecoverable and its loss is recorded. **The IME
@@ -470,4 +485,107 @@ The closure is delivered as commit `a744314a104f2e3b8a6f1734b18f8098aa6366e9` on
 
 Movement against run 163 (`50878546999`) at the previous head is **+10 unit tests only** (2 882 → 2 892): unit files, .NET, engine browser, live Blazor, Playground cases, fixture counts and all three served artifact identities are **unchanged**, which is the expected signature of a closure that adds tests and documentation and changes no production source. Firefox remains outside CI and was reproduced locally at the closure head as **219 run: 202 passed / 11 failed / 6 skipped** with the inherited failure set and all 5 A4 cases green.
 
-The transcription of that run is itself a documentation-only commit, `edb80605a9c5622cff024da34462d2c34592f683`, and it is **also green**: **Linux CI run 165 (`50903306326`)**, attempt 1, on two `ubuntu-24.04` jobs — engine job `157129069090` (21:28:18Z–21:29:32Z) and host job `157129884516` (21:29:34Z–21:37:18Z) — with `Upload browser failure diagnostics` the only step that did not run. The engine lane repeats the same provenance block and reports `Test Files 114 passed` / `Tests 2892 passed` (26.34s), `4 passed (1.3s)` engine browser tests and `9 passed (4.8s)` live Blazor interop tests with the served engine asset at `389325` chars `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` identical to the bundle built in the run. Every measure is identical to run 164, which is the expected signature of a commit that changes no source and no test.
+The transcription of that run is itself a documentation-only commit, `edb80605a9c5622cff024da34462d2c34592f683`, and it is **also green**: **Linux CI run 165 (`50903306326`)**, attempt 1, on two `ubuntu-24.04` jobs — engine job `157129069090` (21:28:18Z–21:29:32Z) and host job `157129884516` (21:29:34Z–21:37:18Z) — with `Upload browser failure diagnostics` the only step that did not run. The engine lane repeats the same provenance block and reports `Test Files 114 passed` / `Tests 2892 passed` (26.34s), `4 passed (1.3s)` engine browser tests and `9 passed (4.8s)` live Blazor interop tests with the served engine asset at `389325` chars `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` identical to the bundle built in the run. Every measure is identical to run 164, which is the expected signature of a commit that changes no source and no test. That transcription head is itself green: **Linux CI run 166 (`50909015374`)**, attempt 1, on two `ubuntu-24.04` jobs — engine job `157148590596` (21:58:32Z–22:00:04Z) and host job `157149571038` (22:00:06Z–22:07:54Z) — with `Upload browser failure diagnostics` the only step that did not run and every measure identical to runs 164 and 165.
+
+---
+
+## 13. Final evidence reconciliation (WE-M1.4-A4, reviewed head `c21a5e72995c5f133c3a0a0531ebc86c6db32f32`)
+
+The PL / Architecture review accepted **C02** and **C03** and confirmed **product-owner functional acceptance**:
+all six manual acceptance scenarios passed. The remaining request was **documentation and evidence reconciliation
+only** — **no production implementation change is authorized or required**, and none was made. The only non-document
+files added by this step live under `verification/WE-M1.4-A4/`, which no build or test lane references. The reviewed head is itself green on **Linux CI run 166 (`50909015374`)** — engine job `157148590596` (21:58:32Z–22:00:04Z) and host job `157149571038` (22:00:06Z–22:07:54Z), both `ubuntu-24.04`, attempt 1 — with every measure identical to runs 164 and 165.
+
+### 13.1 The C01 transcription error, and its correction
+
+The §12.1 "Exported text" row dropped the content of the untouched neighbour paragraph: it showed
+`{"id":"pZ","type":"paragraph","content":[]}` where the actual artifact carries
+`{"id":"pZ","type":"paragraph","content":[{"type":"text","text":"untouched neighbour"}]}`. The row is corrected in
+place to the artifact's exact bytes. Two secondary inaccuracies in the same section were corrected with it:
+
+| Claim | Correction |
+|---|---|
+| `pZ` is an empty paragraph in the exported document | It carries the run `untouched neighbour` with no marks — the control that the transaction did not touch the neighbour |
+| The transaction is `{ kind: 'setMarks', target: { container: 'p1', offset: 0, length: 18 }, marks: [ { type: 'color', value: '#ff0000' }, … ] }` | The command carries a `selection` of `anchor`/`focus` points (`offset: 0` and `offset: 19`, both `affinity: 'downstream'`, both on the `findById` address of `p1`) and mark **payloads** `{ type: 'color', value: { kind: 'hex', hex: 'ff0000', theme: '', tint: 1 } }` / `{ type: 'highlight', value: { kind: 'hex', hex: 'ffff00', theme: '', tint: 1 } }` |
+| The base document is "a one-run document" | It is a two-paragraph flow document: `p1` = `The quick brown fox`, `pZ` = `untouched neighbour` |
+| `DocumentPlatform-a4-reexport.json` | The file is `documentplatform-a4-reexport.json` (lower-case `d`) |
+
+The recorded **byte counts and digests were already correct** — see §13.2.
+
+### 13.2 Artifact preservation, and byte/digest confirmation
+
+The actual exported DJSON, DocumentPlatform's canonical re-export, and both harnesses are now preserved in the
+repository under **`verification/WE-M1.4-A4/`** (see `verification/WE-M1.4-A4/README.md` for the reproduction
+procedure). The location is verification-only by construction: it is outside `WebEditor/`, so the SDK-style
+`WebEditor/WebEditor.csproj` default compile globs cannot pick up the C# harness, and it is referenced by no
+solution, package manifest, test configuration or workflow. `.gitattributes` pins `verification/** text eol=lf`
+so the digests below hold on any checkout.
+
+| Artifact | Bytes | SHA-256 | Status |
+|---|---|---|---|
+| `verification/WE-M1.4-A4/webeditor-a4-export.json` | `379` | `b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf` | **matches** the §12.1 record exactly |
+| `verification/WE-M1.4-A4/documentplatform-a4-reexport.json` | `413` | `8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697` | **matches** the §12.1 record exactly |
+| Engine bundle `WebEditor/wwwroot/js/engine/index.mjs` | `389 325` | `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` | unchanged |
+
+The original artifacts were still available, so the recorded identities were confirmed directly; the harnesses were
+**also re-run** anyway, from the committed copies, so the evidence is reproducible rather than merely archived.
+
+### 13.3 Re-run of the C01 harnesses at this head
+
+```
+$ node verification/WE-M1.4-A4/export-from-webeditor.mjs
+engine identity: "@marbletree/webeditor-engine" "2.0.0"
+engine bundle: <repo>/WebEditor/wwwroot/js/engine/index.mjs
+transaction: status=applied commandsApplied=1 diagnostics=[]
+export bytes=379 characters=379
+export sha256: b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf
+engine readback: accepted=true classification=accepted diagnostics=[] byteStable=true
+
+$ dotnet run --project verification/WE-M1.4-A4/interop/InteropA4.csproj `
+    "-p:DocumentPlatformA4Dir=<DocumentPlatform checkout>" -- verification/WE-M1.4-A4/webeditor-a4-export.json
+input bytes      : 379
+input sha256     : b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf
+read accepted    : True      read classification: accepted
+read p1[0] marks=[color value=hex:ff0000::1, highlight value=hex:ffff00::1]
+read pZ[0] text="untouched neighbour" marks=[]
+read colour hex  : [ff0000]  read highlight hex: [ffff00]
+write written    : True      bytes: 413
+reexport sha256  : 8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697
+roundtrip accepted: True classification: accepted diagnostics: 0
+roundtrip byte-stable: True
+RESULT: PASS - the WebEditor-authored colour pair is accepted, preserved and byte-stable under the accepted A4 contract
+
+$ node verification/WE-M1.4-A4/read-back-in-webeditor.mjs
+webeditor read of the DocumentPlatform re-export: accepted=true classification=accepted
+diagnostics: []
+webeditor re-serialize ok=true bytes=393
+run: text|The quick brown fox|color/hex:ff0000::1,highlight/hex:ffff00::1
+```
+
+Every value reproduces the §12.1 record: acceptance with **zero diagnostics**, both marks, the exact
+`#ff0000` / `#ffff00` values, intra-implementation byte stability on both sides, and the honest cross-implementation
+asymmetry (`393` vs `413` bytes) that §12.1 already declines to claim as byte identity. The DocumentPlatform
+checkout used for the run is at the accepted implementation revision `c7fbb991b8acfafd642e355a09ce659c658a4041`
+and is clean; **no DocumentPlatform production code was modified and no dependency was added**.
+
+### 13.4 Product-owner functional acceptance
+
+The product owner reports **all six manual acceptance scenarios passing**. Product-owner functional acceptance of
+WE-M1.4-A4 is therefore **confirmed**, and this replaces the pending record in §11, §12.3, `WE-FUNCTIONAL-PARITY.md`,
+`ROADMAP.md`, `WE-TECHNICAL-DEBT.md`, `migration-log-v2.md`, `WE-M1.4-P-VerificationPlan.md` and the directive's
+closure addendum.
+
+**Honest scope of this record.** The six scenarios are the product owner's own manual acceptance list; **the
+repository does not hold that list verbatim**, and this record does not invent one. What the repository does hold
+is the automated counterpart: the 5 A4 Playground cases in `EditorEngine/e2e/playground/editing.spec.ts` (green on
+Chromium and Firefox) and the §7.2 verification matrix, whose rows requiring a human operating the editor are
+apply-then-colour / colour-then-highlight, replace one property while the other is unchanged, remove one property,
+partial and mixed-format selections, imported yellow foreground rendering as **text** colour rather than a background,
+and save/reload preservation. The product owner's confirmation covers the actual editor behavior those rows describe.
+
+### 13.5 What this step did **not** do
+
+No production source, test, schema, fixture, palette, transaction, validator or renderer file was changed. No
+DocumentPlatform code was touched. No additional corrective milestone was opened. **WE-M1.4-P.4.3 was not advanced**
+and the coordinated Amendment A4 closure is still **not claimed** — the directive states no additional corrective
+milestone is required, but formal architectural acceptance remains a PL determination.

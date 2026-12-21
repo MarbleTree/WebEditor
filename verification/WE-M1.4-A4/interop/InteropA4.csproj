@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WE-M1.4-A4 C01 evidence harness (verification-only). Deliberately NOT part of WebEditor.slnx and never
+       built by any CI lane: it is a scratch console project that references the accepted Amendment A4 library
+       read-only, so no DocumentPlatform production code is modified and WebEditor gains no dependency.
+
+       Supply the DocumentPlatform checkout to build against with -p:DocumentPlatformA4Dir=<path to a checkout of
+       MarbleTree/DocumentPlatform at c7fbb991b8acfafd642e355a09ce659c658a4041>. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>InteropA4</AssemblyName>
+    <DocumentPlatformA4Dir Condition="'$(DocumentPlatformA4Dir)' == ''">$(MSBuildThisFileDirectory)../../../dp-a4</DocumentPlatformA4Dir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(DocumentPlatformA4Dir)/src/DocumentPlatform.Core/DocumentPlatform.Core.csproj" />
+  </ItemGroup>
+
+</Project>

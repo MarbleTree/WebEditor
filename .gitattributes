@@ -15,6 +15,13 @@ WebEditor/EditorEngine/**/*.mjs text eol=lf
 WebEditor/EditorEngine/**/*.json text eol=lf
 
 ###############################################################################
+# WE-M1.4-A4: the C01 interoperability evidence under verification/ is byte-verified
+# (the completion report records the exact byte counts and SHA-256 digests of the two
+# canonical DJSON artifacts), so it must keep LF in the working copy on every platform.
+###############################################################################
+verification/** text eol=lf
+
+###############################################################################
 # Set default behavior for command prompt diff.
 #
 # This is need for earlier builds of msysgit that does not have it on by
