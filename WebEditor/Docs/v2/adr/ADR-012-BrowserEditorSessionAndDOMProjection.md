@@ -493,7 +493,7 @@ was made.**
 Playground remains pending**, and that verification — not architectural review — is what gates **P.4**. **WE-M1.4-P.4, WE-M1.5,
 WE-M1.6 and M2 remain unauthorized.** The canonical engine artifact remains **389 556 bytes
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, and the requirement that a future milestone define the
-interoperability of simultaneous foreground colour and highlighting remains open.
+interoperability of simultaneous foreground colour and highlighting remains open. *(Superseded by WE-M1.4-A4, formally accepted 2026-12-22: DocumentPlatform **Amendment A4** (DJSON r0.4.1) defines that interoperability normatively, WebEditor adopts it — the validator and `markSetSemanticallySafe()` no longer treat the pair as conflicting, and the renderer emits an independent foreground and background rule for one element — and the Project Lead's review of head `a771b40942373f0eedbeeac2ea249d737fc56e63` with Linux CI run 170 (`50941503995`) green closed it. See `WE-M1.4-A4-Completion.md` §14 and the WE-M1.4-A4 supersession note in ADR-011. The requirement is closed, not open.)*
 
 ### Status after WE-M1.4-P.4.2a and WE-M1.4-P.4.2a-R1 acceptance (2026-12-18)
 

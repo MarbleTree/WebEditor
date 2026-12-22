@@ -1,6 +1,6 @@
 # WE-M1.4-A4 — DJSON Formatting Interoperability Adoption: completion record
 
-**Status:** **implemented and verified. All authorized work packages (WP1–WP5) are delivered, the inherited verification baseline is reproduced, and Linux CI is green at the delivered head. This record claims neither the architectural acceptance of WE-M1.4-A4 nor the coordinated Amendment A4 closure, both of which remain reserved for PL review. §12 records the WE-M1.4-A4 verification closure (C01 cross-implementation interoperability, C02 targeted coverage, C03 governance reconciliation) against the reviewed head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`; product-owner functional acceptance was pending there and is now confirmed — the product owner reports all six manual acceptance scenarios passing. §13 records the final evidence reconciliation against the reviewed head `c21a5e72995c5f133c3a0a0531ebc86c6db32f32`: the C01 exported-JSON transcription is corrected, the actual artifacts and harnesses are preserved under `verification/WE-M1.4-A4/`, and their byte counts and SHA-256 digests are re-verified. No production implementation change was made in either closure.**
+**Status:** **formally accepted and closed.** All authorized work packages (WP1–WP5) are delivered, the inherited verification baseline is reproduced, and Linux CI is green at the delivered head. *(The original record claimed neither the architectural acceptance of WE-M1.4-A4 nor the coordinated Amendment A4 closure, both of which were reserved for PL review; §14 records that review's disposition — both are now accepted and closed.)* §12 records the WE-M1.4-A4 verification closure (C01 cross-implementation interoperability, C02 targeted coverage, C03 governance reconciliation) against the reviewed head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`; product-owner functional acceptance was pending there and is now confirmed — the product owner reports all six manual acceptance scenarios passing. §13 records the final evidence reconciliation against the reviewed head `c21a5e72995c5f133c3a0a0531ebc86c6db32f32`: the C01 exported-JSON transcription is corrected, the actual artifacts and harnesses are preserved under `verification/WE-M1.4-A4/`, and their byte counts and SHA-256 digests are re-verified. No production implementation change was made in either closure.**
 **Directive:** `milestones/WE-M1.4-A4-Directive.md` (revision 1.0, authority PL / Architecture, baseline `c0fcab2c1636cfd03ed5e258a1f5e52f44036452`, the WebEditor CP0 baseline).
 **Adopts:** DocumentPlatform **Amendment A4**, DJSON specification revision **r0.4.1**.
 **Amends:** `milestones/WE-M1.4-P-VerificationPlan.md` (new §24), `milestones/WE-M1.4-TransactionContract.md`, `milestones/WE-M1.4-P-InteractionContract.md`, `milestones/WE-M1.4-P.3-Acceptance.md`, `adr/ADR-011-TransactionsAndPositionMapping.md`, `ROADMAP.md` (1.56 → **1.57**), `migration-log-v2.md` (1.70 → **1.71**), `WE-TECHNICAL-DEBT.md` (1.65 → **1.66**, new §46), `WE-FUNCTIONAL-PARITY.md` (1.7 → **1.8**), `ENGINE_API.md` (1.19 → **1.20**).
@@ -369,7 +369,7 @@ node verification/WE-M1.4-A4/read-back-in-webeditor.mjs
 | Engine identity reported by the bundle | `@marbletree/webeditor-engine` `2.0.0` |
 | Transaction result | `status: applied`, `commandsApplied: 1`, `diagnostics: []` |
 | Exported bytes | `379`, SHA-256 `b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf` |
-| Exported text | `{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"type":"text","text":"The quick brown fox","marks":[{"type":"color","value":"#ff0000"},{"type":"highlight","value":"#ffff00"}]}]},{"id":"pZ","type":"paragraph","content":[{"type":"text","text":"untouched neighbour"}]}]}]` |
+| Exported text | `{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],"sections":[{"id":"s1","blocks":[{"id":"p1","type":"paragraph","content":[{"type":"text","text":"The quick brown fox","marks":[{"type":"color","value":"#ff0000"},{"type":"highlight","value":"#ffff00"}]}]},{"id":"pZ","type":"paragraph","content":[{"type":"text","text":"untouched neighbour"}]}]}]}` *(the final closing brace was missing from this row until the acceptance record; see §14)* |
 | Artifact in the repository | `verification/WE-M1.4-A4/webeditor-a4-export.json` — the exact bytes above, pinned to LF by `.gitattributes` |
 
 **DocumentPlatform A4 reader result.**
@@ -588,7 +588,9 @@ and save/reload preservation. The product owner's confirmation covers the actual
 No production source, test, schema, fixture, palette, transaction, validator or renderer file was changed. No
 DocumentPlatform code was touched. No additional corrective milestone was opened. **WE-M1.4-P.4.3 was not advanced**
 and the coordinated Amendment A4 closure is still **not claimed** — the directive states no additional corrective
-milestone is required, but formal architectural acceptance remains a PL determination.
+milestone is required, but formal architectural acceptance remains a PL determination. *(Superseded by §14: that
+determination has since been made, and both WE-M1.4-A4 and the coordinated Amendment A4 workstream are accepted and
+closed. The statement above is preserved as the record of what this step claimed at the time.)*
 
 ### 13.6 CI evidence at the reconciliation head
 
@@ -620,3 +622,38 @@ is unchanged; the engine job's shorter wall-clock is dependency-cache warmth, no
 the **terminal CI record** for WE-M1.4-A4: a run is always recorded one commit behind itself, so the run of the commit
 that adds this sentence is confirmed green out-of-band rather than transcribed as a further entry, following the
 precedent that a record does not start an endless transcription sequence.
+
+---
+
+## 14. Formal acceptance (PL / Architecture)
+
+**Reviewed head:** `a771b40942373f0eedbeeac2ea249d737fc56e63`. **Verified Linux CI:** run **170 (`50941503995`)** —
+`success`, attempt 1, on two `ubuntu-24.04` jobs, engine `157258463939` (`01:06:56Z`–`01:08:30Z`) and host
+`157259330459` (`01:08:33Z`–`01:17:06Z`), with `Upload browser failure diagnostics` the only step that did not run.
+
+**Disposition recorded by the review.** **WE-M1.4-A4 and its verification closure are formally accepted and closed**, and
+the **coordinated DocumentPlatform–WebEditor Amendment A4 workstream is formally closed**. All implementation and
+verification findings are resolved. **No production code, test or contract change is authorized by this acceptance, and
+none was made** — this step is documentation only.
+
+| Acceptance condition | Evidence in this repository |
+|---|---|
+| All implementation and verification findings resolved | WP1–WP5 (§§2–6), the closure items C01–C03 (§12) and the reconciliation items 1–5 (§13) are each recorded as delivered against the reviewed heads `5a89642a…` and `c21a5e72…`. The closure's three corrected claims, the reconciliation's transcription defect and the transcription defect found in this step are all closed against evidence; **no finding remains open** |
+| Both committed interoperability artifacts independently parsed and hash-verified | `verification/WE-M1.4-A4/webeditor-a4-export.json` **379** bytes `b62bc44f767acdfce47abc0c871cc2b6fa32b89820ef8dd4bad76fc46a4059cf` and `verification/WE-M1.4-A4/documentplatform-a4-reexport.json` **413** bytes `8c4bd736e2fbf569a75968e324554ee114c5b14e6fe72b5b7e3cf503753be697`. Both parse as valid JSON with `schema=djson`, `version=2`, `layoutMode=flow`, `features=["styles","sections"]` and blocks `p1,pZ`; in **both** artifacts the formatted run carries `color="#ff0000"` and `highlight="#ffff00"` and the neighbour run carries no marks. The digests match the recorded values byte for byte |
+| All six product-owner manual acceptance tests passed | Recorded at §13.4 and in the directive's reconciliation addendum. **Honest scope preserved:** the six scenarios are the product owner's own list and are not reproduced verbatim here; they map to the §7.2 matrix rows that require a human operating the editor |
+| The accepted DocumentPlatform A4 baseline remains unchanged | The upstream contract stays `c7fbb991b8acfafd642e355a09ce659c658a4041` (final acceptance revision `84af3e69af3a066ec1e4167cb1eb2c6bbe3bf2ee`, verified CI run `50744462184`); the harness checkout is clean at that revision, no DocumentPlatform production code was modified, and no production dependency on it was added |
+| TD-72 and the inherited Firefox limitations remain open without affecting A4 acceptance | **TD-72 stays 🟠 MEDIUM and open**, every IME deferral decision is preserved and the investigation is not restarted; the inherited Firefox Playground limitation (**219 run: 202 passed / 11 failed / 6 skipped**) stays disclosed as inherited. Neither bears on A4: all **5** A4 Playground cases are green on both engines and the Firefox failures are the inherited `editing.spec.ts` set recorded at the closure head |
+
+**Documentation correction made while recording acceptance.** The §12.1 "Exported text" row was still one character short
+of the artifact: its **final closing brace** was missing, so the transcription ended `…}]}]}]` where the committed bytes
+end `…}]}]}]}`. The row is corrected to the artifact's exact bytes and annotated in place. This is a documentation-only
+correction — the artifact itself is unchanged, its byte count and digest are unaffected, and the harness output that
+§13.3 records was produced from the unchanged bytes.
+
+**Governance after acceptance.** WE-M1.4-A4 is **architecturally accepted and closed**, product-owner functional
+acceptance is **confirmed**, and the coordinated Amendment A4 workstream is **closed**. **No further CI transcription
+cycle is initiated:** the acceptance record does not require a subsequent commit merely to transcribe its own CI result,
+so **run 170 (`50941503995`) is the last run recorded** in this milestone's documents. **WE-M1.4-P.4.3, WE-M1.5, WE-M1.6
+and M2 remain unauthorized** — this acceptance removes the A4 precondition that gated P.4.3, but it does not itself
+authorize P.4.3 or any later milestone, each of which requires its own directive. **TD-72 remains open** and no IME
+development is resumed.

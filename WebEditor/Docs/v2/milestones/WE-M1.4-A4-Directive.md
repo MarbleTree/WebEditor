@@ -3,7 +3,7 @@
 **Revision:** 1.0  
 **Authority:** PL / Architecture  
 **Authorization:** Full implementation within the defined scope  
-**Status:** Authorized — §§1–12 are the directive as issued; **§13 records the verification-closure addendum from the PL review of head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`**; **§14 records the final evidence reconciliation addendum from the PL review of head `c21a5e72995c5f133c3a0a0531ebc86c6db32f32`**
+**Status:** Authorized — §§1–12 are the directive as issued; **§13 records the verification-closure addendum from the PL review of head `5a89642a34488a9d20d24a8feac41a3cc63bedd6`**; **§14 records the final evidence reconciliation addendum from the PL review of head `c21a5e72995c5f133c3a0a0531ebc86c6db32f32`**; **§15 records the formal acceptance issued by the PL review of head `a771b40942373f0eedbeeac2ea249d737fc56e63`**
 
 ---
 
@@ -299,7 +299,7 @@ Product-owner functional verification must demonstrate that foreground colour an
 
 Architectural acceptance and coordinated Amendment A4 closure remain reserved for PL review.
 
-Do not advance to WE-M1.4-P.4.3 until formal acceptance is issued.
+Do not advance to WE-M1.4-P.4.3 until formal acceptance is issued. *(§15 records that the formal acceptance has since been issued; P.4.3 remains unauthorized, as §15 states.)*
 
 ---
 
@@ -333,4 +333,22 @@ Do not advance to WE-M1.4-P.4.3 until formal acceptance is issued.
 
 **Delivery.** Documentation and evidence only: no production source, test, schema, fixture, palette, transaction, validator or renderer file changed, so the inherited measures stand unchanged (**114** files / **2 892** unit tests, **130** .NET tests, **4** engine browser tests, **9** live Blazor integration tests, **219** Chromium Playground cases, **61** pinned fixture files with **23** accept / **37** refuse, engine asset `389 325` bytes `fb1c5ba4…`). Strict typecheck and fixture provenance were re-run at this head; the inherited Firefox Playground limitation remains reported separately. Committed, pushed and verified by Linux CI (recorded in `WE-M1.4-A4-Completion.md` §13.6).
 
-**Still not claimed.** The architectural acceptance of WE-M1.4-A4 and the coordinated Amendment A4 closure remain **reserved for PL review**. **WE-M1.4-P.4.3 must not be advanced independently.**
+**Still not claimed.** The architectural acceptance of WE-M1.4-A4 and the coordinated Amendment A4 closure remain **reserved for PL review**. **WE-M1.4-P.4.3 must not be advanced independently.** *(Superseded by §15: both are now claimed, on the PL review of head `a771b40942373f0eedbeeac2ea249d737fc56e63`. P.4.3 remains unauthorized.)*
+
+---
+
+## 15. Formal acceptance record (PL / Architecture)
+
+**Reviewed head:** `a771b40942373f0eedbeeac2ea249d737fc56e63`. **Verified Linux CI:** run **170 (`50941503995`)**, `success`, attempt 1, on two `ubuntu-24.04` jobs — engine `157258463939` (`01:06:56Z`–`01:08:30Z`) and host `157259330459` (`01:08:33Z`–`01:17:06Z`) — with `Upload browser failure diagnostics` the only step that did not run.
+
+**Disposition.** **WE-M1.4-A4 and its verification closure are formally accepted and closed**, and the **coordinated DocumentPlatform–WebEditor Amendment A4 workstream is formally closed**. **No production code, test or contract change is authorized by this acceptance, and none was made.**
+
+| Condition recorded by the review | Where it is evidenced |
+|---|---|
+| All implementation and verification findings are resolved | `WE-M1.4-A4-Completion.md` §§2–6 (WP1–WP5), §12 (C01–C03) and §13 (reconciliation items 1–5); the closure's corrected claims and the reconciliation's transcription correction are closed against evidence, and the one further transcription defect found at this step — the missing final closing brace in the §12.1 exported-JSON row — is corrected in the same record (§14) |
+| Both committed interoperability artifacts were independently parsed and hash-verified | `verification/WE-M1.4-A4/webeditor-a4-export.json` **379** bytes `b62bc44f…` and `verification/WE-M1.4-A4/documentplatform-a4-reexport.json` **413** bytes `8c4bd736…`: both parse as valid JSON (`schema=djson`, `version=2`, `layoutMode=flow`, blocks `p1,pZ`), both carry `color="#ff0000"` and `highlight="#ffff00"` on the formatted run and no marks on the neighbour, and both digests match the recorded values |
+| All six product-owner manual acceptance tests passed | `WE-M1.4-A4-Completion.md` §§13.4 and 14, and this directive §15; the owner's list is not reproduced verbatim in the repository and is mapped to the §7.2 matrix rows requiring a human |
+| The accepted DocumentPlatform A4 baseline remains unchanged | Upstream contract `c7fbb991b8acfafd642e355a09ce659c658a4041` (final acceptance revision `84af3e69…`, CI `50744462184`); the harness checkout is clean at that revision, its production code is unmodified, and no production dependency was added |
+| TD-72 and the inherited Firefox limitations remain open without affecting A4 acceptance | `WE-TECHNICAL-DEBT.md` §46 and `WE-M1.4-A4-Completion.md` §14: **TD-72 stays 🟠 MEDIUM and open** with every IME deferral decision preserved, and the inherited Firefox Playground limitation (**219 run: 202 passed / 11 failed / 6 skipped**) stays disclosed; all **5** A4 Playground cases are green on both engines |
+
+**Governance after acceptance.** WE-M1.4-A4 is **accepted and closed**; product-owner functional acceptance is **confirmed**; the coordinated Amendment A4 workstream is **closed**. **No further CI transcription cycle is initiated** — the acceptance record does not require a subsequent commit merely to transcribe its own CI result, so **run 170 is the last run recorded** for this milestone. **WE-M1.4-P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized:** this acceptance removes the A4 precondition that gated P.4.3 but authorizes nothing in its place, and each later milestone requires its own directive. **TD-72 remains open**, the IME investigation is not restarted and the composition architecture is unchanged.
