@@ -589,3 +589,25 @@ No production source, test, schema, fixture, palette, transaction, validator or 
 DocumentPlatform code was touched. No additional corrective milestone was opened. **WE-M1.4-P.4.3 was not advanced**
 and the coordinated Amendment A4 closure is still **not claimed** — the directive states no additional corrective
 milestone is required, but formal architectural acceptance remains a PL determination.
+
+### 13.6 CI evidence at the reconciliation head
+
+The reconciliation commit `1ffbedb6768d44271a77de8a60a8bffd1430a054` is green on **Linux CI run 167
+(`50930352740`)**: engine job `157220865346` (`23:58:22Z`–`00:00:14Z`) and host job `157221868514`
+(`00:00:17Z`–`00:09:28Z`), both `ubuntu-24.04`, attempt 1, with `Upload browser failure diagnostics` the only step
+that did not run (no browser failure artifacts were produced).
+
+| Lane | Recorded measures |
+|---|---|
+| engine | `upstream: MarbleTree/DocumentPlatform@c7fbb991b8acfafd642e355a09ce659c658a4041`, `corpus: djson-v2-m2 \| spec: djson-r0.4 \| profile: m1-flow`, `files recorded: 61 \| files present: 61`, `accept fixtures: 23`, `refuse fixtures: 37`, `provenance verified: every committed fixture matches its recorded upstream SHA-256`; `Test Files 114 passed`, `Tests 2892 passed` (42.64 s); 4 engine browser tests; 9 live Blazor interop tests; engine asset served at `389 325` chars `fb1c5ba4…` identical to the bundle built this run, verification harness `14 202` chars `a380dd9f…` identical to the asset on disk |
+| host | `Passed! - Failed: 0, Passed: 130, Skipped: 0, Total: 130, Duration: 10 s - WebEditor.Tests.dll (net10.0)`; Playground browser integration tests `219 passed (6.6m)` after printing the served identity of the browser layer (`231 225` chars `431596372f7c7eb8…`) and the Playground runtime (`52 766` chars `03e56ec5…`), each identical to the artifact on disk; default-production isolation with the five development paths HTTP 404, `/js/engine/index.mjs` HTTP 200 and `the engine asset is published unchanged: 389325 bytes sha256 fb1c5ba4…` |
+
+Against runs 164 (`50899982079`), 165 (`50903306326`) and 166 (`50909015374`) the only movement is wall-clock:
+every count, both job step lists and all three served artifact identities are identical. That is the expected
+signature of a step that adds verification-only files and documentation and changes no production source, test,
+schema or fixture — and it confirms the claim in §13.2 that `verification/WE-M1.4-A4/` is referenced by no lane,
+since neither job gained or lost a step and the engine bundle digest is unchanged.
+
+Firefox remains outside the CI lanes; it was reproduced locally at the closure head as **219 run: 202 passed /
+11 failed / 6 skipped** with the inherited `editing.spec.ts` failure set and all 5 A4 cases green, and that inherited
+limitation is reported separately from the new evidence rather than folded into it.
