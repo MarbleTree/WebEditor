@@ -611,3 +611,11 @@ since neither job gained or lost a step and the engine bundle digest is unchange
 Firefox remains outside the CI lanes; it was reproduced locally at the closure head as **219 run: 202 passed /
 11 failed / 6 skipped** with the inherited `editing.spec.ts` failure set and all 5 A4 cases green, and that inherited
 limitation is reported separately from the new evidence rather than folded into it.
+
+The transcription of this record is itself a documentation-only commit, `57596e7f088dd8c4c7d08d8765fac44100aa3134`,
+and it is **also green**: Linux CI run 168 (`50935094199`) — engine job `157236912857` (`00:27:12Z`–`00:28:29Z`) and
+host job `157237640255` (`00:28:31Z`–`00:37:13Z`), both `ubuntu-24.04`, attempt 1, with `Upload browser failure
+diagnostics` the only step that did not run. Both jobs run the identical step list as run 167 and every lane measure
+is unchanged; the engine job's shorter wall-clock is dependency-cache warmth, not a difference in what ran. This is
+the **terminal CI record** for WE-M1.4-A4: a run is always recorded one commit behind itself, and the run of this
+transcription commit is verified out-of-band rather than transcribed into a further commit.
