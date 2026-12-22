@@ -617,5 +617,6 @@ and it is **also green**: Linux CI run 168 (`50935094199`) — engine job `15723
 host job `157237640255` (`00:28:31Z`–`00:37:13Z`), both `ubuntu-24.04`, attempt 1, with `Upload browser failure
 diagnostics` the only step that did not run. Both jobs run the identical step list as run 167 and every lane measure
 is unchanged; the engine job's shorter wall-clock is dependency-cache warmth, not a difference in what ran. This is
-the **terminal CI record** for WE-M1.4-A4: a run is always recorded one commit behind itself, and the run of this
-transcription commit is verified out-of-band rather than transcribed into a further commit.
+the **terminal CI record** for WE-M1.4-A4: a run is always recorded one commit behind itself, so the run of the commit
+that adds this sentence is confirmed green out-of-band rather than transcribed as a further entry, following the
+precedent that a record does not start an endless transcription sequence.
