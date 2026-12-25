@@ -159,7 +159,7 @@ The distinction is preserved in §9.
 | A4 formatting regressions | green inside the suites above; no formatting semantics changed |
 | P.4.2a navigation regressions | green inside the suites above; no navigation behaviour changed |
 | Playground deployment isolation (`npm run test:production-isolation`) | green: engine asset published unchanged at **389 325** bytes `fb1c5ba4…`, and `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all **HTTP 404** in the default production publication |
-| Linux CI | recorded in §10 |
+| Linux CI | **run 172 (`51729981116`)**, `success`, attempt 1, at the delivered head `e33431784677e39d1578a867a59754c88e850b37` — engine job `159916499814` (`05:12:04Z`–`05:13:29Z`) and host job `159917100316` (`05:13:31Z`–`05:22:27Z`), both `ubuntu-24.04`, with `Upload browser failure diagnostics` the only step that did not run. The engine lane runs the strict type check, the engine build, fixture provenance, the unit suite, the Playwright smoke tests and the live Blazor interop test; the host lane builds and publishes the host, runs the .NET tests, the Playground browser integration tests and the default-production isolation gate. Recorded in §10 |
 
 **Inherited behaviour reported separately from new regressions.** No new failure was introduced. During the full
 Playground run one inherited case (`playground.spec.ts` "navigating away and back leaves one host, one root and one
@@ -223,6 +223,16 @@ figures in §2 belong to these bytes.
 
 **WE-M1.4-P.4.3 is implemented and Linux CI verified. It is not self-declared as accepted.** The directive authorized
 implementation; formal architectural acceptance remains reserved for review, and this record makes no claim to it.
+
+**Delivered head:** `e33431784677e39d1578a867a59754c88e850b37`, pushed to `master` on 2026-12-25. **Linux CI run 172
+(`51729981116`)** is **`success`** at that head on attempt 1, on two `ubuntu-24.04` jobs — engine `159916499814`
+(`05:12:04Z`–`05:13:29Z`) and host `159917100316` (`05:13:31Z`–`05:22:27Z`) — with **`Upload browser failure diagnostics`
+the only step that did not run**, and every step in both lanes `success`: the engine lane's strict type check, engine
+build, upstream fixture provenance, Vitest unit suite, Playwright browser smoke tests and live Blazor host interop
+test, and the host lane's .NET build and publish with the generated engine asset verified in the publish output, the
+.NET test lane, the Playground browser integration tests and the default-production isolation gate. **Following this
+repository's established convention, a run is recorded one commit behind itself: this transcription is that record, and
+the run of the commit that adds it is confirmed green out-of-band rather than transcribed into a further commit.**
 The Verification Plan's §24.8 statement that "WE-M1.4-P.4.3 … remains unauthorized" is superseded by the directive
 delivered at that head, and §25 records that supersession explicitly rather than editing §24.8.
 

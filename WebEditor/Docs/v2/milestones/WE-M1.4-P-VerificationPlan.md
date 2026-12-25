@@ -2140,7 +2140,11 @@ isolation green with the five development routes HTTP **404**. **Artifact identi
 `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` — **unchanged, since no engine source was touched**;
 browser layer **236 680** chars `b8207122786932455a0a3b7bed233b506f54d71f3dc1fbd63da13f663052f6fc` (superseding
 **231 225** `43159637…`); Playground runtime **54 520** chars `314ed6eb586afaa2aeb36894d0cd3c75ee8ca326c1ff029470d3db5f7bc79a31`
-(superseding **52 766** `03e56ec5…`).
+(superseding **52 766** `03e56ec5…`). **Linux CI: run 172 (`51729981116`)** is **`success`** at the delivered head
+`e33431784677e39d1578a867a59754c88e850b37` on attempt 1, on two `ubuntu-24.04` jobs — engine `159916499814`
+(`05:12:04Z`–`05:13:29Z`) and host `159917100316` (`05:13:31Z`–`05:22:27Z`) — with `Upload browser failure diagnostics`
+the only step that did not run and every other step in both lanes `success`, so the runner reproduces the unit,
+fixture, .NET, Playground and isolation measures above.
 
 **Inherited behaviour reported apart from new regressions.** No new failure was introduced and no test was weakened to
 obtain a green run. One inherited case (`playground.spec.ts` "navigating away and back leaves one host, one root and
