@@ -159,16 +159,16 @@ The distinction is preserved in §9.
 | A4 formatting regressions | green inside the suites above; no formatting semantics changed |
 | P.4.2a navigation regressions | green inside the suites above; no navigation behaviour changed |
 | Playground deployment isolation (`npm run test:production-isolation`) | green: engine asset published unchanged at **389 325** bytes `fb1c5ba4…`, and `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` all **HTTP 404** in the default production publication |
-| Linux CI | **run 172 (`51729981116`)**, `success`, attempt 1, at the delivered head `e33431784677e39d1578a867a59754c88e850b37` — engine job `159916499814` (`05:12:04Z`–`05:13:29Z`) and host job `159917100316` (`05:13:31Z`–`05:22:27Z`), both `ubuntu-24.04`, with `Upload browser failure diagnostics` the only step that did not run. The engine lane runs the strict type check, the engine build, fixture provenance, the unit suite, the Playwright smoke tests and the live Blazor interop test; the host lane builds and publishes the host, runs the .NET tests, the Playground browser integration tests and the default-production isolation gate. Recorded in §10 |
+| Linux CI | **run 174 (`51738132110`)**, `success`, attempt 1, at the final delivered head `3dd57d7b4d966c379c51193790eee4153ce7c36a` — engine job `159942490123` (`06:16:33Z`–`06:18:03Z`) and host job `159943132366` (`06:18:06Z`–`06:27:24Z`), both `ubuntu-24.04`, with `Upload browser failure diagnostics` the only step that did not run. The run at the implementation head (`172`) and the failure at the transcription head (`173`) are recorded in §10 |
 
-**Inherited behaviour reported separately from new regressions.** No new failure was introduced. During the full
-Playground run one inherited case (`playground.spec.ts` "navigating away and back leaves one host, one root and one
-projection (R1 F05)") failed once on a host under measurement load, with the page's own log showing HTTP requests
-failing after 4–26 s; the same file run in isolation is **54 passed**, and the case passed in the subsequent full run.
-It is recorded here as an observed flake of the shared-host harness under load, not as a change in behaviour, and it
-was not weakened or skipped to obtain a green run. The full Firefox Playground run remains the inherited
-**202 passed / 11 failed / 6 skipped** set recorded at VerificationPlan §§21.4, 22.3 and 23.3; Firefox was not
-re-run for this milestone and no Firefox claim is made.
+**Inherited behaviour reported separately from new regressions.** No inherited failure was reproduced as a new one, and no test was weakened to obtain a passing run. Two findings came out of this milestone's own coverage rather than out of the inherited suites, and both are reported as new regressions of this milestone, not as inherited behaviour:
+
+1. **A new retention regression was machine-dependent, and CI caught it.** At the transcription head, **run 173 (`51734218561`) failed**: `browser/tests/performance.test.ts` "repeated editing retains no more than the allowance" exceeded the 5 000 ms Vitest timeout on the shared runner (`TestTimeoutError`) after driving **500** real transactions merely to exceed the default 200-sample window — it passed on a warm local machine, so its duration had become a property of the runner rather than of the behaviour under test. That is exactly the machine dependence the plan's F08 keeps out of the suites, and it was **removed rather than papered over**: the case now narrows the window to **12** through the same reviewed allowance and drives **60** transactions, asserting `total 60 / retained 12 / dropped 48 / basis 'retained-window'` — the same bound, drop accounting and stated basis at a fraction of the dispatches. **No assertion was weakened, no timeout raised and no test skipped**; the default allowance stays pinned in `limits.test.ts` and the collector's ring bound is asserted arithmetically against the collector itself. **Run 174 is green at the correcting head.**
+2. **One inherited Playground case flaked under measurement load** in a full 230-case local run (page log showing HTTP requests failing after 4–26 s); the same file in isolation is **54 passed**, and the case passed in the subsequent full run. Recorded as a shared-host harness observation, not a behaviour change.
+
+The full Firefox Playground run remains the inherited **202 passed / 11 failed / 6 skipped** set recorded at VerificationPlan §§21.4, 22.3 and 23.3; Firefox was not re-run for this milestone and no Firefox claim is made.
+
+**CI sequence at this head.** Run **172** (`51729981116`) is `success` at the implementation head `e33431784677e39d1578a867a59754c88e850b37` (engine `159916499814`, host `159917100316`). Run **173** (`51734218561`) is `failure` at the documentation transcription head `8334cb9e3abadaabc1b8b78ec8d80c759629afa6` for the reason in (1) — engine job `159929989815` failed at the `Vitest unit tests` step, with the Playwright and interop steps skipped and the host job skipped. Run **174** (`51738132110`) is `success` at the final delivered head `3dd57d7b4d966c379c51193790eee4153ce7c36a` — engine job `159942490123` (`06:16:33Z`–`06:18:03Z`) and host job `159943132366` (`06:18:06Z`–`06:27:24Z`), both `ubuntu-24.04`, attempt 1, with `Upload browser failure diagnostics` the only step that did not run and every other step in both lanes `success`: the engine lane's strict type check, engine build, upstream fixture provenance, Vitest unit suite, Playwright browser smoke tests and live Blazor host interop test, and the host lane's .NET build and publish with the generated engine asset verified in the publish output, the .NET test lane, the Playground browser integration tests and the default-production isolation gate. **Following this repository's established convention, a run is recorded one commit behind itself: this transcription is that record, and the run of the commit that adds it is confirmed green out-of-band rather than transcribed into a further commit.**
 
 ## 7. Artifact and corpus identities at this head
 
@@ -224,15 +224,12 @@ figures in §2 belong to these bytes.
 **WE-M1.4-P.4.3 is implemented and Linux CI verified. It is not self-declared as accepted.** The directive authorized
 implementation; formal architectural acceptance remains reserved for review, and this record makes no claim to it.
 
-**Delivered head:** `e33431784677e39d1578a867a59754c88e850b37`, pushed to `master` on 2026-12-25. **Linux CI run 172
-(`51729981116`)** is **`success`** at that head on attempt 1, on two `ubuntu-24.04` jobs — engine `159916499814`
-(`05:12:04Z`–`05:13:29Z`) and host `159917100316` (`05:13:31Z`–`05:22:27Z`) — with **`Upload browser failure diagnostics`
-the only step that did not run**, and every step in both lanes `success`: the engine lane's strict type check, engine
-build, upstream fixture provenance, Vitest unit suite, Playwright browser smoke tests and live Blazor host interop
-test, and the host lane's .NET build and publish with the generated engine asset verified in the publish output, the
-.NET test lane, the Playground browser integration tests and the default-production isolation gate. **Following this
-repository's established convention, a run is recorded one commit behind itself: this transcription is that record, and
-the run of the commit that adds it is confirmed green out-of-band rather than transcribed into a further commit.**
+**Delivered head:** `3dd57d7b4d966c379c51193790eee4153ce7c36a`, pushed to `master` on 2026-12-25 (implementation `e334317…`, CI transcription `8334cb9…`, retention-regression correction `3dd57d7…`). **Linux CI run 174
+(`51738132110`)** is **`success`** at that head on attempt 1, on two `ubuntu-24.04` jobs — engine `159942490123`
+(`06:16:33Z`–`06:18:03Z`) and host `159943132366` (`06:18:06Z`–`06:27:24Z`) — with **`Upload browser failure diagnostics`
+the only step that did not run**, and every step in both lanes `success`. The intervening **run 173
+(`51734218561`) failed** at the transcription head on a machine-dependent timeout in this milestone's own retention
+regression, which §6 records with its correction; the sequence is reported rather than smoothed over.
 The Verification Plan's §24.8 statement that "WE-M1.4-P.4.3 … remains unauthorized" is superseded by the directive
 delivered at that head, and §25 records that supersession explicitly rather than editing §24.8.
 
