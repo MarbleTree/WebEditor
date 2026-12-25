@@ -975,10 +975,13 @@ describe('projection-wide resource accounting', () => {
     // line grouping work that previously fell outside every allowance. WE-M1.4-P.4.2b adds a seventeenth,
     // `maxCompositionTextUnits`, which bounds the temporary text one composition session retains - the directive requires
     // typed exhaustion rather than silent truncation, and an allowance is what makes exhaustion a decidable question.
+    // WE-M1.4-P.4.3 §6 adds an eighteenth, `maxPerformanceSamples`, which bounds the stage samples the performance
+    // inspector retains. The directive requires that repeated editing cannot accumulate measurement data, and an
+    // allowance is what makes that bound a reviewed figure a development host may narrow rather than a constant.
     // This is a structural fact about the record: no inherited allowance moved, and the bridge still enforces the same
     // index and conversion gates it did when P.2b closed.
-    test('the allowance inventory has seventeen keys', () => {
-        expect(PRESENTATION_ALLOWANCE_KEYS.length).toBe(17);
+    test('the allowance inventory has eighteen keys', () => {
+        expect(PRESENTATION_ALLOWANCE_KEYS.length).toBe(18);
     });
 });
 

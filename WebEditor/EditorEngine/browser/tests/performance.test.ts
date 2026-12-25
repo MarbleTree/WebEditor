@@ -1,0 +1,623 @@
+// @vitest-environment jsdom
+// WE-M1.4-P.4.3 (WP-P43-01, §3 and §6): the seven-stage measurement contract and the bounded retention it requires.
+//
+// Two kinds of guarantee live here, and they are deliberately different in kind.
+//
+// The collector's own behaviour is asserted arithmetically: the stage vocabulary is the Verification Plan's, a stage a
+// path never reached is reported as *not measured* rather than as a duration of zero, the ring is bounded by the reviewed
+// allowance, and the percentile method is the nearest-rank one the methodology states. Those are structural facts about
+// the instrument, so they can be asserted exactly.
+//
+// The session's stage durations are asserted *relationally*. No test here compares a duration against a threshold, because
+// the plan's F08 makes a timing threshold a machine-dependent pass/fail assertion: the same edit is a different number on
+// every machine, and a suite that turns that into a verdict is a suite that fails on a busy one. What is asserted instead
+// is that the fields exist, that a stage the path ran has a non-negative duration and a call count of one, that the
+// independently measured total contains the stages it is defined to contain, and that repeated interaction cannot grow
+// the retained window past the allowance.
+//
+// The engine is the real one, reached through the same injection the published artifact uses, so the stage spans are the
+// ones a real transaction produced rather than the ones a stand-in would have faked.
+
+import { afterEach, describe, test, expect } from 'vitest';
+import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
+    createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
+    findById, getSiblingAddresses } from '../../src/index';
+import { EditorSession, EngineModule } from '../src/index';
+import { DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, PresentationAllowances } from '../src/limits';
+import { PERFORMANCE_STAGES, InteractionTimer, PerformanceCollector, stageNow, clockResolutionMs } from '../src/performance';
+import type { PerformanceSummary, TransactionTiming, InteractionEnvelope } from '../src/performance';
+import type { InsertTextCommand } from '../../src/transactions/types';
+
+const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
+    moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
+    selectRange, findById, getSiblingAddresses };
+
+const TWO_PARAGRAPHS = JSON.stringify({
+    schema: 'djson',
+    version: 2,
+    minor: 0,
+    layoutMode: 'flow',
+    features: ['styles', 'sections'],
+    sections: [{
+        id: 's1',
+        blocks: [
+            { id: 'p1', type: 'paragraph', content: [{ text: 'first' }] },
+            { id: 'p2', type: 'paragraph', content: [{ text: 'second' }] },
+        ],
+    }],
+});
+
+const BLOCK0 = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }];
+
+function caretIn(identity: string, offset: number) {
+    return { container: { snapshotId: identity, path: BLOCK0 }, offset, affinity: 'downstream' };
+}
+
+/** One text insertion at a caret, in the shape the engine accepts. */
+function insertCommands(identity: string, text: string): InsertTextCommand[] {
+    return [{ kind: 'insertText', container: { snapshotId: identity, path: BLOCK0 }, offset: 0,
+        affinity: 'downstream', text }];
+}
+
+/**
+ * A synthetic timing with the call counts a caller means. Every duration is a fixed number, so an assertion about the
+ * collector's arithmetic is about the collector and not about the machine it ran on.
+ */
+function timingOf(stages: {
+    event?: number; resolution?: number; transaction?: number; mapping?: number;
+    projection?: number; restoration?: number; interaction?: number;
+}): TransactionTiming {
+    const value = (key: keyof typeof stages) => (key in stages ? stages[key] as number : 0);
+    const calls = (key: keyof typeof stages) => (key in stages ? 1 : 0);
+    return {
+        eventMs: value('event'), eventCalls: calls('event'),
+        resolutionMs: value('resolution'), resolutionCalls: calls('resolution'),
+        transactionMs: value('transaction'), transactionCalls: calls('transaction'),
+        mappingMs: value('mapping'), mappingCalls: calls('mapping'),
+        projectionMs: value('projection'), projectionCalls: calls('projection'),
+        restorationMs: value('restoration'), restorationCalls: calls('restoration'),
+        interactionMs: value('interaction'), interactionCalls: calls('interaction'),
+        dispatchMs: 0, totalMs: 0,
+    };
+}
+
+function stageRow(summary: PerformanceSummary, stage: string): Record<string, number | string> {
+    const row = summary.stages.find((entry) => entry.stage === stage);
+    expect(row).toBeDefined();
+    return row as unknown as Record<string, number | string>;
+}
+
+describe('the seven-stage contract', () => {
+    test('the vocabulary is the Verification Plan\'s seven stages in contract order', () => {
+        expect(PERFORMANCE_STAGES.map((entry) => entry.stage))
+            .toEqual(['P-1', 'P-2', 'P-3', 'P-4', 'P-5', 'P-6', 'P-7']);
+        expect(stageRow(new PerformanceCollector().summary(), 'P-1').label)
+            .toBe('browser event processing');
+        expect(stageRow(new PerformanceCollector().summary(), 'P-7').label)
+            .toBe('total interaction-processing interval');
+    });
+
+    test('the summary always publishes one row per stage, even before any interaction', () => {
+        const summary = new PerformanceCollector().summary();
+        expect(summary.stages.length).toBe(7);
+        expect(summary.total).toBe(0);
+        expect(summary.retained).toBe(0);
+        expect(summary.dropped).toBe(0);
+        expect(summary.basis).toBe('whole-session');
+        for (const row of summary.stages) {
+            expect(row.measured).toBe(0);
+            expect(row.notMeasured).toBe(0);
+            expect(row.sumMs).toBe(0);
+        }
+    });
+});
+
+describe('measured zero is not never measured (F08, §3)', () => {
+    test('a stage whose call count is zero is stored as not measured', () => {
+        const collector = new PerformanceCollector();
+        // A refusal that reached the handler and the caret gate but never the engine.
+        collector.record(timingOf({ event: 4, resolution: 2 }), 'backspace', 'refused');
+        const summary = collector.summary();
+
+        expect(stageRow(summary, 'P-1').measured).toBe(1);
+        expect(stageRow(summary, 'P-3').measured).toBe(0);
+        expect(stageRow(summary, 'P-3').notMeasured).toBe(1);
+        // The unmeasured row reports zeros for its statistics without pretending the stage cost nothing: `measured: 0`
+        // is what tells a reader the zeros are placeholders.
+        expect(stageRow(summary, 'P-3').sumMs).toBe(0);
+    });
+
+    test('a stage measured at zero is a measurement, and counts as measured', () => {
+        const collector = new PerformanceCollector();
+        collector.record(timingOf({ transaction: 0 }), 'insertText', 'applied');
+        const summary = collector.summary();
+        expect(stageRow(summary, 'P-3').measured).toBe(1);
+        expect(stageRow(summary, 'P-3').notMeasured).toBe(0);
+    });
+
+    test('a stage only some paths reached reports both halves of the split', () => {
+        const collector = new PerformanceCollector();
+        collector.record(timingOf({ transaction: 1, mapping: 1, projection: 1, restoration: 1, interaction: 5 }),
+            'insertText', 'applied');
+        collector.record(timingOf({ event: 1 }), 'unknown', 'refused');
+        const summary = collector.summary();
+        expect(summary.total).toBe(2);
+        expect(stageRow(summary, 'P-3').measured).toBe(1);
+        expect(stageRow(summary, 'P-3').notMeasured).toBe(1);
+        expect(stageRow(summary, 'P-1').measured).toBe(1);
+        expect(stageRow(summary, 'P-1').notMeasured).toBe(1);
+    });
+});
+
+describe('the aggregates follow the stated methodology', () => {
+    test('min, median, p95 and max are nearest-rank over the retained window', () => {
+        const collector = new PerformanceCollector();
+        // Eleven known durations, deliberately unsorted on the way in: the rank method is ceil(p/100 * n), one-based,
+        // clamped, and never interpolates between two observations.
+        for (const value of [30, 10, 20, 90, 40, 110, 50, 60, 70, 80, 100]) {
+            collector.record(timingOf({ transaction: value }), 'insertText', 'applied');
+        }
+        const row = stageRow(collector.summary(), 'P-3');
+        expect(row.measured).toBe(11);
+        expect(row.minMs).toBe(10);
+        expect(row.medianMs).toBe(60);
+        // rank = ceil(95/100 * 11) = 11, so the 95th percentile of eleven samples is the eleventh (largest) observation.
+        // An interpolated method would have answered 105, and inventing a value between two observations is exactly what
+        // the stated methodology refuses.
+        expect(row.p95Ms).toBe(110);
+        expect(row.maxMs).toBe(110);
+        expect(row.sumMs).toBe(660);
+    });
+
+    test('a percentile over one sample is that sample, not an invented average', () => {
+        const collector = new PerformanceCollector();
+        collector.record(timingOf({ transaction: 7 }), 'insertText', 'applied');
+        const row = stageRow(collector.summary(), 'P-3');
+        expect(row.minMs).toBe(7);
+        expect(row.medianMs).toBe(7);
+        expect(row.p95Ms).toBe(7);
+        expect(row.maxMs).toBe(7);
+    });
+
+    test('the clock the figures came from is reported beside them', () => {
+        const resolution = clockResolutionMs();
+        expect(resolution).toBeGreaterThan(0);
+        // The probe measures the environment's granularity, so two probes need not return the same reading; what the
+        // summary has to agree on is that it names a real clock rather than assuming one.
+        expect(new PerformanceCollector().summary().clockMs).toBeGreaterThan(0);
+    });
+});
+
+describe('bounded retention of performance samples (§6)', () => {
+    test('the default window is the reviewed allowance', () => {
+        expect(DEFAULT_ALLOWANCES.maxPerformanceSamples).toBe(200);
+        expect(PRESENTATION_CEILINGS.maxPerformanceSamples).toBe(1_000);
+        const collector = new PerformanceCollector();
+        expect(collector.allowancesEnforced().maxPerformanceSamples).toBe(200);
+    });
+
+    test('repeated interaction cannot grow the window past the allowance', () => {
+        const collector = new PerformanceCollector();
+        for (let index = 0; index < 5_000; index += 1) {
+            collector.record(timingOf({ transaction: index % 7 }), 'insertText', 'applied');
+        }
+        const summary = collector.summary();
+        expect(summary.total).toBe(5_000);
+        expect(summary.retained).toBe(200);
+        expect(summary.dropped).toBe(4_800);
+        // The basis is what stops a reader from mistaking a tail window for a session-wide percentile.
+        expect(summary.basis).toBe('retained-window');
+        for (const row of summary.stages) {
+            expect(row.measured).toBeLessThanOrEqual(summary.retained);
+        }
+    });
+
+    test('the window is the most recent tail, so an old outlier cannot hold a percentile open', () => {
+        const collector = new PerformanceCollector({ maxPerformanceSamples: 4 });
+        collector.record(timingOf({ transaction: 10_000 }), 'insertText', 'applied');
+        for (let index = 0; index < 4; index += 1) {
+            collector.record(timingOf({ transaction: 1 }), 'insertText', 'applied');
+        }
+        const summary = collector.summary();
+        expect(summary.retained).toBe(4);
+        expect(summary.dropped).toBe(1);
+        expect(stageRow(summary, 'P-3').maxMs).toBe(1);
+    });
+
+    test('a development host may narrow the window, and only the window', () => {
+        const collector = new PerformanceCollector({ maxPerformanceSamples: 3 });
+        expect(collector.allowancesEnforced().maxPerformanceSamples).toBe(3);
+        expect(collector.allowancesEnforced().maxDiagnosticRecords)
+            .toBe(DEFAULT_ALLOWANCES.maxDiagnosticRecords);
+    });
+
+    test('a widening past the ceiling is clamped and reported, never adopted', () => {
+        const collector = new PerformanceCollector({ maxPerformanceSamples: 10_000 });
+        expect(collector.allowancesEnforced().maxPerformanceSamples)
+            .toBe(PRESENTATION_CEILINGS.maxPerformanceSamples);
+        expect(collector.allowancesEnforced().maxPerformanceSamples)
+            .toBeLessThan(10_000);
+    });
+
+    test('a label cannot grow a sample', () => {
+        const collector = new PerformanceCollector({ maxLabelChars: 8 });
+        const sample = collector.record(timingOf({ transaction: 1 }),
+            'a-gesture-far-longer-than-the-label-allowance', 'applied-with-a-very-long-status');
+        expect(sample.gesture.length).toBe(8);
+        expect(sample.status.length).toBe(8);
+    });
+
+    test('clearing restarts the window, so the published figures describe only what came after', () => {
+        const collector = new PerformanceCollector();
+        collector.record(timingOf({ transaction: 1 }), 'insertText', 'applied');
+        collector.clear();
+        const summary = collector.summary();
+        // The performance total is the size of the window the percentiles describe, not an audit counter: after a clear
+        // the panel must not report more interactions than it retained and more than it dropped at once.
+        expect(summary.total).toBe(0);
+        expect(summary.retained).toBe(0);
+        expect(summary.dropped).toBe(0);
+        expect(summary.basis).toBe('whole-session');
+        for (const row of summary.stages) {
+            expect(row.measured).toBe(0);
+            expect(row.notMeasured).toBe(0);
+        }
+
+        collector.record(timingOf({ transaction: 2 }), 'insertText', 'applied');
+        const after = collector.summary();
+        expect(after.total).toBe(1);
+        expect(after.retained).toBe(1);
+        expect(after.stages[2].measured).toBe(1);
+    });
+
+    test('the published payload is measured against the response budget, and nothing is trimmed', () => {
+        const collector = new PerformanceCollector();
+        for (let index = 0; index < 500; index += 1) {
+            collector.record(timingOf({ transaction: index % 5 }), 'insertText', 'applied');
+        }
+        const published = collector.publish(128);
+        // The shape is fixed at seven rows of scalars, so its size does not grow with the sample allowance: 500
+        // interactions and 5 000 interactions publish the same number of rows.
+        expect(published.omitted).toBe(0);
+        expect(published.stages.length).toBe(7);
+        // The fixed shape fits the smallest budget the contract allows, which is what makes the response budget a
+        // structural question rather than a workload-dependent one.
+        expect(published.serializedBytes).toBeLessThan(4 * 1024);
+        expect(published.serializedBytes).toBeGreaterThan(128);
+    });
+});
+
+describe('the handler-side clock (P-1 and P-2)', () => {
+    test('a resolution returns exactly the value the wrapped call returned', () => {
+        const timer = new InteractionTimer(true);
+        const value = timer.resolution(() => 'decided');
+        expect(value).toBe('decided');
+        expect(timer.resolutionCalls).toBe(1);
+        expect(timer.resolutionMs).toBeGreaterThanOrEqual(0);
+    });
+
+    test('repeated resolutions accumulate rather than overwrite', () => {
+        const timer = new InteractionTimer(true);
+        timer.resolution(() => 1);
+        timer.resolution(() => 2);
+        expect(timer.resolutionCalls).toBe(2);
+    });
+
+    test('the envelope starts P-7 at the handler\'s own entry', () => {
+        const timer = new InteractionTimer(true);
+        const envelope = timer.envelope();
+        expect(envelope.enteredAt).toBeLessThanOrEqual(stageNow());
+        expect(envelope.eventMs).toBeGreaterThanOrEqual(0);
+        expect(envelope.resolutionCalls).toBe(0);
+    });
+
+    test('the clock is monotonic within a page, which is all a duration needs', () => {
+        const first = stageNow();
+        const second = stageNow();
+        expect(second).toBeGreaterThanOrEqual(first);
+    });
+});
+
+// ------------------------------------------------------------------ the session's own instrumentation
+
+/**
+ * A session whose projection is on the page and which owns a native selection, so a request through the one transaction
+ * path reaches the engine the way a real keystroke's does.
+ */
+const staged: { session: EditorSession; container: HTMLElement }[] = [];
+
+afterEach(() => {
+    for (const fixture of staged) {
+        fixture.session.dispose();
+    }
+    staged.length = 0;
+    const selection = document.getSelection();
+    if (selection !== null) {
+        selection.removeAllRanges();
+    }
+});
+
+function stagedSession(overrides: Partial<PresentationAllowances> | null = null): {
+    session: EditorSession;
+    container: HTMLElement;
+} {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    const session = new EditorSession(ENGINE, overrides);
+    session.initialize();
+    session.setProjectionPainter((root) => {
+        if (root !== null) {
+            container.appendChild(root);
+        }
+    });
+    session.setEditing(true);
+
+    const opened = session.open(TWO_PARAGRAPHS);
+    if (!opened.ok || opened.render === null) {
+        throw new Error('the staged session must open a document: ' + opened.code);
+    }
+    const root = opened.render.root;
+    if (root === null) {
+        throw new Error('the staged session must produce a projection root');
+    }
+    container.appendChild(root);
+    if (!session.attachSelection(document)) {
+        throw new Error('the selection listeners must attach');
+    }
+
+    const run = container.querySelector('span');
+    if (run === null || run.firstChild === null) {
+        throw new Error('the projection must contain a text run');
+    }
+    const selection = document.getSelection();
+    if (selection === null) {
+        throw new Error('the test document exposes no selection');
+    }
+    selection.setBaseAndExtent(run.firstChild!, 0, run.firstChild!, 3);
+    document.dispatchEvent(new Event('selectionchange'));
+
+    const fixture = { session, container };
+    staged.push(fixture);
+    return fixture;
+}
+
+function appliedInsertion(session: EditorSession, text: string, withEnvelope: boolean = true): {
+    status: string;
+    timing: TransactionTiming;
+} {
+    const identity = session.summary().snapshotIdentity!;
+    const envelope: InteractionEnvelope | null = withEnvelope
+        ? new InteractionTimer(true).envelope()
+        : null;
+    const outcome = session.transact({
+        commands: insertCommands(identity, text),
+        gesture: 'insertText',
+        selection: session.currentSelection()!,
+        origin: 'intent',
+        interaction: envelope,
+    });
+    expect(outcome.status).toBe('applied');
+    return { status: outcome.status, timing: outcome.timing };
+}
+
+/** One dispatch attempt, applied or refused: either way the contract records exactly one sample for it. */
+function attemptInsertion(session: EditorSession): void {
+    const identity = session.summary().snapshotIdentity!;
+    session.transact({
+        commands: insertCommands(identity, 'a'),
+        gesture: 'insertText',
+        selection: session.currentSelection(),
+        origin: 'intent',
+        interaction: new InteractionTimer(true).envelope(),
+    });
+}
+
+describe('the session measures the stages it actually ran', () => {
+    test('an applied interaction publishes all seven stages with call counts', () => {
+        const fixture = stagedSession();
+        const timing = appliedInsertion(fixture.session, 'x').timing;
+        expect(typeof timing.eventMs).toBe('number');
+        expect(typeof timing.resolutionMs).toBe('number');
+        expect(typeof timing.transactionMs).toBe('number');
+        expect(typeof timing.mappingMs).toBe('number');
+        expect(typeof timing.projectionMs).toBe('number');
+        expect(typeof timing.restorationMs).toBe('number');
+        expect(typeof timing.interactionMs).toBe('number');
+        expect(timing.transactionCalls).toBe(1);
+        expect(timing.projectionCalls).toBe(1);
+        expect(timing.restorationCalls).toBe(1);
+        expect(timing.eventCalls).toBe(1);
+        expect(timing.interactionCalls).toBe(1);
+        for (const duration of [timing.eventMs, timing.resolutionMs, timing.transactionMs, timing.mappingMs,
+            timing.projectionMs, timing.restorationMs, timing.interactionMs]) {
+            expect(duration).toBeGreaterThanOrEqual(0);
+        }
+    });
+
+    test('P-7 is measured independently and contains the stages it is defined to contain', () => {
+        const fixture = stagedSession();
+        const timer = new InteractionTimer(true);
+        timer.resolution(() => 'the caret gate a real handler ran');
+        const identity = fixture.session.summary().snapshotIdentity!;
+        const outcome = fixture.session.transact({
+            commands: insertCommands(identity, 'y'),
+            gesture: 'insertText',
+            selection: fixture.session.currentSelection()!,
+            origin: 'intent',
+            interaction: timer.envelope(),
+        });
+        const timing = outcome.timing;
+        // The total starts at the handler's entry, so it covers the stages plus the work between them: the containment
+        // relation holds without the stages having to tile the interval.
+        expect(timing.interactionMs).toBeGreaterThanOrEqual(
+            timing.eventMs + timing.transactionMs + timing.mappingMs + timing.projectionMs + timing.restorationMs);
+        expect(timing.interactionMs).toBeGreaterThan(0);
+        // P-2 is the sum of the handler's resolution and the dispatcher's own re-derivation, so it counts both.
+        expect(timing.resolutionCalls).toBeGreaterThanOrEqual(2);
+    });
+
+    test('a request with no handler envelope reports P-1 and P-7 as not measured', () => {
+        const fixture = stagedSession();
+        const timing = appliedInsertion(fixture.session, 'z', false).timing;
+        expect(timing.eventCalls).toBe(0);
+        expect(timing.interactionCalls).toBe(0);
+        expect(timing.transactionCalls).toBe(1);
+
+        const summary = fixture.session.performanceSummary();
+        expect(stageRow(summary, 'P-1').measured).toBe(0);
+        expect(stageRow(summary, 'P-7').measured).toBe(0);
+        expect(stageRow(summary, 'P-3').measured).toBe(1);
+    });
+
+    test('a command entry measures P-7 but contributes no P-1 measurement', () => {
+        const fixture = stagedSession();
+        const timer = new InteractionTimer(false);
+        timer.resolution(() => 'the caret gate a toolbar command ran');
+        const identity = fixture.session.summary().snapshotIdentity!;
+        const outcome = fixture.session.transact({
+            commands: insertCommands(identity, 'c'),
+            gesture: 'format',
+            selection: fixture.session.currentSelection()!,
+            origin: 'intent',
+            interaction: timer.envelope(),
+        });
+        const timing = outcome.timing;
+        // The handler-side work is real and inside P-7, but there was no browser event behind it, so the browser event
+        // stage stays out of the statistics rather than being credited with work an event never did.
+        expect(timing.eventCalls).toBe(0);
+        expect(timing.interactionCalls).toBe(1);
+        expect(timing.interactionMs).toBeGreaterThan(0);
+        expect(timing.resolutionCalls).toBeGreaterThanOrEqual(1);
+
+        const summary = fixture.session.performanceSummary();
+        expect(stageRow(summary, 'P-1').measured).toBe(0);
+        expect(stageRow(summary, 'P-1').notMeasured).toBe(1);
+        expect(stageRow(summary, 'P-7').measured).toBe(1);
+        expect(stageRow(summary, 'P-2').measured).toBe(1);
+    });
+
+    test('a refusal reports the stages it reached rather than a row of zeros', () => {
+        const fixture = stagedSession();
+        const session = fixture.session;
+        const identity = session.summary().snapshotIdentity!;
+        // A selection this session does not own: the dispatcher refuses before the engine is reached.
+        const outcome = session.transact({
+            commands: insertCommands(identity, 'q'),
+            gesture: 'insertText',
+            selection: null,
+            origin: 'intent',
+            interaction: new InteractionTimer(true).envelope(),
+        });
+        expect(outcome.status).not.toBe('applied');
+        expect(outcome.timing.transactionCalls).toBe(0);
+        expect(outcome.timing.eventCalls).toBe(1);
+
+        const summary = session.performanceSummary();
+        expect(stageRow(summary, 'P-3').measured).toBe(0);
+        expect(stageRow(summary, 'P-3').notMeasured).toBe(1);
+        expect(stageRow(summary, 'P-1').measured).toBe(1);
+    });
+
+    test('the projection stage covers the host paint as well as the renderer rebuild', () => {
+        const fixture = stagedSession();
+        const session = fixture.session;
+        const container = fixture.container;
+
+        // The spin stands in for a paint whose cost a person would pay: appending a large rebuilt projection into the
+        // host's own element. The assertion is about attribution, not duration - a stage that stopped at the renderer's
+        // return could not report the work the host's painter performed inside it, and P-7 would then be larger than
+        // the stages it is defined to contain by an amount no stage accounted for.
+        session.setProjectionPainter((root) => {
+            if (root !== null) {
+                container.appendChild(root);
+            }
+            const until = stageNow() + 20;
+            while (stageNow() < until) {
+                // Bounded spin: the paint this case is pretending to be expensive.
+            }
+        });
+
+        appliedInsertion(session, 'k');
+        const row = stageRow(session.performanceSummary(), 'P-5');
+        expect(row.measured).toBe(1);
+        expect(row.minMs).toBeGreaterThanOrEqual(20);
+    });
+
+    test('the published timing keeps the fields a P.3 reader already had', () => {
+        const fixture = stagedSession();
+        const outcome = appliedInsertion(fixture.session, 'w');
+        expect(typeof outcome.timing.dispatchMs).toBe('number');
+        expect(typeof outcome.timing.totalMs).toBe('number');
+        expect(outcome.status).toBe('applied');
+    });
+});
+
+describe('the session\'s retention stays bounded (§6)', () => {
+    test('repeated editing retains no more than the allowance', () => {
+        const fixture = stagedSession();
+        const session = fixture.session;
+        for (let index = 0; index < 500; index += 1) {
+            appliedInsertion(session, 'a');
+        }
+        const summary = session.performanceSummary();
+        expect(summary.total).toBe(500);
+        expect(summary.retained).toBe(DEFAULT_ALLOWANCES.maxPerformanceSamples);
+        expect(summary.dropped).toBe(500 - DEFAULT_ALLOWANCES.maxPerformanceSamples);
+        expect(summary.basis).toBe('retained-window');
+    });
+
+    test('a host may narrow the sample window through the same allowance record', () => {
+        const fixture = stagedSession({ maxPerformanceSamples: 5 });
+        const session = fixture.session;
+        expect(session.presentationAllowances().maxPerformanceSamples).toBe(5);
+        for (let index = 0; index < 40; index += 1) {
+            appliedInsertion(session, 'a');
+        }
+        const summary = session.performanceSummary();
+        expect(summary.retained).toBe(5);
+        expect(summary.dropped).toBe(35);
+        // Narrowing the performance window must not narrow any other gate.
+        expect(session.presentationAllowances().maxProjectedNodes)
+            .toBe(DEFAULT_ALLOWANCES.maxProjectedNodes);
+    });
+
+    test('a widening past the ceiling is refused at construction', () => {
+        expect(() => new EditorSession(ENGINE, { maxPerformanceSamples: 10_000 })).toThrow(TypeError);
+    });
+
+    test('disposal releases the samples', () => {
+        const fixture = stagedSession();
+        const session = fixture.session;
+        appliedInsertion(session, 'a');
+        expect(session.performanceSummary().retained).toBe(1);
+        session.dispose();
+        const summary = session.performanceSummary();
+        // A disposed session has no interaction history at all: the window is empty and the counters restart with it,
+        // so nothing about the released samples survives disposal.
+        expect(summary.retained).toBe(0);
+        expect(summary.total).toBe(0);
+    });
+
+    test('reloading a document records one sample per dispatch and accumulates nothing else', () => {
+        const fixture = stagedSession({ maxPerformanceSamples: 4 });
+        const session = fixture.session;
+        for (let cycle = 0; cycle < 3; cycle += 1) {
+            session.open(TWO_PARAGRAPHS);
+            // The dispatch is not asserted to apply: after a replacement the selection this session owned qualified the
+            // projection that has since been retired, and a refusal is a dispatch this contract still records exactly once.
+            attemptInsertion(session);
+        }
+        const summary = session.performanceSummary();
+        expect(summary.total).toBe(3);
+        expect(summary.retained).toBe(3);
+        expect(summary.dropped).toBe(0);
+        // Every published row is scalars only, so no sample can be holding a snapshot, a selection or a node from a
+        // document this session has already replaced.
+        for (const row of summary.stages) {
+            for (const value of Object.values(row)) {
+                expect(['number', 'string']).toContain(typeof value);
+            }
+        }
+    });
+});

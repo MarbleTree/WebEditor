@@ -44,6 +44,11 @@ import { SelectionController, sameEndpoints, sameEndpointPosition, sameAddress }
 import type { CanonicalSelection, CaretOwnership, InteractionOutcome, NavigationReport, SelectionCounters,
     SelectionSummary } from './selection';
 import { VisualNavigator } from './navigation';
+import { PerformanceCollector, stageNow } from './performance';
+import type { InteractionEnvelope, PerformanceSummary } from './performance';
+import type { TransactionTiming } from './performance';
+
+export type { TransactionTiming } from './performance';
 
 /**
  * P.3 §5.1: the bound on `newId` candidate attempts (contract §7).
@@ -104,20 +109,42 @@ export interface SessionSummary {
 }
 
 /**
- * P.3 WP7 §10.4: where the measurable time in one editing dispatch went.
+ * P.3 WP7 §10.4, extended by WE-M1.4-P.4.3 §3: where the measurable time in one editing dispatch went.
  *
- * The phases are reported separately because they answer different questions: transaction time is the engine's, projection
- * time is the renderer's, and mapping and restoration are the selection layer's. `totalMs` is the synchronous processing
- * window this layer controlled - it deliberately does not claim to include browser paint and supports no claim about
- * interactive frame rate (directive §10.4). No test asserts on these numbers.
+ * The shape is declared in `performance.ts`, beside the stage vocabulary it describes, and re-exported here so the session,
+ * the collector and every published report share one definition rather than two that could drift apart.
  */
-export interface TransactionTiming {
-    dispatchMs: number;
+
+/**
+ * The stage spans measured so far in one dispatch.
+ *
+ * A refusal reports the stages it actually reached rather than a row of zeros: an event that was refused still cost the
+ * handler its processing and the caret gate its resolution, and a reader who could not see that would mistake a refusal
+ * for a transaction too fast to measure. The object is mutated in place as the dispatch proceeds, and every return path
+ * hands the same object to `timing()`, so a duration can never be reported for a stage that never ran - the call counts
+ * say which stages ran, and the collector turns the others to `null`.
+ */
+interface StageSpan {
+    /** The handler's event entry, when the request came from a handler that measured one. Null means P-7 has no start. */
+    enteredAt: number | null;
+    /** P-1: browser event processing, taken from the handler's envelope. */
+    eventMs: number;
+    eventCalls: number;
+    /** P-2: DOM-to-logical resolution, summed over the handler's resolutions and the dispatcher's own. */
+    resolutionMs: number;
+    resolutionCalls: number;
+    /** P-3: engine transaction execution. */
     transactionMs: number;
+    transactionCalls: number;
+    /** P-4: position and selection mapping. */
     mappingMs: number;
+    mappingCalls: number;
+    /** P-5: projection and index rebuilding. */
     projectionMs: number;
+    projectionCalls: number;
+    /** P-6: selection restoration. */
     restorationMs: number;
-    totalMs: number;
+    restorationCalls: number;
 }
 
 /**
@@ -152,6 +179,16 @@ export interface TransactionRequest {
      * for every other one. The dispatcher matches it against its own record rather than taking the caller's word for it.
      */
     compositionId?: number;
+    /**
+     * WE-M1.4-P.4.3 §3: the handler-side half of this interaction, supplied by the event handler that built the request.
+     *
+     * P-1 and P-2 are not measurable inside the dispatcher: by the time a request arrives, the handler that resolved the
+     * user's caret has already returned. The handler therefore starts a clock at its own entry and attaches what it
+     * measured. Absent means the request did not come from a browser event handler this layer timed - a host-invoked
+     * toolbar command, a direct test dispatch - and the dispatcher then reports P-1 and P-7 as not measured rather than
+     * inventing a start for them.
+     */
+    interaction?: InteractionEnvelope | null;
 }
 
 /**
@@ -277,6 +314,15 @@ export class EditorSession {
     private readonly allowances: PresentationAllowances;
     private readonly renderer: FlowRenderer;
     private readonly diagnostics: DiagnosticsCollector;
+    /**
+     * WE-M1.4-P.4.3 §3 and §6: the bounded interaction stage collector.
+     *
+     * Owned by the session because the session is what dispatches interactions, and because disposal has to release it:
+     * a detached Playground that kept its samples would be unbounded retention of performance data. It holds only scalars,
+     * so it is an inspector over the interactions this session has dispatched and not a history of the document - it cannot
+     * say what the document was before an edit, and nothing here makes it able to.
+     */
+    private readonly performance: PerformanceCollector;
     /**
      * P.2b: the coordinate bridge belongs to the session, not to the caller. It is constructed with the session's
      * own fault-free effective allowance record, which is the only configuration it will consume (C03), and it
@@ -411,6 +457,9 @@ export class EditorSession {
         // The collector is built after the allowances are resolved, so an override bounds diagnostic retention and
         // payload size as well as projection size.
         this.diagnostics = new DiagnosticsCollector(this.allowances);
+        // WE-M1.4-P.4.3 §6: the same resolved record bounds the performance window, so a development host that narrows
+        // `maxPerformanceSamples` narrows one inspector and nothing else.
+        this.performance = new PerformanceCollector(this.allowances);
         this.renderer = new FlowRenderer(this.allowances);
         this.bridge = new CoordinateBridge(this.engine, this.renderer, this.allowances);
         // P.4.2a: the browser-local visual navigation mechanism. It is given the same resolved allowance record the
@@ -1130,32 +1179,66 @@ export class EditorSession {
      * malformed request and the engine. Nothing on this path normalizes or relocates an invalid coordinate: an invalid
      * request is refused with the code that names the fault.
      */
-    transact(request: TransactionRequest): TransactionOutcome {
-       const started = Date.now();
-       const commands = request.commands;
-       const gesture = request.gesture;
-       const pre = request.selection;
-       const empty: TransactionTiming = {
-           dispatchMs: 0, transactionMs: 0, mappingMs: 0, projectionMs: 0, restorationMs: 0, totalMs: 0,
-       };
-       if (this.disposed) {
-           return this.transactionRefusal('sessionDisposed', 'the session has been disposed', empty, started);
+     transact(request: TransactionRequest): TransactionOutcome {
+        const outcome = this.dispatchTransaction(request);
+        // WE-M1.4-P.4.3 §6: one sample per dispatch, into the ring the session's allowance bounds. The collector reads the
+        // stage call counts from the timing it is given, so a stage the path never reached is stored as not measured
+        // rather than as a duration of zero, and the sample it retains can never grow past the fixed stage vocabulary.
+        this.performance.record(outcome.timing, request.gesture, outcome.status);
+        return outcome;
+    }
+
+    /**
+     * The dispatch body, separated from the sample recording so every return path is recorded exactly once.
+     *
+     * @see `transact` for the contract this path enforces.
+     */
+    private dispatchTransaction(request: TransactionRequest): TransactionOutcome {
+        const started = stageNow();
+        const commands = request.commands;
+        const gesture = request.gesture;
+        const pre = request.selection;
+        // WE-M1.4-P.4.3 §3: the stage spans measured so far. Seeded from the handler's envelope, so a refusal that happens
+        // before the engine is reached still reports the event processing and the caret resolution it really did, and P-7
+        // starts at the handler's entry rather than at this dispatcher's. A request with no envelope has no P-1 and no
+        // P-7 start, which is reported as such rather than measured from a start this layer did not observe.
+        const envelope = request.interaction ?? null;
+        const stages: StageSpan = {
+            enteredAt: envelope === null ? null : envelope.enteredAt,
+            eventMs: envelope === null ? 0 : envelope.eventMs,
+            // P.4.3 §3: P-1 is the browser event processing stage. A host command that entered this layer through
+            // interop did the same handler-side work with no event behind it, so the work stays inside P-7 but is not
+            // credited to P-1, and the collector reports P-1 for that interaction as never measured.
+            eventCalls: envelope === null || !envelope.fromEvent ? 0 : 1,
+            resolutionMs: envelope === null ? 0 : envelope.resolutionMs,
+            resolutionCalls: envelope === null ? 0 : envelope.resolutionCalls,
+            transactionMs: 0,
+            transactionCalls: 0,
+            mappingMs: 0,
+            mappingCalls: 0,
+            projectionMs: 0,
+            projectionCalls: 0,
+            restorationMs: 0,
+            restorationCalls: 0,
+        };
+        if (this.disposed) {
+           return this.transactionRefusal('sessionDisposed', 'the session has been disposed', stages, started);
        }
        if (this.snapshot === null) {
            return this.transactionRefusal('selectionStale',
-               'there is no document in force, so no canonical selection can be owned', empty, started);
+               'there is no document in force, so no canonical selection can be owned', stages, started);
        }
        // F-P3-08: the session's editing authorization belongs to the dispatch contract, not only to the handlers. A
        // session that has withdrawn its controlled editing host does not accept a canonical transaction, whatever
        // request arrives.
        if (!this.editing) {
            return this.transactionRefusal('editingDisabled',
-               'this session does not currently authorize editing', empty, started);
+               'this session does not currently authorize editing', stages, started);
        }
        // Directive §3.3: after a projection failure this session does not continue editing against a stale projection.
        if (this.editingSuspended) {
            return this.transactionRefusal('projectionFailed',
-               'editing is suspended until the projection is recovered', empty, started);
+               'editing is suspended until the projection is recovered', stages, started);
        }
        // WE-M1.4-P.4.2b composition contract §6 and §10: while a composition session is active, the browser is writing into
        // the projection and the composition session is the only thing allowed to reach the document. An editing intent, a
@@ -1164,15 +1247,15 @@ export class EditorSession {
        // the commit.
        if (this.compositionRecord !== null && request.origin !== 'composition') {
            return this.transactionRefusal('compositionActive',
-               'a composition session is active, so this request cannot dispatch a canonical transaction', empty, started);
+               'a composition session is active, so this request cannot dispatch a canonical transaction', stages, started);
        }
        if (commands.length === 0) {
            return this.transactionRefusal('intentUnsupported', 'no command was constructed for the intent',
-               empty, started);
+               stages, started);
        }
        if (pre === null) {
            return this.transactionRefusal('selectionStale',
-               'the intent has no owned canonical selection to dispatch against', empty, started);
+               'the intent has no owned canonical selection to dispatch against', stages, started);
        }
        // F-P3-08: a projection has to be in force, and it has to be the projection of the snapshot in force. Editing
        // against a projection this session no longer has is what directive §3.3 forbids; the two cases are reported
@@ -1180,11 +1263,11 @@ export class EditorSession {
        const projectedIdentity = this.renderer.projectedIdentity();
        if (projectedIdentity === null) {
            return this.transactionRefusal('projectionStale',
-               'no projection is in force for this session to edit', empty, started);
+               'no projection is in force for this session to edit', stages, started);
        }
        if (projectedIdentity !== this.snapshot.identity) {
            return this.transactionRefusal('projectionStale',
-               'the projection in force did not come from the snapshot in force', empty, started);
+               'the projection in force did not come from the snapshot in force', stages, started);
        }
        // F-P3-08: a projection that is present and current still has to be intact. A record the bridge's projection
        // observer has queued is a change to the published projection this renderer did not author, and a root that no
@@ -1226,25 +1309,25 @@ export class EditorSession {
                'the projection in force has changed outside this session' +
                (integrity.reason === '' ? '' : ': ' + integrity.reason) +
                compositionAttribution(request.origin, heldComposition, this.snapshotGeneration,
-                   this.renderer.projectionId(), kinds), empty, started);
+                   this.renderer.projectionId(), kinds), stages, started);
        }
        // F-P3-08: the selection's own generation qualification, checked against the session rather than assumed. A
        // stale snapshot generation and a stale projection generation are different faults with different recovery, so
        // they keep their own codes.
        if (pre.snapshotGeneration !== this.snapshotGeneration) {
            return this.transactionRefusal('snapshotStale',
-               'the selection is qualified by a snapshot generation this session no longer owns', empty, started);
+               'the selection is qualified by a snapshot generation this session no longer owns', stages, started);
        }
        if (pre.projectionGeneration !== this.renderer.projectionId()) {
            return this.transactionRefusal('staleGeneration',
-               'the selection is qualified by a projection generation that is no longer current', empty, started);
+               'the selection is qualified by a projection generation that is no longer current', stages, started);
        }
        // F-P3-08: the coordinates themselves have to name the snapshot in force. They are checked exactly; an invalid
        // coordinate is refused rather than normalized or relocated (directive §5).
        if (pre.anchor.container.snapshotId !== this.snapshot.identity
            || pre.focus.container.snapshotId !== this.snapshot.identity) {
            return this.transactionRefusal('invalidPosition',
-               'the selection names coordinates in a snapshot this session does not own', empty, started);
+               'the selection names coordinates in a snapshot this session does not own', stages, started);
        }
        // F-P3-08: applicable command ownership. An ordinary editing request acts on the selection this session currently
        // owns, which is the selection the caret ownership gate established for it. A toolbar command may act without an
@@ -1264,7 +1347,7 @@ export class EditorSession {
                || record.snapshotGeneration !== this.snapshotGeneration
                || record.projectionGeneration !== this.renderer.projectionId()) {
                return this.transactionRefusal('compositionCommitRefused',
-                   'the request claims a composition session this session does not currently hold', empty, started);
+                   'the request claims a composition session this session does not currently hold', stages, started);
            }
            // The selection authority stays the single one the selection controller owns. The composition captured it at
            // start; the recovery the commit performs re-qualified it against the projection now in force, and this is the
@@ -1277,12 +1360,12 @@ export class EditorSession {
            if (current === null) {
                return this.transactionRefusal('compositionCommitRefused',
                    'the selection this composition captured could not be re-established in the recovered projection',
-                   empty, started);
+                   stages, started);
            }
            if (!sameSelection(current, pre)) {
                return this.transactionRefusal('compositionCommitRefused',
                    'the selection this composition commits is not the selection this session currently owns',
-                   empty, started);
+                   stages, started);
            }
            // WE-M1.4-P.4.2b-R1 F-P42b-04: the commit's shape, verified independently of the layer that built it. Exactly
            // one command, of the kind the captured selection's collapsedness dictates, naming that captured selection.
@@ -1290,7 +1373,7 @@ export class EditorSession {
            // rejected here rather than reaching the canonical engine.
            const fault = compositionCommandFault(commands, pre);
            if (fault !== null) {
-               return this.transactionRefusal('compositionCommitRefused', fault, empty, started);
+               return this.transactionRefusal('compositionCommitRefused', fault, stages, started);
            }
            } else if (request.origin === 'command-target') {
            const target = this.commandTarget;
@@ -1300,7 +1383,7 @@ export class EditorSession {
                || target.projectionGeneration !== this.renderer.projectionId()
                || !sameSelection(target.selection, pre)) {
                return this.transactionRefusal('selectionStale',
-                   'the request claims a toolbar command target this session does not currently hold', empty, started);
+                   'the request claims a toolbar command target this session does not currently hold', stages, started);
            }
        } else {
            // F-P3-08 review confirmation: an ordinary intent acts on the selection the caret ownership gate established
@@ -1310,11 +1393,11 @@ export class EditorSession {
                const current = this.selection.currentSelection();
                if (current === null) {
                    return this.transactionRefusal('selectionStale',
-                       'this intent carries no selection this session currently owns', empty, started);
+                       'this intent carries no selection this session currently owns', stages, started);
                }
                if (!sameSelection(current, pre)) {
                    return this.transactionRefusal('selectionStale',
-                       'the selection this intent dispatches is not the selection this session currently owns', empty, started);
+                       'the selection this intent dispatches is not the selection this session currently owns', stages, started);
                }
                // F-P3-08 ownership lifecycle closure: what the two checks above establish is that this session *retains*
                // this selection. Retention is generation-qualified, not native-qualified, so a native selection that has
@@ -1324,10 +1407,17 @@ export class EditorSession {
                // and coordinate resolution a capture uses, and compared exactly with the selection this request dispatches.
                // The command-target path above stays exempt: it is the independently attested route, and it is revalidated
                // against this session's own record rather than against the native selection.
+               // WE-M1.4-P.4.3 §3 P-2: this re-derivation is DOM-to-logical selection resolution, and it is the dispatcher's
+               // own rather than the handler's, so it is added to the same stage the handler's caret gate contributed to.
+               // Counting it separately would report one interaction as having resolved the user's caret twice without saying
+               // that both resolutions were real work.
+               const nativeStarted = stageNow();
                const native = this.selection.rederiveNativeSelection();
+               stages.resolutionMs += stageNow() - nativeStarted;
+               stages.resolutionCalls += 1;
                if (!native.ok || native.selection === null || !sameSelection(native.selection, pre)) {
                    return this.transactionRefusal('selectionStale',
-                       'the selection this intent dispatches is no longer the selection the browser is showing', empty, started);
+                       'the selection this intent dispatches is no longer the selection the browser is showing', stages, started);
                }
            }
        // Contract §22.6 keeps the collapsed-selection formatting refusal in the dispatcher as a backstop, even when a
@@ -1336,16 +1426,17 @@ export class EditorSession {
        if (pre.collapsed && commands.some((command) =>
            command.kind === FORMAT_ACTION.apply || command.kind === FORMAT_ACTION.remove)) {
            return this.transactionRefusal('intentUnsupported',
-               'a formatting command requires a noncollapsed selection', empty, started);
+               'a formatting command requires a noncollapsed selection', stages, started);
        }
 
         const origin = this.snapshot;
         const originGeneration = this.snapshotGeneration;
         const originProjection = this.renderer.projectionId();
 
-        const transactionStarted = Date.now();
+        const transactionStarted = stageNow();
         const result = this.engine.applyTransaction(origin, commands, null);
-        const transactionMs = Date.now() - transactionStarted;
+        stages.transactionMs = stageNow() - transactionStarted;
+        stages.transactionCalls = 1;
 
         if (result.status === 'no-change') {
             // No-change preserves snapshot identity and rebuilds nothing. The selection is left exactly as it was,
@@ -1364,7 +1455,7 @@ export class EditorSession {
                 projectionGeneration: originProjection,
                 selectionStatus: 'preserved',
                 projectionFailed: false,
-                timing: this.timing(started, transactionMs, 0, 0, 0),
+                timing: this.timing(started, stages),
             };
         }
 
@@ -1373,7 +1464,14 @@ export class EditorSession {
             // Refused: the origin snapshot is preserved, no mapping exists, and the previous selection survives only
             // while it is still valid against the unchanged projection. There is deliberately no fallback to native
             // editing here - the handler that reached this point already cancelled the browser's default.
+            // WE-M1.4-P.4.3 §3 P-6: this restore is the selection-restoration stage on the refusal path. It is timed as
+            // P-6 rather than left inside the dispatch aggregate, because a reader comparing a refused gesture with an
+            // applied one needs to see that the refusal still put the caret back - and P-7 has to cover it to be the
+            // interaction interval the contract defines.
+            const restoredStarted = stageNow();
             const restored = this.selection.restore();
+            stages.restorationMs = stageNow() - restoredStarted;
+            stages.restorationCalls = 1;
             this.diagnostics.record('transaction', null,
                 'refused ' + gesture + ': ' + (result.diagnostics[0]?.code ?? result.status),
                 originGeneration, originProjection);
@@ -1391,15 +1489,17 @@ export class EditorSession {
                 projectionGeneration: originProjection,
                 selectionStatus: restored.ok ? 'preserved' : 'unavailable',
                 projectionFailed: false,
-                timing: this.timing(started, transactionMs, 0, 0, 0),
+                timing: this.timing(started, stages),
             };
         }
 
         // Applied. The mapping is consumed here and then released: nothing below retains it, the pre-command coordinate
         // it was derived from, or the origin snapshot (directive §10.5).
-        const mappingStarted = Date.now();
+        const mappingStarted = stageNow();
         const mapped = this.mapPostTransactionSelection(result.mapping, pre, commands[0].kind);
-        const mappingMs = Date.now() - mappingStarted;
+        stages.mappingMs = stageNow() - mappingStarted;
+        // P-4 is charged once per mapping call the contract §6 table makes, whatever the engine's own step count is.
+        stages.mappingCalls = mapped.steps === 0 ? 0 : 1;
 
         this.snapshot = applied;
         this.snapshotGeneration += 1;
@@ -1411,11 +1511,18 @@ export class EditorSession {
         this.navigator.releasePreferred();
         this.navigator.releaseGeometry();
 
-        const projectionStarted = Date.now();
+        // WE-M1.4-P.4.3 §3 P-5: this stage is the whole projection work one interaction performs - the renderer's
+        // rebuild and index work, the editing-host and observer reattachment the new root requires, and the host's paint
+        // of that root. The Playground Verification Plan's §4 row names the stage as "rendering (projection rebuild and
+        // index rebuild)", and the measured baseline is what settled the boundary: on the 400-block fixture the interval
+        // after the renderer returned carried more cost than the rebuild itself, which left P-7 larger than the stages
+        // it contains by an amount no stage accounted for. Attributing the work here is a measurement decision; nothing
+        // about what the layer does changed.
+        const projectionStarted = stageNow();
         const outcome = this.renderer.render(applied);
-        const projectionMs = Date.now() - projectionStarted;
-
         if (outcome === null || !outcome.ok) {
+            stages.projectionMs = stageNow() - projectionStarted;
+            stages.projectionCalls = 1;
             // Directive §3.3: the accepted canonical result and the displayed state are explicitly distinguished. The
             // canonical result stands, the projection failure is published as a typed failure, and editing enters the
             // safe non-editable state rather than continuing against a projection this session no longer has.
@@ -1437,7 +1544,7 @@ export class EditorSession {
                 projectionGeneration: this.renderer.projectionId(),
                 selectionStatus: 'unavailable',
                 projectionFailed: true,
-                timing: this.timing(started, transactionMs, mappingMs, projectionMs, 0),
+                timing: this.timing(started, stages),
             };
         }
 
@@ -1446,8 +1553,10 @@ export class EditorSession {
         if (this.painter !== null) {
             this.painter(outcome.root);
         }
+        stages.projectionMs = stageNow() - projectionStarted;
+        stages.projectionCalls = 1;
 
-        const restorationStarted = Date.now();
+        const restorationStarted = stageNow();
         let selectionStatus = 'preserved';
         let code: PlaygroundCode | null = null;
         if (mapped.positions === null) {
@@ -1473,7 +1582,8 @@ export class EditorSession {
                 selectionStatus = adopted.ok ? 'restored' : 'preserved';
             }
         }
-        const restorationMs = Date.now() - restorationStarted;
+        stages.restorationMs = stageNow() - restorationStarted;
+        stages.restorationCalls = 1;
 
         this.diagnostics.record('transaction', null,
             'applied ' + gesture + ' (' + result.commandsApplied + ' command' +
@@ -1494,7 +1604,7 @@ export class EditorSession {
             projectionGeneration: outcome.projectionId,
             selectionStatus,
             projectionFailed: false,
-            timing: this.timing(started, transactionMs, mappingMs, projectionMs, restorationMs),
+            timing: this.timing(started, stages),
         };
     }
 
@@ -1557,7 +1667,7 @@ export class EditorSession {
         return { positions: { anchor: mapped.position, focus: mapped.position }, steps: 1 };
     }
 
-    private transactionRefusal(code: PlaygroundCode, detail: string, timing: TransactionTiming,
+    private transactionRefusal(code: PlaygroundCode, detail: string, stages: StageSpan,
         started: number): TransactionOutcome {
         this.diagnostics.record('transaction', code, detail, this.snapshotGeneration, this.renderer.projectionId());
         return {
@@ -1574,19 +1684,44 @@ export class EditorSession {
             projectionGeneration: this.renderer.projectionId(),
             selectionStatus: 'preserved',
             projectionFailed: false,
-            timing,
+            timing: this.timing(started, stages),
         };
     }
 
-    private timing(started: number, transactionMs: number, mappingMs: number, projectionMs: number,
-        restorationMs: number): TransactionTiming {
+    /**
+     * The published stage breakdown for one dispatch (P.3 §10.4, WE-M1.4-P.4.3 §3).
+     *
+     * P-7 is computed independently, from the handler's own event entry through the moment this dispatcher finished its
+     * last stage - it is not the sum of the other stages, and it deliberately includes the work between them (the
+     * authorization checks, the snapshot handover) that no individual stage accounts for. That is why the contract can
+     * state the containment relation P-7 ≥ P-1 + P-3 + P-4 + P-5 + P-6 without the stages having to tile the interval,
+     * and why P-2 can sit inside P-1: the handler's caret gate is both event processing and selection resolution, and
+     * the dispatcher's re-derivation is the part of P-2 that is not inside P-1. Neither figure is a user-visible latency:
+     * browser paint, compositing and any host round trip are outside both (Verification Plan F08).
+     *
+     * `dispatchMs` and `totalMs` are retained from P.3 so a report a developer read then still carries the fields it
+     * carried; `totalMs` starts at the dispatcher rather than at the event, which is exactly the difference P-7 exists to
+     * make visible.
+     */
+    private timing(started: number, stages: StageSpan): TransactionTiming {
+        const finished = stageNow();
         return {
-            dispatchMs: transactionMs + mappingMs + projectionMs + restorationMs,
-            transactionMs,
-            mappingMs,
-            projectionMs,
-            restorationMs,
-            totalMs: Date.now() - started,
+            eventMs: stages.eventMs,
+            eventCalls: stages.eventCalls,
+            resolutionMs: stages.resolutionMs,
+            resolutionCalls: stages.resolutionCalls,
+            transactionMs: stages.transactionMs,
+            transactionCalls: stages.transactionCalls,
+            mappingMs: stages.mappingMs,
+            mappingCalls: stages.mappingCalls,
+            projectionMs: stages.projectionMs,
+            projectionCalls: stages.projectionCalls,
+            restorationMs: stages.restorationMs,
+            restorationCalls: stages.restorationCalls,
+            interactionMs: stages.enteredAt === null ? 0 : finished - stages.enteredAt,
+            interactionCalls: stages.enteredAt === null ? 0 : 1,
+            dispatchMs: stages.transactionMs + stages.mappingMs + stages.projectionMs + stages.restorationMs,
+            totalMs: finished - started,
         };
     }
 
@@ -1768,6 +1903,39 @@ export class EditorSession {
     }
 
     /**
+     * WE-M1.4-P.4.3 §3: the bounded stage aggregates for the interactions this session has dispatched.
+     *
+     * Counts and aggregates only, over the retained window, with `basis` naming whether that window is the whole session
+     * or only its tail. The samples themselves stay inside the collector: publishing them would make the response size
+     * grow with the sample allowance for no measurement gain, and the contract asks for the stage statistics, not for a
+     * per-interaction log.
+     */
+    performanceSummary(): PerformanceSummary {
+        return this.performance.summary();
+    }
+
+    /**
+     * WE-M1.4-P.4.3 §3: empty the retained sample window.
+     *
+     * The window is already bounded, so this is not how retention is kept under control - it is how a developer or a
+     * benchmark isolates one measurement window. Only the samples are cleared: the document, its transactions, its
+     * mappings and its diagnostics are untouched, and nothing about the cleared samples is retained.
+     */
+    performanceClear(): void {
+        this.performance.clear();
+    }
+
+    /** WE-M1.4-P.4.3 §3: the aggregates as they may cross the interop boundary, measured against the response budget. */
+    performancePublished(responseOverheadBytes = 0): PerformanceSummary {
+        return this.performance.publish(responseOverheadBytes);
+    }
+
+    /** WE-M1.4-P.4.3 §6: the sample allowance this session actually enforces, as a scalar. */
+    performanceSampleAllowance(): number {
+        return this.allowances.maxPerformanceSamples;
+    }
+
+    /**
      * Dispose the session.
      *
      * Idempotent: a second disposal is a no-op, and every later operation reports `sessionDisposed` rather than
@@ -1806,6 +1974,9 @@ export class EditorSession {
         this.bridge.detach();
         this.renderer.dispose();
         this.diagnostics.clear();
+        // WE-M1.4-P.4.3 §6: the performance samples go with the session. A detached Playground that kept its ring would
+        // be unbounded retention of measurement data across a reopen, which is the case the lifecycle scenarios exercise.
+        this.performance.clear();
         this.snapshot = null;
         this.diagnostics.record('session-dispose', null, 'session disposed', this.snapshotGeneration, this.renderer.projectionId());
         return true;

@@ -30,6 +30,7 @@ import type { PlaygroundCode } from './codes';
 import type { CaretOwnership, CanonicalSelection } from './selection';
 import { sameEndpoints } from './selection';
 import type { TransactionOutcome, TransactionRequest } from './session';
+import { InteractionTimer } from './performance';
 import type { PositionContext } from '../../src/selection/types';
 import type { TransactionCommand } from '../../src/transactions/types';
 import type { Snapshot } from '../../src/snapshot/snapshot';
@@ -358,6 +359,9 @@ export class EditingHost {
       * it as one of its own suppressions. Outside an active composition the accepted P.3 behaviour is unchanged.
       */
     private readonly onKeyDown = (event: KeyboardEvent): void => {
+        // P-1 starts at the handler entry, before the intent table is consulted, and this same timer reaches the
+        // transaction so P-7 can be measured from here rather than from the session's own dispatch.
+        const timer = new InteractionTimer(true);
         const intent = keyIntentOf(event);
         // WE-M1.4-P.4.2b-R1 F-P42b-02: a printable keydown is recorded before the intent table can discard it, because the
         // keydown is the only thing that separates a genuinely new keystroke from the follow-on `insertText` a browser
@@ -413,6 +417,7 @@ export class EditingHost {
             INTENT_AUTHORITY.primary,
             event,
             (selection) => this.commandsForKey(intent.gesture, selection),
+            timer,
         );
     };
 
@@ -425,6 +430,7 @@ export class EditingHost {
      * dispatched is the controlled pair, and an `input` carrying anything else is a real native mutation.
      */
     private readonly onBeforeInput = (event: InputEvent): void => {
+        const timer = new InteractionTimer(true);
         if (!this.context.isEditing()) {
             return;
         }
@@ -444,7 +450,7 @@ export class EditingHost {
         // editing event that arrives while a session is active is left completely alone - the composition owns the surface
         // and the directive forbids it from triggering independent navigation or mutation.
         if (intent.classification === INPUT_CLASSIFICATION.composition) {
-            this.onCompositionIntent(event);
+            this.onCompositionIntent(event, timer);
             return;
         }
         if (this.composition !== null) {
@@ -517,6 +523,7 @@ export class EditingHost {
             intent.inputType === GESTURE_INSERT ? INTENT_AUTHORITY.primary : INTENT_AUTHORITY.secondary,
             event,
             (selection) => this.commandsForInput(event, selection),
+            timer,
         );
     };
 
@@ -524,6 +531,7 @@ export class EditingHost {
      * `input` is never a dispatch path. It either confirms a controlled dispatch or reports an unexpected mutation.
      */
     private readonly onInput = (event: InputEvent): void => {
+        const timer = new InteractionTimer(true);
         if (!this.context.isEditing()) {
             return;
         }
@@ -537,7 +545,7 @@ export class EditingHost {
             return;
         }
         if (intent.classification === INPUT_CLASSIFICATION.composition) {
-            this.onCompositionIntent(event);
+            this.onCompositionIntent(event, timer);
             return;
         }
         if (this.composition !== null) {
@@ -707,7 +715,7 @@ export class EditingHost {
         }
         this.counters.events += 1;
         this.traceComposition('end');
-        this.finishComposition(event.data ?? '', event);
+        this.finishComposition(event.data ?? '', event, new InteractionTimer(true));
     };
 
      /**
@@ -728,14 +736,14 @@ export class EditingHost {
       * carrying the same string are told apart. Both `insertCompositionText` and a data-carrying `insertText` reach this
       * path; neither is ever dispatched as an ordinary insertion while a composition is in flight.
       */
-    private onCompositionIntent(event: InputEvent): void {
+    private onCompositionIntent(event: InputEvent, timer: InteractionTimer): void {
         if (this.composition === null) {
             if (event.isComposing) {
                 this.traceComposition('late-start');
-                this.beginCompositionFromIntent(event);
+                this.beginCompositionFromIntent(event, timer);
             } else {
                 this.traceComposition('terminal-input');
-                this.finishComposition(event.data ?? '', event);
+                this.finishComposition(event.data ?? '', event, timer);
             }
             return;
         }
@@ -758,7 +766,7 @@ export class EditingHost {
             return;
         }
         this.traceComposition('terminal-input');
-        this.finishComposition(event.data ?? '', event);
+        this.finishComposition(event.data ?? '', event, timer);
     }
 
     /**
@@ -769,8 +777,8 @@ export class EditingHost {
       * over-limit late start is a typed refusal that retains nothing at all rather than a composition that silently carries
       * more text than the presentation budget allows. No allowance is raised anywhere for this.
       */
-    private beginCompositionFromIntent(event: InputEvent): void {
-        const caret = this.context.establishCaret(event);
+    private beginCompositionFromIntent(event: InputEvent, timer: InteractionTimer): void {
+        const caret = timer.resolution(() => this.context.establishCaret(event));
         if (caret.targetOwnership === 'foreign' || caret.focusOwnership === 'outside') {
             this.counters.ownershipRefusals += 1;
             this.counters.compositionRefusals += 1;
@@ -861,7 +869,7 @@ export class EditingHost {
       * A structural deviation is not attributable and still refuses the transaction, and a composition whose generations
       * moved on was refused above. The integrity check is scoped to one composition; it is not disabled.
       */
-    private finishComposition(data: string, event: InputEvent | CompositionEvent | null): void {
+    private finishComposition(data: string, event: InputEvent | CompositionEvent | null, timer: InteractionTimer): void {
         const composition = this.composition;
         if (composition === null) {
             // No session behind this terminal event. It is either the follow-on a commit or a cancellation already
@@ -941,6 +949,7 @@ export class EditingHost {
             selection: recovered,
             origin: 'composition',
             compositionId: composition.id,
+            interaction: timer.envelope(),
         });
         this.recordSlot(gesture, transaction);
         if (transaction.status === 'applied') {
@@ -1177,12 +1186,13 @@ export class EditingHost {
         authority: string,
         event: Event,
         commandsFor: (selection: CanonicalSelection) => TransactionCommand[] | null,
+        timer: InteractionTimer,
     ): void {
         if (authority === INTENT_AUTHORITY.secondary) {
             // F-P3-06: the ownership gate runs before this event can be cancelled, before the intent slot is consulted
             // and before any projection recovery is considered. A secondary event is an act on *this* editor, so an
             // event belonging to another control or to a page whose focus has left the editor must not touch it at all.
-            const ownership = this.context.establishCaret(event);
+            const ownership = timer.resolution(() => this.context.establishCaret(event));
             if (ownership.targetOwnership === 'foreign' || ownership.targetOwnership === 'stale'
                 || ownership.focusOwnership === 'outside') {
                 // Not this editor's event: no cancel, no slot consumption, no recovery of a projection it has no
@@ -1225,7 +1235,7 @@ export class EditingHost {
             return;
         }
 
-        const ownership = this.context.establishCaret(event);
+        const ownership = timer.resolution(() => this.context.establishCaret(event));
         if (!ownership.ok || ownership.selection === null) {
             // F-P3-06: the two refusals this gate can make are different acts. An event whose *target* or *focus* is
             // outside the projection belongs to another control, so it is left completely alone. An event that is
@@ -1273,6 +1283,7 @@ export class EditingHost {
             gesture,
             selection: ownership.selection,
             origin: 'intent',
+            interaction: timer.envelope(),
         });
         this.recordSlot(gesture, transaction);
         this.counters.dispatched += 1;

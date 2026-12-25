@@ -23,6 +23,7 @@ import {
     FormatReport, ToolbarReport, EditingReport, ClipboardReport,
     fitFindingsList, fitTextResponse, wrapperBytes,
 } from './host';
+import type { PerformancePanel } from './perfPanel';
 
 /** The one host the page drives. A page has one Playground, so a second attach of the same page reuses it. */
 let host: PlaygroundHost | null = null;
@@ -304,6 +305,8 @@ export async function wePlaygroundCommand(
     | { kind: 'clipboard'; clipboard: ClipboardReport }
     | { kind: 'palette'; palette: { color: string[]; highlight: string[] } }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
+    | { kind: 'performance'; performance: PerformancePanel }
+    | { kind: 'performance-clear'; performanceClear: { ok: true; cleared: number; basis: string } }
     | { kind: 'refusal'; code: string; detail: string; detailTruncated: boolean }
 > {
     // CP0 C02: disposal is handled before the attached guard, and before the engine-URL guard, because an obsolete
@@ -539,6 +542,15 @@ export async function wePlaygroundCommand(
                 diagnosticsBytes: report.serializedBytes,
             };
         }
+        case 'performance':
+            // WE-M1.4-P.4.3 §3: the seven-stage panel. The rows are the contract's stage vocabulary, so the payload
+            // has a fixed size and the response budget is measured rather than assumed; every field is a count, a
+            // duration or a label this layer owns, so no document content and no engine object crosses the boundary.
+            return { kind: 'performance', performance: host.performanceReport() };
+        case 'performance-clear':
+            // WE-M1.4-P.4.3 §3: the same inspector with its window emptied, so a measurement run can isolate one
+            // batch of interactions. The count says what was dropped; nothing about those samples is kept.
+            return { kind: 'performance-clear', performanceClear: host.clearPerformanceSamples() };
         case 'summary':
             return { kind: 'summary', summary: host.summary() };
         default:

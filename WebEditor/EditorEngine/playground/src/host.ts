@@ -37,6 +37,8 @@ import {
     COLOR_PALETTE, HIGHLIGHT_PALETTE,
 } from '../../browser/src/index';
 import { projectInspectorJson, InspectorOutcome, inspectorCodeText } from './inspectorJson';
+import { projectPerformancePanel, PERFORMANCE_DISCLAIMER } from './perfPanel';
+import type { PerformancePanel } from './perfPanel';
 import { SAMPLE_NAMES, SAMPLE_DESCRIPTIONS, sampleText } from './samples';
 
 /**
@@ -1874,6 +1876,69 @@ export class PlaygroundHost {
             omitted: published.omitted,
             serializedBytes: published.serializedBytes,
         };
+    }
+
+    /**
+     * WE-M1.4-P.4.3 §3: the fixed cost of the performance response this layer publishes.
+     *
+     * The collector trims against its own summary shape; the page publishes the panel shape, which carries the F08
+     * disclaimer and the `empty` flag the summary does not. The difference is declared rather than assumed, measured the
+     * same way the diagnostics wrapper is, so the collector budgets against the record the page really sends.
+     */
+    performanceWrapperBytes(): number {
+        const summaryShape = {
+            total: 0,
+            retained: 0,
+            dropped: 0,
+            basis: '',
+            clockMs: 0,
+            stages: [] as unknown[],
+            omitted: 0,
+            serializedBytes: 0,
+        };
+        const publishedShape = {
+            kind: 'performance',
+            performance: {
+                ok: true,
+                total: 0,
+                retained: 0,
+                dropped: 0,
+                basis: '',
+                clockMs: 0,
+                stages: [] as unknown[],
+                excludes: PERFORMANCE_DISCLAIMER,
+                empty: false,
+                omitted: 0,
+                serializedBytes: 0,
+            },
+        };
+        return Math.max(0, serializedBytes(publishedShape) - serializedBytes(summaryShape));
+    }
+
+    /**
+     * WE-M1.4-P.4.3 §3: the seven-stage panel as it may cross the interop boundary.
+     *
+     * The rows are the stage vocabulary, so the payload has a fixed size and the response budget is measured rather than
+     * assumed to hold. Nothing about the document is in the record: every field is a count, a duration or a label this
+     * layer owns, which is what keeps the panel an inspector over interactions rather than a second view of the page.
+     */
+    performanceReport(): PerformancePanel {
+        const published = this.session.performancePublished(this.performanceWrapperBytes());
+        return projectPerformancePanel(published, serializedBytes);
+    }
+
+    /**
+     * WE-M1.4-P.4.3 §3 and §6: start measuring from here.
+     *
+     * The collector is already bounded, so this is not how retention is kept under control; it is how a developer or a
+     * benchmark isolates one measurement window. Only the samples are cleared. The document, its transactions, its
+     * mappings and its diagnostics are untouched, and nothing about the cleared samples is retained - the inspector
+     * does not become a history of what was measured before.
+     */
+    clearPerformanceSamples(): { ok: true; cleared: number; basis: string } {
+        const cleared = this.session.performanceSummary().total;
+        this.session.performanceClear();
+        return { ok: true, cleared, basis: 'explicit-clear' };
     }
 
     /**

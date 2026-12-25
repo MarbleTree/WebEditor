@@ -2067,3 +2067,95 @@ Two behavioural facts were established by execution rather than assumption and a
 **Documentation correction made while recording acceptance.** The `WE-M1.4-A4-Completion.md` §12.1 "Exported text" row was still **one character short** of the artifact — its **final closing brace** was missing, so the transcription ended `…}]}]}]` where the committed bytes end `…}]}]}]}`. The row is corrected to the artifact's exact bytes and annotated in place. The artifact itself is unchanged and its byte count and digest are unaffected, so this is a transcription correction rather than new evidence, and the §24.7 re-verification above was produced from the unchanged bytes.
 
 **Governance after acceptance.** WE-M1.4-A4 is **accepted and closed**, product-owner functional acceptance is **confirmed**, and the coordinated Amendment A4 workstream is **closed**. **No further CI transcription cycle is initiated** — the acceptance record does not require a subsequent commit merely to transcribe its own CI result, so **run 170 is the last run recorded** for this milestone. **WE-M1.4-P.4.3, WE-M1.5, WE-M1.6 and M2 remain unauthorized:** the acceptance removes the A4 precondition that gated P.4.3 but authorizes nothing in its place, and each later milestone requires its own directive. **TD-72 remains open**, no IME development is resumed and the composition architecture is unchanged.
+
+## 25. WE-M1.4-P.4.3 implementation evidence
+
+**Directive supersession recorded here, not applied to §24.8.** The paragraph above is the A4 acceptance record as it
+was written, and it is left unchanged. The **WE-M1.4-P.4.3 directive (revision 1.0)** delivered after that acceptance
+supplies the authorization §24.8 said was missing, and it authorizes **implementation only** — this section records
+that the milestone is implemented and CI verified, and **makes no acceptance claim**; formal architectural acceptance
+remains reserved for review.
+
+**What the milestone added, and the contract it completes.** §4's seven-stage table is now implemented rather than
+specified: P-1 browser event processing and P-2 DOM-to-logical selection resolution were **absent before** and are
+added here, and **P-7 is measured independently** from the handler's own entry to the end of selection restoration
+instead of being derived from the dispatcher. The instrument lives in `browser/src/performance.ts` (stage vocabulary,
+canonical 16-field timing shape, handler timer, clock probe, bounded collector), the stages are wired through
+`session.ts` and through every handler entry in `editing.ts`, `clipboard.ts` and `formatting.ts`, and the figures
+reach the developer through a new Playground `performance` control in the developer panel's diagnostics group.
+**PF-1** is honoured by construction: the benchmark discards its warm-up through the page's own window control before
+the recorded figures. **PF-4** is honoured by construction: no automated case compares a duration against a threshold,
+and the only duration assertions are attribution and containment relations (a stage reports the work installed inside
+it; P-7 contains the stages it is defined to contain). **F08** is carried **inside the published payload** — the panel's
+`excludes` field states that the figures are not paint, not compositing, not network and not user-visible latency —
+so neither P-3 nor P-7 can be read as complete user-visible latency from the artifact itself.
+
+**"Never measured" is reported, not zeroed.** Every duration is paired with a call count and the collector stores
+`null` at a count of 0, so a stage a path never reached is excluded from the aggregate and reported as `notMeasured`.
+A toolbar formatting command therefore reports P-1 as never measured while P-2…P-7 report real figures, and the
+navigation, selection, document-loading and serialization cells report **no applicable stage** rather than a row of
+zeros — they dispatch no canonical transaction. The absence of a measurement is stated as the absence of a measurement.
+
+**Measured baseline (descriptive, not a verdict).** Seven shapes — 8/523, 40/5 090, 1/5 000, 120/20 148, 1/20 006,
+400/100 960 and 1/100 002 text characters, both long-paragraph and multi-block at every size, with bold and italic
+runs in every eighth paragraph — at 5 warm-up and 25 measured iterations per cell, nearest-rank percentiles, on
+`win32 10.0.26300 x64` with Chromium 159.0.8154.6 headless, node v26.14.0 and a measured clock resolution of 0.1 ms,
+against hash-proven served artifacts. **P-7 median per keystroke: 4.9 / 12.5 / 7.2 / 36.7 / 18.6 / 132.2 / 79.5 ms**
+respectively, maxima 7.7 / 16.3 / 8.5 / 66.4 / 22.4 / 187 / 94.1 ms. **The extended 100 000-character category is
+supported by the existing allowances** — all seven shapes loaded and edited, no cell skipped, and `maxProjectedNodes`
+20 000, `maxProjectedTextCodeUnits` 1 000 000 and `maxImportBytes` 2 MiB were not reached. The full record is
+`WE-M1.4-P.4.3-Performance-Baseline.md`, produced by `node tools/measure-m1-4-p43-stages.mjs`, which publishes the
+artifacts, owns its host on port 5198, refuses to borrow an occupied port, proves each served asset's SHA-256 against
+disk before measuring, and stops only the process tree it started. The machine-readable report it writes is
+**not committed** — it describes the machine that produced it — and `.gitignore` records why.
+
+**The one change made, with before and after.** Measurement located an interval inside P-7 that no stage accounted
+for: **51.8 ms** on the 400-block shape, being the editing-host and observer reattachment of the new root and the
+host's paint of it. §4's own row names P-5 "rendering (projection rebuild and index rebuild)", so the implementation's
+span was narrower than the contract's wording; the span was widened to match it. **P-5 median on `extended-multi`
+11.5 → 61.0 ms; P-7 135.9 → 132.2 ms (unchanged within run-to-run variation); the unattributed gap +51.8 → +0.6 ms.**
+This is a measurement attribution: no behaviour, contract or architecture changed and the engine artifact is
+byte-identical before and after. Regression coverage is the browser-layer case that installs a host painter
+performing observable work and asserts the P-5 row reports it. **The dominant costs — P-3 engine transaction and P-5
+projection rebuild, reattachment and paint — were deliberately not optimized:** reducing them requires incremental
+projection or transaction-mechanics changes, which the directive forbids without separate authorization, so **the
+finding is submitted for architectural review** and no retained technical debt was touched because a measurement
+became available.
+
+**Bounded retention, asserted deterministically.** The collector is bounded by a reviewed allowance —
+**`maxPerformanceSamples`, default 200, ceiling 1 000, the 18th key of the presentation-allowance inventory** — and
+260 real keystrokes in Chromium yield `total ≥ 260`, `retained ≤ 200`, `dropped ≥ 60`, `retained + dropped = total`,
+with no stage's `measured` count exceeding the retained window; a narrowed allowance of 4 yields `retained 4 / dropped
+2 / basis 'retained-window'`; three open/edit cycles hold exactly the six edits that followed them and nothing from
+the loads; a projection this layer refused to trust adds **no** samples. A sample is the fixed stage vocabulary plus a
+gesture and a status — no document, selection, DOM reference or payload — the window is emptied only by the explicit
+control or by `dispose()`, and **no implicit document history was introduced**: the collector keeps no snapshot and
+exposes no replay.
+
+**Measures at the P.4.3 head.** Strict typecheck exit **0**; **116 files / 2 936 tests** (the inherited **114 / 2 892**
+plus **32** browser-layer and **12** Playground performance cases in **2** new files); .NET **130 passed**; engine
+browser **4 passed**; live Blazor interop **9 passed**; Chromium Playground **230 passed, 0 failed** (the inherited
+**219** plus **11** new); canonical fixtures **61** pinned files verified, **23** accept / **37** refuse; default-production
+isolation green with the five development routes HTTP **404**. **Artifact identities:** engine **389 325** bytes
+`fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` — **unchanged, since no engine source was touched**;
+browser layer **236 680** chars `b8207122786932455a0a3b7bed233b506f54d71f3dc1fbd63da13f663052f6fc` (superseding
+**231 225** `43159637…`); Playground runtime **54 520** chars `314ed6eb586afaa2aeb36894d0cd3c75ee8ca326c1ff029470d3db5f7bc79a31`
+(superseding **52 766** `03e56ec5…`).
+
+**Inherited behaviour reported apart from new regressions.** No new failure was introduced and no test was weakened to
+obtain a green run. One inherited case (`playground.spec.ts` "navigating away and back leaves one host, one root and
+one projection (R1 F05)") failed once in a full 230-case run on a host under measurement load, with the page's own log
+showing HTTP requests failing after 4–26 s; the same file run in isolation is **54 passed** and the case passed in the
+subsequent full run. It is recorded as an observed flake of the shared-host harness under load, not as a behaviour
+change. The full Firefox Playground run remains the inherited **219 run: 202 passed / 11 failed / 6 skipped** set at
+§§21.4, 22.3 and 23.3; **Firefox was not re-run for this milestone and no Firefox claim is made.** **TD-72 remains 🟠
+MEDIUM and open**, no IME development was resumed, the composition architecture is unchanged and no Korean-specific
+fix was attempted; **paragraph alignment authoring still does not exist** (deferred to M2), so the directive's
+"paragraph formatting" row is measured as split, merge and clear formatting and labelled as that.
+
+**Governance.** WE-M1.4-P.4.3 is **implemented and Linux CI verified**; **formal architectural acceptance is not
+claimed and remains reserved for review**. Every previously accepted contract is preserved — DJSON v2 canonical
+document authority, engine-owned mutation, transaction-based editing, logical selection with position mapping, browser
+projection and selection restoration, Unicode-safe editing, A4 formatting semantics, P.4.2a keyboard navigation and
+development-only Playground isolation — and **the DOM did not become an alternative document model**: the only new
+browser-side state is a fixed-shape sample of durations. **WE-M1.5, WE-M1.6 and M2 remain unauthorized.**

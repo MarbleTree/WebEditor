@@ -33,6 +33,7 @@ import { LINK_CLASSIFICATION, classifyHref } from './uriPolicy';
 import { PlaygroundCode } from './codes';
 import type { CanonicalSelection } from './selection';
 import type { TransactionOutcome, TransactionRequest } from './session';
+import { InteractionTimer } from './performance';
 
 /**
  * The formatting state this layer can honestly report for one mark kind over one selection (directive §7.3).
@@ -534,6 +535,12 @@ export class FormattingController {
      * and an invalidated request (F-P3-07) is refused rather than re-pointed at another selection.
      */
     format(markKind: string, request: MarkRequest | null): FormatOutcome {
+        // A toolbar command arrives through the interop boundary, not through a browser editing event, so P-1 (browser
+        // event processing) is deliberately left unmeasured for this path: there is no event behind it. The caret this
+        // command acts at is still resolved DOM-to-logical, so P-2 is measured, and the envelope below starts P-7 at
+        // this layer's entry. The C# interop round trip around the call sits outside every stage and is not attributed
+        // to any of them.
+        const timer = new InteractionTimer(false);
         if (!P3_MARK_CONTROLS.includes(markKind as (typeof P3_MARK_CONTROLS)[number])) {
             // Directive §6.6 and the contract's mark vocabulary: a kind outside the nine exposed controls never reaches
             // the engine from this layer. The engine's own `transaction.markInvalid` stays the backstop, not the path.
@@ -578,7 +585,7 @@ export class FormattingController {
                 selection: { anchor: selection.anchor, focus: selection.focus },
                 marks: [bareRequest(markKind)],
             };
-            return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state, resolved.usedTarget);
+            return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state, resolved.usedTarget, timer);
         }
 
         // F-P3-09: an explicit payload is a value, not a toggle. It is applied whatever the selection currently carries
@@ -591,7 +598,7 @@ export class FormattingController {
             ? { kind: FORMAT_ACTION.remove, selection: { anchor: selection.anchor, focus: selection.focus }, marks: [bareRequest(markKind)] }
             : { kind: FORMAT_ACTION.apply, selection: { anchor: selection.anchor, focus: selection.focus }, marks: [marks] };
 
-        return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state, resolved.usedTarget);
+        return this.dispatch(markKind, command, FORMAT_GESTURE.mark, selection, observed.state, resolved.usedTarget, timer);
     }
 
     /**
@@ -603,6 +610,8 @@ export class FormattingController {
      * highlight value is removed by naming its kind.
      */
     clearFormatting(): FormatOutcome {
+        // WE-M1.4-P.4.3 §3: a command entry, not a browser event, so this clock contributes no P-1 measurement.
+        const timer = new InteractionTimer(false);
         const resolved = this.selectionForRequest();
         if (resolved.invalidated) {
             return this.refuseStaleTarget('format');
@@ -624,7 +633,7 @@ export class FormattingController {
             selection: { anchor: selection.anchor, focus: selection.focus },
             marks,
         };
-        return this.dispatch('format', command, FORMAT_GESTURE.clear, selection, MARK_STATE.mixed, resolved.usedTarget);
+        return this.dispatch('format', command, FORMAT_GESTURE.clear, selection, MARK_STATE.mixed, resolved.usedTarget, timer);
     }
 
     /**
@@ -776,12 +785,13 @@ export class FormattingController {
      * and the dispatcher checks that claim against its own record rather than trusting it.
      */
     private dispatch(markKind: string, command: TransactionCommand, gesture: string,
-        pre: CanonicalSelection, state: string, fromTarget: boolean): FormatOutcome {
+        pre: CanonicalSelection, state: string, fromTarget: boolean, timer: InteractionTimer): FormatOutcome {
         const outcome = this.context.transact({
             commands: [command],
             gesture,
             selection: pre,
             origin: fromTarget ? 'command-target' : 'intent',
+            interaction: timer.envelope(),
         });
         this.releaseTarget();
         this.dispatches += 1;

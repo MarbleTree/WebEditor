@@ -667,6 +667,16 @@
                         <button type="button" class="toolbar-text" data-role="playground-command" data-command="diagnostics"
                                 title="List the bounded diagnostic records" aria-label="Show diagnostics"
                                 disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Diagnostics</button>
+                        @* WE-M1.4-P.4.3 §3: the seven-stage interaction panel and its window control. Like the probe,
+                           selection and diagnostics controls the page only clicks a button: the browser layer reads the
+                           session's own bounded collector and publishes counts, durations and labels, so no document
+                           content, snapshot, mapping or engine handle crosses the interop boundary in either direction. *@
+                        <button type="button" class="toolbar-text" data-role="playground-performance-state" data-command="performance"
+                                title="Read the bounded seven-stage interaction panel" aria-label="Show interaction performance"
+                                disabled="@(_playground is null)" @onclick="PerformanceAsync">Performance</button>
+                        <button type="button" class="toolbar-text" data-role="playground-performance-clear" data-command="performance-clear"
+                                title="Empty the performance sample window" aria-label="Clear interaction performance samples"
+                                disabled="@(_playground is null)" @onclick="PerformanceClearAsync">Clear samples</button>
                         <button type="button" class="toolbar-text" data-role="playground-toolbar-state" data-command="toolbar"
                                 title="Read the bounded toolbar state report" aria-label="Show toolbar state"
                                 disabled="@(_playground is null)" @onclick="ToolbarAsync">Toolbar state</button>
@@ -913,6 +923,10 @@
     private async Task ProbeAsync() => await RunAsync("probe", null);
     private async Task SelectionAsync() => await RunAsync("selection", null);
     private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
+    // WE-M1.4-P.4.3 §3: the stage panel is a read-only diagnostic on the same gated path, so it cannot race a document
+    // replacement and it refreshes the same status strip as every other control.
+    private async Task PerformanceAsync() => await RunAsync("performance", null);
+    private async Task PerformanceClearAsync() => await RunAsync("performance-clear", null);
 
     // P.3 §7.1: the editing and formatting controls run through the same gated command path as the diagnostic controls
     // above, so a formatting command cannot race a document replacement and every one of them refreshes the same status

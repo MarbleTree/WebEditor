@@ -31,6 +31,7 @@ import type { TransactionCommand } from '../../src/transactions/types';
 import { PlaygroundCode } from './codes';
 import type { CanonicalSelection, CaretOwnership } from './selection';
 import type { TransactionOutcome, TransactionRequest } from './session';
+import { InteractionTimer } from './performance';
 
 /**
  * The gesture names published for a clipboard dispatch.
@@ -270,7 +271,8 @@ export class ClipboardController {
      * because the browser's own copy would put DOM-derived text on the clipboard, which contract C-02 forbids.
      */
     private readonly onCopy = (event: ClipboardEvent): void => {
-        const gate = this.gate(event, CLIPBOARD_GESTURE.copy);
+        const timer = new InteractionTimer(true);
+        const gate = this.gate(event, CLIPBOARD_GESTURE.copy, timer);
         if (gate === null) {
             return;
         }
@@ -303,7 +305,8 @@ export class ClipboardController {
      * reports the refusal rather than claiming the two are externally atomic.
      */
     private readonly onCut = (event: ClipboardEvent): void => {
-        const gate = this.gate(event, CLIPBOARD_GESTURE.cut);
+        const timer = new InteractionTimer(true);
+        const gate = this.gate(event, CLIPBOARD_GESTURE.cut, timer);
         if (gate === null) {
             return;
         }
@@ -336,7 +339,7 @@ export class ClipboardController {
             kind: 'deleteSelection',
             selection: { anchor: gate.selection.anchor, focus: gate.selection.focus },
         };
-        const transaction = this.dispatch(CLIPBOARD_GESTURE.cut, [cutCommand], gate.selection);
+        const transaction = this.dispatch(CLIPBOARD_GESTURE.cut, [cutCommand], gate.selection, timer);
         this.last = {
             ok: transaction.ok, action: CLIPBOARD_GESTURE.cut, command: cutCommand.kind, handled: true,
             code: transaction.code, engineCode: transaction.engineCode,
@@ -353,7 +356,8 @@ export class ClipboardController {
      * which preserves snapshot identity by dispatching nothing at all.
      */
     private readonly onPaste = (event: ClipboardEvent): void => {
-        const gate = this.gate(event, CLIPBOARD_GESTURE.paste);
+        const timer = new InteractionTimer(true);
+        const gate = this.gate(event, CLIPBOARD_GESTURE.paste, timer);
         if (gate === null) {
             return;
         }
@@ -409,7 +413,7 @@ export class ClipboardController {
                 selection: { anchor: gate.selection.anchor, focus: gate.selection.focus },
                 text: payload.text,
             }];
-        const transaction = this.dispatch(CLIPBOARD_GESTURE.paste, commands, gate.selection);
+        const transaction = this.dispatch(CLIPBOARD_GESTURE.paste, commands, gate.selection, timer);
         this.last = {
             ok: transaction.ok, action: CLIPBOARD_GESTURE.paste, command: commands.map((command) => command.kind).join('+'),
             handled: true,
@@ -428,12 +432,12 @@ export class ClipboardController {
      * established as belonging here, a failed gate is a refusal rather than a pass-through: the alternative would let
      * the browser put DOM-derived text on the clipboard or mutate the projection with no transaction behind it.
      */
-    private gate(event: ClipboardEvent, action: string): { selection: CanonicalSelection } | null {
+    private gate(event: ClipboardEvent, action: string, timer: InteractionTimer): { selection: CanonicalSelection } | null {
         this.counters.events += 1;
         if (!this.context.isEditing()) {
             return null;
         }
-        const ownership = this.context.establishCaret(event);
+        const ownership = timer.resolution(() => this.context.establishCaret(event));
         if (ownership.nativeOwnership === 'foreign' || ownership.targetOwnership === 'foreign' ||
             ownership.focusOwnership === 'outside') {
             return null;
@@ -639,12 +643,13 @@ export class ClipboardController {
      * intent uses, so it declares `intent` authority rather than the toolbar command-target authority (F-P3-08).
      */
     private dispatch(gesture: string, commands: TransactionCommand[],
-        pre: CanonicalSelection): TransactionOutcome {
+        pre: CanonicalSelection, timer: InteractionTimer): TransactionOutcome {
         const transaction = this.context.transact({
             commands,
             gesture,
             selection: pre,
             origin: 'intent',
+            interaction: timer.envelope(),
         });
         this.context.recordIntent(gesture, transaction);
         this.counters.dispatched += 1;

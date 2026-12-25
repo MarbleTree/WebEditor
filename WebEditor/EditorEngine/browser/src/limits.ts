@@ -58,6 +58,13 @@ export interface PresentationAllowances {
      * document, which the engine's own text allowance already governs at commit.
      */
     readonly maxCompositionTextUnits: number;
+    /**
+     * WE-M1.4-P.4.3 §6 - interaction stage samples one session may retain.
+     * The performance panel is an inspector, so its window is a ring like the diagnostic window is: a long editing session
+     * keeps a bounded number of scalar stage samples and never a per-keystroke history. This bounds the *retained* samples,
+     * not the measurements, which continue for every interaction and are reported as counts.
+     */
+    readonly maxPerformanceSamples: number;
 }
 
 /** The complete allowance inventory, in the order the resolver walks it. */
@@ -85,6 +92,9 @@ export const PRESENTATION_ALLOWANCE_KEYS: readonly (keyof PresentationAllowances
     // WE-M1.4-P.4.2b WP5: the composition retention gate. It bounds a new resource class - the browser's in-flight
     // composing text - without touching the projection or engine allowances.
     'maxCompositionTextUnits',
+    // WE-M1.4-P.4.3 §6: the performance inspector's retention gate, bounding a new resource class - retained stage
+    // samples - without touching the diagnostic, projection or engine allowances.
+    'maxPerformanceSamples',
 ]);
 
 export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
@@ -145,6 +155,11 @@ export const DEFAULT_ALLOWANCES: PresentationAllowances = Object.freeze({
     // single retained composition can hold. Exhausting it is reported as typed exhaustion and the composition is
     // terminated, never truncated (directive §8: "Report typed exhaustion rather than silently truncating input").
     maxCompositionTextUnits: 1_024,
+    // WE-M1.4-P.4.3 §6. One sample is the seven stage durations plus a handful of scalars for one interaction. 200 is the
+    // same window the diagnostic ring uses, because the performance panel answers the same question a diagnostic list does
+    // - "what has this session most recently done" - and a measurement needs a window wide enough to report a 95th
+    // percentile from without retaining a per-keystroke history of a 100 000-character editing session.
+    maxPerformanceSamples: 200,
 });
 
 /**
@@ -176,6 +191,9 @@ export const PRESENTATION_CEILINGS: PresentationAllowances = Object.freeze({
     // WE-M1.4-P.4.2b WP5: sixteen times the reviewed default. A development host may tighten the gate to make the
     // exhaustion path easy to reach; no host may retain an unbounded composing string.
     maxCompositionTextUnits: 16_384,
+    // WE-M1.4-P.4.3 §6: five times the reviewed window, the same multiple the diagnostic window's ceiling uses. A
+    // development host may tighten it to make the drop path easy to reach; no host may retain an unbounded sample history.
+    maxPerformanceSamples: 1_000,
 });
 
 /**

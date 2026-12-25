@@ -68,6 +68,11 @@ const ALL_KEYS = [
     // above, the inventory test asserts the complete list by equality, which is how a declared-but-unregistered gate
     // would be caught here rather than leaving composition unbounded.
     'maxCompositionTextUnits',
+    // WE-M1.4-P.4.3 §6 adds this gate. It bounds a new retained resource class - the stage samples the performance
+    // inspector keeps for the interactions this session has dispatched - and bounds nothing that was already bounded. As
+    // with every key above, the inventory test asserts the complete list by equality, which is how a declared-but-unregistered
+    // gate would be caught here rather than leaving the inspector's retention unbounded.
+    'maxPerformanceSamples',
 ];
 
 describe('allowance record ownership (R1 F01)', () => {
@@ -360,6 +365,7 @@ describe('derived-index allowances (P.2a Q-P2-06)', () => {
         expect(DEFAULT_ALLOWANCES.maxDiagnosticRecords).toBe(200);
         expect(DEFAULT_ALLOWANCES.maxDiagnosticPayloadChars).toBe(512);
         expect(DEFAULT_ALLOWANCES.maxInteropResponseBytes).toBe(64 * 1024);
+        expect(DEFAULT_ALLOWANCES.maxPerformanceSamples).toBe(200);
 
         expect(PRESENTATION_CEILINGS.maxImportBytes).toBe(8 * 1024 * 1024);
         expect(PRESENTATION_CEILINGS.maxProjectedNodes).toBe(100_000);
@@ -369,6 +375,7 @@ describe('derived-index allowances (P.2a Q-P2-06)', () => {
         expect(PRESENTATION_CEILINGS.maxDiagnosticRecords).toBe(1_000);
         expect(PRESENTATION_CEILINGS.maxDiagnosticPayloadChars).toBe(2_048);
         expect(PRESENTATION_CEILINGS.maxInteropResponseBytes).toBe(128 * 1024);
+        expect(PRESENTATION_CEILINGS.maxPerformanceSamples).toBe(1_000);
 
         expect(MIN_INTEROP_RESPONSE_BYTES).toBe(4 * 1024);
     });

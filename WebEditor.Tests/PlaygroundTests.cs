@@ -240,6 +240,12 @@ public class PlaygroundTests
         Assert.Equal(3, rendered.FindAll("button[data-role='playground-toolbar-state']," +
             "button[data-role='playground-editing-state'],button[data-role='playground-clipboard-state']").Count);
         Assert.Single(rendered.FindAll("button[data-role='playground-target-capture']"));
+        // WE-M1.4-P.4.3 §3: the seven-stage panel control carries its own data-role, like the other state readers, so the
+        // command-control population above stays pinned to FixedCommandNames and cannot absorb a diagnostic control.
+        Assert.Single(rendered.FindAll("button[data-role='playground-performance-state'][data-command='performance']"));
+        Assert.Single(rendered.FindAll("button[data-role='playground-performance-clear'][data-command='performance-clear']"));
+        Assert.Empty(rendered.FindAll("div[data-role='playground-doc-toolbar'] button[data-command='performance']"));
+        Assert.Empty(rendered.FindAll("div[data-role='playground-doc-toolbar'] button[data-command='performance-clear']"));
         foreach (var command in ToolbarCommandNames)
         {
             Assert.True(rendered.Find($"button[data-command='{command}']") is not null,

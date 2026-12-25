@@ -408,3 +408,8 @@ dist-verification/
 
 # Temporary scratch files at the repository root (diagnostic captures)
 /_*
+
+# Machine-readable stage-benchmark reports written by tools/measure-m1-4-p43-stages.mjs
+# (WE-M1.4-P.4.3 WP-P43-03). The report describes the machine that produced it, so it is regenerated rather than
+# committed; the milestone record carries the figures it produced.
+WebEditor/EditorEngine/bench/
