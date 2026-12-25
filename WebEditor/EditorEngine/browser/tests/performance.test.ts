@@ -555,15 +555,22 @@ describe('the session measures the stages it actually ran', () => {
 
 describe('the session\'s retention stays bounded (§6)', () => {
     test('repeated editing retains no more than the allowance', () => {
-        const fixture = stagedSession();
+        // The window is narrowed for this case so the arithmetic is proven with few dispatches. The bound, the drop
+        // accounting and the stated basis are the same facts at any allowance, and driving 500 real transactions made
+        // the case depend on how fast a cold CI runner can run the engine: it passed on a warm machine and timed out
+        // on a shared runner, which is exactly the machine dependence the plan's F08 keeps out of the suites. The
+        // default allowance itself is pinned in `limits.test.ts`, and the collector's own ring bound is asserted
+        // arithmetically against the collector above without an engine behind it.
+        const fixture = stagedSession({ maxPerformanceSamples: 12 });
         const session = fixture.session;
-        for (let index = 0; index < 500; index += 1) {
+        expect(session.presentationAllowances().maxPerformanceSamples).toBe(12);
+        for (let index = 0; index < 60; index += 1) {
             appliedInsertion(session, 'a');
         }
         const summary = session.performanceSummary();
-        expect(summary.total).toBe(500);
-        expect(summary.retained).toBe(DEFAULT_ALLOWANCES.maxPerformanceSamples);
-        expect(summary.dropped).toBe(500 - DEFAULT_ALLOWANCES.maxPerformanceSamples);
+        expect(summary.total).toBe(60);
+        expect(summary.retained).toBe(12);
+        expect(summary.dropped).toBe(48);
         expect(summary.basis).toBe('retained-window');
     });
 
