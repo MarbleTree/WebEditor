@@ -2253,7 +2253,12 @@ green inside those suites and no formatting or navigation behaviour was touched.
 **389 325** bytes `fb1c5ba4…` **unchanged**; shared browser layer **238 146** chars
 `9717b2e8c6487b962e03879d09d3924759f435176654b9a79dfa9db88ee211cc` (superseding **236 680** `b8207122…`); Playground
 runtime **55 332** chars `02bdd8072fef22f1df82c662c4079acaa38ca85c9b7f5f1c4e8cd1f530ffabd3` (superseding **54 520**
-`314ed6eb…`). The bundles are generated and not committed, so these are measures rather than blobs.
+`314ed6eb…`). The bundles are generated and not committed, so these are measures rather than blobs. **Linux CI at the
+delivered head `638f4a404c376e1968ca252d79c15ed37e8923df` is run 178 (`51833497054`), `success` on attempt 1**, on two
+`ubuntu-24.04` jobs — engine `160247507035` (`19:03:28Z`–`19:05:21Z`) and host `160248259649` (`19:05:23Z`–`19:14:23Z`) —
+with `Upload browser failure diagnostics` the only step that did not run and every other step in both lanes `success`, so
+the runner reproduces the unit, fixture-provenance, engine-browser, Blazor-interop, .NET, Playground and isolation measures
+above; the run of the commit that records it is confirmed green out-of-band rather than transcribed into a further commit.
 
 **The evidence artifact is versioned and published, and the original is retained.** `verification/WE-M1.4-P.4.3-R1/`
 holds `p43-stages-r1.json` (**283 835** bytes `77b7885d80fefac6ff7a4d34ae3ac9f871c5629f4cf0324c68d0952958d9fb89`) and

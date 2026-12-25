@@ -163,7 +163,7 @@ evidence**; this baseline identifies itself as the corrected one and names what 
 | Playground deployment isolation (`npm run test:production-isolation`) | green: the default production publication serves `js/engine/index.mjs` and returns **HTTP 404** for `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs` and `/js/engine-interop/verification.mjs` |
 | Engine artifact integrity | **389 325** bytes `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` — **byte-identical** to the WE-M1.4-A4 and P.4.3 heads; no engine source was touched |
 | Corrected benchmark (`node tools/measure-m1-4-p43-stages.mjs`) | **91 cells, 91/91 iterations verified, 0 path mismatches**, every cell reporting `applied ×15` where a transaction is dispatched and an empty window where none is |
-| Linux CI | recorded in §9 once the delivery head is pushed |
+| Linux CI | **run 178 (`51833497054`)**, `success`, attempt 1, at the delivered head `638f4a404c376e1968ca252d79c15ed37e8923df` — engine job `160247507035` (`19:03:28Z`–`19:05:21Z`) and host job `160248259649` (`19:05:23Z`–`19:14:23Z`), both `ubuntu-24.04`, with `Upload browser failure diagnostics` the only step that did not run and every other step in both lanes `success`, so the runner reproduces the typecheck, unit, fixture-provenance, engine-browser, Blazor-interop, .NET, Playground and isolation measures above |
 
 **No inherited failure was reproduced as a new one, and no test was weakened to obtain a passing run.** The two defects
 reported in §3 came out of this corrective's own verification and are reported as corrections to this milestone's
@@ -204,6 +204,17 @@ in §2 belong to these bytes.
 **WE-M1.4-P.4.3-R1 is implemented, measured and verified. Its formal architectural acceptance is not claimed here and
 is not initiated** — the directive authorized implementation, and this record does not declare acceptance. **Stop after
 delivery and await review.**
+
+**Delivered head:** `638f4a404c376e1968ca252d79c15ed37e8923df`, pushed to `master` on 2026-12-25 on top of the reviewed
+head `d9944b2027b5ab740b7a179cce5c2027c2e9a34c`. **Linux CI run 178 (`51833497054`) is `success` at that head** on attempt
+1, on two `ubuntu-24.04` jobs — engine `160247507035` (`19:03:28Z`–`19:05:21Z`) and host `160248259649` (`19:05:23Z`–`19:14:23Z`) —
+with **`Upload browser failure diagnostics` the only step that did not run**, and every step in both lanes `success`: the
+engine lane's strict type check, engine build, upstream fixture provenance, Vitest unit suite, Playwright browser smoke
+tests and live Blazor host interop test, and the host lane's .NET build and publish with the generated engine asset verified
+in the publish output, the .NET test lane, the Playground browser integration tests and the default-production isolation
+gate. **Following this repository's established convention, a run is recorded one commit behind itself:** this transcription
+is that record, and the run of the commit that adds it is confirmed green out-of-band rather than transcribed into a further
+commit — **no repetitive documentation-only CI transcription cycle is initiated.**
 
 **TD-73 remains 🟠 MEDIUM and open.** It is acknowledged as a valid architectural performance concern; its implementation
 resolution is deferred until the WE-M1.5 history architecture has been established, and the disposition is recorded in
