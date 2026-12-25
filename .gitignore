@@ -409,7 +409,10 @@ dist-verification/
 # Temporary scratch files at the repository root (diagnostic captures)
 /_*
 
-# Machine-readable stage-benchmark reports written by tools/measure-m1-4-p43-stages.mjs
-# (WE-M1.4-P.4.3 WP-P43-03). The report describes the machine that produced it, so it is regenerated rather than
-# committed; the milestone record carries the figures it produced.
+# Machine-readable stage-benchmark reports written by tools/measure-m1-4-p43-stages.mjs into the engine tree
+# (WE-M1.4-P.4.3 WP-P43-03). A report written inside `WebEditor/` is scratch: it describes the machine that produced
+# it, and anything beneath the SDK-style host project is a candidate for its default compile globs. The corrected
+# WE-M1.4-P.4.3-R1 baseline is deliberately NOT covered by this rule - it is published as a versioned evidence
+# artifact under `verification/WE-M1.4-P.4.3-R1/` at the repository root, outside `WebEditor/`, for the same reason
+# `verification/WE-M1.4-A4/` sits there.
 WebEditor/EditorEngine/bench/

@@ -71,10 +71,17 @@ export interface InteractionStages {
  * retained so a report a developer read in P.3 and P.4.2b still carries the fields it carried.
  *
  * Neither P-3 nor P-7 is a user-visible latency figure. P-7 stops at the end of selection restoration; browser paint,
- * compositing and any host round trip are outside it (Verification Plan F08).
+ * compositing and any host round trip are outside it (Verification Plan F08). P-5 ends when the host's synchronous DOM
+ * attachment and synchronous paint callback return, which is a different thing from the browser having painted the new
+ * root - the callback hands the new root to the host and the host attaches it, and the paint that follows is outside
+ * every stage this layer measures.
+ *
+ * The six inner stages are disjoint and P-7 is stopped at the documented endpoint of the last of them, so the containment
+ * relation the contract states is P-7 ≥ P-1 + P-2 + P-3 + P-4 + P-5 + P-6 and the difference is a per-sample quantity,
+ * published as `containment` by the collector rather than left for a reader to derive from stage medians.
  */
 export interface TransactionTiming {
-    /** P-1: browser event processing, from handler entry to the moment the request was built. */
+    /** P-1: browser event processing, from handler entry to the moment the request was built, excluding P-2. */
     eventMs: number;
     eventCalls: number;
     /** P-2: DOM-to-logical selection resolution, summed over the handler's and the dispatcher's own resolutions. */
@@ -86,13 +93,13 @@ export interface TransactionTiming {
     /** P-4: position and selection mapping. */
     mappingMs: number;
     mappingCalls: number;
-    /** P-5: projection and index rebuilding. */
+    /** P-5: projection and index rebuilding, the editing-host and observer reattachment, and the synchronous host DOM attachment and paint callback. */
     projectionMs: number;
     projectionCalls: number;
     /** P-6: selection restoration. */
     restorationMs: number;
     restorationCalls: number;
-    /** P-7: the total interaction-processing interval, measured from event entry through selection restoration. */
+    /** P-7: the total interaction-processing interval, measured from event entry to the moment selection restoration finished. */
     interactionMs: number;
     interactionCalls: number;
     /** Retained P.3 aggregate: the dispatcher's own synchronous processing window. */
@@ -118,7 +125,10 @@ export interface InteractionEnvelope {
      * contributes no P-1 measurement even though its handler-side work is real and is still covered by P-7.
      */
     fromEvent: boolean;
-    /** P-1: handler-side processing, from entry to the moment the request was built. */
+    /**
+     * P-1: handler-side processing, from entry to the moment the request was built, **excluding** the time charged to
+     * P-2 below. The two spans are disjoint so a sum of the stage spans means something.
+     */
     eventMs: number;
     /** P-2: the DOM-to-logical resolutions this handler performed, summed. */
     resolutionMs: number;
@@ -175,12 +185,18 @@ export class InteractionTimer {
      * `eventMs` is read at the moment of the call, which is the point the handler has finished deciding and is about to
      * hand work to the dispatcher. Calling this earlier would understate P-1; the dispatcher never re-reads it, so a
      * handler that built a request and then did more work before dispatching would report that work as unmeasured.
+     *
+     * The resolutions this handler performed are then subtracted from that interval (P.4.3-R1 F02). They are already
+     * charged to P-2, and leaving them inside P-1 as well makes the two stages overlap by construction, which invalidates
+     * every additive reading of them - including the containment relation the contract states for P-7. P-1 is therefore
+     * the handler's event processing that is not selection resolution, and the six inner stages are disjoint.
      */
     envelope(): InteractionEnvelope {
+        const exitedAt = stageNow();
         return {
             enteredAt: this.enteredAt,
             fromEvent: this.fromEvent,
-            eventMs: stageNow() - this.enteredAt,
+            eventMs: exitedAt - this.enteredAt - this.resolutionMs,
             resolutionMs: this.resolutionMs,
             resolutionCalls: this.resolutionCalls,
         };
@@ -234,6 +250,18 @@ interface PerformanceSample {
     stages: InteractionStages;
 }
 
+/**
+ * One row of the outcome breakdown: how many retained samples ended in one transaction outcome.
+ *
+ * `applied`, `no-change` and the refusal statuses are different measurements of different work, and a cell that mixes
+ * them cannot be read as the cost of the operation it names. The statuses are the engine's and this layer's own outcome
+ * strings, capped on the way in, so the vocabulary is whatever the retained window actually produced.
+ */
+export interface PerformanceOutcomeSummary {
+    status: string;
+    samples: number;
+}
+
 /** One row of the published aggregate: the statistics for one stage over the retained window. */
 export interface PerformanceStageSummary {
     stage: string;
@@ -250,11 +278,33 @@ export interface PerformanceStageSummary {
 }
 
 /**
+ * The unattributed interval inside one interaction, computed per sample.
+ *
+ * This is the only honest way to answer "how much of P-7 did the stages account for": the residual is calculated from
+ * the seven figures of a single sample and then aggregated, never by subtracting one stage's median from another stage's
+ * median, which compares different interactions and can produce a negative interval that never existed. Samples where any
+ * of the seven stages was not measured are excluded and counted, not guessed at.
+ */
+export interface PerformanceContainmentSummary {
+    /** The arithmetic this row is, stated so a reader cannot re-derive it wrongly. */
+    method: string;
+    /** Retained samples where all seven stages were measured, so the residual is defined. */
+    samples: number;
+    /** Retained samples excluded because at least one stage was not measured. */
+    notMeasured: number;
+    minMs: number;
+    medianMs: number;
+    p95Ms: number;
+    maxMs: number;
+    sumMs: number;
+}
+
+/**
  * The published performance summary.
  *
  * Counts and aggregates only: the retained samples themselves are not published, so the payload is bounded by the fixed
- * stage vocabulary rather than by the sample allowance. A caller that wants the window's extent reads `retained`,
- * `dropped` and `basis`.
+ * stage, outcome and containment vocabulary rather than by the sample allowance. A caller that wants the window's extent
+ * reads `retained`, `dropped` and `basis`.
  */
 export interface PerformanceSummary {
     /** Interactions this session has recorded, including the ones the ring dropped. */
@@ -269,6 +319,14 @@ export interface PerformanceSummary {
     /** The clock the figures came from, so a coarse environment is visible next to the figures it produced. */
     clockMs: number;
     stages: PerformanceStageSummary[];
+    /**
+     * The transaction outcomes the retained samples ended in, so a reader can tell the cost of an applied operation
+     * from the cost of a no-change or a refusal. Ordered by sample count descending, then by status, so the rows are
+     * stable for identical windows.
+     */
+    outcomes: PerformanceOutcomeSummary[];
+    /** The per-sample unattributed interval inside P-7 (P.4.3-R1 F02). */
+    containment: PerformanceContainmentSummary;
     /** Records removed to fit the aggregate interop response budget, reported not hidden (R1 F06 convention). */
     omitted: number;
     /** Serialized size of the summary as published, measured after JSON encoding. */
@@ -387,6 +445,42 @@ export class PerformanceCollector {
             });
         }
 
+        // Outcomes are counted over the retained window, so a cell's statistics can be read against the outcome they
+        // actually describe instead of against a mixture of applied work, no-change and refusal.
+        const outcomeCounts = new Map<string, number>();
+        for (const sample of this.samples) {
+            outcomeCounts.set(sample.status, (outcomeCounts.get(sample.status) ?? 0) + 1);
+        }
+        const outcomes: PerformanceOutcomeSummary[] = [];
+        for (const entry of [...outcomeCounts.entries()]) {
+            outcomes.push({ status: entry[0], samples: entry[1] });
+        }
+        outcomes.sort((a, b) => b.samples - a.samples || (a.status < b.status ? -1 : a.status > b.status ? 1 : 0));
+
+        // The containment residual is per sample: the seven figures of one interaction, never one stage's median minus
+        // another stage's median. A sample that skipped a stage contributes nothing here and is counted as excluded.
+        const residuals: number[] = [];
+        let containmentNotMeasured = 0;
+        for (const sample of this.samples) {
+            const p1 = sample.stages['P-1'];
+            const p2 = sample.stages['P-2'];
+            const p3 = sample.stages['P-3'];
+            const p4 = sample.stages['P-4'];
+            const p5 = sample.stages['P-5'];
+            const p6 = sample.stages['P-6'];
+            const p7 = sample.stages['P-7'];
+            if (p1 === null || p2 === null || p3 === null || p4 === null || p5 === null || p6 === null || p7 === null) {
+                containmentNotMeasured += 1;
+                continue;
+            }
+            residuals.push(p7 - (p1 + p2 + p3 + p4 + p5 + p6));
+        }
+        residuals.sort((a, b) => a - b);
+        let containmentSum = 0;
+        for (const value of residuals) {
+            containmentSum += value;
+        }
+
         return {
             total: this.total,
             retained: this.samples.length,
@@ -394,6 +488,17 @@ export class PerformanceCollector {
             basis: this.dropped === 0 ? 'whole-session' : 'retained-window',
             clockMs: clockResolutionMs(),
             stages,
+            outcomes,
+            containment: {
+                method: 'per-sample P-7 minus (P-1 + P-2 + P-3 + P-4 + P-5 + P-6)',
+                samples: residuals.length,
+                notMeasured: containmentNotMeasured,
+                minMs: residuals.length === 0 ? 0 : residuals[0],
+                medianMs: rankOf(residuals, 50),
+                p95Ms: rankOf(residuals, 95),
+                maxMs: residuals.length === 0 ? 0 : residuals[residuals.length - 1],
+                sumMs: containmentSum,
+            },
             omitted: 0,
             serializedBytes: 0,
         };
@@ -402,10 +507,11 @@ export class PerformanceCollector {
     /**
      * The summary as it may cross the interop boundary.
      *
-     * The published shape is fixed - seven rows of scalars - so it is measured against the response budget rather than
-     * assumed to fit. Unlike the diagnostic window there is nothing to trim: if the fixed shape did not fit, the honest
-     * answer is that the budget is too small for the stage vocabulary, which the caller reports through the returned
-     * `serializedBytes` and the host's own budget fault. `omitted` stays zero because no row was removed.
+     * The published shape is fixed - seven stage rows, one row per outcome the window produced and one containment row,
+     * all scalars - so it is measured against the response budget rather than assumed to fit. Unlike the diagnostic
+     * window there is nothing to trim: if the fixed shape did not fit, the honest answer is that the budget is too small
+     * for the stage vocabulary, which the caller reports through the returned `serializedBytes` and the host's own budget
+     * fault. `omitted` stays zero because no row was removed.
      */
     publish(responseOverheadBytes = 0): PerformanceSummary {
         const published = this.summary();

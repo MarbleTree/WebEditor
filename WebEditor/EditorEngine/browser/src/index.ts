@@ -30,7 +30,7 @@ export type { DiagnosticRecord, DiagnosticSummary } from './diagnostics';
 // the session owns it; the stage vocabulary is exported so a report cannot invent a stage the plan does not define.
 export { PerformanceCollector, PERFORMANCE_STAGES, InteractionTimer, stageNow, clockResolutionMs } from './performance';
 export type { InteractionStages, TransactionTiming, InteractionEnvelope, PerformanceStageSummary,
-    PerformanceSummary } from './performance';
+    PerformanceOutcomeSummary, PerformanceContainmentSummary, PerformanceSummary } from './performance';
 
 export {
     DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,

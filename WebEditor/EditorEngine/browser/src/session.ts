@@ -123,10 +123,16 @@ export interface SessionSummary {
  * for a transaction too fast to measure. The object is mutated in place as the dispatch proceeds, and every return path
  * hands the same object to `timing()`, so a duration can never be reported for a stage that never ran - the call counts
  * say which stages ran, and the collector turns the others to `null`.
+ *
+ * `endedAt` is the other half of the interval: the clock reading taken at the moment the last stage that ran finished.
+ * P-7 is measured from `enteredAt` to `endedAt`, which is what makes its endpoint the one the contract documents
+ * ("through selection restoration") rather than the moment the outcome object happens to be assembled (P.4.3-R1 F02).
  */
 interface StageSpan {
     /** The handler's event entry, when the request came from a handler that measured one. Null means P-7 has no start. */
     enteredAt: number | null;
+    /** The end of the last stage this dispatch ran. Null means no stage ran, so P-7 has no end either. */
+    endedAt: number | null;
     /** P-1: browser event processing, taken from the handler's envelope. */
     eventMs: number;
     eventCalls: number;
@@ -1179,14 +1185,22 @@ export class EditorSession {
      * malformed request and the engine. Nothing on this path normalizes or relocates an invalid coordinate: an invalid
      * request is refused with the code that names the fault.
      */
-     transact(request: TransactionRequest): TransactionOutcome {
-        const outcome = this.dispatchTransaction(request);
-        // WE-M1.4-P.4.3 §6: one sample per dispatch, into the ring the session's allowance bounds. The collector reads the
-        // stage call counts from the timing it is given, so a stage the path never reached is stored as not measured
-        // rather than as a duration of zero, and the sample it retains can never grow past the fixed stage vocabulary.
-        this.performance.record(outcome.timing, request.gesture, outcome.status);
-        return outcome;
-    }
+       transact(request: TransactionRequest): TransactionOutcome {
+           const outcome = this.dispatchTransaction(request);
+           // WE-M1.4-P.4.3 §6: one sample per dispatch, into the ring the session's allowance bounds. The collector reads the
+           // stage call counts from the timing it is given, so a stage the path never reached is stored as not measured
+           // rather than as a duration of zero, and the sample it retains can never grow past the fixed stage vocabulary.
+           //
+           // WE-M1.4-P.4.3-R1 F03: a disposed session records nothing. `dispatchTransaction` still refuses with
+           // `sessionDisposed`, and that refusal is still returned to the caller unchanged, but it is not an interaction this
+           // session performed - it is the session saying it no longer performs interactions. Without this gate, `dispose()`
+           // clears the window and every later attempt repopulates it, so a session that has been taken off the page keeps
+           // measurement data alive for as long as anything still holds a reference to it.
+           if (!this.disposed) {
+               this.performance.record(outcome.timing, request.gesture, outcome.status);
+           }
+           return outcome;
+       }
 
     /**
      * The dispatch body, separated from the sample recording so every return path is recorded exactly once.
@@ -1205,6 +1219,10 @@ export class EditorSession {
         const envelope = request.interaction ?? null;
         const stages: StageSpan = {
             enteredAt: envelope === null ? null : envelope.enteredAt,
+            // The handler's envelope exit is the endpoint a pre-dispatch refusal has, since the handler's stages are the
+            // only ones that ran. Derived from the envelope rather than read here, so it is the reading the handler itself
+            // took rather than a later one that would fold the dispatcher's checks into P-7.
+            endedAt: envelope === null ? null : envelope.enteredAt + envelope.eventMs + envelope.resolutionMs,
             eventMs: envelope === null ? 0 : envelope.eventMs,
             // P.4.3 §3: P-1 is the browser event processing stage. A host command that entered this layer through
             // interop did the same handler-side work with no event behind it, so the work stays inside P-7 but is not
@@ -1413,8 +1431,10 @@ export class EditorSession {
                // that both resolutions were real work.
                const nativeStarted = stageNow();
                const native = this.selection.rederiveNativeSelection();
-               stages.resolutionMs += stageNow() - nativeStarted;
+               const nativeFinished = stageNow();
+               stages.resolutionMs += nativeFinished - nativeStarted;
                stages.resolutionCalls += 1;
+               stages.endedAt = nativeFinished;
                if (!native.ok || native.selection === null || !sameSelection(native.selection, pre)) {
                    return this.transactionRefusal('selectionStale',
                        'the selection this intent dispatches is no longer the selection the browser is showing', stages, started);
@@ -1435,8 +1455,10 @@ export class EditorSession {
 
         const transactionStarted = stageNow();
         const result = this.engine.applyTransaction(origin, commands, null);
-        stages.transactionMs = stageNow() - transactionStarted;
+        const transactionFinished = stageNow();
+        stages.transactionMs = transactionFinished - transactionStarted;
         stages.transactionCalls = 1;
+        stages.endedAt = transactionFinished;
 
         if (result.status === 'no-change') {
             // No-change preserves snapshot identity and rebuilds nothing. The selection is left exactly as it was,
@@ -1470,8 +1492,10 @@ export class EditorSession {
             // interaction interval the contract defines.
             const restoredStarted = stageNow();
             const restored = this.selection.restore();
-            stages.restorationMs = stageNow() - restoredStarted;
+            const restoredFinished = stageNow();
+            stages.restorationMs = restoredFinished - restoredStarted;
             stages.restorationCalls = 1;
+            stages.endedAt = restoredFinished;
             this.diagnostics.record('transaction', null,
                 'refused ' + gesture + ': ' + (result.diagnostics[0]?.code ?? result.status),
                 originGeneration, originProjection);
@@ -1497,9 +1521,11 @@ export class EditorSession {
         // it was derived from, or the origin snapshot (directive §10.5).
         const mappingStarted = stageNow();
         const mapped = this.mapPostTransactionSelection(result.mapping, pre, commands[0].kind);
-        stages.mappingMs = stageNow() - mappingStarted;
+        const mappingFinished = stageNow();
+        stages.mappingMs = mappingFinished - mappingStarted;
         // P-4 is charged once per mapping call the contract §6 table makes, whatever the engine's own step count is.
         stages.mappingCalls = mapped.steps === 0 ? 0 : 1;
+        stages.endedAt = mappingFinished;
 
         this.snapshot = applied;
         this.snapshotGeneration += 1;
@@ -1512,17 +1538,22 @@ export class EditorSession {
         this.navigator.releaseGeometry();
 
         // WE-M1.4-P.4.3 §3 P-5: this stage is the whole projection work one interaction performs - the renderer's
-        // rebuild and index work, the editing-host and observer reattachment the new root requires, and the host's paint
-        // of that root. The Playground Verification Plan's §4 row names the stage as "rendering (projection rebuild and
-        // index rebuild)", and the measured baseline is what settled the boundary: on the 400-block fixture the interval
-        // after the renderer returned carried more cost than the rebuild itself, which left P-7 larger than the stages
-        // it contains by an amount no stage accounted for. Attributing the work here is a measurement decision; nothing
-        // about what the layer does changed.
+        // rebuild and index work, the editing-host and observer reattachment the new root requires, and the host's
+        // synchronous DOM attachment of that root through the `painter` callback. It is *not* the browser painting
+        // anything: the callback hands the new root to the host and returns as soon as the host has attached it, and the
+        // paint the browser then performs is outside P-5 and outside every stage this layer measures (P.4.3-R1 F02).
+        // The Playground Verification Plan's §4 row names the stage as "rendering (projection rebuild and index rebuild)";
+        // the measured baseline is what settled the boundary: on the 400-block fixture the interval after the renderer
+        // returned carried more cost than the rebuild itself, which left P-7 larger than the stages it contains by an
+        // amount no stage accounted for. Attributing the work here is a measurement decision; nothing about what the
+        // layer does changed.
         const projectionStarted = stageNow();
         const outcome = this.renderer.render(applied);
         if (outcome === null || !outcome.ok) {
-            stages.projectionMs = stageNow() - projectionStarted;
+            const projectionFailedFinished = stageNow();
+            stages.projectionMs = projectionFailedFinished - projectionStarted;
             stages.projectionCalls = 1;
+            stages.endedAt = projectionFailedFinished;
             // Directive §3.3: the accepted canonical result and the displayed state are explicitly distinguished. The
             // canonical result stands, the projection failure is published as a typed failure, and editing enters the
             // safe non-editable state rather than continuing against a projection this session no longer has.
@@ -1553,8 +1584,10 @@ export class EditorSession {
         if (this.painter !== null) {
             this.painter(outcome.root);
         }
-        stages.projectionMs = stageNow() - projectionStarted;
+        const projectionFinished = stageNow();
+        stages.projectionMs = projectionFinished - projectionStarted;
         stages.projectionCalls = 1;
+        stages.endedAt = projectionFinished;
 
         const restorationStarted = stageNow();
         let selectionStatus = 'preserved';
@@ -1582,8 +1615,13 @@ export class EditorSession {
                 selectionStatus = adopted.ok ? 'restored' : 'preserved';
             }
         }
-        stages.restorationMs = stageNow() - restorationStarted;
+        const restorationFinished = stageNow();
+        stages.restorationMs = restorationFinished - restorationStarted;
         stages.restorationCalls = 1;
+        // WE-M1.4-P.4.3 §3: this is the documented endpoint of P-7. Everything after it - the diagnostic record and the
+        // outcome object - is deliberately outside the interaction interval rather than inside it because the outcome
+        // object happened to be built there (P.4.3-R1 F02).
+        stages.endedAt = restorationFinished;
 
         this.diagnostics.record('transaction', null,
             'applied ' + gesture + ' (' + result.commandsApplied + ' command' +
@@ -1689,15 +1727,23 @@ export class EditorSession {
     }
 
     /**
-     * The published stage breakdown for one dispatch (P.3 §10.4, WE-M1.4-P.4.3 §3).
+     * The published stage breakdown for one dispatch (P.3 §10.4, WE-M1.4-P.4.3 §3, corrected by P.4.3-R1 F02).
      *
-     * P-7 is computed independently, from the handler's own event entry through the moment this dispatcher finished its
-     * last stage - it is not the sum of the other stages, and it deliberately includes the work between them (the
-     * authorization checks, the snapshot handover) that no individual stage accounts for. That is why the contract can
-     * state the containment relation P-7 ≥ P-1 + P-3 + P-4 + P-5 + P-6 without the stages having to tile the interval,
-     * and why P-2 can sit inside P-1: the handler's caret gate is both event processing and selection resolution, and
-     * the dispatcher's re-derivation is the part of P-2 that is not inside P-1. Neither figure is a user-visible latency:
-     * browser paint, compositing and any host round trip are outside both (Verification Plan F08).
+     * P-7 is computed independently of the other stages - from the handler's own event entry to `endedAt`, the moment
+     * the last stage this dispatch ran finished - and it is not the sum of the other stages. It includes the work between
+     * them (the authorization checks, the snapshot handover) that no individual stage accounts for, which is why the
+     * contract states the containment relation as P-7 ≥ P-1 + P-2 + P-3 + P-4 + P-5 + P-6 and why the difference is
+     * published per sample by the collector rather than left for a reader to derive from stage medians.
+     *
+     * The endpoint matters. Before R1, P-7 was stopped at the reading taken while this function ran, which is after the
+     * diagnostic record and the outcome object were built - a stage the contract does not name, so the interval was
+     * larger than the one the contract documents. `endedAt` is taken at the documented endpoint instead, and the
+     * unmeasured work after it is simply outside P-7.
+     *
+     * The six inner stages are disjoint: the handler's selection resolutions are charged to P-2 and removed from P-1
+     * (`InteractionTimer.envelope`), so a sum of them is a meaningful quantity. Neither figure is a user-visible latency:
+     * browser paint, compositing and any host round trip are outside both (Verification Plan F08), and P-5 stops at the
+     * host's synchronous DOM attachment rather than at any paint.
      *
      * `dispatchMs` and `totalMs` are retained from P.3 so a report a developer read then still carries the fields it
      * carried; `totalMs` starts at the dispatcher rather than at the event, which is exactly the difference P-7 exists to
@@ -1718,8 +1764,8 @@ export class EditorSession {
             projectionCalls: stages.projectionCalls,
             restorationMs: stages.restorationMs,
             restorationCalls: stages.restorationCalls,
-            interactionMs: stages.enteredAt === null ? 0 : finished - stages.enteredAt,
-            interactionCalls: stages.enteredAt === null ? 0 : 1,
+            interactionMs: stages.enteredAt === null || stages.endedAt === null ? 0 : stages.endedAt - stages.enteredAt,
+            interactionCalls: stages.enteredAt === null || stages.endedAt === null ? 0 : 1,
             dispatchMs: stages.transactionMs + stages.mappingMs + stages.projectionMs + stages.restorationMs,
             totalMs: finished - started,
         };

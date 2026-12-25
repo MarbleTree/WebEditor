@@ -1,19 +1,37 @@
-// WE-M1.4-P.4.3 (WP-P43-03): the seven-stage performance baseline.
+// WE-M1.4-P.4.3-R1 (WP-P43-03, revision 1): the corrected seven-stage baseline.
 //
-// Directive §3 asks for the seven-stage measurement contract to be *executed*, not merely defined, and §5 asks for
-// the methodology to be reproducible and its environment to be recorded. This tool is that execution: it drives the
-// real served Playground in a real Chromium, runs a fixed matrix of document shapes against a fixed list of
-// interactions, reads the seven-stage panel the developer reads, and prints and saves what it saw.
+// Directive §2 (F01) asks for the *evidence* the P.4.3 baseline published to be trustworthy, not merely present. The
+// P.4.3 run published real figures from a real browser, but several of its cells did not measure what their labels said
+// they measured, and its completion evidence accepted a report the page had already published. This tool is that run
+// corrected. What it fixes, one bullet per requirement:
+//
+//   * Applied, no-change and refused outcomes are distinguished. Every cell names the outcome it expects, and the
+//     outcome breakdown the collector publishes for that cell is checked against it. A cell whose window held a
+//     `no-change` where an `applied` was expected is reported as a path mismatch, never published as a figure.
+//   * Each measured operation has a valid, representative precondition, established immediately before the
+//     measurement and outside the measured window. Formatting is measured against content the precondition puts
+//     into the state the operation needs, so a repeated iteration cannot silently degrade into a no-op.
+//   * Clear formatting is measured against formatted content: the precondition selects the fixture's own marked
+//     run, whose offsets are derived from the content items the fixture was built from, so the operation has marks
+//     to remove and the selection is provably over the run its label names.
+//   * Paste is separated from the insertion that keeps it a distinct browser gesture, and paragraph split and
+//     paragraph merge are separate cells.
+//   * Every measured operation is verified to have exercised its intended path: the window is emptied immediately
+//     before the operation and read immediately after it, so the figures below come from exactly the samples this
+//     cell's operation produced, and the sample count and outcome are asserted rather than assumed.
+//   * Command completion is established from a fresh publication, never from a report cell that may still be holding
+//     the previous command's envelope.
 //
 // What it deliberately does not do:
 //
 //   * It asserts nothing about duration. PF-4 in the Playground Verification Plan makes timing descriptive evidence
 //     rather than a machine-dependent pass/fail signal, so a slow machine produces a slow report here, not a failure.
-//     The only checks are structural: that a fixture loaded, that a command was accepted, that a panel came back.
-//   * It does not fill in a stage the path never ran. The panel reports `measured: 0` with `notMeasured` naming the
-//     interactions that skipped a stage, and this tool prints that as `not measured`. Navigation, selection, loading
-//     and serialization dispatch no transaction, so their cells say so instead of showing zeros (F08's discipline).
-//   * It does not claim any figure is user-visible latency. Every printed figure carries the panel's own disclaimer,
+//     The checks are structural: that a fixture loaded, that a command published a fresh envelope, that the window
+//     held the samples this cell claims, and that those samples ended in the outcome this cell claims.
+//   * It does not fill in a stage the path never ran, and it does not invent transaction stages for an interaction
+//     that dispatches no transaction. Navigation, selection, loading and serialization publish wall time only, with
+//     the automation and host overhead named beside it, and their own cells prove the absence of a transaction.
+//   * It does not claim any figure is user-visible latency. Every published figure carries the panel's own disclaimer,
 //     which the payload supplies, and the environment block states the clock resolution the figures came from.
 //
 // The host it measures against is owned exactly as the Playwright suite owns one: published artifacts, an isolated
@@ -24,9 +42,13 @@
 //   PLAYGROUND_BENCH_PORT      the port this run binds (default 5198)
 //   PLAYGROUND_BENCH_WARMUP    discarded iterations per cell (default 3)
 //   PLAYGROUND_BENCH_MEASURED  recorded iterations per cell (default 15)
-//   PLAYGROUND_BENCH_OUT       where the machine-readable report is written
+//   PLAYGROUND_BENCH_OUT       where the machine-readable report is written; the default is the versioned evidence
+//                            artifact under verification/, which is committed rather than ignored, and a companion
+//                            markdown rendering of the same figures is written beside it
 //   PLAYGROUND_BENCH_SHAPES    comma-separated shape ids, for a narrowed exploratory run; the recorded baseline uses
 //                            every shape, and the report names the counts it actually used either way
+//   PLAYGROUND_BENCH_OPERATIONS comma-separated operation ids, for the same kind of narrowed run; the recorded baseline
+//                            uses every operation, and the report names the set it actually used
 import process from 'node:process';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -37,12 +59,14 @@ import { chromium } from 'playwright';
 import { withPlaygroundHost } from './playground-host.mjs';
 
 const engineRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = resolve(engineRoot, '..', '..');
 
 const BENCH_PORT = Number(process.env.PLAYGROUND_BENCH_PORT ?? 5198);
 const BENCH_URL = `http://127.0.0.1:${BENCH_PORT}`;
 const WARMUP = Number(process.env.PLAYGROUND_BENCH_WARMUP ?? 3);
 const MEASURED = Number(process.env.PLAYGROUND_BENCH_MEASURED ?? 15);
-const OUT = process.env.PLAYGROUND_BENCH_OUT ?? join(engineRoot, 'bench', 'p43-stages.json');
+const OUT = process.env.PLAYGROUND_BENCH_OUT
+    ?? join(repoRoot, 'verification', 'WE-M1.4-P.4.3-R1', 'p43-stages-r1.json');
 
 const REPORT = '[data-role="playground-report"]';
 
@@ -66,6 +90,11 @@ function wordAt(index) {
  *     and a wide projection index, while many blocks exercise block-level projection and multi-block selection.
  * @param markedRuns Every eighth paragraph carries a bold run and an italic run, so the fixture has the formatting
  *     complexity the directive asks to be recorded rather than being plain text throughout.
+ *
+ * The returned `geometry` is what makes the formatting cells measurable at all (F01): a cell that selects "somewhere
+ * in the first paragraph" cannot say whether it landed on marked or unmarked text, and a bold control over an already
+ * bold run is a no-change, not a formatting measurement. The offsets below are the fixture's own, derived from the
+ * content items it just built, so the selection each cell makes is provably over the run its label names.
  */
 function buildDocument(targetChars, blockCount) {
     const perBlock = Math.max(12, Math.floor(targetChars / blockCount));
@@ -95,6 +124,23 @@ function buildDocument(targetChars, blockCount) {
         for (const item of content) textChars += item.text.length;
         blocks.push({ id: 'p' + (index + 1), type: 'paragraph', content });
     }
+
+    const first = blocks[0].content;
+    let block0Chars = 0;
+    let markedOffset = -1;
+    let markedChars = 0;
+    for (const item of first) {
+        const marked = Array.isArray(item.marks) && item.marks.length > 0;
+        if (marked && markedOffset < 0) {
+            markedOffset = block0Chars;
+            markedChars = item.text.length;
+        }
+        block0Chars += item.text.length;
+    }
+    if (markedOffset < 0) {
+        throw new Error('the fixture published no marked run in its first paragraph; the formatting cells need one');
+    }
+
     return {
         document: {
             schema: 'djson',
@@ -105,6 +151,20 @@ function buildDocument(targetChars, blockCount) {
             sections: [{ id: 's1', blocks }],
         },
         textChars,
+        geometry: {
+            // The projection renders the section's blocks in order and every content item as its own text run, so a
+            // flat walk of the projected text nodes reaches these offsets.
+            block0Chars,
+            plainChars: first[0].text.length,
+            // Four graphemes inside the fixture's first, unmarked content item: enough for a selection the bold
+            // control can act on, short enough to stay clear of the marked run that follows it.
+            plainSelection: Math.min(4, first[0].text.length),
+            markedOffset,
+            markedChars,
+            // The fixture's own paragraph midpoint: a split here is inside a paragraph rather than at its edge, which
+            // is the case the directive asks the split cell to measure.
+            splitOffset: Math.floor(block0Chars / 2),
+        },
     };
 }
 
@@ -126,22 +186,52 @@ async function reportText(page) {
 }
 
 /**
- * Press one of the page's controls and read the envelope it publishes.
+ * Watch the page's report cell for *publications*, so a read can be attributed to the command that produced it.
  *
- * The wait is for the report cell to *change*, which is what makes the envelope read belong to this press rather than
- * to the previous one. The page publishes only its most recent report, so two identical payloads are
- * indistinguishable — the Playwright suite documents the same limitation — which is why a control that can publish
- * the same payload twice (reopening the same document) is pressed through `pressAndSettle` below instead.
+ * The page keeps only its most recent report, so two identical payloads are indistinguishable in the cell, and a
+ * wait that only compares the cell's text against what it saw before can be satisfied by the previous command's
+ * envelope when a control republishes the same payload (F01: "Establish fresh command-completion evidence rather
+ * than accepting a potentially stale report based solely on its kind"). The observer counts writes to the cell
+ * instead, so "the page published something new" is an observation rather than an inference from a text difference.
+ *
+ * Reinstalled after every navigation: the watch lives in the page, and a navigation takes the page with it.
+ */
+async function installReportWatch(page) {
+    await page.evaluate(() => {
+        const cell = document.querySelector('[data-role="playground-report"]');
+        if (cell === null) throw new Error('the page published no report cell to watch');
+        const state = { publications: 0 };
+        window.__reportWatch = state;
+        const observer = new MutationObserver((records) => {
+            state.publications += records.length;
+        });
+        observer.observe(cell, { childList: true, characterData: true, subtree: true });
+        return true;
+    });
+}
+
+async function publicationCount(page) {
+    return await page.evaluate(() => (window.__reportWatch === undefined ? -1 : window.__reportWatch.publications));
+}
+
+/**
+ * Press one of the page's controls and read the envelope *this* press published.
+ *
+ * Strict by construction: the press is bracketed by a publication count, and the envelope is only accepted once the
+ * observer has seen a write and that write parses to the kind asked for. There is no mode in which an envelope already
+ * sitting in the cell is accepted. A control this run expects to publish a fresh payload but publishes nothing new
+ * fails the cell with that reason, and the reason is published beside the cell rather than being smoothed over.
  *
  * Pressed programmatically rather than with a pointer, exactly as the Playwright suite presses its command controls:
  * a real click would move Chromium's caret into the button. The formatting control's caret is established by real
  * shift-navigation first, so the command still dispatches against a selection the layer owns.
  */
-async function clickCommand(page, command, argument, kind, tolerant = false) {
+async function clickCommand(page, command, argument, kind) {
     const selector = argument === undefined
         ? `[data-command="${command}"]`
         : `[data-command="${command}"][data-argument="${argument}"]`;
-    const before = await reportText(page);
+    const before = await publicationCount(page);
+    if (before < 0) throw new Error('the report watch is not installed on this page');
     await page.evaluate((target) => {
         const button = document.querySelector(target);
         if (button === null) throw new Error(`no ${target} control on the page`);
@@ -149,29 +239,31 @@ async function clickCommand(page, command, argument, kind, tolerant = false) {
     }, selector);
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
-        const text = await reportText(page);
-        if (text !== before && text !== '') {
-            const parsed = JSON.parse(text);
-            if (parsed.kind === kind) return parsed;
-            // A palette envelope or another report can land between the press and the response; the Playwright
-            // suite skips the same reports, and this run keeps waiting rather than reading the wrong envelope.
+        if (await publicationCount(page) > before) {
+            const text = await reportText(page);
+            if (text !== '') {
+                let parsed;
+                try {
+                    parsed = JSON.parse(text);
+                } catch {
+                    // The cell can be read mid-write; the next poll reads the settled value.
+                    parsed = null;
+                }
+                if (parsed !== null && parsed.kind === kind) return parsed;
+            }
         }
+        // A palette envelope or another report can land between the press and the response; the Playwright
+        // suite skips the same reports, and this run keeps waiting rather than reading the wrong envelope.
         await new Promise((done) => setTimeout(done, 25));
     }
-    // A control pressed twice with the same result publishes the same payload twice, and the page keeps only its most
-    // recent report, so there is nothing to wait for. `tolerant` callers accept the unchanged cell in that case: the
-    // envelope sitting in it *is* the envelope this press produced, and the stage samples this run reads come from
-    // the session's collector rather than from the cell, so a repeated command is still counted.
-    const unchanged = await reportText(page);
-    if (tolerant) {
-        try {
-            const parsed = JSON.parse(unchanged);
-            if (parsed.kind === kind) return parsed;
-        } catch {
-            // Not JSON yet: fall through to the failure below.
-        }
-    }
-    throw new Error(`the page published no ${kind} envelope after the ${command} control`);
+    throw new Error(`the ${command} control published no fresh ${kind} envelope`);
+}
+
+async function statusValue(page, field) {
+    return await page.evaluate((wanted) => {
+        const cell = document.querySelector(`[data-role="playground-status-compact-value"][data-field="${wanted}"]`);
+        return cell === null ? null : cell.textContent;
+    }, field);
 }
 
 /**
@@ -181,13 +273,6 @@ async function clickCommand(page, command, argument, kind, tolerant = false) {
  * report, so there is nothing in the cell to wait for. The page's own status strip is observed instead: a document
  * load moves the projection generation, which is the page saying the load completed.
  */
-async function statusValue(page, field) {
-    return await page.evaluate((wanted) => {
-        const cell = document.querySelector(`[data-role="playground-status-compact-value"][data-field="${wanted}"]`);
-        return cell === null ? null : cell.textContent;
-    }, field);
-}
-
 async function reloadThroughPageControl(page) {
     const before = await statusValue(page, 'projectionGeneration');
     await page.evaluate(() => {
@@ -205,6 +290,46 @@ async function reloadThroughPageControl(page) {
 }
 
 /**
+ * Empty the collector's window and prove it is empty.
+ *
+ * This is the F01 discipline: the window is the thing the figures describe, so it is established by observation
+ * (`total === 0` after the clear) rather than by trusting that the control ran.
+ */
+async function clearWindow(page) {
+    const cleared = await clickCommand(page, 'performance-clear', undefined, 'performance-clear');
+    if (cleared.performanceClear?.ok !== true) {
+        throw new Error(`the window control refused: ${JSON.stringify(cleared).slice(0, 200)}`);
+    }
+    const probe = await clickCommand(page, 'performance', undefined, 'performance');
+    if (probe.performance.total !== 0) {
+        throw new Error(`the window control left ${probe.performance.total} sample(s) in the window`);
+    }
+}
+
+/** Read the panel the developer reads. The window's contents are checked by the caller that claims them. */
+async function readWindow(page) {
+    return (await clickCommand(page, 'performance', undefined, 'performance')).performance;
+}
+
+/**
+ * What the editing layer says it just did.
+ *
+ * A keystroke that reaches no transaction leaves an empty window, which is indistinguishable from a keystroke that
+ * never arrived. The editing report's `last*` block is the single most recent intent, so it separates the two: no
+ * intent at all, an intent that was refused before dispatch, or a dispatch whose outcome was not the one expected.
+ */
+async function editingDiagnosis(page) {
+    const envelope = await clickCommand(page, 'editing', undefined, 'editing').catch(() => null);
+    const editing = envelope?.editing;
+    if (editing === undefined) return 'the editing report was not available';
+    return `last gesture ${editing.lastGesture || 'none'}, dispatched ${editing.lastDispatched}, `
+        + `status ${editing.lastStatus || 'none'}, code ${editing.lastCode ?? 'none'}, `
+        + `detail ${String(editing.detail ?? '').slice(0, 120)}, counters dispatched ${editing.dispatched}, `
+        + `refused ${editing.refused}, duplicates suppressed ${editing.duplicatesSuppressed}, `
+        + `ownership refusals ${editing.ownershipRefusals}`;
+}
+
+/**
  * Put a caret at a chosen point in the projection, with a real pointer.
  *
  * A Range over the unit at the boundary gives that unit's box, and one pixel inside its leading edge is unambiguously
@@ -215,20 +340,35 @@ async function caretPoint(page, offset) {
     const point = await page.evaluate((wanted) => {
         const root = document.querySelector('#we-playground-stage div.we-flow');
         if (root === null) return null;
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        let node = walker.nextNode();
-        let remaining = wanted;
-        while (node !== null && remaining >= node.data.length) {
-            remaining -= node.data.length;
-            node = walker.nextNode();
+        const locate = () => {
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let node = walker.nextNode();
+            let remaining = wanted;
+            while (node !== null && remaining >= node.data.length) {
+                remaining -= node.data.length;
+                node = walker.nextNode();
+            }
+            if (node === null) return null;
+            const range = document.createRange();
+            range.setStart(node, remaining);
+            range.setEnd(node, Math.min(remaining + 1, node.data.length));
+            const rect = range.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) return null;
+            return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+        };
+        let found = locate();
+        if (found === null) return null;
+        // A single long paragraph's midpoint sits below the viewport, and a click outside the viewport is not a click
+        // inside the projection: the browser resolves the caret somewhere else entirely and the layer refuses it as
+        // `playground.selectionOutsideProjection`. The page is scrolled the way a person reading a long document
+        // scrolls it, and the point is taken again in the scrolled frame so the pointer really lands on the boundary.
+        const margin = 8;
+        if (found.y < margin || found.y > window.innerHeight - margin) {
+            const documentY = found.y + window.scrollY;
+            window.scrollTo(0, Math.max(0, documentY - Math.floor(window.innerHeight / 2)));
+            found = locate();
         }
-        if (node === null) return null;
-        const range = document.createRange();
-        range.setStart(node, remaining);
-        range.setEnd(node, Math.min(remaining + 1, node.data.length));
-        const rect = range.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) return null;
-        return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+        return found;
     }, offset);
     if (point === null) throw new Error(`no caret point at offset ${offset}`);
     await page.mouse.click(point.x, point.y);
@@ -267,188 +407,465 @@ async function pasteText(page, text) {
 /**
  * One measured interaction.
  *
- * @param prepare Puts the page into the state the interaction needs (a caret, a selection, a marked run). Runs once
- *     per cell, outside both the warm-up and the measured iterations.
- * @param run One repetition of the interaction.
+ * @param precede Establishes the precondition for one repetition, immediately before it is measured. Runs outside the
+ *     measured window and outside the timed span, so it can neither add a sample to the figures nor inflate them. It
+ *     runs after the fixture has been reloaded, so every repetition measures the same state rather than the state the
+ *     previous repetition left behind (F01: a valid, representative precondition per measured operation).
+ * @param measure The one operation this cell measures. This is the only thing inside the timed span.
  * @param transaction Whether this interaction dispatches a canonical transaction at all. Navigation, selection,
- *     loading and serialization do not, so their cells report the stage rows as never measured; the wall figure beside
- *     them is the only thing that can be observed for them, and it includes the automation round trip.
+ *     loading and serialization do not, so their cells publish wall time only; the cell proves the absence by reading
+ *     an empty window after the operation rather than asserting it in prose (F08's discipline).
+ * @param expectedStatus The outcome the retained sample must end in. `applied`, `no-change` and a refusal are
+ *     different measurements of different work (F01), so a cell states which one it means and is checked against it.
  */
 const OPERATIONS = [
-    { id: 'insertText', label: 'Text insertion at a caret', transaction: true,
-        prepare: async (page) => { await caretPoint(page, 40); },
-        run: async (page) => { await page.keyboard.type('x'); } },
-    { id: 'backspace', label: 'Backspace deletion', transaction: true,
-        prepare: async (page) => { await caretPoint(page, 60); },
-        run: async (page) => { await page.keyboard.press('Backspace'); } },
-    { id: 'deleteForward', label: 'Forward deletion', transaction: true,
-        prepare: async (page) => { await caretPoint(page, 20); },
-        run: async (page) => { await page.keyboard.press('Delete'); } },
-    { id: 'splitParagraph', label: 'Paragraph split', transaction: true,
-        prepare: async (page) => { await caretPoint(page, 60); },
-        run: async (page) => { await page.keyboard.press('Enter'); } },
-    // A merge is only reachable from a paragraph start, so each repetition re-creates the boundary it then removes.
-    // The cell is labelled for what it measures: the pair, not the merge alone.
-    { id: 'splitMergePair', label: 'Paragraph split and merge (paired)', transaction: true,
-        prepare: async (page) => { await caretPoint(page, 60); },
-        run: async (page) => {
+    { id: 'insertText', label: 'Text insertion at a caret', transaction: true, expectedStatus: 'applied',
+        precede: async (page, g) => { await caretPoint(page, 40); },
+        measure: async (page, g) => { await page.keyboard.type('x'); } },
+    { id: 'backspace', label: 'Backspace deletion', transaction: true, expectedStatus: 'applied',
+        precede: async (page, g) => { await caretPoint(page, 60); },
+        measure: async (page, g) => { await page.keyboard.press('Backspace'); } },
+    { id: 'deleteForward', label: 'Forward deletion', transaction: true, expectedStatus: 'applied',
+        precede: async (page, g) => { await caretPoint(page, 20); },
+        measure: async (page, g) => { await page.keyboard.press('Delete'); } },
+    // The split is measured on its own, at a caret the precondition puts at the fixture's own paragraph midpoint.
+    { id: 'splitParagraph', label: 'Paragraph split at a caret inside a paragraph', transaction: true,
+        expectedStatus: 'applied',
+        precede: async (page, g) => { await caretPoint(page, g.splitOffset); },
+        measure: async (page, g) => { await page.keyboard.press('Enter'); } },
+    // A merge is only reachable from a paragraph start, so the precondition creates the boundary the measured keystroke
+    // then removes. The split belongs to the precondition, not to the measurement: the window this cell publishes
+    // holds the merge alone, which is what the P.4.3 run's paired cell could not say (F01).
+    { id: 'mergeParagraph', label: 'Paragraph merge at a paragraph start', transaction: true, expectedStatus: 'applied',
+        precede: async (page, g) => {
+            await caretPoint(page, g.splitOffset);
             await page.keyboard.press('Enter');
-            await page.keyboard.press('Backspace');
-        } },
-    { id: 'formatBold', label: 'Inline formatting (bold over a selection)', transaction: true,
-        prepare: async (page) => { await selectForward(page, 10, 8); },
-        run: async (page) => {
-            await selectForward(page, 10, 8);
-            await clickCommand(page, 'format', 'bold', 'format', true);
-        } },
+            // The split puts the new paragraph's first character at the fixture's own split offset, so this caret is
+            // at the paragraph start the measured Backspace removes. One offset further in would delete a character
+            // instead of merging, which is a different operation and would be published as this one.
+            await caretPoint(page, g.splitOffset);
+        },
+        measure: async (page, g) => { await page.keyboard.press('Backspace'); } },
+    // Bold over text the fixture leaves unmarked, re-established every iteration. The P.4.3 cell selected the fixture's
+    // bold run instead, so its first iteration applied and every later one was a no-change published as if it were
+    // the cost of formatting.
+    { id: 'formatBold', label: 'Inline formatting (bold over an unmarked selection)', transaction: true,
+        expectedStatus: 'applied',
+        precede: async (page, g) => { await selectForward(page, 0, g.plainSelection); },
+        measure: async (page, g) => { await clickCommand(page, 'format', 'bold', 'format'); } },
     // "Paragraph formatting" in the directive's §4 list maps to the paragraph-level operations this milestone owns:
     // split, merge and clear-formatting. Paragraph *alignment* authoring is not implemented (deferred to M2), and the
     // report says so rather than measuring something else and calling it alignment.
-    { id: 'clearFormat', label: 'Clear formatting over a multi-run selection', transaction: true,
-        prepare: async (page) => { await selectForward(page, 10, 8); },
-        run: async (page) => {
-            await selectForward(page, 10, 8);
-            await clickCommand(page, 'clearFormat', undefined, 'format', true);
-        } },
+    // Clear formatting is measured against formatted content: the selection is the fixture's own bold run.
+    { id: 'clearFormat', label: 'Clear formatting over the fixture marked run', transaction: true,
+        expectedStatus: 'applied',
+        precede: async (page, g) => { await selectForward(page, g.markedOffset, g.markedChars); },
+        measure: async (page, g) => { await clickCommand(page, 'clearFormat', undefined, 'format'); } },
     { id: 'navigateHorizontal', label: 'Horizontal navigation (one grapheme)', transaction: false,
-        prepare: async (page) => { await caretPoint(page, 0); },
-        run: async (page) => { await page.keyboard.press('ArrowRight'); } },
+        precede: async (page, g) => { await caretPoint(page, 0); },
+        measure: async (page, g) => { await page.keyboard.press('ArrowRight'); } },
     { id: 'navigateVertical', label: 'Vertical navigation (one visual line)', transaction: false,
-        prepare: async (page) => { await caretPoint(page, 0); },
-        run: async (page) => { await page.keyboard.press('ArrowDown'); } },
+        precede: async (page, g) => { await caretPoint(page, 0); },
+        measure: async (page, g) => { await page.keyboard.press('ArrowDown'); } },
     { id: 'selectMultiBlock', label: 'Multi-block selection by Shift+navigation', transaction: false,
-        prepare: async (page) => { await caretPoint(page, 0); },
-        run: async (page) => {
+        precede: async (page, g) => { await caretPoint(page, 0); },
+        measure: async (page, g) => {
             await page.keyboard.down('Shift');
             await page.keyboard.press('ArrowRight');
             await page.keyboard.press('ArrowDown');
             await page.keyboard.up('Shift');
         } },
-    { id: 'pastePlainText', label: 'Plain-text paste, each preceded by a separating keystroke', transaction: true,
-        prepare: async (page) => { await caretPoint(page, 30); },
-        // The session keeps one intent slot, and a clipboard dispatch whose gesture and generation pair match the
-        // slot it just wrote is suppressed as the same browser gesture arriving twice (an accepted P.3 contract,
-        // directive §8.3). Repeating the identical gesture at an unchanged pair is therefore not a second measurement
-        // of the same work. A keystroke between pastes makes each repetition a distinct pair. The consequence is
-        // stated in the label rather than hidden: this cell's window contains the separating keystroke as well as
-        // the paste, so its figures describe the pair, and the panel's own count says how many transactions the
-        // window actually held.
-        run: async (page) => {
+    // The session keeps one intent slot, and a clipboard dispatch whose gesture and generation pair match the slot it
+    // just wrote is suppressed as the same browser gesture arriving twice (an accepted P.3 contract, directive §8.3).
+    // A keystroke between pastes makes each repetition a distinct pair, so the paste really is dispatched again. F01
+    // separates the two: that keystroke belongs to the precondition, so the window this cell publishes holds the
+    // paste alone and the insertion is not silently folded into its figures.
+    { id: 'pastePlainText', label: 'Plain-text paste (separating keystroke outside the window)', transaction: true,
+        expectedStatus: 'applied',
+        precede: async (page, g) => {
+            await caretPoint(page, 30);
             await page.keyboard.type('x');
-            await pasteText(page, 'pasted');
-        } },
+        },
+        measure: async (page, g) => { await pasteText(page, 'pasted'); } },
     { id: 'loadDocument', label: 'Document loading through the page control', transaction: false,
-        prepare: async () => {},
-        run: async (page) => { await reloadThroughPageControl(page); } },
+        precede: async (page, g) => {},
+        measure: async (page, g) => { await reloadThroughPageControl(page); } },
     { id: 'serializeDocument', label: 'Canonical serialization through the page control', transaction: false,
-        prepare: async () => {},
-        run: async (page) => { await clickCommand(page, 'export', undefined, 'export'); } },
+        precede: async (page, g) => {},
+        measure: async (page, g) => { await clickCommand(page, 'export', undefined, 'export'); } },
 ];
 
-/** Median, 95th percentile and maximum over the recorded samples, by nearest rank (the same rule the collector uses). */
-function describe(samples) {
-    const sorted = [...samples].sort((a, b) => a - b);
-    const rank = (percentile) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((percentile / 100) * sorted.length) - 1))];
+// ------------------------------------------------------------- window priming
+
+/**
+ * Put a known, countable number of samples in the window, and prove they are there.
+ *
+ * Two formatting operations over the same two graphemes are net-zero for the document, so priming cannot change what a
+ * later cell measures, and it dispatches exactly two transactions, so it cannot be mistaken for the operation under
+ * test. It exists for two reasons. It gives the run a window whose size it can assert rather than infer, and it makes
+ * consecutive window reads distinguishable: an empty window publishes an identical payload every time, so a run that
+ * only ever read empty windows could not tell one read from another, which is exactly the stale-report failure F01
+ * names.
+ */
+async function primeWindow(page) {
+    await selectForward(page, 0, 2);
+    await clickCommand(page, 'format', 'bold', 'format');
+    await selectForward(page, 0, 2);
+    await clickCommand(page, 'clearFormat', undefined, 'format');
+}
+
+async function pressWindowClear(page) {
+    const cleared = await clickCommand(page, 'performance-clear', undefined, 'performance-clear');
+    if (cleared.performanceClear?.ok !== true) {
+        throw new Error(`the window control refused: ${JSON.stringify(cleared).slice(0, 200)}`);
+    }
+}
+
+// ------------------------------------------------------------------ aggregation
+
+/**
+ * Nearest-rank percentile over a sorted window, and the aggregate the milestone asks a cell to publish.
+ *
+ * The method is the collector's own (`ceil(p/100 * n)`, one-based, clamped), restated here because these figures are
+ * aggregated over one retained sample per iteration rather than over one window of many: the same rule has to produce
+ * the same kind of row, or the two would not be comparable. A stage no iteration reached reports `measured: 0` with
+ * `notMeasured` naming how many skipped it, never a duration of zero (F02's distinction).
+ */
+function aggregate(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const rank = (percentile) => sorted.length === 0
+        ? 0
+        : sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((percentile / 100) * sorted.length) - 1))];
+    let sum = 0;
+    for (const value of sorted) sum += value;
     return {
-        count: sorted.length,
-        median: rank(50),
-        p95: rank(95),
-        max: sorted[sorted.length - 1],
-        min: sorted[0],
+        samples: sorted.length,
+        minMs: sorted.length === 0 ? 0 : sorted[0],
+        medianMs: rank(50),
+        p95Ms: rank(95),
+        maxMs: sorted.length === 0 ? 0 : sorted[sorted.length - 1],
+        sumMs: sum,
     };
 }
+
+function describe(samples) {
+    const stats = aggregate(samples);
+    return { count: stats.samples, median: stats.medianMs, p95: stats.p95Ms, max: stats.maxMs, min: stats.minMs };
+}
+
+// --------------------------------------------------------------------- the cell
 
 /**
  * Measure one (shape, operation) cell.
  *
  * The document is re-opened through the page's own control before every cell, so each cell starts from the fixture
- * rather than from whatever the previous cell did to it. The warm-up iterations run first and are then dropped by the
- * page's window control, which is what keeps them out of the recorded figures (PF-1) without reloading the page.
+ * rather than from whatever the previous cell did to it. Each iteration then primes and empties the window, establishes
+ * its own precondition, and performs the one operation this cell measures; the window is read immediately afterwards
+ * and must hold exactly that one sample, ending in exactly the outcome the cell names. That is what makes the figures
+ * below attributable to the operation its label names rather than to whatever the window happened to accumulate.
  */
-async function measureCell(page, operation) {
-    // Each cell starts from the fixture again, through the page's own open control, so one cell's edits cannot leak
-    // into the next cell's figures. A fixture this layer will not load, or a state this cell cannot establish, is
-    // reported as skipped with what the page actually shows beside it — never measured as zero and never fatal to the
-    // run, because the point of the matrix is to record what the layer does.
+async function measureCell(page, operation, geometry) {
+    // A fixture this layer will not load, or a state this cell cannot establish, is reported as skipped with what the
+    // page actually shows beside it - never measured as zero and never fatal to the run, because the point of the
+    // matrix is to record what the layer does.
     try {
         await reloadThroughPageControl(page);
-        await operation.prepare(page);
+        await operation.precede(page, geometry);
     } catch (failure) {
         const observed = await page.evaluate(() => {
             const root = document.querySelector('#we-playground-stage div.we-flow');
             return root === null ? 'the page published no projection root'
                 : `${(root.textContent ?? '').length} character(s) projected`;
         });
-        const diagnostics = await clickCommand(page, 'diagnostics', undefined, 'diagnostics', true).catch(() => null);
+        const diagnostics = await clickCommand(page, 'diagnostics', undefined, 'diagnostics').catch(() => null);
         const records = diagnostics?.diagnostics ?? [];
         const last = records.length === 0 ? null : records[records.length - 1];
         return {
             skipped: `${failure.message}; ${observed}`
-                + (last === null ? '' : `; the page's last diagnostic: ${last.kind} ${last.code ?? ''} ${String(last.detail ?? '').slice(0, 160)}`),
+                + (last === null ? '' : `; the page's last diagnostic: ${last.kind} ${last.code ?? ''} `
+                    + `${String(last.detail ?? '').slice(0, 160)}`),
         };
     }
 
     for (let attempt = 0; attempt < WARMUP; attempt += 1) {
-        await operation.run(page);
+        await reloadThroughPageControl(page);
+        await pressWindowClear(page);
+        await primeWindow(page);
+        await operation.precede(page, geometry);
+        await pressWindowClear(page);
+        await operation.measure(page, geometry);
     }
 
-    // PF-1: the warm-up is discarded from the recorded figures. The window control empties the samples, so the
-    // aggregates below come from the measured iterations only.
+    // PF-1: the warm-up is discarded from the recorded figures. It is discarded by never being read, rather than by
+    // emptying a window at the end, because every iteration already isolates its own window.
     if (process.env.PLAYGROUND_BENCH_DEBUG) {
-        await clickCommand(page, 'diagnostics', undefined, 'diagnostics', true);
-        const probe = await clickCommand(page, 'performance', undefined, 'performance', true);
-        console.log(`      [debug] ${operation.id}: after warm-up total ${probe.performance.total}, `
-            + `retained ${probe.performance.retained}, P-3 measured ${probe.performance.stages[2].measured}`);
-    }
-    const cleared = await clickCommand(page, 'performance-clear', undefined, 'performance-clear');
-    if (cleared.performanceClear?.ok !== true) {
-        throw new Error(`the window control refused: ${JSON.stringify(cleared).slice(0, 200)}`);
+        await pressWindowClear(page);
+        await primeWindow(page);
+        const probe = await readWindow(page);
+        console.log(`      [debug] ${operation.id}: primed window holds ${probe.total} sample(s), `
+            + `outcomes ${JSON.stringify(probe.outcomes)}`);
     }
 
+    const stageValues = new Map();
+    const stageLabels = new Map();
+    const stageOrder = [];
+    const residuals = [];
+    const statuses = new Map();
     const wall = [];
+    let verified = 0;
+    let mismatch = null;
+    let disclaimer = '';
+    let clockMs = 0;
+
     for (let attempt = 0; attempt < MEASURED; attempt += 1) {
+        // F01: the precondition belongs to the repetition, not to the cell. The fixture is reloaded first so every
+        // iteration measures the same state the previous one started from, rather than the state the previous one
+        // left behind. A split cell that accumulated a paragraph per iteration, or a deletion cell that shrank the
+        // document by a character per iteration, would be measuring a different document each time.
+        await reloadThroughPageControl(page);
+        await pressWindowClear(page);
+        await primeWindow(page);
+
+        // The primed window is read so its size is an observation rather than an assumption, and so the read that
+        // follows the measured operation is attributable to that operation: the two payloads differ by construction.
+        const primed = await readWindow(page);
+        if (primed.total !== 2 || primed.retained !== 2) {
+            mismatch = `iteration ${attempt + 1}: the primed window held ${primed.total} sample(s) `
+                + `(retained ${primed.retained}), expected exactly 2`;
+            break;
+        }
+
+        await operation.precede(page, geometry);
+        await pressWindowClear(page);
+
         const started = Date.now();
-        await operation.run(page);
+        await operation.measure(page, geometry);
         wall.push(Date.now() - started);
+
+        // The window is read immediately after the operation, so the sample below is this iteration's and nothing
+        // else's. These checks are the F01 path verification: the operation ran, it ran exactly once, and it ended
+        // the way this cell says it did.
+        const panel = await readWindow(page);
+        if (operation.transaction) {
+            if (panel.total !== 1 || panel.retained !== 1) {
+                mismatch = `iteration ${attempt + 1}: the window held ${panel.total} sample(s) `
+                    + `(retained ${panel.retained}), expected exactly 1`;
+                break;
+            }
+            if (panel.outcomes.length !== 1 || panel.outcomes[0].status !== operation.expectedStatus
+                || panel.outcomes[0].samples !== 1) {
+                mismatch = `iteration ${attempt + 1}: the retained sample ended in `
+                    + `${JSON.stringify(panel.outcomes)}, expected ${operation.expectedStatus}`;
+                break;
+            }
+            statuses.set(panel.outcomes[0].status, (statuses.get(panel.outcomes[0].status) ?? 0) + 1);
+        } else if (panel.total !== 0) {
+            mismatch = `iteration ${attempt + 1}: a non-transaction interaction recorded ${panel.total} sample(s), `
+                + `expected none; outcomes ${JSON.stringify(panel.outcomes)}`;
+            break;
+        }
+
+        for (const row of panel.stages) {
+            if (!stageOrder.includes(row.stage)) {
+                stageOrder.push(row.stage);
+                stageLabels.set(row.stage, row.label);
+            }
+            if (row.measured === 0) continue;
+            const values = stageValues.get(row.stage) ?? [];
+            values.push(row.medianMs);
+            stageValues.set(row.stage, values);
+        }
+        if (panel.containment.samples === 1) {
+            residuals.push(panel.containment.medianMs);
+        }
+        disclaimer = panel.excludes;
+        clockMs = panel.clockMs;
+        verified += 1;
     }
 
-    // The diagnostics read comes first for a reason: it puts a payload that differs from the previous cell's report
-    // into the page's report cell, so the panel read below cannot be satisfied by a stale envelope left over from
-    // the cell before. The records are also the page's own account of any refusal this cell made.
-    const diagnostics = await clickCommand(page, 'diagnostics', undefined, 'diagnostics', true);
-    const records = diagnostics.diagnostics ?? [];
-    const published = await clickCommand(page, 'performance', undefined, 'performance');
-    const cell = { panel: published.performance, wall: describe(wall) };
-    // A transaction cell that recorded nothing is reported with the page's own reason beside it, rather than being
-    // left as a row of zeros the reader has to explain. The diagnostics panel is the layer's own account of the
-    // refusal, not a guess made here.
-    if (operation.transaction && published.performance.total === 0) {
-        cell.refusal = records.length === 0 ? 'no diagnostic record' : records[records.length - 1];
+    const cell = { wall: describe(wall), verified, iterations: MEASURED, disclaimer, clockMs };
+
+    if (mismatch !== null) {
+        // A cell that did not exercise its intended path is published as a mismatch, with what the page said beside
+        // it, and its figures are withheld: a figure from the wrong path is worse than no figure.
+        const observed = await editingDiagnosis(page).catch(() => 'the editing report was not available');
+        cell.pathMismatch = `${mismatch}; ${observed}`;
+        return cell;
+    }
+
+    if (operation.transaction) {
+        const stages = [];
+        for (const stage of stageOrder) {
+            const values = stageValues.get(stage) ?? [];
+            stages.push({
+                stage,
+                label: stageLabels.get(stage),
+                measured: values.length,
+                notMeasured: MEASURED - values.length,
+                ...aggregate(values),
+            });
+        }
+        const outcomes = [];
+        for (const entry of [...statuses.entries()]) outcomes.push({ status: entry[0], samples: entry[1] });
+        outcomes.sort((a, b) => b.samples - a.samples
+            || (a.status < b.status ? -1 : a.status > b.status ? 1 : 0));
+
+        cell.stages = stages;
+        cell.outcomes = outcomes;
+        cell.containment = {
+            method: 'per-sample P-7 minus (P-1 + P-2 + P-3 + P-4 + P-5 + P-6), one retained sample per iteration',
+            samples: residuals.length,
+            notMeasured: MEASURED - residuals.length,
+            ...aggregate(residuals),
+        };
+    } else {
+        // F01: no transaction stage is invented for an interaction that dispatches no transaction. The cell proves
+        // the absence by reading an empty window after every iteration, and publishes only the wall figure - which
+        // includes the automation round trip and, for a control press, the host round trip.
+        cell.stageNote = 'this interaction dispatches no transaction, so no stage measurement exists for it; '
+            + 'the window was read empty after every iteration';
     }
     return cell;
 }
 
-// ----------------------------------------------------------------------- reporting
+// ------------------------------------------------------------------- reporting
+
+function formatDuration(row) {
+    return row.measured === 0
+        ? `not measured (${row.notMeasured} iteration(s) never reached it)`
+        : `median ${row.medianMs.toFixed(3)} ms, p95 ${row.p95Ms.toFixed(3)} ms, max ${row.maxMs.toFixed(3)} ms `
+            + `over ${row.samples} measurement(s)`;
+}
 
 function formatRow(shape, operation, cell) {
-    if (cell.skipped) return `  ${shape.id.padEnd(16)} ${operation.id.padEnd(18)} SKIPPED — ${cell.skipped}`;
-    const panel = cell.panel;
+    if (cell.skipped) return `  ${shape.id.padEnd(16)} ${operation.id.padEnd(18)} SKIPPED - ${cell.skipped}`;
+    if (cell.pathMismatch) {
+        return `  ${shape.id.padEnd(16)} ${operation.id.padEnd(18)} PATH MISMATCH - ${cell.pathMismatch}\n`
+            + '      figures withheld: a figure from a path this cell did not verify is worse than no figure';
+    }
     const lines = [
-        `  ${shape.id.padEnd(16)} ${operation.id.padEnd(18)} interactions ${panel.total} `
-        + `(retained ${panel.retained}, dropped ${panel.dropped}, basis ${panel.basis})`,
+        `  ${shape.id.padEnd(16)} ${operation.id.padEnd(18)} ${cell.verified}/${cell.iterations} `
+        + `iteration(s) verified${operation.transaction ? '' : ' (no transaction: wall time only)'}`,
     ];
-    for (const row of panel.stages) {
-        lines.push(row.measured === 0
-            ? `      ${row.stage} ${row.label}: not measured (${row.notMeasured} interaction(s) never reached it)`
-            : `      ${row.stage} ${row.label}: median ${row.medianMs.toFixed(3)} ms, p95 ${row.p95Ms.toFixed(3)} ms, `
-                + `max ${row.maxMs.toFixed(3)} ms over ${row.measured} measurement(s)`);
+    if (cell.outcomes) {
+        lines.push('      outcomes: ' + cell.outcomes.map((row) => `${row.status} x${row.samples}`).join(', '));
     }
-    lines.push(`      wall per iteration (includes the automation round trip, not a stage): median ${cell.wall.median} ms, `
-        + `p95 ${cell.wall.p95} ms, max ${cell.wall.max} ms`);
-    if (cell.refusal) {
-        lines.push('      the page\'s own diagnostic for this cell: '
-            + `${cell.refusal.kind ?? ''} ${cell.refusal.code ?? ''} ${String(cell.refusal.detail ?? '').slice(0, 120)}`);
+    for (const row of cell.stages ?? []) {
+        lines.push(`      ${row.stage} ${row.label}: ${formatDuration(row)}`);
     }
+    if (cell.containment) {
+        lines.push(`      ${cell.containment.method}: median ${cell.containment.medianMs.toFixed(3)} ms, p95 `
+            + `${cell.containment.p95Ms.toFixed(3)} ms, max ${cell.containment.maxMs.toFixed(3)} ms over `
+            + `${cell.containment.samples} sample(s), ${cell.containment.notMeasured} excluded`);
+    }
+    if (cell.containmentNote) lines.push(`      ${cell.containmentNote}`);
+    if (cell.stageNote) lines.push(`      ${cell.stageNote}`);
+    lines.push('      wall per iteration: median ' + `${cell.wall.median} ms, p95 ${cell.wall.p95} ms, max `
+        + `${cell.wall.max} ms over ${cell.wall.count} iteration(s); this figure includes the Playwright automation `
+        + 'round trip and, for a control press, the host round trip. It is not a stage and not user-visible latency.');
+    return lines.join('\n');
+}
+
+/** The markdown rendering of the same figures the JSON carries, so the artifact cannot drift from its own data. */
+function renderMarkdown(report) {
+    const lines = [];
+    const push = (text) => lines.push(text);
+
+    push('# WE-M1.4-P.4.3-R1 stage baseline - measured evidence');
+    push('');
+    push(`Generated \`${report.generatedAt}\` by \`${report.reproduction.command}\` from \`${report.reproduction.workingDirectory}\`.`);
+    push('');
+    push(`Supersedes: **${report.supersedes.milestone}** (${report.supersedes.document}, reviewed head \`${report.supersedes.reviewedHead}\`). `
+        + 'That document is retained unchanged as the historical record of what the P.4.3 run measured; this is the '
+        + 'corrected baseline.');
+    push('');
+    push('## Environment');
+    push('');
+    push('| Item | Value |');
+    push('|---|---|');
+    push(`| Platform | \`${report.environment.platform}\` |`);
+    push(`| Browser | \`${report.environment.userAgent}\` (Chromium \`${report.environment.browserVersion}\`) |`);
+    push(`| Node | \`${report.environment.node}\`, Playwright \`${report.environment.playwrightVersion}\` |`);
+    push(`| Clock resolution | \`${report.environment.clockMs}\` ms |`);
+    push(`| Iterations per cell | warm-up ${report.environment.warmupIterations}, measured ${report.environment.measuredIterations} |`);
+    push(`| Shapes measured | ${report.shapes.length} (${report.shapes.map((s) => s.id).join(', ')}) |`);
+    push('');
+    push('## Reproduction');
+    push('');
+    push('```');
+    push(report.reproduction.command);
+    push('```');
+    push('');
+    push('| Knob | Effective value |');
+    push('|---|---|');
+    for (const entry of Object.entries(report.reproduction.configuration)) {
+        push(`| \`${entry[0]}\` | \`${entry[1]}\` |`);
+    }
+    push('');
+    push('## Artifact identities');
+    push('');
+    push('| Asset | Bytes | SHA-256 |');
+    push('|---|---|---|');
+    for (const asset of report.artifactDigests) {
+        push(`| \`${asset.asset}\` | ${asset.bytes} | \`${asset.sha256}\` |`);
+    }
+    push('');
+    push('## Methodology');
+    push('');
+    for (const note of report.methodology) push(`* ${note}`);
+    push('');
+
+    for (const shape of report.shapes) {
+        push(`## ${shape.id}`);
+        push('');
+        push(`${shape.blocks} block(s), ${shape.textChars} text character(s), ${shape.serializedBytes} serialized byte(s), `
+            + `${shape.markedParagraphs} paragraph(s) carrying bold and italic runs.`);
+        push('');
+        push('| Operation | Iterations verified | Outcome | '
+            + 'P-1 | P-2 | P-3 | P-4 | P-5 | P-6 | P-7 | Residual | Wall |');
+        push('|---|---|---|---|---|---|---|---|---|---|---|---|');
+        for (const cell of shape.cells) {
+            const operation = report.operations.find((op) => op.id === cell.operation);
+            if (cell.skipped) {
+                push(`| ${cell.operation} | SKIPPED - ${cell.skipped} | | | | | | | | | | | |`);
+                continue;
+            }
+            if (cell.pathMismatch) {
+                push(`| ${cell.operation} | ${cell.verified}/${cell.iterations} | **PATH MISMATCH - `
+                    + `${cell.pathMismatch}** (figures withheld) | | | | | | | | | | |`);
+                continue;
+            }
+            const byStage = new Map((cell.stages ?? []).map((row) => [row.stage, row]));
+            // F02: a stage no iteration reached is never rendered as a duration of zero.
+            const stageCell = (stage) => !byStage.has(stage) || byStage.get(stage).measured === 0
+                ? 'never measured'
+                : `${byStage.get(stage).medianMs.toFixed(2)} / ${byStage.get(stage).p95Ms.toFixed(2)} / `
+                    + `${byStage.get(stage).maxMs.toFixed(2)} (${byStage.get(stage).measured})`;
+            const outcomes = (cell.outcomes ?? []).map((row) => `${row.status} x${row.samples}`).join(', ') || 'none';
+            const residual = !cell.containment || cell.containment.samples === 0
+                ? 'never measured'
+                : `${cell.containment.medianMs.toFixed(2)} / ${cell.containment.p95Ms.toFixed(2)} / `
+                    + `${cell.containment.maxMs.toFixed(2)} (${cell.containment.samples})`;
+            if (cell.containment && cell.containment.samples === 0) {
+                cell.containmentNote = 'no iteration produced a complete set of seven stage figures, so no residual exists';
+            }
+            push(`| ${operation?.label ?? cell.operation} | ${cell.verified}/${cell.iterations} | ${outcomes} | `
+                + `${stageCell('P-1')} | ${stageCell('P-2')} | ${stageCell('P-3')} | ${stageCell('P-4')} | `
+                + `${stageCell('P-5')} | ${stageCell('P-6')} | ${stageCell('P-7')} | ${residual} | `
+                + `${cell.wall.median} / ${cell.wall.p95} / ${cell.wall.max} |`);
+        }
+        push('');
+        push('Every duration above is `median / p95 / max` in milliseconds, with the number of iterations that reached '
+            + 'it in parentheses. The wall column is the automation round trip around the operation, not a stage.');
+        push('');
+    }
+
+    push('## What the figures do not include');
+    push('');
+    push('The disclaimer below is part of the published payload, not a caption added here:');
+    push('');
+    push(`> ${report.panelDisclaimer}`);
+    push('');
     return lines.join('\n');
 }
 
@@ -457,37 +874,55 @@ async function main(pageUrl) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const userAgent = await page.evaluate(() => navigator.userAgent);
 
+    const selected = process.env.PLAYGROUND_BENCH_SHAPES
+        ? SHAPES.filter((shape) => process.env.PLAYGROUND_BENCH_SHAPES.split(',').includes(shape.id))
+        : SHAPES;
+    if (selected.length === 0) {
+        throw new Error(`PLAYGROUND_BENCH_SHAPES selected no shape; known ids are ${SHAPES.map((s) => s.id).join(', ')}`);
+    }
+
+    const selectedOperations = process.env.PLAYGROUND_BENCH_OPERATIONS
+        ? OPERATIONS.filter((operation) => process.env.PLAYGROUND_BENCH_OPERATIONS.split(',').includes(operation.id))
+        : OPERATIONS;
+    if (selectedOperations.length === 0) {
+        throw new Error(`PLAYGROUND_BENCH_OPERATIONS selected no operation; known ids are `
+            + `${OPERATIONS.map((o) => o.id).join(', ')}`);
+    }
+
     const environment = {
         ranAt: new Date().toISOString(),
         userAgent,
         browserVersion: browser.version(),
         platform: `${os.platform()} ${os.release()} ${os.arch()}`,
         node: process.version,
+        playwrightVersion: (await readFile(join(engineRoot, 'node_modules', 'playwright', 'package.json'), 'utf8')
+            .then((text) => JSON.parse(text).version)),
         warmupIterations: WARMUP,
         measuredIterations: MEASURED,
         pageUrl,
     };
 
-    console.log(`\nWE-M1.4-P.4.3 stage baseline\n`);
+    console.log('\nWE-M1.4-P.4.3-R1 corrected stage baseline\n');
     console.log(`  environment: ${environment.platform}, ${userAgent}, node ${process.version}`);
-    console.log(`  warm-up ${WARMUP} + measured ${MEASURED} iterations per cell; the warm-up is dropped by the page's`
-        + ' window control before the recorded figures (PF-1).');
-    console.log('  figures are stage durations inside the browser layer. They exclude browser paint, compositing and');
-    console.log('  network, and exclude the host round trip around a command. Neither P-3 nor P-7 is user-visible latency.\n');
+    console.log('  warm-up ' + WARMUP + ' + measured ' + MEASURED + ' iterations per cell. Each iteration reloads the fixture,');
+    console.log('  primes the window with two net-zero formatting transactions, empties it, establishes its own precondition,');
+    console.log('  performs the one operation this cell measures, and reads the window back. A cell whose window did not hold');
+    console.log('  exactly that one sample, ending in the outcome the cell names, is published as a path mismatch with its');
+    console.log('  figures withheld.\n');
+    console.log('  Figures are stage durations inside the browser layer. They exclude browser paint, compositing and');
+    console.log('  network, and exclude the host round trip around a command. Neither P-3 nor P-7 is user-visible latency.');
+    console.log('  Interactions that dispatch no transaction publish a wall figure only, with the automation and host');
+    console.log('  overhead named beside it; no transaction stage is invented for them.\n');
 
     const results = [];
-    const selected = process.env.PLAYGROUND_BENCH_SHAPES
-        ? SHAPES.filter((shape) => process.env.PLAYGROUND_BENCH_SHAPES.split(',').includes(shape.id))
-        : SHAPES;
-    if (selected.length === 0) {
-        throw new Error(`PLAYGROUND_BENCH_SHAPES selected no shape; known ids are ${SHAPES.map((shape) => shape.id).join(', ')}`);
-    }
     for (const shape of selected) {
         const built = buildDocument(shape.chars, shape.blocks);
         const text = JSON.stringify(built.document);
         await page.goto(pageUrl);
         // The developer panel is closed by default (P.4.1), so the benchmark opens it the way a developer does.
         await page.locator('[data-role="playground-devtools-toggle"]').first().click();
+        // The report watch lives in the page, so a navigation takes it with it and it is reinstalled here.
+        await installReportWatch(page);
         await page.evaluate((value) => {
             const control = document.querySelector('#we-playground-open');
             if (control === null) throw new Error('no open control');
@@ -500,13 +935,14 @@ async function main(pageUrl) {
             serializedBytes: Buffer.byteLength(text),
             textChars: built.textChars,
             markedParagraphs: Math.ceil(shape.blocks / 8),
+            geometry: built.geometry,
             cells: [],
         };
         console.log(`\n${shape.id}: ${shape.blocks} block(s), ~${shape.chars} target characters, `
             + `${shapeResult.markedParagraphs} paragraph(s) carrying bold and italic runs`);
 
-        for (const operation of OPERATIONS) {
-            const cell = await measureCell(page, operation);
+        for (const operation of selectedOperations) {
+            const cell = await measureCell(page, operation, built.geometry);
             const record = { shape: shape.id, operation: operation.id, label: operation.label, ...cell };
             shapeResult.cells.push(record);
             console.log(formatRow(shape, operation, cell));
@@ -514,16 +950,75 @@ async function main(pageUrl) {
         results.push(shapeResult);
     }
 
-    const panelSample = results[0].cells.find((cell) => cell.panel !== undefined)?.panel;
-    console.log('\nThe disclaimer below is part of the published payload, not a caption added here:\n');
-    console.log('  ' + (panelSample?.excludes ?? 'the panel published no disclaimer'));
-
+    const panelSample = results.flatMap((shape) => shape.cells).find((cell) => cell.disclaimer !== undefined);
+    environment.clockMs = panelSample?.clockMs ?? 0;
     await browser.close();
 
-    const report = { ...environment, artifactDigests: await digests(), shapes: results };
+    const report = {
+        schema: 'we-m1.4-p.4.3-r1.stage-baseline',
+        revision: '1.0',
+        generatedAt: environment.ranAt,
+        supersedes: {
+            milestone: 'WE-M1.4-P.4.3',
+            document: 'Docs/v2/milestones/WE-M1.4-P.4.3-Performance-Baseline.md',
+            reviewedHead: 'd9944b2027b5ab740b7a179cce5c2027c2e9a34c',
+            note: 'retained unchanged as the historical record of what the P.4.3 run measured',
+        },
+        environment,
+        reproduction: {
+            command: 'node tools/measure-m1-4-p43-stages.mjs',
+            workingDirectory: engineRoot,
+            configuration: {
+                PLAYGROUND_BENCH_PORT: String(BENCH_PORT),
+                PLAYGROUND_BENCH_WARMUP: String(WARMUP),
+                PLAYGROUND_BENCH_MEASURED: String(MEASURED),
+                PLAYGROUND_BENCH_OUT: OUT,
+                PLAYGROUND_BENCH_SHAPES: process.env.PLAYGROUND_BENCH_SHAPES ?? '(unset: every shape)',
+                PLAYGROUND_BENCH_OPERATIONS: process.env.PLAYGROUND_BENCH_OPERATIONS
+                    ?? '(unset: every operation)',
+            },
+        },
+        methodology: [
+            'Each measured iteration isolates its own window and its own precondition: the fixture is reloaded, the '
+            + 'window is emptied, the precondition is established, the one operation is performed, and the window is read '
+            + 'back. The figures are aggregated over one retained sample per iteration, so no cell can contain the sample '
+            + 'of any other operation and no iteration can measure the state the previous one left behind.',
+            'A cell states the outcome its sample must end in (`applied`, `no-change` or a refusal status) and is checked '
+            + 'against the outcome breakdown the collector publishes. Applied work, no-change and refusal are never mixed '
+            + 'in one figure and never published unchecked.',
+            'Formatting preconditions are established from the fixture geometry: bold is measured over the fixture\'s '
+            + 'unmarked run and clear formatting over the fixture\'s marked run, so every iteration measures the operation '
+            + 'rather than a no-op.',
+            'Paragraph split and paragraph merge are separate cells; the split that makes a merge reachable belongs to the '
+            + 'merge cell\'s precondition and is not in its window. The paste cell\'s separating keystroke, which the '
+            + 'session\'s single intent slot requires so the clipboard dispatch is not suppressed as the same gesture '
+            + 'arriving twice, likewise belongs to the precondition.',
+            'Command completion is established from a fresh publication of the page\'s report cell, observed with a '
+            + 'MutationObserver, and from the page\'s own projection generation for a control that can republish an '
+            + 'identical payload. An envelope already sitting in the cell is never accepted.',
+            'Interactions that dispatch no transaction publish wall time only, with the automation round trip and the '
+            + 'host round trip named; their cells prove the absence of a transaction by reading an empty window after '
+            + 'every iteration.',
+            'The containment row is the per-sample residual inside P-7, computed from the seven figures of one interaction '
+            + 'and then aggregated. It is never one stage median subtracted from another stage median.',
+            'No duration is asserted as a pass or fail condition. The checks are structural, so a slow machine produces '
+            + 'a slow report rather than a failure, and no machine-dependent threshold enters CI.',
+        ],
+        artifactDigests: await digests(),
+        operations: OPERATIONS.map((operation) => ({
+            id: operation.id, label: operation.label, transaction: operation.transaction,
+            expectedStatus: operation.expectedStatus ?? null,
+        })),
+        shapes: results,
+        panelDisclaimer: panelSample?.disclaimer ?? '(this run published no panel disclaimer)',
+    };
+
     await mkdir(dirname(OUT), { recursive: true });
     await writeFile(OUT, JSON.stringify(report, null, 2));
+    const markdownPath = OUT.replace(/\.json$/, '.md');
+    await writeFile(markdownPath, renderMarkdown(report));
     console.log(`\nreport written to ${OUT}`);
+    console.log(`report written to ${markdownPath}`);
     return 0;
 }
 
@@ -533,7 +1028,11 @@ async function digests() {
     for (const asset of ['js/engine/index.mjs', 'js/browser/index.mjs', 'js/playground/index.mjs']) {
         const path = join(engineRoot, '..', '..', 'WebEditor', 'wwwroot', ...asset.split('/'));
         const bytes = await readFile(path);
-        found.push({ asset, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+        found.push({
+            asset,
+            bytes: bytes.length,
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+        });
     }
     return found;
 }
@@ -543,3 +1042,4 @@ process.exitCode = await withPlaygroundHost({
     url: BENCH_URL,
     label: 'p43-bench',
 }, main);
+

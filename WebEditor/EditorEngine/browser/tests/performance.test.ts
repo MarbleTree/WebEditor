@@ -285,6 +285,70 @@ describe('bounded retention of performance samples (§6)', () => {
         expect(published.serializedBytes).toBeLessThan(4 * 1024);
         expect(published.serializedBytes).toBeGreaterThan(128);
     });
+
+    test('the summary separates applied, no-change and refused outcomes (R1 F01)', () => {
+        const collector = new PerformanceCollector();
+        collector.record(timingOf({ transaction: 1 }), 'insertText', 'applied');
+        collector.record(timingOf({ transaction: 2 }), 'format', 'no-change');
+        collector.record(timingOf({ event: 1 }), 'backspace', 'not-dispatched');
+        collector.record(timingOf({ event: 1 }), 'backspace', 'not-dispatched');
+        // A cell that mixes an applied operation with a refusal cannot be read as the cost of the operation it names,
+        // so the outcome a sample ended in is published next to the statistics rather than folded into them.
+        expect(collector.summary().outcomes).toEqual([
+            { status: 'not-dispatched', samples: 2 },
+            { status: 'applied', samples: 1 },
+            { status: 'no-change', samples: 1 },
+        ]);
+    });
+
+    test('an empty window publishes no outcomes and no containment sample', () => {
+        const summary = new PerformanceCollector().summary();
+        expect(summary.outcomes).toEqual([]);
+        expect(summary.containment.samples).toBe(0);
+        expect(summary.containment.notMeasured).toBe(0);
+        expect(summary.containment.medianMs).toBe(0);
+    });
+
+    test('the containment residual is computed per sample, not from stage medians (R1 F02)', () => {
+        const collector = new PerformanceCollector();
+        // Two interactions with known figures. The residual is one interaction's P-7 minus that same interaction's
+        // six stages; subtracting one stage's median from another stage's median compares different interactions and
+        // can produce a negative interval that never happened, which is the defect this row exists to prevent.
+        collector.record(timingOf({ event: 10, resolution: 4, transaction: 20, mapping: 1, projection: 30,
+            restoration: 2, interaction: 70 }), 'insertText', 'applied');
+        collector.record(timingOf({ event: 1, transaction: 5, interaction: 9 }), 'backspace', 'refused');
+        const containment = collector.summary().containment;
+        expect(containment.method).toBe('per-sample P-7 minus (P-1 + P-2 + P-3 + P-4 + P-5 + P-6)');
+        // The second sample never reached P-2, P-4, P-5 or P-6, so its residual is undefined and it is excluded and
+        // counted rather than guessed at.
+        expect(containment.samples).toBe(1);
+        expect(containment.notMeasured).toBe(1);
+        expect(containment.minMs).toBe(3);
+        expect(containment.medianMs).toBe(3);
+        expect(containment.p95Ms).toBe(3);
+        expect(containment.maxMs).toBe(3);
+        expect(containment.sumMs).toBe(3);
+    });
+
+    test('the containment row is stable for an identical window', () => {
+        const first = new PerformanceCollector();
+        const second = new PerformanceCollector();
+        for (const collector of [first, second]) {
+            collector.record(timingOf({ event: 2, resolution: 1, transaction: 3, mapping: 1, projection: 4,
+                restoration: 1, interaction: 15 }), 'insertText', 'applied');
+            collector.record(timingOf({ event: 3, resolution: 1, transaction: 5, mapping: 1, projection: 6,
+                restoration: 2, interaction: 20 }), 'format', 'no-change');
+        }
+        expect(JSON.stringify(second.summary().containment)).toBe(JSON.stringify(first.summary().containment));
+        expect(first.summary().containment.samples).toBe(2);
+        // 15 - (2+1+3+1+4+1) = 3 and 20 - (3+1+5+1+6+2) = 2, so the window's residual range is 2..3. Two samples put
+        // the nearest-rank median at the lower observation and the 95th percentile at the higher one.
+        expect(first.summary().containment.minMs).toBe(2);
+        expect(first.summary().containment.medianMs).toBe(2);
+        expect(first.summary().containment.p95Ms).toBe(3);
+        expect(first.summary().containment.maxMs).toBe(3);
+        expect(first.summary().containment.sumMs).toBe(5);
+    });
 });
 
 describe('the handler-side clock (P-1 and P-2)', () => {
@@ -315,6 +379,28 @@ describe('the handler-side clock (P-1 and P-2)', () => {
         const first = stageNow();
         const second = stageNow();
         expect(second).toBeGreaterThanOrEqual(first);
+    });
+
+    test('the envelope charges a resolution to P-2 and takes it out of P-1 (R1 F02)', () => {
+        const timer = new InteractionTimer(true);
+        const enteredAt = timer.enteredAt;
+        // Real work, so the cost the instrument must not count twice is a cost the clock can see.
+        let sink = 0;
+        timer.resolution(() => {
+            for (let index = 0; index < 200_000; index += 1) {
+                sink += index;
+            }
+            return sink;
+        });
+        const envelope = timer.envelope();
+        const handlerInterval = stageNow() - enteredAt;
+        expect(sink).toBeGreaterThanOrEqual(0);
+        expect(envelope.resolutionCalls).toBe(1);
+        expect(envelope.eventMs).toBeGreaterThanOrEqual(0);
+        // The two spans describe one handler interval without overlapping it. Before R1 the resolution sat inside both,
+        // so their sum exceeded the interval they were taken from and every additive reading of the stage figures -
+        // including the containment relation for P-7 - was wrong by the resolution's cost.
+        expect(envelope.eventMs + envelope.resolutionMs).toBeLessThanOrEqual(handlerInterval);
     });
 });
 
@@ -438,7 +524,15 @@ describe('the session measures the stages it actually ran', () => {
     test('P-7 is measured independently and contains the stages it is defined to contain', () => {
         const fixture = stagedSession();
         const timer = new InteractionTimer(true);
-        timer.resolution(() => 'the caret gate a real handler ran');
+        // Real work in the handler's resolution, so the cost the instrument must not count twice is a cost the clock
+        // can see (P.4.3-R1 F02).
+        timer.resolution(() => {
+            let sink = 0;
+            for (let index = 0; index < 200_000; index += 1) {
+                sink += index;
+            }
+            return sink;
+        });
         const identity = fixture.session.summary().snapshotIdentity!;
         const outcome = fixture.session.transact({
             commands: insertCommands(identity, 'y'),
@@ -448,10 +542,12 @@ describe('the session measures the stages it actually ran', () => {
             interaction: timer.envelope(),
         });
         const timing = outcome.timing;
-        // The total starts at the handler's entry, so it covers the stages plus the work between them: the containment
-        // relation holds without the stages having to tile the interval.
+        // The total starts at the handler's entry and stops when restoration finished, so it covers the stages plus the
+        // work between them. P-2 is now inside the sum: the six inner stages are disjoint, so this is the relation the
+        // contract states, and a resolution counted in both P-1 and P-2 would break it.
         expect(timing.interactionMs).toBeGreaterThanOrEqual(
-            timing.eventMs + timing.transactionMs + timing.mappingMs + timing.projectionMs + timing.restorationMs);
+            timing.eventMs + timing.resolutionMs + timing.transactionMs + timing.mappingMs + timing.projectionMs
+            + timing.restorationMs);
         expect(timing.interactionMs).toBeGreaterThan(0);
         // P-2 is the sum of the handler's resolution and the dispatcher's own re-derivation, so it counts both.
         expect(timing.resolutionCalls).toBeGreaterThanOrEqual(2);
@@ -519,29 +615,35 @@ describe('the session measures the stages it actually ran', () => {
         expect(stageRow(summary, 'P-1').measured).toBe(1);
     });
 
-    test('the projection stage covers the host paint as well as the renderer rebuild', () => {
+    test('the projection stage covers the synchronous host DOM attachment as well as the renderer rebuild', () => {
         const fixture = stagedSession();
         const session = fixture.session;
         const container = fixture.container;
 
-        // The spin stands in for a paint whose cost a person would pay: appending a large rebuilt projection into the
-        // host's own element. The assertion is about attribution, not duration - a stage that stopped at the renderer's
-        // return could not report the work the host's painter performed inside it, and P-7 would then be larger than
-        // the stages it is defined to contain by an amount no stage accounted for.
+        // P.4.3-R1 F02: the painter measures its own span on the same clock the stage uses, while doing the work a host's
+        // paint callback really performs - attaching the rebuilt root and a batch of its descendants into the host
+        // element. No spin and no threshold: the assertion is a relation between two readings of one clock, so it holds
+        // on a busy machine as well as an idle one, and it fails if the stage is narrowed back to the renderer's own
+        // return, which is the attribution this case exists to protect.
+        let painterMeasuredMs = -1;
         session.setProjectionPainter((root) => {
+            const painterStarted = stageNow();
             if (root !== null) {
                 container.appendChild(root);
+                for (let index = 0; index < 200; index += 1) {
+                    container.appendChild(document.createElement('span'));
+                }
             }
-            const until = stageNow() + 20;
-            while (stageNow() < until) {
-                // Bounded spin: the paint this case is pretending to be expensive.
-            }
+            painterMeasuredMs = stageNow() - painterStarted;
         });
 
-        appliedInsertion(session, 'k');
-        const row = stageRow(session.performanceSummary(), 'P-5');
-        expect(row.measured).toBe(1);
-        expect(row.minMs).toBeGreaterThanOrEqual(20);
+        const timing = appliedInsertion(session, 'k').timing;
+        expect(painterMeasuredMs).toBeGreaterThanOrEqual(0);
+        expect(timing.projectionCalls).toBe(1);
+        expect(timing.projectionMs).toBeGreaterThanOrEqual(painterMeasuredMs);
+        // The host's synchronous DOM attachment is not a paint: the callback returns as soon as the host has attached
+        // the root, and what the browser then paints is outside this stage and outside every stage this layer measures.
+        expect(timing.projectionMs).toBeLessThanOrEqual(timing.interactionMs);
     });
 
     test('the published timing keeps the fields a P.3 reader already had', () => {
@@ -628,3 +730,128 @@ describe('the session\'s retention stays bounded (§6)', () => {
         }
     });
 });
+
+// ------------------------------------------------------------------ P.4.3-R1 F03: the disposed lifecycle
+
+/**
+ * One dispatch attempt against a session that has been disposed. The request is deliberately well-formed apart from
+ * the identity it names: the dispatcher refuses it at its disposal gate, before any other authority is consulted, so
+ * what is under test is the lifecycle rather than the request.
+ */
+function attemptAfterDisposal(session: EditorSession) {
+    return session.transact({
+        commands: insertCommands('no-longer-in-force', 'a'),
+        gesture: 'insertText',
+        selection: null,
+        origin: 'intent',
+        interaction: new InteractionTimer(true).envelope(),
+    });
+}
+
+describe('a disposed session cannot acquire new performance samples (P.4.3-R1 F03)', () => {
+    test('a populated window is empty the moment the session is disposed', () => {
+        const session = stagedSession().session;
+        for (let index = 0; index < 5; index += 1) {
+            appliedInsertion(session, 'a');
+        }
+        expect(session.performanceSummary().retained).toBe(5);
+        expect(session.dispose()).toBe(true);
+
+        const summary = session.performanceSummary();
+        expect(summary.retained).toBe(0);
+        expect(summary.total).toBe(0);
+        expect(summary.dropped).toBe(0);
+        expect(summary.basis).toBe('whole-session');
+        for (const row of summary.stages) {
+            expect(row.measured).toBe(0);
+            expect(row.notMeasured).toBe(0);
+        }
+    });
+
+    test('a transaction attempted after disposal records no sample', () => {
+        const session = stagedSession().session;
+        appliedInsertion(session, 'a');
+        session.dispose();
+        expect(session.performanceSummary().total).toBe(0);
+
+        attemptAfterDisposal(session);
+        attemptAfterDisposal(session);
+        const summary = session.performanceSummary();
+        // The refusal is still returned to the caller, but it is not an interaction this session performed. Without this
+        // gate, `dispose()` empties the window and every later attempt repopulates it, so a session taken off the page
+        // keeps measurement data alive for as long as anything still holds a reference to it - which is the retention
+        // guarantee §6 makes about disposal, not about the ring's size.
+        expect(summary.total).toBe(0);
+        expect(summary.retained).toBe(0);
+        expect(summary.dropped).toBe(0);
+        expect(summary.outcomes).toEqual([]);
+    });
+
+    test('repeated disposal changes nothing and records nothing', () => {
+        const session = stagedSession().session;
+        appliedInsertion(session, 'a');
+        expect(session.dispose()).toBe(true);
+        expect(session.dispose()).toBe(false);
+        expect(session.dispose()).toBe(false);
+        attemptAfterDisposal(session);
+
+        const summary = session.performanceSummary();
+        expect(summary.total).toBe(0);
+        expect(summary.retained).toBe(0);
+        expect(summary.dropped).toBe(0);
+    });
+
+    test('the disposed-session refusal keeps its semantics while recording nothing', () => {
+        const session = stagedSession().session;
+        session.dispose();
+        const outcome = attemptAfterDisposal(session);
+        expect(outcome.ok).toBe(false);
+        expect(outcome.status).toBe('not-dispatched');
+        expect(outcome.code).toBe('sessionDisposed');
+        expect(outcome.canonicalAdvanced).toBe(false);
+        expect(outcome.commandsApplied).toBe(0);
+        expect(outcome.mappingSteps).toBe(0);
+        expect(outcome.selectionStatus).toBe('preserved');
+        expect(outcome.projectionFailed).toBe(false);
+        // The stages the attempt really did reach are still reported: the handler's clock ran, the engine's did not.
+        expect(outcome.timing.transactionCalls).toBe(0);
+        expect(outcome.timing.eventCalls).toBe(1);
+        expect(outcome.timing.interactionCalls).toBe(1);
+
+        const summary = session.performanceSummary();
+        expect(summary.total).toBe(0);
+        expect(summary.retained).toBe(0);
+    });
+
+    test('the collector stays empty through the whole disposed lifecycle', () => {
+        const session = stagedSession().session;
+        for (let index = 0; index < 3; index += 1) {
+            appliedInsertion(session, 'a');
+        }
+        expect(session.performanceSummary().retained).toBe(3);
+        session.dispose();
+
+        for (let index = 0; index < 4; index += 1) {
+            attemptAfterDisposal(session);
+            expectEmptyWindow(session.performanceSummary());
+            session.performanceClear();
+            expectEmptyWindow(session.performanceSummary());
+            session.dispose();
+            expectEmptyWindow(session.performanceSummary());
+        }
+    });
+});
+
+/** Every published counter, row and aggregate of a window that holds nothing. */
+function expectEmptyWindow(summary: PerformanceSummary): void {
+    expect(summary.total).toBe(0);
+    expect(summary.retained).toBe(0);
+    expect(summary.dropped).toBe(0);
+    expect(summary.basis).toBe('whole-session');
+    expect(summary.outcomes).toEqual([]);
+    expect(summary.containment.samples).toBe(0);
+    for (const row of summary.stages) {
+        expect(row.measured).toBe(0);
+        expect(row.notMeasured).toBe(0);
+    }
+}

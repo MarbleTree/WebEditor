@@ -1883,9 +1883,20 @@ export class PlaygroundHost {
      *
      * The collector trims against its own summary shape; the page publishes the panel shape, which carries the F08
      * disclaimer and the `empty` flag the summary does not. The difference is declared rather than assumed, measured the
-     * same way the diagnostics wrapper is, so the collector budgets against the record the page really sends.
+     * same way the diagnostics wrapper is, so the collector budgets against the record the page really sends. The stage,
+     * outcome and containment rows are shared by both shapes, so only the panel-only fields count as wrapper overhead.
      */
     performanceWrapperBytes(): number {
+        const containmentShape = {
+            method: '',
+            samples: 0,
+            notMeasured: 0,
+            minMs: 0,
+            medianMs: 0,
+            p95Ms: 0,
+            maxMs: 0,
+            sumMs: 0,
+        };
         const summaryShape = {
             total: 0,
             retained: 0,
@@ -1893,6 +1904,8 @@ export class PlaygroundHost {
             basis: '',
             clockMs: 0,
             stages: [] as unknown[],
+            outcomes: [] as unknown[],
+            containment: containmentShape,
             omitted: 0,
             serializedBytes: 0,
         };
@@ -1906,6 +1919,8 @@ export class PlaygroundHost {
                 basis: '',
                 clockMs: 0,
                 stages: [] as unknown[],
+                outcomes: [] as unknown[],
+                containment: containmentShape,
                 excludes: PERFORMANCE_DISCLAIMER,
                 empty: false,
                 omitted: 0,

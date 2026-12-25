@@ -16,7 +16,7 @@
 //      host round trip is too. The disclaimer is therefore part of the published record rather than a caption the page
 //      may omit, and a stage no interaction reached is published as *not measured* rather than as a duration of zero.
 
-import type { PerformanceSummary, PerformanceStageSummary } from '../../browser/src/index';
+import type { PerformanceContainmentSummary, PerformanceOutcomeSummary, PerformanceSummary, PerformanceStageSummary } from '../../browser/src/index';
 
 /**
  * One published row of the panel.
@@ -30,6 +30,24 @@ export interface PerformancePanelRow {
     /** Interactions in the retained window that reached this stage. */
     measured: number;
     /** Interactions in the retained window that never reached it, reported rather than folded into the statistics. */
+    notMeasured: number;
+    minMs: number;
+    medianMs: number;
+    p95Ms: number;
+    maxMs: number;
+    sumMs: number;
+}
+
+/** One published outcome row: how many retained samples ended in this transaction outcome. */
+export interface PerformancePanelOutcome {
+    status: string;
+    samples: number;
+}
+
+/** One published containment row: the per-sample unattributed interval inside P-7. */
+export interface PerformancePanelContainment {
+    method: string;
+    samples: number;
     notMeasured: number;
     minMs: number;
     medianMs: number;
@@ -53,6 +71,10 @@ export interface PerformancePanel {
     /** The clock the figures came from, so a coarse environment is visible next to the figures it produced. */
     clockMs: number;
     stages: PerformancePanelRow[];
+    /** The transaction outcomes the retained samples ended in, so applied work is not read as refusal cost. */
+    outcomes: PerformancePanelOutcome[];
+    /** The per-sample unattributed interval inside P-7, with the arithmetic that produced it stated. */
+    containment: PerformancePanelContainment;
     /**
      * F08: what the figures do not include. Published with the rows so a screenshot of the panel cannot be read as a
      * user-visible latency claim.
@@ -74,8 +96,10 @@ export interface PerformancePanel {
  */
 export const PERFORMANCE_DISCLAIMER =
     'Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around '
-    + 'the command that produced them. Neither the engine transaction stage (P-3) nor the total interaction interval '
-    + '(P-7) is complete user-visible latency.';
+    + 'the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at '
+    + 'any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete '
+    + 'user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median '
+    + 'from another.';
 
 /**
  * Project the collector's bounded summary into the panel the page shows.
@@ -101,6 +125,11 @@ export function projectPerformancePanel(summary: PerformanceSummary,
         });
     }
 
+    const outcomes: PerformancePanelOutcome[] = [];
+    for (const row of summary.outcomes) {
+        outcomes.push({ status: row.status, samples: row.samples });
+    }
+
     const panel: PerformancePanel = {
         ok: true,
         total: summary.total,
@@ -109,6 +138,17 @@ export function projectPerformancePanel(summary: PerformanceSummary,
         basis: summary.basis,
         clockMs: summary.clockMs,
         stages,
+        outcomes,
+        containment: {
+            method: summary.containment.method,
+            samples: summary.containment.samples,
+            notMeasured: summary.containment.notMeasured,
+            minMs: summary.containment.minMs,
+            medianMs: summary.containment.medianMs,
+            p95Ms: summary.containment.p95Ms,
+            maxMs: summary.containment.maxMs,
+            sumMs: summary.containment.sumMs,
+        },
         excludes: PERFORMANCE_DISCLAIMER,
         empty: summary.total === 0,
         omitted: 0,
