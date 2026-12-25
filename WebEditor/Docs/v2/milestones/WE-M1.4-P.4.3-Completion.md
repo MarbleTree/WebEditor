@@ -229,9 +229,14 @@ implementation; formal architectural acceptance remains reserved for review, and
 (`06:16:33Z`–`06:18:03Z`) and host `159943132366` (`06:18:06Z`–`06:27:24Z`) — with **`Upload browser failure diagnostics`
 the only step that did not run**, and every step in both lanes `success`. The intervening **run 173
 (`51734218561`) failed** at the transcription head on a machine-dependent timeout in this milestone's own retention
-regression, which §6 records with its correction; the sequence is reported rather than smoothed over.
-The Verification Plan's §24.8 statement that "WE-M1.4-P.4.3 … remains unauthorized" is superseded by the directive
-delivered at that head, and §25 records that supersession explicitly rather than editing §24.8.
+regression, which §6 records with its correction; the sequence is reported rather than smoothed over. A documentation
+commit `70728a16d815570f87e7de7f1681ff9cfba68b37` follows at the tip of `master` to record that sequence; it changes no
+source, test, fixture or artifact, and its own Linux CI run **175** (`51742869367`) is **`success`** at that tip on
+attempt 1 — engine `159957652441` (`06:52:53Z`–`06:54:32Z`) and host `159958355326` (`06:54:34Z`–`07:02:37Z`), both
+`ubuntu-24.04`, with `Upload browser failure diagnostics` the only step that did not run — and is confirmed out-of-band
+rather than transcribed into a further commit, per this repository's convention. The Verification Plan's §24.8 statement
+that "WE-M1.4-P.4.3 … remains unauthorized" is superseded by the directive delivered at that head, and §25 records
+that supersession explicitly rather than editing §24.8.
 
 No architectural contract was changed: document authority stays with the engine, mutations stay transaction-based,
 selection stays logical with position mapping and browser restoration, projection stays a published view that the
