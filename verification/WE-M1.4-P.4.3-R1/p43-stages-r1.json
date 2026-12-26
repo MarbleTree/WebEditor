@@ -1,7 +1,7 @@
 {
   "schema": "we-m1.4-p.4.3-r1.stage-baseline",
-  "revision": "1.0",
-  "generatedAt": "2026-12-25T17:41:04.677Z",
+  "revision": "1.1",
+  "generatedAt": "2026-12-26T08:35:45.997Z",
   "supersedes": {
     "milestone": "WE-M1.4-P.4.3",
     "document": "Docs/v2/milestones/WE-M1.4-P.4.3-Performance-Baseline.md",
@@ -9,7 +9,7 @@
     "note": "retained unchanged as the historical record of what the P.4.3 run measured"
   },
   "environment": {
-    "ranAt": "2026-12-25T17:41:04.677Z",
+    "ranAt": "2026-12-26T08:35:45.997Z",
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
     "browserVersion": "159.0.8154.6",
     "platform": "win32 10.0.26300 x64",
@@ -27,20 +27,24 @@
       "PLAYGROUND_BENCH_PORT": "5198",
       "PLAYGROUND_BENCH_WARMUP": "3",
       "PLAYGROUND_BENCH_MEASURED": "15",
-      "PLAYGROUND_BENCH_OUT": "D:\\workspace\\repos\\WebEditor\\verification\\WE-M1.4-P.4.3-R1\\p43-stages-r1.json",
+      "PLAYGROUND_BENCH_OUT": "D:/workspace/repos/WebEditor/verification/WE-M1.4-P.4.3-R1/p43-stages-r1.json",
       "PLAYGROUND_BENCH_SHAPES": "(unset: every shape)",
-      "PLAYGROUND_BENCH_OPERATIONS": "(unset: every operation)"
+      "PLAYGROUND_BENCH_OPERATIONS": "mergeParagraph,navigateHorizontal,navigateVertical,selectMultiBlock,loadDocument,serializeDocument",
+      "PLAYGROUND_BENCH_PREVIOUS": "C:/Users/sylee/AppData/Local/Microsoft/VisualStudio/CopilotCli/session-state/files/p43-stages-r1.prior.json"
     }
   },
   "methodology": [
-    "Each measured iteration isolates its own window and its own precondition: the fixture is reloaded, the window is emptied, the precondition is established, the one operation is performed, and the window is read back. The figures are aggregated over one retained sample per iteration, so no cell can contain the sample of any other operation and no iteration can measure the state the previous one left behind.",
+    "Each measured iteration isolates its own window and its own precondition: the fixture is re-opened through the page's own control, the open is proven by reading the projection back (the generation that signals a load moves before the DOM rebuilt from it is attached, and can move for an open that produced no document at all once the page's session has been reset, so the control is re-armed and the open retried rather than a cell measured against an empty page), the window is emptied, the precondition is established, the one operation is performed, and the window is read back. The figures are aggregated over one retained sample per iteration, so no cell can contain the sample of any other operation and no iteration can measure the state the previous one left behind, a document the page had not finished building, or no document.",
     "A cell states the outcome its sample must end in (`applied`, `no-change` or a refusal status) and is checked against the outcome breakdown the collector publishes. Applied work, no-change and refusal are never mixed in one figure and never published unchecked.",
     "Formatting preconditions are established from the fixture geometry: bold is measured over the fixture's unmarked run and clear formatting over the fixture's marked run, so every iteration measures the operation rather than a no-op.",
     "Paragraph split and paragraph merge are separate cells; the split that makes a merge reachable belongs to the merge cell's precondition and is not in its window. The paste cell's separating keystroke, which the session's single intent slot requires so the clipboard dispatch is not suppressed as the same gesture arriving twice, likewise belongs to the precondition.",
     "Command completion is established from a fresh publication of the page's report cell, observed with a MutationObserver, and from the page's own projection generation for a control that can republish an identical payload. An envelope already sitting in the cell is never accepted.",
     "Interactions that dispatch no transaction publish wall time only, with the automation round trip and the host round trip named; their cells prove the absence of a transaction by reading an empty window after every iteration.",
     "The containment row is the per-sample residual inside P-7, computed from the seven figures of one interaction and then aggregated. It is never one stage median subtracted from another stage median.",
-    "No duration is asserted as a pass or fail condition. The checks are structural, so a slow machine produces a slow report rather than a failure, and no machine-dependent threshold enters CI."
+    "Where the operation has an observable product, the cell reads that product back through the page's own inspection interfaces - its projection for a block count and a character count, its selection inspector for the retained logical selection, its export envelope for a serialization - after the measurement and outside the timed span. A sample that ended in the expected status without doing the work the cell names is a mismatch, not a figure: the collector can report that a transaction applied without reporting which boundary it removed, which character it deleted or whether the caret moved at all. The read-back is published beside the figures as `outcomeCheck`.",
+    "A shape that cannot exercise an operation at all - a single-block fixture has no block boundary for a multi-block selection to cross - is published as not applicable, with the part of the shape that decides it named beside it. It is not measured as zero, not skipped as a failure, and not carried as a figure.",
+    "No duration is asserted as a pass or fail condition. The checks are structural, so a slow machine produces a slow report rather than a failure, and no machine-dependent threshold enters CI.",
+    "When PLAYGROUND_BENCH_PREVIOUS is set, cells this run did not measure are carried from the named earlier report rather than re-measured, and the run first refuses unless the earlier report's served artifact digests are byte-identical to the ones it served itself. Every cell then carries a `provenance` of `measured` or `carried`, and the report's coverage block counts both, so the two kinds of figure are never read as one sample set."
   ],
   "artifactDigests": [
     {
@@ -64,79 +68,105 @@
       "id": "insertText",
       "label": "Text insertion at a caret",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "backspace",
       "label": "Backspace deletion",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "deleteForward",
       "label": "Forward deletion",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "splitParagraph",
       "label": "Paragraph split at a caret inside a paragraph",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "mergeParagraph",
       "label": "Paragraph merge at a paragraph start",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": "read back through the page's own interfaces",
+      "applicableTo": "every shape"
     },
     {
       "id": "formatBold",
       "label": "Inline formatting (bold over an unmarked selection)",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "clearFormat",
       "label": "Clear formatting over the fixture marked run",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "navigateHorizontal",
       "label": "Horizontal navigation (one grapheme)",
       "transaction": false,
-      "expectedStatus": null
+      "expectedStatus": null,
+      "outcomeCheck": "read back through the page's own interfaces",
+      "applicableTo": "every shape"
     },
     {
       "id": "navigateVertical",
       "label": "Vertical navigation (one visual line)",
       "transaction": false,
-      "expectedStatus": null
+      "expectedStatus": null,
+      "outcomeCheck": "read back through the page's own interfaces",
+      "applicableTo": "every shape"
     },
     {
       "id": "selectMultiBlock",
       "label": "Multi-block selection by Shift+navigation",
       "transaction": false,
-      "expectedStatus": null
+      "expectedStatus": null,
+      "outcomeCheck": "read back through the page's own interfaces",
+      "applicableTo": "shapes projecting more than one block"
     },
     {
       "id": "pastePlainText",
       "label": "Plain-text paste (separating keystroke outside the window)",
       "transaction": true,
-      "expectedStatus": "applied"
+      "expectedStatus": "applied",
+      "outcomeCheck": null,
+      "applicableTo": "every shape"
     },
     {
       "id": "loadDocument",
       "label": "Document loading through the page control",
       "transaction": false,
-      "expectedStatus": null
+      "expectedStatus": null,
+      "outcomeCheck": "read back through the page's own interfaces",
+      "applicableTo": "every shape"
     },
     {
       "id": "serializeDocument",
       "label": "Canonical serialization through the page control",
       "transaction": false,
-      "expectedStatus": null
+      "expectedStatus": null,
+      "outcomeCheck": "read back through the page's own interfaces",
+      "applicableTo": "every shape"
     }
   ],
   "shapes": [
@@ -154,7 +184,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 31
+        "splitOffset": 31,
+        "blocks": 8,
+        "textChars": 523
       },
       "cells": [
         {
@@ -273,7 +305,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.10000002384185791
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -391,7 +424,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -509,7 +543,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.2999999523162842
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -627,7 +662,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.30000007152557373
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -635,15 +671,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 3,
-            "p95": 4,
-            "max": 4,
-            "min": 2
+            "median": 9,
+            "p95": 12,
+            "max": 12,
+            "min": 8
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 9 -> 8, projected text unchanged at 523 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -652,10 +692,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0,
+              "medianMs": 0.10000002384185791,
               "p95Ms": 0.20000004768371582,
               "maxMs": 0.20000004768371582,
-              "sumMs": 0.30000007152557373
+              "sumMs": 1.5999999046325684
             },
             {
               "stage": "P-2",
@@ -664,10 +704,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0.10000002384185791,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 1.4000000953674316
+              "medianMs": 0.20000004768371582,
+              "p95Ms": 0.3999999761581421,
+              "maxMs": 0.3999999761581421,
+              "sumMs": 3.0999999046325684
             },
             {
               "stage": "P-3",
@@ -675,11 +715,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.3999999761581421,
-              "medianMs": 0.5999999046325684,
-              "p95Ms": 0.8999999761581421,
-              "maxMs": 0.8999999761581421,
-              "sumMs": 8.699999570846558
+              "minMs": 1.7000000476837158,
+              "medianMs": 1.899999976158142,
+              "p95Ms": 2.4000000953674316,
+              "maxMs": 2.4000000953674316,
+              "sumMs": 29.600000381469727
             },
             {
               "stage": "P-4",
@@ -687,11 +727,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0,
-              "medianMs": 0.10000002384185791,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 1.200000286102295
+              "minMs": 0.10000002384185791,
+              "medianMs": 0.2999999523162842,
+              "p95Ms": 0.5,
+              "maxMs": 0.5,
+              "sumMs": 3.999999523162842
             },
             {
               "stage": "P-5",
@@ -699,11 +739,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.3999999761581421,
-              "medianMs": 0.5,
-              "p95Ms": 0.7999999523162842,
-              "maxMs": 0.7999999523162842,
-              "sumMs": 7.3999998569488525
+              "minMs": 1.5,
+              "medianMs": 1.8000000715255737,
+              "p95Ms": 3.100000023841858,
+              "maxMs": 3.100000023841858,
+              "sumMs": 28.50000023841858
             },
             {
               "stage": "P-6",
@@ -711,11 +751,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.2999999523162842,
-              "medianMs": 0.3999999761581421,
-              "p95Ms": 0.6000000238418579,
-              "maxMs": 0.6000000238418579,
-              "sumMs": 5.700000047683716
+              "minMs": 0.7000000476837158,
+              "medianMs": 1.3000000715255737,
+              "p95Ms": 1.7000000476837158,
+              "maxMs": 1.7000000476837158,
+              "sumMs": 19.799999952316284
             },
             {
               "stage": "P-7",
@@ -723,11 +763,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1.5,
-              "medianMs": 1.5,
-              "p95Ms": 2.600000023841858,
-              "maxMs": 2.600000023841858,
-              "sumMs": 24.699999928474426
+              "minMs": 4.5,
+              "medianMs": 5.800000071525574,
+              "p95Ms": 7.800000071525574,
+              "maxMs": 7.800000071525574,
+              "sumMs": 87.19999992847443
             }
           ],
           "outcomes": [
@@ -742,10 +782,11 @@
             "notMeasured": 0,
             "minMs": 0,
             "medianMs": 0,
-            "p95Ms": 0,
-            "maxMs": 0,
-            "sumMs": 0
-          }
+            "p95Ms": 0.10000002384185791,
+            "maxMs": 0.10000002384185791,
+            "sumMs": 0.6000000238418579
+          },
+          "provenance": "measured"
         },
         {
           "shape": "small-multi",
@@ -863,7 +904,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -981,7 +1023,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -989,16 +1032,21 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 1,
-            "p95": 4,
-            "max": 4,
-            "min": 1
+            "median": 5,
+            "p95": 9,
+            "max": 9,
+            "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.09999990463256836,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "small-multi",
@@ -1006,16 +1054,21 @@
           "label": "Vertical navigation (one visual line)",
           "wall": {
             "count": 15,
-            "median": 1,
-            "p95": 2,
-            "max": 2,
-            "min": 1
+            "median": 8,
+            "p95": 12,
+            "max": 12,
+            "min": 3
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/1 @0, later in document order; the browser's own caret sits at offset 0 within its own text node (inside the projection: true)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "small-multi",
@@ -1023,16 +1076,21 @@
           "label": "Multi-block selection by Shift+navigation",
           "wall": {
             "count": 15,
-            "median": 3,
-            "p95": 4,
-            "max": 4,
-            "min": 2
+            "median": 10,
+            "p95": 17,
+            "max": 17,
+            "min": 5
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.09999990463256836,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "selection crosses a block boundary: sections/0, blocks/0 @62 -> sections/0, blocks/1 @0 (forward)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "small-multi",
@@ -1150,7 +1208,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.10000002384185791
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "small-multi",
@@ -1158,16 +1217,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 30,
-            "p95": 46,
-            "max": 46,
-            "min": 29
+            "median": 45,
+            "p95": 57,
+            "max": 57,
+            "min": 41
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 8 block(s) and 523 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "small-multi",
@@ -1175,16 +1239,21 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 32,
-            "p95": 49,
-            "max": 49,
-            "min": 29
+            "median": 47,
+            "p95": 50,
+            "max": 50,
+            "min": 43
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 1326 character(s), 1326 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     },
@@ -1202,7 +1271,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 62
+        "splitOffset": 62,
+        "blocks": 40,
+        "textChars": 5090
       },
       "cells": [
         {
@@ -1321,7 +1392,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -1439,7 +1511,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.49999988079071045
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -1557,7 +1630,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -1675,7 +1749,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.5
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -1683,15 +1758,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 6,
-            "p95": 7,
-            "max": 7,
-            "min": 4
+            "median": 22,
+            "p95": 23,
+            "max": 23,
+            "min": 13
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 41 -> 40, projected text unchanged at 5090 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -1700,10 +1779,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0,
+              "medianMs": 0.10000002384185791,
               "p95Ms": 0.10000002384185791,
               "maxMs": 0.10000002384185791,
-              "sumMs": 0.2999999523162842
+              "sumMs": 1.1000001430511475
             },
             {
               "stage": "P-2",
@@ -1712,10 +1791,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0.09999990463256836,
-              "p95Ms": 0.10000002384185791,
-              "maxMs": 0.10000002384185791,
-              "sumMs": 0.7999999523162842
+              "medianMs": 0.19999992847442627,
+              "p95Ms": 0.2999999523162842,
+              "maxMs": 0.2999999523162842,
+              "sumMs": 2.4999998807907104
             },
             {
               "stage": "P-3",
@@ -1723,11 +1802,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1.2999999523162842,
-              "medianMs": 1.5,
-              "p95Ms": 2,
-              "maxMs": 2,
-              "sumMs": 23.399999737739563
+              "minMs": 3.799999952316284,
+              "medianMs": 5.199999928474426,
+              "p95Ms": 6.100000023841858,
+              "maxMs": 6.100000023841858,
+              "sumMs": 75.89999997615814
             },
             {
               "stage": "P-4",
@@ -1735,11 +1814,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.10000002384185791,
-              "medianMs": 0.20000004768371582,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 2.700000524520874
+              "minMs": 0.3999999761581421,
+              "medianMs": 0.5,
+              "p95Ms": 0.6000000238418579,
+              "maxMs": 0.6000000238418579,
+              "sumMs": 8.099999904632568
             },
             {
               "stage": "P-5",
@@ -1747,11 +1826,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1.2999999523162842,
-              "medianMs": 1.5,
-              "p95Ms": 1.7999999523162842,
-              "maxMs": 1.7999999523162842,
-              "sumMs": 22.399999737739563
+              "minMs": 3.700000047683716,
+              "medianMs": 5.700000047683716,
+              "p95Ms": 7,
+              "maxMs": 7,
+              "sumMs": 81.90000009536743
             },
             {
               "stage": "P-6",
@@ -1759,11 +1838,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.5999999046325684,
-              "medianMs": 0.7000000476837158,
-              "p95Ms": 0.8000000715255737,
-              "maxMs": 0.8000000715255737,
-              "sumMs": 10.300000190734863
+              "minMs": 1.399999976158142,
+              "medianMs": 2.4000000953674316,
+              "p95Ms": 3,
+              "maxMs": 3,
+              "sumMs": 35.799999952316284
             },
             {
               "stage": "P-7",
@@ -1771,11 +1850,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 3.600000023841858,
-              "medianMs": 3.9000000953674316,
-              "p95Ms": 4.600000023841858,
-              "maxMs": 4.600000023841858,
-              "sumMs": 60.200000166893005
+              "minMs": 10.399999976158142,
+              "medianMs": 14.099999904632568,
+              "p95Ms": 15.600000023841858,
+              "maxMs": 15.600000023841858,
+              "sumMs": 205.89999997615814
             }
           ],
           "outcomes": [
@@ -1790,10 +1869,11 @@
             "notMeasured": 0,
             "minMs": 0,
             "medianMs": 0,
-            "p95Ms": 0.10000002384185791,
-            "maxMs": 0.10000002384185791,
-            "sumMs": 0.30000007152557373
-          }
+            "p95Ms": 0.20000004768371582,
+            "maxMs": 0.20000004768371582,
+            "sumMs": 0.6000000238418579
+          },
+          "provenance": "measured"
         },
         {
           "shape": "medium-multi",
@@ -1911,7 +1991,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -2029,7 +2110,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -2037,16 +2119,21 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 2,
-            "p95": 4,
-            "max": 4,
-            "min": 1
+            "median": 4,
+            "p95": 7,
+            "max": 7,
+            "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "medium-multi",
@@ -2054,16 +2141,21 @@
           "label": "Vertical navigation (one visual line)",
           "wall": {
             "count": 15,
-            "median": 2,
-            "p95": 3,
-            "max": 3,
-            "min": 1
+            "median": 4,
+            "p95": 9,
+            "max": 9,
+            "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/1 @0, later in document order; the browser's own caret sits at offset 0 within its own text node (inside the projection: true)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "medium-multi",
@@ -2071,16 +2163,21 @@
           "label": "Multi-block selection by Shift+navigation",
           "wall": {
             "count": 15,
-            "median": 4,
-            "p95": 6,
-            "max": 6,
-            "min": 2
+            "median": 10,
+            "p95": 16,
+            "max": 16,
+            "min": 5
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.09999990463256836,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "selection crosses a block boundary: sections/0, blocks/0 @123 -> sections/0, blocks/1 @0 (forward)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "medium-multi",
@@ -2198,7 +2295,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.10000002384185791
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-multi",
@@ -2206,16 +2304,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 46,
-            "p95": 54,
-            "max": 54,
-            "min": 29
+            "median": 45,
+            "p95": 60,
+            "max": 60,
+            "min": 40
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 40 block(s) and 5090 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "medium-multi",
@@ -2223,16 +2326,21 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 31,
-            "p95": 48,
-            "max": 48,
-            "min": 30
+            "median": 46,
+            "p95": 53,
+            "max": 53,
+            "min": 38
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.09999990463256836,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 8660 character(s), 8660 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     },
@@ -2250,7 +2358,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 2500
+        "splitOffset": 2500,
+        "blocks": 1,
+        "textChars": 5000
       },
       "cells": [
         {
@@ -2369,7 +2479,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.3999999761581421
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -2487,7 +2598,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -2605,7 +2717,8 @@
             "p95Ms": 0.20000004768371582,
             "maxMs": 0.20000004768371582,
             "sumMs": 0.6000001430511475
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -2723,7 +2836,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.2999999523162842
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -2731,15 +2845,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 4,
-            "p95": 5,
-            "max": 5,
-            "min": 2
+            "median": 12,
+            "p95": 16,
+            "max": 16,
+            "min": 8
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 2 -> 1, projected text unchanged at 5000 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -2748,10 +2866,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0,
+              "medianMs": 0.10000002384185791,
               "p95Ms": 0.10000002384185791,
               "maxMs": 0.10000002384185791,
-              "sumMs": 0.20000004768371582
+              "sumMs": 0.9000002145767212
             },
             {
               "stage": "P-2",
@@ -2759,11 +2877,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0,
-              "medianMs": 0.10000002384185791,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 1.2000000476837158
+              "minMs": 0.09999990463256836,
+              "medianMs": 0.20000004768371582,
+              "p95Ms": 0.2999999523162842,
+              "maxMs": 0.2999999523162842,
+              "sumMs": 2.899999737739563
             },
             {
               "stage": "P-3",
@@ -2771,11 +2889,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.3999999761581421,
-              "medianMs": 0.5999999046325684,
-              "p95Ms": 0.8999999761581421,
-              "maxMs": 0.8999999761581421,
-              "sumMs": 8.999999642372131
+              "minMs": 1.5,
+              "medianMs": 1.6999999284744263,
+              "p95Ms": 2.3000000715255737,
+              "maxMs": 2.3000000715255737,
+              "sumMs": 25.600000023841858
             },
             {
               "stage": "P-4",
@@ -2783,11 +2901,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.3999999761581421,
-              "medianMs": 0.5,
-              "p95Ms": 0.6000000238418579,
-              "maxMs": 0.6000000238418579,
-              "sumMs": 7.3999998569488525
+              "minMs": 1.2000000476837158,
+              "medianMs": 1.5,
+              "p95Ms": 2.200000047683716,
+              "maxMs": 2.200000047683716,
+              "sumMs": 23.800000309944153
             },
             {
               "stage": "P-5",
@@ -2795,11 +2913,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.20000004768371582,
-              "medianMs": 0.2999999523162842,
-              "p95Ms": 0.40000009536743164,
-              "maxMs": 0.40000009536743164,
-              "sumMs": 4.400000214576721
+              "minMs": 0.6999999284744263,
+              "medianMs": 0.8999999761581421,
+              "p95Ms": 1,
+              "maxMs": 1,
+              "sumMs": 13.299999594688416
             },
             {
               "stage": "P-6",
@@ -2807,11 +2925,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.5,
-              "medianMs": 0.6000000238418579,
-              "p95Ms": 0.7999999523162842,
-              "maxMs": 0.7999999523162842,
-              "sumMs": 9.00000011920929
+              "minMs": 1.5,
+              "medianMs": 1.8000000715255737,
+              "p95Ms": 2.3000000715255737,
+              "maxMs": 2.3000000715255737,
+              "sumMs": 27.40000021457672
             },
             {
               "stage": "P-7",
@@ -2819,11 +2937,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1.7000000476837158,
-              "medianMs": 2.100000023841858,
-              "p95Ms": 2.799999952316284,
-              "maxMs": 2.799999952316284,
-              "sumMs": 31.59999990463257
+              "minMs": 5.700000047683716,
+              "medianMs": 6.300000071525574,
+              "p95Ms": 7,
+              "maxMs": 7,
+              "sumMs": 94.60000002384186
             }
           ],
           "outcomes": [
@@ -2840,8 +2958,9 @@
             "medianMs": 0,
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
-            "sumMs": 0.3999999761581421
-          }
+            "sumMs": 0.6999999284744263
+          },
+          "provenance": "measured"
         },
         {
           "shape": "medium-long",
@@ -2959,7 +3078,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -3077,7 +3197,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -3085,16 +3206,21 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 1,
-            "p95": 3,
-            "max": 3,
-            "min": 0
+            "median": 4,
+            "p95": 7,
+            "max": 7,
+            "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "medium-long",
@@ -3102,33 +3228,28 @@
           "label": "Vertical navigation (one visual line)",
           "wall": {
             "count": 15,
-            "median": 2,
-            "p95": 4,
-            "max": 4,
-            "min": 1
-          },
-          "verified": 15,
-          "iterations": 15,
-          "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
-        },
-        {
-          "shape": "medium-long",
-          "operation": "selectMultiBlock",
-          "label": "Multi-block selection by Shift+navigation",
-          "wall": {
-            "count": 15,
-            "median": 3,
-            "p95": 5,
-            "max": 5,
+            "median": 5,
+            "p95": 8,
+            "max": 8,
             "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @144, later in document order; the browser's own caret sits at offset 103 within its own text node (inside the projection: true)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
+        },
+        {
+          "shape": "medium-long",
+          "operation": "selectMultiBlock",
+          "label": "Multi-block selection by Shift+navigation",
+          "notApplicable": "Multi-block selection by Shift+navigation needs more than one block; this fixture projects 1 block(s) carrying 5000 character(s)",
+          "provenance": "measured"
         },
         {
           "shape": "medium-long",
@@ -3246,7 +3367,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.19999992847442627
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "medium-long",
@@ -3254,16 +3376,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 30,
-            "p95": 46,
-            "max": 46,
-            "min": 28
+            "median": 44,
+            "p95": 45,
+            "max": 45,
+            "min": 32
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 1 block(s) and 5000 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "medium-long",
@@ -3271,16 +3398,21 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 31,
-            "p95": 44,
-            "max": 44,
-            "min": 30
+            "median": 47,
+            "p95": 53,
+            "max": 53,
+            "min": 42
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.09999990463256836,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 5320 character(s), 5320 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     },
@@ -3298,7 +3430,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 83
+        "splitOffset": 83,
+        "blocks": 120,
+        "textChars": 20148
       },
       "cells": [
         {
@@ -3417,7 +3551,8 @@
             "p95Ms": 0.20000004768371582,
             "maxMs": 0.20000004768371582,
             "sumMs": 0.7000001668930054
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -3535,7 +3670,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.2999999523162842
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -3653,7 +3789,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.19999992847442627
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -3771,7 +3908,8 @@
             "p95Ms": 0.20000004768371582,
             "maxMs": 0.20000004768371582,
             "sumMs": 0.30000007152557373
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -3779,15 +3917,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 13,
-            "p95": 19,
-            "max": 19,
-            "min": 10
+            "median": 45,
+            "p95": 62,
+            "max": 62,
+            "min": 25
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 121 -> 120, projected text unchanged at 20148 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -3796,10 +3938,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0,
-              "p95Ms": 0.19999992847442627,
-              "maxMs": 0.19999992847442627,
-              "sumMs": 0.7999998331069946
+              "medianMs": 0.10000002384185791,
+              "p95Ms": 0.20000004768371582,
+              "maxMs": 0.20000004768371582,
+              "sumMs": 1.9999996423721313
             },
             {
               "stage": "P-2",
@@ -3808,10 +3950,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0.09999990463256836,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 1.299999713897705
+              "medianMs": 0.20000004768371582,
+              "p95Ms": 0.39999985694885254,
+              "maxMs": 0.39999985694885254,
+              "sumMs": 2.799999952316284
             },
             {
               "stage": "P-3",
@@ -3819,11 +3961,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 3.600000023841858,
-              "medianMs": 3.8000000715255737,
-              "p95Ms": 7.5,
-              "maxMs": 7.5,
-              "sumMs": 61.200000524520874
+              "minMs": 9.300000071525574,
+              "medianMs": 13.899999976158142,
+              "p95Ms": 21.600000023841858,
+              "maxMs": 21.600000023841858,
+              "sumMs": 204.50000023841858
             },
             {
               "stage": "P-4",
@@ -3831,11 +3973,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.2999999523162842,
-              "medianMs": 0.30000007152557373,
-              "p95Ms": 0.3999999761581421,
-              "maxMs": 0.3999999761581421,
-              "sumMs": 5.099999666213989
+              "minMs": 0.6999999284744263,
+              "medianMs": 1.100000023841858,
+              "p95Ms": 4.299999952316284,
+              "maxMs": 4.299999952316284,
+              "sumMs": 18.799999833106995
             },
             {
               "stage": "P-5",
@@ -3843,11 +3985,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 3.799999952316284,
-              "medianMs": 4.200000047683716,
-              "p95Ms": 5.100000023841858,
-              "maxMs": 5.100000023841858,
-              "sumMs": 64.00000011920929
+              "minMs": 9.399999976158142,
+              "medianMs": 14.200000047683716,
+              "p95Ms": 20,
+              "maxMs": 20,
+              "sumMs": 214.90000009536743
             },
             {
               "stage": "P-6",
@@ -3855,11 +3997,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1.399999976158142,
-              "medianMs": 1.5,
-              "p95Ms": 1.7999999523162842,
-              "maxMs": 1.7999999523162842,
-              "sumMs": 23.300000071525574
+              "minMs": 2.200000047683716,
+              "medianMs": 4.899999976158142,
+              "p95Ms": 6.800000071525574,
+              "maxMs": 6.800000071525574,
+              "sumMs": 72.60000002384186
             },
             {
               "stage": "P-7",
@@ -3867,11 +4009,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 9.599999904632568,
-              "medianMs": 10,
-              "p95Ms": 15.099999904632568,
-              "maxMs": 15.099999904632568,
-              "sumMs": 155.9999998807907
+              "minMs": 22.800000071525574,
+              "medianMs": 35,
+              "p95Ms": 49.5,
+              "maxMs": 49.5,
+              "sumMs": 515.8999998569489
             }
           ],
           "outcomes": [
@@ -3888,8 +4030,9 @@
             "medianMs": 0,
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
-            "sumMs": 0.2999999523162842
-          }
+            "sumMs": 0.30000007152557373
+          },
+          "provenance": "measured"
         },
         {
           "shape": "large-multi",
@@ -4007,7 +4150,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -4125,7 +4269,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -4133,16 +4278,21 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 1,
-            "p95": 3,
-            "max": 3,
-            "min": 0
+            "median": 6,
+            "p95": 10,
+            "max": 10,
+            "min": 3
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "large-multi",
@@ -4150,16 +4300,21 @@
           "label": "Vertical navigation (one visual line)",
           "wall": {
             "count": 15,
-            "median": 1,
-            "p95": 5,
-            "max": 5,
-            "min": 1
+            "median": 7,
+            "p95": 12,
+            "max": 12,
+            "min": 3
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @144, later in document order; the browser's own caret sits at offset 103 within its own text node (inside the projection: true)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "large-multi",
@@ -4167,16 +4322,21 @@
           "label": "Multi-block selection by Shift+navigation",
           "wall": {
             "count": 15,
-            "median": 3,
-            "p95": 8,
-            "max": 8,
-            "min": 2
+            "median": 10,
+            "p95": 20,
+            "max": 20,
+            "min": 6
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "selection crosses a block boundary: sections/0, blocks/0 @165 -> sections/0, blocks/1 @0 (forward)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "large-multi",
@@ -4294,7 +4454,8 @@
             "p95Ms": 0.5,
             "maxMs": 0.5,
             "sumMs": 0.6000000238418579
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-multi",
@@ -4302,16 +4463,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 31,
-            "p95": 46,
-            "max": 46,
-            "min": 29
+            "median": 61,
+            "p95": 91,
+            "max": 91,
+            "min": 58
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 120 block(s) and 20148 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "large-multi",
@@ -4319,16 +4485,21 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 32,
-            "p95": 46,
-            "max": 46,
-            "min": 30
+            "median": 48,
+            "p95": 65,
+            "max": 65,
+            "min": 42
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 30659 character(s), 30659 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     },
@@ -4346,7 +4517,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 10003
+        "splitOffset": 10003,
+        "blocks": 1,
+        "textChars": 20006
       },
       "cells": [
         {
@@ -4465,7 +4638,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -4583,7 +4757,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.3999999761581421
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -4701,7 +4876,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.40000009536743164
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -4819,7 +4995,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.10000002384185791
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -4827,15 +5004,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 6,
-            "p95": 7,
-            "max": 7,
-            "min": 5
+            "median": 20,
+            "p95": 26,
+            "max": 26,
+            "min": 16
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 2 -> 1, projected text unchanged at 20006 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -4844,10 +5025,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0,
-              "p95Ms": 0.10000002384185791,
-              "maxMs": 0.10000002384185791,
-              "sumMs": 0.399999737739563
+              "medianMs": 0.10000002384185791,
+              "p95Ms": 0.20000004768371582,
+              "maxMs": 0.20000004768371582,
+              "sumMs": 1.2000000476837158
             },
             {
               "stage": "P-2",
@@ -4855,11 +5036,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0,
-              "medianMs": 0,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 0.7000000476837158
+              "minMs": 0.09999990463256836,
+              "medianMs": 0.19999992847442627,
+              "p95Ms": 0.30000007152557373,
+              "maxMs": 0.30000007152557373,
+              "sumMs": 2.8999993801116943
             },
             {
               "stage": "P-3",
@@ -4867,11 +5048,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1,
-              "medianMs": 1.1999999284744263,
-              "p95Ms": 1.8000000715255737,
-              "maxMs": 1.8000000715255737,
-              "sumMs": 18.49999988079071
+              "minMs": 4.299999952316284,
+              "medianMs": 4.700000047683716,
+              "p95Ms": 5.700000047683716,
+              "maxMs": 5.700000047683716,
+              "sumMs": 71.40000021457672
             },
             {
               "stage": "P-4",
@@ -4879,11 +5060,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1.100000023841858,
-              "medianMs": 1.3000000715255737,
-              "p95Ms": 1.7000000476837158,
-              "maxMs": 1.7000000476837158,
-              "sumMs": 20.50000011920929
+              "minMs": 4,
+              "medianMs": 5.099999904632568,
+              "p95Ms": 5.799999952316284,
+              "maxMs": 5.799999952316284,
+              "sumMs": 75.7999997138977
             },
             {
               "stage": "P-5",
@@ -4891,11 +5072,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.19999992847442627,
-              "medianMs": 0.30000007152557373,
-              "p95Ms": 0.40000009536743164,
-              "maxMs": 0.40000009536743164,
-              "sumMs": 5.100000023841858
+              "minMs": 0.6000000238418579,
+              "medianMs": 1.1999999284744263,
+              "p95Ms": 1.2999999523162842,
+              "maxMs": 1.2999999523162842,
+              "sumMs": 16.59999990463257
             },
             {
               "stage": "P-6",
@@ -4903,11 +5084,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1,
-              "medianMs": 1.100000023841858,
-              "p95Ms": 1.2999999523162842,
-              "maxMs": 1.2999999523162842,
-              "sumMs": 16.799999952316284
+              "minMs": 1.7999999523162842,
+              "medianMs": 3.8000000715255737,
+              "p95Ms": 4.5,
+              "maxMs": 4.5,
+              "sumMs": 55.10000014305115
             },
             {
               "stage": "P-7",
@@ -4915,11 +5096,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 3.799999952316284,
-              "medianMs": 4.100000023841858,
-              "p95Ms": 4.799999952316284,
-              "maxMs": 4.799999952316284,
-              "sumMs": 62.09999978542328
+              "minMs": 11.099999904632568,
+              "medianMs": 14.799999952316284,
+              "p95Ms": 17.299999952316284,
+              "maxMs": 17.299999952316284,
+              "sumMs": 223.5999995470047
             }
           ],
           "outcomes": [
@@ -4936,8 +5117,9 @@
             "medianMs": 0,
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
-            "sumMs": 0.10000002384185791
-          }
+            "sumMs": 0.6000001430511475
+          },
+          "provenance": "measured"
         },
         {
           "shape": "large-long",
@@ -5055,7 +5237,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -5173,7 +5356,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -5181,50 +5365,39 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 2,
-            "p95": 3,
-            "max": 3,
-            "min": 0
-          },
-          "verified": 15,
-          "iterations": 15,
-          "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
-        },
-        {
-          "shape": "large-long",
-          "operation": "navigateVertical",
-          "label": "Vertical navigation (one visual line)",
-          "wall": {
-            "count": 15,
-            "median": 2,
-            "p95": 3,
-            "max": 3,
-            "min": 1
-          },
-          "verified": 15,
-          "iterations": 15,
-          "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
-        },
-        {
-          "shape": "large-long",
-          "operation": "selectMultiBlock",
-          "label": "Multi-block selection by Shift+navigation",
-          "wall": {
-            "count": 15,
-            "median": 4,
-            "p95": 5,
-            "max": 5,
+            "median": 6,
+            "p95": 9,
+            "max": 9,
             "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
+        },
+        {
+          "shape": "large-long",
+          "operation": "navigateVertical",
+          "label": "Vertical navigation (one visual line)",
+          "verified": 0,
+          "iterations": 15,
+          "disclaimer": "",
+          "clockMs": 0,
+          "pathMismatch": "iteration 1: the operation did not produce its stated outcome - ArrowDown did not move the caret down: sections/0, blocks/0 @0 -> sections/0, blocks/0 @0 (collapsed) -> sections/0, blocks/0 @0 -> sections/0, blocks/0 @0 (collapsed); the browser's own caret sits at offset 0 within its own text node (inside the projection: true); last gesture backspace, dispatched true, status applied, code none, detail , counters dispatched 37, refused 0, duplicates suppressed 0, ownership refusals 0",
+          "provenance": "measured"
+        },
+        {
+          "shape": "large-long",
+          "operation": "selectMultiBlock",
+          "label": "Multi-block selection by Shift+navigation",
+          "notApplicable": "Multi-block selection by Shift+navigation needs more than one block; this fixture projects 1 block(s) carrying 20006 character(s)",
+          "provenance": "measured"
         },
         {
           "shape": "large-long",
@@ -5342,7 +5515,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "large-long",
@@ -5350,16 +5524,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 45,
-            "p95": 47,
-            "max": 47,
-            "min": 30
+            "median": 48,
+            "p95": 63,
+            "max": 63,
+            "min": 43
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 1 block(s) and 20006 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "large-long",
@@ -5367,16 +5546,21 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 44,
-            "p95": 48,
-            "max": 48,
-            "min": 30
+            "median": 47,
+            "p95": 52,
+            "max": 52,
+            "min": 33
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 20326 character(s), 20326 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     },
@@ -5394,7 +5578,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 128
+        "splitOffset": 128,
+        "blocks": 400,
+        "textChars": 100960
       },
       "cells": [
         {
@@ -5513,7 +5699,8 @@
             "p95Ms": 0.20000004768371582,
             "maxMs": 0.20000004768371582,
             "sumMs": 0.30000007152557373
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -5631,7 +5818,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.10000002384185791
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -5749,7 +5937,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.5000001192092896
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -5867,7 +6056,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -5875,15 +6065,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 42,
-            "p95": 46,
-            "max": 46,
-            "min": 41
+            "median": 146,
+            "p95": 160,
+            "max": 160,
+            "min": 120
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 401 -> 400, projected text unchanged at 100960 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -5891,11 +6085,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0,
-              "medianMs": 0.10000002384185791,
-              "p95Ms": 0.2999999523162842,
-              "maxMs": 0.2999999523162842,
-              "sumMs": 1.700000286102295
+              "minMs": 0.10000002384185791,
+              "medianMs": 0.2999999523162842,
+              "p95Ms": 0.5,
+              "maxMs": 0.5,
+              "sumMs": 5.099999666213989
             },
             {
               "stage": "P-2",
@@ -5903,11 +6097,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0,
-              "medianMs": 0.09999990463256836,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 1.1999999284744263
+              "minMs": 0.09999990463256836,
+              "medianMs": 0.20000004768371582,
+              "p95Ms": 0.30000007152557373,
+              "maxMs": 0.30000007152557373,
+              "sumMs": 3.100000262260437
             },
             {
               "stage": "P-3",
@@ -5915,11 +6109,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 11.699999928474426,
-              "medianMs": 13.5,
-              "p95Ms": 14.700000047683716,
-              "maxMs": 14.700000047683716,
-              "sumMs": 200.69999980926514
+              "minMs": 27.299999952316284,
+              "medianMs": 46.39999997615814,
+              "p95Ms": 55.89999997615814,
+              "maxMs": 55.89999997615814,
+              "sumMs": 685.299999833107
             },
             {
               "stage": "P-4",
@@ -5927,11 +6121,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 1,
-              "medianMs": 2.1999999284744263,
-              "p95Ms": 2.8000000715255737,
-              "maxMs": 2.8000000715255737,
-              "sumMs": 27.200000047683716
+              "minMs": 2.799999952316284,
+              "medianMs": 3.600000023841858,
+              "p95Ms": 6.800000071525574,
+              "maxMs": 6.800000071525574,
+              "sumMs": 58.5
             },
             {
               "stage": "P-5",
@@ -5939,11 +6133,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 14.800000071525574,
-              "medianMs": 15.799999952316284,
-              "p95Ms": 16.399999976158142,
-              "maxMs": 16.399999976158142,
-              "sumMs": 233.60000014305115
+              "minMs": 47.60000002384186,
+              "medianMs": 56.200000047683716,
+              "p95Ms": 63.39999997615814,
+              "maxMs": 63.39999997615814,
+              "sumMs": 835.3999999761581
             },
             {
               "stage": "P-6",
@@ -5951,11 +6145,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 4.699999928474426,
-              "medianMs": 5,
-              "p95Ms": 5.399999976158142,
-              "maxMs": 5.399999976158142,
-              "sumMs": 74.89999973773956
+              "minMs": 14.800000071525574,
+              "medianMs": 17,
+              "p95Ms": 20.899999976158142,
+              "maxMs": 20.899999976158142,
+              "sumMs": 263.30000019073486
             },
             {
               "stage": "P-7",
@@ -5963,11 +6157,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 34.199999928474426,
-              "medianMs": 36.10000002384186,
-              "p95Ms": 37.60000002384186,
-              "maxMs": 37.60000002384186,
-              "sumMs": 539.5999999046326
+              "minMs": 100.39999997615814,
+              "medianMs": 125.70000004768372,
+              "p95Ms": 140.29999995231628,
+              "maxMs": 140.29999995231628,
+              "sumMs": 1851.0999999046326
             }
           ],
           "outcomes": [
@@ -5982,10 +6176,11 @@
             "notMeasured": 0,
             "minMs": 0,
             "medianMs": 0,
-            "p95Ms": 0.10000002384185791,
-            "maxMs": 0.10000002384185791,
-            "sumMs": 0.2999999523162842
-          }
+            "p95Ms": 0.20000004768371582,
+            "maxMs": 0.20000004768371582,
+            "sumMs": 0.3999999761581421
+          },
+          "provenance": "measured"
         },
         {
           "shape": "extended-multi",
@@ -6103,7 +6298,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -6221,7 +6417,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -6229,16 +6426,21 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 5,
-            "p95": 7,
-            "max": 7,
-            "min": 1
+            "median": 14,
+            "p95": 22,
+            "max": 22,
+            "min": 2
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "extended-multi",
@@ -6246,16 +6448,21 @@
           "label": "Vertical navigation (one visual line)",
           "wall": {
             "count": 15,
-            "median": 5,
-            "p95": 8,
-            "max": 8,
-            "min": 1
+            "median": 16,
+            "p95": 20,
+            "max": 20,
+            "min": 4
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @144, later in document order; the browser's own caret sits at offset 103 within its own text node (inside the projection: true)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "extended-multi",
@@ -6263,16 +6470,21 @@
           "label": "Multi-block selection by Shift+navigation",
           "wall": {
             "count": 15,
-            "median": 8,
-            "p95": 11,
-            "max": 11,
-            "min": 2
+            "median": 27,
+            "p95": 33,
+            "max": 33,
+            "min": 7
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "selection crosses a block boundary: sections/0, blocks/0 @255 -> sections/0, blocks/1 @0 (forward)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "extended-multi",
@@ -6390,7 +6602,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.19999992847442627
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-multi",
@@ -6398,16 +6611,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 61,
-            "p95": 77,
-            "max": 77,
-            "min": 58
+            "median": 156,
+            "p95": 184,
+            "max": 184,
+            "min": 114
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 400 block(s) and 100960 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "extended-multi",
@@ -6415,16 +6633,21 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 47,
-            "p95": 49,
-            "max": 49,
-            "min": 31
+            "median": 61,
+            "p95": 65,
+            "max": 65,
+            "min": 35
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "clockMs": 0.09999990463256836,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 135971 character(s), 135971 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     },
@@ -6442,7 +6665,9 @@
         "plainSelection": 4,
         "markedOffset": 12,
         "markedChars": 15,
-        "splitOffset": 50001
+        "splitOffset": 50001,
+        "blocks": 1,
+        "textChars": 100002
       },
       "cells": [
         {
@@ -6561,7 +6786,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -6679,7 +6905,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.3999999761581421
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -6797,7 +7024,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -6915,7 +7143,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.20000004768371582
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -6923,15 +7152,19 @@
           "label": "Paragraph merge at a paragraph start",
           "wall": {
             "count": 15,
-            "median": 22,
-            "p95": 25,
-            "max": 25,
-            "min": 16
+            "median": 75,
+            "p95": 82,
+            "max": 82,
+            "min": 65
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "blocks 2 -> 1, projected text unchanged at 100002 character(s)"
+          },
           "stages": [
             {
               "stage": "P-1",
@@ -6940,10 +7173,10 @@
               "notMeasured": 0,
               "samples": 15,
               "minMs": 0,
-              "medianMs": 0,
-              "p95Ms": 0.19999992847442627,
-              "maxMs": 0.19999992847442627,
-              "sumMs": 0.49999988079071045
+              "medianMs": 0.10000002384185791,
+              "p95Ms": 0.20000004768371582,
+              "maxMs": 0.20000004768371582,
+              "sumMs": 0.9000002145767212
             },
             {
               "stage": "P-2",
@@ -6951,11 +7184,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0,
-              "medianMs": 0.10000002384185791,
-              "p95Ms": 0.20000004768371582,
-              "maxMs": 0.20000004768371582,
-              "sumMs": 1.3000001907348633
+              "minMs": 0.09999990463256836,
+              "medianMs": 0.20000004768371582,
+              "p95Ms": 0.40000009536743164,
+              "maxMs": 0.40000009536743164,
+              "sumMs": 3.399999737739563
             },
             {
               "stage": "P-3",
@@ -6963,11 +7196,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 4.100000023841858,
-              "medianMs": 4.699999928474426,
-              "p95Ms": 6.100000023841858,
-              "maxMs": 6.100000023841858,
-              "sumMs": 73.39999985694885
+              "minMs": 17,
+              "medianMs": 18.40000009536743,
+              "p95Ms": 19.399999976158142,
+              "maxMs": 19.399999976158142,
+              "sumMs": 273.700000166893
             },
             {
               "stage": "P-4",
@@ -6975,11 +7208,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 5.599999904632568,
-              "medianMs": 5.899999976158142,
-              "p95Ms": 7.100000023841858,
-              "maxMs": 7.100000023841858,
-              "sumMs": 89.49999988079071
+              "minMs": 18.600000023841858,
+              "medianMs": 20.40000009536743,
+              "p95Ms": 23.399999976158142,
+              "maxMs": 23.399999976158142,
+              "sumMs": 311.39999997615814
             },
             {
               "stage": "P-5",
@@ -6987,11 +7220,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 0.5999999046325684,
-              "medianMs": 0.6000000238418579,
-              "p95Ms": 0.7999999523162842,
-              "maxMs": 0.7999999523162842,
-              "sumMs": 9.699999928474426
+              "minMs": 1.8000000715255737,
+              "medianMs": 2.100000023841858,
+              "p95Ms": 2.899999976158142,
+              "maxMs": 2.899999976158142,
+              "sumMs": 33.59999990463257
             },
             {
               "stage": "P-6",
@@ -6999,11 +7232,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 4,
-              "medianMs": 4.299999952316284,
-              "p95Ms": 4.800000071525574,
-              "maxMs": 4.800000071525574,
-              "sumMs": 64.60000026226044
+              "minMs": 9.299999952316284,
+              "medianMs": 11.700000047683716,
+              "p95Ms": 14.299999952316284,
+              "maxMs": 14.299999952316284,
+              "sumMs": 176.5000001192093
             },
             {
               "stage": "P-7",
@@ -7011,11 +7244,11 @@
               "measured": 15,
               "notMeasured": 0,
               "samples": 15,
-              "minMs": 14.600000023841858,
-              "medianMs": 15.600000023841858,
-              "p95Ms": 19,
-              "maxMs": 19,
-              "sumMs": 239.10000002384186
+              "minMs": 49.10000002384186,
+              "medianMs": 52.799999952316284,
+              "p95Ms": 57.700000047683716,
+              "maxMs": 57.700000047683716,
+              "sumMs": 800.2000000476837
             }
           ],
           "outcomes": [
@@ -7032,8 +7265,9 @@
             "medianMs": 0,
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
-            "sumMs": 0.10000002384185791
-          }
+            "sumMs": 0.6999999284744263
+          },
+          "provenance": "measured"
         },
         {
           "shape": "extended-long",
@@ -7151,7 +7385,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -7269,7 +7504,8 @@
             "p95Ms": 0,
             "maxMs": 0,
             "sumMs": 0
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -7277,50 +7513,39 @@
           "label": "Horizontal navigation (one grapheme)",
           "wall": {
             "count": 15,
-            "median": 6,
-            "p95": 10,
-            "max": 10,
-            "min": 1
+            "median": 19,
+            "p95": 26,
+            "max": 26,
+            "min": 3
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "logical caret sections/0, blocks/0 @0 -> sections/0, blocks/0 @1"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "extended-long",
           "operation": "navigateVertical",
           "label": "Vertical navigation (one visual line)",
-          "wall": {
-            "count": 15,
-            "median": 2,
-            "p95": 3,
-            "max": 3,
-            "min": 1
-          },
-          "verified": 15,
+          "verified": 0,
           "iterations": 15,
-          "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "disclaimer": "",
+          "clockMs": 0,
+          "pathMismatch": "iteration 1: the operation did not produce its stated outcome - ArrowDown did not move the caret down: sections/0, blocks/0 @0 -> sections/0, blocks/0 @0 (collapsed) -> sections/0, blocks/0 @0 -> sections/0, blocks/0 @0 (collapsed); the browser's own caret sits at offset 0 within its own text node (inside the projection: true); last gesture backspace, dispatched true, status applied, code none, detail , counters dispatched 37, refused 0, duplicates suppressed 0, ownership refusals 0",
+          "provenance": "measured"
         },
         {
           "shape": "extended-long",
           "operation": "selectMultiBlock",
           "label": "Multi-block selection by Shift+navigation",
-          "wall": {
-            "count": 15,
-            "median": 3,
-            "p95": 10,
-            "max": 10,
-            "min": 2
-          },
-          "verified": 15,
-          "iterations": 15,
-          "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
-          "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "notApplicable": "Multi-block selection by Shift+navigation needs more than one block; this fixture projects 1 block(s) carrying 100002 character(s)",
+          "provenance": "measured"
         },
         {
           "shape": "extended-long",
@@ -7438,7 +7663,8 @@
             "p95Ms": 0.10000002384185791,
             "maxMs": 0.10000002384185791,
             "sumMs": 0.399999737739563
-          }
+          },
+          "provenance": "carried"
         },
         {
           "shape": "extended-long",
@@ -7446,16 +7672,21 @@
           "label": "Document loading through the page control",
           "wall": {
             "count": 15,
-            "median": 31,
-            "p95": 46,
-            "max": 46,
-            "min": 28
+            "median": 75,
+            "p95": 95,
+            "max": 95,
+            "min": 70
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "reloaded projection holds the fixture's 1 block(s) and 100002 character(s)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         },
         {
           "shape": "extended-long",
@@ -7463,19 +7694,40 @@
           "label": "Canonical serialization through the page control",
           "wall": {
             "count": 15,
-            "median": 45,
-            "p95": 48,
-            "max": 48,
-            "min": 30
+            "median": 48,
+            "p95": 65,
+            "max": 65,
+            "min": 44
           },
           "verified": 15,
           "iterations": 15,
           "disclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another.",
           "clockMs": 0.10000002384185791,
-          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration"
+          "outcomeCheck": {
+            "iterations": 15,
+            "evidence": "canonical export ok: 100322 character(s), 100322 byte(s), preview 512 of them (truncated view, the document itself is not)"
+          },
+          "stageNote": "this interaction dispatches no transaction, so no stage measurement exists for it; the window was read empty after every iteration",
+          "provenance": "measured"
         }
       ]
     }
   ],
+  "coverage": {
+    "cells": 91,
+    "measuredByThisRun": 42,
+    "carriedFromPreviousRun": 49,
+    "publishingFigures": 86,
+    "withStageFigures": 56,
+    "notApplicable": 3,
+    "skipped": 0,
+    "pathMismatch": 2,
+    "outcomeChecked": 37
+  },
+  "provenance": {
+    "carriedFrom": "2026-12-25T17:41:04.677Z",
+    "previousFile": "C:/Users/sylee/AppData/Local/Microsoft/VisualStudio/CopilotCli/session-state/files/p43-stages-r1.prior.json",
+    "digestCheck": "engine, browser and playground digests are identical in both runs"
+  },
   "panelDisclaimer": "Stage durations exclude browser paint, compositing and network latency, and exclude any host round trip around the command that produced them. The projection stage (P-5) ends at the synchronous host DOM attachment, not at any paint. Neither the engine transaction stage (P-3) nor the total interaction interval (P-7) is complete user-visible latency, and the containment row is computed per interaction, never by subtracting one stage median from another."
 }

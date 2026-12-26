@@ -2,7 +2,10 @@
 
 **Status:** measured, and **correcting** the WE-M1.4-P.4.3 baseline rather than extending it. The P.4.3 document
 (`WE-M1.4-P.4.3-Performance-Baseline.md`) is **retained unchanged** as the historical record of what that run measured;
-this document is the baseline that should be quoted. **Date:** 2026-12-25.
+this document is the baseline that should be quoted. **Date:** 2026-12-26 (the figures below come from the published
+report at schema **revision 1.1**, generated `2026-12-26T08:35:45.997Z`; the 42 cells whose evidence the final evidence
+closure asked to re-verify were measured by that run, and the remaining 49 are carried from the run generated
+`2026-12-25T17:41:04.677Z` under a byte-identical-artifact check — see §2).
 **Reviewed head:** `d9944b2027b5ab740b7a179cce5c2027c2e9a34c`.
 **Environment:** `win32 10.0.26300 x64`, Chromium 159.0.8154.6 (headless, Playwright 1.65.1), node v26.14.0,
 `performance.now()` resolution measured by the instrument itself at **0.1 ms**.
@@ -45,8 +48,8 @@ node tools/measure-m1-4-p43-stages.mjs
 ```
 
 The complete report is **published as a versioned evidence artifact** at `verification/WE-M1.4-P.4.3-R1/`
-(`p43-stages-r1.json` **283 835** bytes `77b7885d80fefac6ff7a4d34ae3ac9f871c5629f4cf0324c68d0952958d9fb89`,
-`p43-stages-r1.md` **31 223** bytes `9ca35ab8e6734753252f2406de9902d135faf99f53df200528a8d0e5a34d2790`, plus a
+(`p43-stages-r1.json` **295 801** bytes `261df69bef7575efaf5b4a0d12987dd6d0b1edac9d6dde8055820ac7d4aea527`,
+`p43-stages-r1.md` **39 800** bytes `31be03f45d279c05ddc7a235d80c67dad53c3d8e83c331efea6fe76f84c9c78c`, plus a
 `README.md` explaining the archive). It sits **outside `WebEditor/`** for the same reason the WE-M1.4-A4 evidence does:
 `WebEditor/WebEditor.csproj` is an SDK-style project with default compile items enabled, so anything beneath it is
 absorbed by the production host's globs. The tool's default output (`bench/p43-stages.json`) remains ignored scratch;
@@ -62,7 +65,8 @@ absorbed by the production host's globs. The tool's default output (`bench/p43-s
 | Outcome accounting | the collector publishes an **outcome breakdown** (`applied`, `no-change`, and each refusal status separately, with sample counts); each cell states the outcome its sample must end in and is checked against it |
 | Path verification | every iteration must hold exactly one sample ending in the named outcome; a failure publishes the cell as a mismatch with figures withheld and the editing layer's own diagnosis beside it |
 | Caret and selection | real pointer clicks at Range-derived pixel boundaries, with the boundary scrolled into the viewport first, and real Shift-plus-navigation keys |
-| Knobs | `PLAYGROUND_BENCH_PORT` 5198, `PLAYGROUND_BENCH_WARMUP` 3, `PLAYGROUND_BENCH_MEASURED` 15, `PLAYGROUND_BENCH_OUT`, `PLAYGROUND_BENCH_SHAPES`, `PLAYGROUND_BENCH_OPERATIONS` — the last two exist for narrowed diagnostic runs and their effective values are recorded inside the artifact |
+| Knobs | `PLAYGROUND_BENCH_PORT` 5198, `PLAYGROUND_BENCH_WARMUP` 3, `PLAYGROUND_BENCH_MEASURED` 15, `PLAYGROUND_BENCH_OUT`, `PLAYGROUND_BENCH_SHAPES`, `PLAYGROUND_BENCH_OPERATIONS`, `PLAYGROUND_BENCH_PREVIOUS` — the last three exist for narrowed and partial runs, and their effective values are recorded inside the artifact so a reader can tell which run produced which figure |
+| Cell provenance | Every cell carries `"provenance": "measured"` or `"carried"`; the report carries a `coverage` block and a `provenance` block naming the earlier run it carried from |
 
 **Document characteristics actually built** (unchanged from P.4.3 — the shapes were never the problem):
 
@@ -76,12 +80,43 @@ absorbed by the production host's globs. The tool's default output (`bench/p43-s
 | `extended-multi` | 400 | 100 960 | 127 381 | 50 |
 | `extended-long` | 1 | 100 002 | 100 258 | 1 |
 
-**Operations measured per shape (13 cells, all 91 cells verified):** text insertion, backspace, forward deletion,
+**Operations measured per shape (13 cells; 91 published, of which 86 carry figures, 3 are not applicable to their shape
+and 2 are path mismatches):** text insertion, backspace, forward deletion,
 paragraph split, paragraph merge, inline formatting (bold over an unmarked run), clear formatting (over the fixture's
 marked run), horizontal navigation, vertical navigation, multi-block selection by Shift-plus-navigation, plain-text
 paste, document loading through the page control, and canonical serialization through the page control. **Paragraph
 alignment authoring is not measured and remains excluded** — it does not exist in this milestone (deferred to M2), so
 the plan's "paragraph formatting" row is measured as split, merge and clear formatting and labelled as that.
+
+### Evidence coverage, and which run produced which figure
+
+| Item | Value |
+|---|---|
+| Cells published | **91** (13 operations × 7 shapes) |
+| Measured by the run that produced this artifact | **42** |
+| Carried from the earlier run | **49** |
+| Publishing figures | **86** |
+| Carrying seven-stage figures | **56** |
+| Not applicable to the shape | **3** |
+| Path mismatches | **2** |
+| Skipped | **0** |
+| Outcome read-backs published | **37** |
+
+**The 49 carried cells are not re-measured figures.** They are the seven operations whose evidence the final evidence
+closure did not ask to re-verify, carried from the run generated `2026-12-25T17:41:04.677Z`. Carrying a figure across two
+runs is only evidence about this build if both runs measured the same bytes, so the tool compares the earlier report's
+served `artifactDigests` against the ones it served itself and **throws** rather than mixing them; here they are identical,
+because no engine, browser-layer or Playground source was touched between the runs. Every cell is marked
+`"provenance": "measured"` or `"carried"` in the JSON, so the two kinds of figure are never read as one sample set.
+
+**Three cells publish no figure because their shape cannot exercise the operation.** `medium-long`, `large-long` and
+`extended-long` project a single block, so a multi-block selection has no boundary to cross. They are published as *not
+applicable*, naming the part of the shape that decides it — not as a zero, not as a skip, and not as a failure. Measuring
+them anyway would publish a wall figure for an operation the fixture cannot perform.
+
+**The read-back is published beside the figures**, as `outcomeCheck`, for all 37 cells that have an observable product:
+the merge's block and character counts, the navigation's retained logical selection on both sides of the keystroke, the
+selection's two endpoints' blocks, the load's reloaded projection, and the serialization's own export envelope.
 
 ## 3. The corrected seven-stage baseline
 
@@ -99,11 +134,15 @@ aggregated. It is never one stage's median subtracted from another's.
 | `extended-multi` | 400 | 100 960 | 0.0 | 0.1 | 13.1 | 1.0 | 15.4 | 4.9 | **34.6** | 0.00 / 0.20 / 0.20 |
 | `extended-long` | 1 | 100 002 | 0.0 | 0.1 | 10.5 | 6.0 | 0.6 | 3.7 | **20.9** | 0.00 / 0.10 / 0.10 |
 
-**The residual is never negative on any cell, and no sample was excluded.** Across all 42 figure-bearing cells (630
-samples) the residual median is **0.00 ms** and the maximum is **0.20 ms** — two clock ticks. The P.4.3 table's
-equivalent column carried **−0.8, −0.4, −0.2 and −0.1 ms**, which is not a quantity that can exist: it was one stage's
-median subtracted from another stage's median, comparing different interactions. F02 removes that reading, and the
-corrected run shows the instrument agreeing with it: P-7 does contain the six stages it is defined to contain.
+**The residual is never negative on any cell.** Across the **56** cells that carry seven-stage figures — **630**
+containment samples — the residual median is **0.00 ms** and the maximum is **0.50 ms**, five ticks of the measured
+0.1 ms clock, at `large-multi` / plain-text paste. **210 samples are excluded, and all 210 come from the two formatting
+cells** (`formatBold` and `clearFormat`, 15 per cell × 7 shapes): those enter through a host control rather than a browser
+event handler, so they produce no P-1 figure, and a sample missing any of the seven stages is excluded and counted rather
+than turned into a zero. The P.4.3 table's equivalent column carried **−0.8, −0.4, −0.2 and −0.1 ms**, which is not a
+quantity that can exist: it was one stage's median subtracted from another stage's median, comparing different interactions.
+F02 removes that reading, and the corrected run shows the instrument agreeing with it: P-7 does contain the six stages it
+is defined to contain, on every sample that produced a complete set of them.
 
 **P-7 by operation, on the two largest shapes.** `n` is now the number of samples the window actually held, and it is
 **15 everywhere** — the P.4.3 run's `n = 50` rows were two operations measured in one window, and its `n = 25` rows did
@@ -115,7 +154,7 @@ not distinguish which outcome those samples ended in.
 | `large-multi` | backspace | 15 | applied ×15 | 9.6 | 15.6 | 15.6 | 3.5 | 4.1 |
 | `large-multi` | forward delete | 15 | applied ×15 | 9.9 | 13.4 | 13.4 | 3.7 | 4.2 |
 | `large-multi` | paragraph split | 15 | applied ×15 | 11.2 | 12.3 | 12.3 | 4.5 | 4.2 |
-| `large-multi` | paragraph merge | 15 | applied ×15 | 10.0 | 15.1 | 15.1 | 3.8 | 4.2 |
+| `large-multi` | paragraph merge | 15 | applied ×15, blocks 121 → 120 with the projected text unchanged at 20 148 characters | 35.0 | 49.5 | 49.5 | 13.9 | 14.2 |
 | `large-multi` | inline formatting (bold, unmarked run) | 15 | applied ×15 | 10.1 | 11.9 | 11.9 | 3.8 | 4.3 |
 | `large-multi` | clear formatting (marked run) | 15 | applied ×15 | 9.5 | 10.5 | 10.5 | 3.6 | 4.2 |
 | `large-multi` | plain-text paste (separating keystroke outside the window) | 15 | applied ×15 | 10.7 | 14.7 | 14.7 | 4.8 | 4.2 |
@@ -124,16 +163,33 @@ not distinguish which outcome those samples ended in.
 | `extended-multi` | backspace | 15 | applied ×15 | 34.8 | 37.4 | 37.4 | 12.3 | 15.4 |
 | `extended-multi` | forward delete | 15 | applied ×15 | 35.5 | 36.9 | 36.9 | 12.5 | 16.1 |
 | `extended-multi` | paragraph split | 15 | applied ×15 | 37.1 | 40.5 | 40.5 | 14.8 | 16.6 |
-| `extended-multi` | paragraph merge | 15 | applied ×15 | 36.1 | 37.6 | 37.6 | 13.5 | 15.8 |
+| `extended-multi` | paragraph merge | 15 | applied ×15, blocks 401 → 400 with the projected text unchanged at 100 960 characters | 125.7 | 140.3 | 140.3 | 46.4 | 56.2 |
 | `extended-multi` | inline formatting (bold, unmarked run) | 15 | applied ×15 | 34.1 | 35.3 | 35.3 | 13.2 | 15.4 |
 | `extended-multi` | clear formatting (marked run) | 15 | applied ×15 | 33.8 | 35.1 | 35.1 | 12.4 | 15.9 |
 | `extended-multi` | plain-text paste (separating keystroke outside the window) | 15 | applied ×15 | 34.3 | 35.7 | 35.7 | 13.0 | 15.6 |
 | `extended-multi` | navigation / selection / load / serialize | 0 | no transaction | not measured | not measured | not measured | — | — |
 
-**Every cell in the matrix reports `applied ×15`.** No figure in this baseline mixes applied work with a `no-change` or
-a refusal, and the uniformity is itself the evidence that the preconditions were valid: a formatting cell aimed at
-already-marked content, or a deletion cell at an empty paragraph, would have published `no-change ×15` or a mismatch
-rather than quietly reporting a cheaper number.
+**Every cell that dispatches a transaction reports `applied ×15`.** No figure in this baseline mixes applied work with a
+`no-change` or a refusal, and the uniformity is itself the evidence that the preconditions were valid: a formatting cell
+aimed at already-marked content, or a deletion cell at an empty paragraph, would have published `no-change ×15` or a
+mismatch rather than quietly reporting a cheaper number.
+
+**A status is not an outcome, and the read-back is what separates them.** The collector can report that a transaction
+applied without reporting which boundary it removed, which character it deleted, or whether the caret moved at all. So
+where the operation has an observable product, the cell reads that product back through the page's **existing** inspection
+interfaces — its projection for a block count and a character count, its P.2c selection inspector for the retained logical
+selection, its export envelope for a serialization — after the measurement and **outside** the timed span. A sample that
+ended in the expected status without doing the work the cell names is published as a mismatch, not as a figure.
+
+**Re-measuring the merge cells with that read-back moved their figures materially, and they are the cells to read with the
+closest attention.** On `extended-multi`, a paragraph merge is now **125.7 ms** median against an insertion's **34.6 ms**
+and a paragraph split's **37.1 ms** on the same document; on `large-multi` it is **35.0 ms** against **10.0 ms** and
+**11.2 ms**. The read-back supports the new figures — the projection's block count falls by exactly one and its projected
+character count is unchanged, so the keystroke really did remove a paragraph boundary and deleted nothing — and a second
+independent run of the same cells reproduced them (123.6 ms and 37.4 ms). The earlier merge figures, published without any
+read-back, sit at the same value as a character deletion; they cannot be claimed to have removed a boundary, and this
+milestone does not claim they did. **A merge is not the mirror image of a split in this layer**: joining two blocks costs
+roughly three times what separating them costs, and that asymmetry is TD-73's finding, not this corrective's.
 
 ## 4. What the corrected figures say
 
@@ -162,6 +218,19 @@ rather than quietly reporting a cheaper number.
    no timing failure occurred, and the absence of a timing failure establishes nothing about acceptability** (plan
    F08).
 
+**The product owner's performance objectives.** Recorded here because they are what the figures above are eventually
+read against; they are **planning objectives, not enforced document limits and not CI timing assertions**, and nothing
+in this milestone enforces, asserts or fails on them.
+
+| Objective | Stated as | Roughly, in characters | Where this baseline looks |
+|---|---|---|---|
+| **Primary target** | comfortable editing of **10–20 US Letter page equivalents** | **≈30 000–60 000** characters | Between `large-multi` (**20 148**) and `extended-multi` (**100 960**); no measured shape sits inside the band, so the band is interpolated rather than measured |
+| **Desirable capability** | usable editing **beyond 50 pages** | **≈150 000+** characters | Beyond every shape this run measured; `extended-multi` (**100 960** ≈ 34 pages) and `extended-long` (**100 002**) are the closest evidence, and both are already at **34.6 ms** / **20.9 ms** per keystroke |
+
+**What this means for reading the table:** the primary target falls between the two largest shapes, so the milestone's
+honest statement is that the band is *bracketed*, not measured. Closing that gap is a WE-M1.5 question and is the reason
+**TD-73 stays open** rather than being resolved by the figures above.
+
 ## 5. Non-transaction interactions: wall time only, with the overhead named
 
 Navigation, selection, document loading and serialization dispatch no canonical transaction, so **no stage measurement
@@ -170,20 +239,30 @@ and publish only the wall figure:
 
 | Shape | Interaction | Wall median / p95 / max (ms) | What the figure includes |
 |---|---|---|---|
-| `small-multi` | horizontal navigation | 1 / 2 / 2 | the Playwright key round trip; no host round trip (a key, not a control) |
-| `small-multi` | vertical navigation | 1 / 2 / 2 | as above |
-| `small-multi` | multi-block selection | 3 / 3 / 3 | the Shift-plus-navigation round trip |
-| `small-multi` | document loading | 31 / 45 / 45 | the control press **plus** the C# host round trip **plus** the document parse |
-| `small-multi` | canonical serialization | 32 / 48 / 48 | the control press **plus** the C# host round trip **plus** the serialization |
-| `extended-multi` | horizontal navigation | 5 / 7 / 7 | as above, on a 400-block document |
-| `extended-multi` | vertical navigation | 5 / 8 / 8 | as above |
-| `extended-multi` | multi-block selection | 8 / 11 / 11 | as above |
-| `extended-multi` | document loading | 61 / 77 / 77 | as above, on 100 960 characters |
-| `extended-multi` | canonical serialization | 47 / 49 / 49 | as above, on 100 960 characters |
+| `small-multi` | horizontal navigation | 5 / 9 / 9 | the Playwright key round trip; no host round trip (a key, not a control) |
+| `small-multi` | vertical navigation | 8 / 12 / 12 | as above |
+| `small-multi` | multi-block selection | 10 / 17 / 17 | the Shift-plus-navigation round trip |
+| `small-multi` | document loading | 45 / 57 / 57 | the control press **plus** the C# host round trip **plus** the document parse |
+| `small-multi` | canonical serialization | 47 / 50 / 50 | the control press **plus** the C# host round trip **plus** the serialization |
+| `extended-multi` | horizontal navigation | 14 / 22 / 22 | as above, on a 400-block document |
+| `extended-multi` | vertical navigation | 16 / 20 / 20 | as above |
+| `extended-multi` | multi-block selection | 27 / 33 / 33 | as above |
+| `extended-multi` | document loading | 156 / 184 / 184 | as above, on 100 960 characters |
+| `extended-multi` | canonical serialization | 61 / 65 / 65 | as above, on 100 960 characters |
 
 These are **not stages, not user-visible latency, and not comparable to the stage columns above**. The automation
 round trip is a constant of the harness, not of the editor; what these rows establish is the *absence* of a transaction
 and the *presence* of a measurable wall interval, with the overhead identified rather than left for a reader to infer.
+
+**Two vertical-navigation cells publish no figure at all**, and the reason is a product finding rather than a gap in the
+run. On `large-long` (one paragraph of 20 006 characters) and `extended-long` (one paragraph of 100 002 characters),
+`ArrowDown` moves neither the layer's retained logical selection nor Chromium's own caret: both stay at offset 0, and the
+read-back names the browser's caret beside the layer's so a reader can see this is not an artefact of reading only the
+layer. The same keystroke on the shorter single-paragraph shape (`medium-long`, 5 000 characters) moves the caret 0 →
+144, and on every multi-block shape it moves to the next block. **Those two cells are published as path mismatches with
+their figures withheld** — including the wall figure, which would otherwise be a duration around an interaction that did
+not happen. What the layer does with a down-arrow inside a single paragraph long enough to span many viewports is a
+navigation question this corrective does not answer, and it is recorded here rather than smoothed over.
 
 ## 6. Measurement semantics corrected (F02)
 
