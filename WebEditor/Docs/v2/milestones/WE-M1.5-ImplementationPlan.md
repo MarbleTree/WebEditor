@@ -1,0 +1,214 @@
+# WE-M1.5 — History, undo and redo: implementation plan
+
+**Status:** **proposed and not authorized.** This plan is delivered by WE-M1.5-CP0 so the review can see exactly what
+would be built and in what order. **No checkpoint below is authorized until the architectural review of
+`WE-M1.5-Architecture.md` and `WE-M1.5-HistoryContract.md` accepts them**, and this document authorizes nothing by being
+written.
+**Date:** 2026-12-26
+**Revision:** 1.0
+**Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
+Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
+(`milestones/WE-M1.4-P.4.3-Acceptance.md`).
+**Depends on:** `WE-M1.5-Architecture.md` (the chosen architecture: hybrid snapshot-anchored transaction history),
+`WE-M1.5-HistoryContract.md` (the rules H-00…H-59 and the allowance class), `WE-M1.5-VerificationPlan.md` (what each
+checkpoint must prove).
+
+## 0. What this plan is, and the exclusions it enforces
+
+WE-M1.5 is **one capability**: undo and redo over transaction records, for one session's document. It is decomposed so
+that the hard part — proving an undo restores the exact prior model, at a bounded cost — is finished and reviewed **before**
+any browser code touches it.
+
+**Exclusions that hold for every checkpoint below.** These are not deferrals to be quietly reversed inside a checkpoint;
+each is a boundary the review must re-authorize if it wants the work done.
+
+| Excluded | Where it belongs |
+|---|---|
+| Persistent history, on-disk journals, history across page reloads | A later milestone; not authorized by WE-M1.5 |
+| Collaborative or concurrent history, CRDT transforms, merge of divergent histories | WE-M2 and beyond |
+| DJSON schema change of any kind | Not required by this plan; the schema is not touched |
+| IME corrections, composition handling, TD-72 | **TD-72 remains open and untouched**; no checkpoint resumes it |
+| Performance optimization, incremental projection, document virtualization, TD-73 resolution | **TD-73 remains open**; its resolution is a separate directive that this plan must not obstruct (`WE-M1.5-Architecture.md` §8) |
+| Production editor integration, Blazor/renderer work | WE-M1.6 |
+| Paragraph alignment authoring | M2; it does not exist, so there is nothing to undo |
+| Long-paragraph vertical navigation (TD-74) | Not touched. **TD-74 is registered deferred debt; no checkpoint here resolves it** |
+
+## 1. Checkpoint sequence
+
+| Checkpoint | Scope | Layer | Gate |
+|---|---|---|---|
+| **WE-M1.5-A** | History layer foundation: record kinds, ownership, retention allowances, cursor semantics, undo/redo **served by checkpoint snapshots**, refusal vocabulary. | Engine (`src/history/`) | Requires review acceptance of the architecture and contract. |
+| **WE-M1.5-B** | Inverse record derivation, the **certification verdict**, payload bounding, chain bounding, checkpoint escalation. | Engine (`src/history/`, `src/transactions/`) | Requires A closed. |
+| **WE-M1.5-C** | Browser session integration: coalescing, gesture boundaries, selection restoration, redo invalidation, undo/redo atomicity in the session. | Browser layer (`browser/src/`) | Requires B closed. |
+| **WE-M1.5-D** | Playground affordance, bounded diagnostics, verification closure, performance record at the primary workload. | Playground + tooling | Requires C closed. |
+| **WE-M1.5-R1** | **Reserved, not allocated.** A corrective is opened only if review or verification finds a defect in A–D. | — | — |
+
+Each checkpoint is **implemented, verified and delivered for review separately**, following the WE-M1.4 and WE-M1.4-P
+convention: implementation authority comes from a directive, acceptance comes from review, and a completion record never
+claims acceptance for itself.
+
+## 2. WE-M1.5-A — history layer foundation
+
+### 2.1 Scope
+
+Replace the `DEFERRED` stub at `src/history/index.ts` with the owned history layer, **serving undo and redo from
+checkpoint snapshots only**. After A, undo is exact and unconditional; it is also memory-hungry, and that is expected and
+temporary. A deliberately does not contain inverse derivation, certification or escalation — those are B, so A's correctness
+proof is not entangled with B's cost work.
+
+### 2.2 Work items
+
+| # | Item |
+|---|---|
+| **A-1** | Record types: `HistoryEntry` (checkpoint kind), `HistoryEnvelope` (options), `HistoryResult` reusing the accepted `TransactionResult` status vocabulary, and the frozen selection record. All built to the accepted prove-before-read rule (AD-12). |
+| **A-2** | `createHistory(sessionRef, allowances)` / `disposeHistory()`: one history per session, ownership proved on every operation (**H-03**), disposal terminal and idempotent (**H-04**). |
+| **A-3** | The five allowances of `WE-M1.5-HistoryContract.md` §13, with defaults, ceilings and a resolver that walks an inventory the way the presentation allowances do. A development host may tighten; no host may loosen. |
+| **A-4** | `undo()` / `redo()` over the cursor model, checkpoint-served, returning the accepted result shape (**H-08**) and the full `history.*` refusal vocabulary (§2.2 of the contract). |
+| **A-5** | Retention and eviction: `maxHistoryEntries`, `maxHistoryCheckpoints`, `maxHistoryCheckpointNodes`, oldest-first eviction, **observable truncation** with `history.retired` (**H-42**, **H-43**, **H-43b**). |
+| **A-6** | History diagnostics: entry count, checkpoint count, retained checkpoint node total, truncation state — bounded, inspectable, and not a second history (**H-44**). |
+| **A-7** | Baseline and replacement behaviour: load establishes a baseline checkpoint; replacement retires and restarts (**H-51**, **H-52**). |
+
+### 2.3 Acceptance criteria for A
+
+| # | Criterion | How it is proved |
+|---|---|---|
+| **AC-A-1** | Undo and redo restore the **byte-identical** canonical serialization of the target state, always, for every command kind and for atomic multi-command transactions. | Deterministic engine cases comparing canonical bytes against the recorded target. |
+| **AC-A-2** | Every refusal leaves document, selection, cursor, entries and diagnostics **exactly** as before. | Atomicity cases per refusal code, with a before/after canonical comparison. |
+| **AC-A-3** | Retention budgets are enforced at defaults and at tightened values; eviction is oldest-first; truncation is observable and reports `history.retired`. | Retention cases driving real transactions past each budget, asserting counts and codes. |
+| **AC-A-4** | No history state is reachable from the engine; the engine holds no stack. | Module surface review plus a case proving two histories over one engine are independent (**H-56**). |
+| **AC-A-5** | No allowance may be loosened by a host; tightening is honoured. | Resolver cases per allowance. |
+| **AC-A-6** | Disposal releases all retained records; a disposed history retains nothing and refuses with `history.disposed`. | Lifecycle cases, including repeated disposal and post-disposal attempts. |
+| **AC-A-7** | The accepted transaction contracts are unchanged: `applyTransaction`'s shape, statuses, codes and mappings are byte-identical in behaviour. | The existing WE-M1.4 suites pass unmodified. |
+
+### 2.4 What A must not do
+
+No inverse derivation, no certification, no escalation, no browser code, no DOM reading, no Playground change, no
+schema change, no timing assertion, no persistent storage.
+
+## 3. WE-M1.5-B — inverse records, certification and escalation
+
+### 3.1 Scope
+
+Add the second entry kind and the rule that decides which kind an accepted transaction becomes. This is where the
+architecture's memory claim is either earned or falsified.
+
+### 3.2 Work items
+
+| # | Item |
+|---|---|
+| **B-1** | Inverse record derivation for each of the seven command kinds, including the authored-id retention `mergeBlocks` and `splitBlock` require (**H-C05**). |
+| **B-2** | The **certification verdict** published per transaction alongside the mapping (**H-11**…H-14): opaque-occurrence contact, identity re-creatability, prior mark and run state capture, byte-identity proof, payload bound, chain bound. |
+| **B-3** | Chain replay execution against an anchor checkpoint, bounded by `maxHistoryDerivedChain`, subject to the accepted transaction budgets and atomicity. |
+| **B-4** | Escalation: a negative verdict or an over-long chain produces a checkpoint entry instead. The escalation path **is** WE-M1.5-A's behaviour, so B adds no new restore mechanism. |
+| **B-5** | `maxHistoryInversePayload` bounding, and the **checkpoint-infeasible** truncation path (**H-43**, **H-43b**). |
+| **B-6** | A committed retention measurement tool for the primary workload (see `WE-M1.5-VerificationPlan.md` V-11), so the memory claims in `WE-M1.5-Architecture.md` §7 stop being session-local. |
+
+### 3.3 Acceptance criteria for B
+
+| # | Criterion | How it is proved |
+|---|---|---|
+| **AC-B-1** | For every entry kept as a transaction entry, the chain replay restores **byte-identical** canonical serialization of the target state. | Per-command-kind and per-combination cases comparing canonical bytes. |
+| **AC-B-2** | The certification verdict is **never optimistic**: for each §H-12 condition, a fixture exists that makes it fail, and the entry escalates. | One negative case per condition, asserting the entry kind. |
+| **AC-B-3** | Escalation is exercised, not theoretical: a run of mark-heavy and structural edits produces the predicted mix of entry kinds. | Sequence cases asserting entry-kind composition. |
+| **AC-B-4** | Retained memory at the primary workload (30 000–60 000 characters, sparse prose **and** the run/mark-heavy 6 003-node shape) is within the §13 budgets at defaults, and is reported by the committed tool. | `node tools/measure-m1-5-retention.mjs`-class tool proving served-asset digests before measuring, publishing a report outside `WebEditor/`. **No duration threshold is asserted.** |
+| **AC-B-5** | Chain depth is bounded: an undo never replays more than `maxHistoryDerivedChain` steps. | Depth cases at tightened allowance. |
+| **AC-B-6** | A checkpoint-infeasible condition truncates and reports; it never refuses the user's forward edit. | Budget cases at a document larger than the whole node budget. |
+| **AC-B-7** | A's correctness criteria still hold with B present, and the WE-M1.4 suites still pass unmodified. | Full engine suite. |
+
+### 3.4 What B must not do
+
+No browser code, no DOM reading, no coalescing policy (that is C's session decision), no schema change, no
+projection or transaction-architecture change, and **no attempt to reduce TD-73**.
+
+## 4. WE-M1.5-C — browser session integration
+
+### 4.1 Scope
+
+Make the session's gestures the history's entries: coalescing, boundaries, selection restoration, redo invalidation, and
+undo/redo atomicity as the user experiences it.
+
+### 4.2 Work items
+
+| # | Item | Contract rule |
+|---|---|---|
+| **C-1** | Session owns a history created at document-establishment, disposed with the session (**H-01**…H-05). | §1 |
+| **C-2** | Coalescing groups for continuous typing, with the open/close rules (**H-15**…H-20). | §4 |
+| **C-3** | Gesture boundaries: format, paste, split and merge each close a group and produce their own entry; navigation and selection change produce none (**H-21**…H-23). | §5 |
+| **C-4** | Selection capture at acceptance and restoration after undo/redo, validated against the restored model (**H-24**…H-29). | §6 |
+| **C-5** | Redo invalidation on a new accepted edit only (**H-30**…H-34). | §7 |
+| **C-6** | Refused and no-change transactions produce no entry and do not discard redo (**H-35**…H-39). | §8 |
+| **C-7** | Session-level atomicity: a failed undo leaves document, selection, projection and history untouched (**H-46**…H-50). | §10 |
+| **C-8** | Document load/replacement/disposal wiring (**H-51**…H-55) and per-session independence (**H-56**…H-59). | §11, §12 |
+| **C-9** | The history allowance inventory is exposed through the session's existing envelope so a host can tighten it, and the history's retention state is reported in diagnostics. | §9 |
+
+### 4.3 Acceptance criteria for C
+
+| # | Criterion | How it is proved |
+|---|---|---|
+| **AC-C-1** | One undo press after continuous typing returns the whole coalesced run in a single step; a backspace-then-type sequence needs two presses. | Browser-layer deterministic cases driving the session's own dispatch path. |
+| **AC-C-2** | Format, paste, split and merge are each their own undo unit, and typing before and after them is separate. | Per-gesture cases asserting entry-kind and entry-count sequences. |
+| **AC-C-3** | Undo restores the exact caret or selection the user had, including affinity and range-vs-caret shape; a non-validating selection refuses rather than relocating. | Selection cases per gesture, plus a forced `history.selectionInvalid` case. |
+| **AC-C-4** | A new edit discards redo; a refused keystroke, a navigation and a selection change do not. | Redo cases per trigger. |
+| **AC-C-5** | A failed undo leaves the projection byte-identical and the selection unchanged, and the user can still undo the other way. | Atomicity cases with projection and canonical comparison. |
+| **AC-C-6** | **No history state is read from the DOM.** The DOM is written to, never read from, by the history path. | A case in which the DOM is deliberately corrupted before an undo, asserting the restore is unaffected and the projection is rebuilt from the model. |
+| **AC-C-7** | Two sessions on one page have independent histories, budgets and disposals. | Dual-host cases. |
+| **AC-C-8** | Existing Playground and session behaviour is preserved: navigation, selection, clipboard, composition and refusal semantics are unchanged. | The accepted WE-M1.4-P suites pass unmodified. |
+
+### 4.4 What C must not do
+
+No Playground UI (that is D), no engine change beyond what B published, no IME handling change (**TD-72 untouched**),
+no projection optimization, no persistence.
+
+## 5. WE-M1.5-D — Playground affordance and closure
+
+### 5.1 Scope
+
+Expose undo and redo in the Playground, report history state honestly, close the verification plan, and record the
+performance and memory posture at the primary workload.
+
+### 5.2 Work items
+
+| # | Item |
+|---|---|
+| **D-1** | Undo/redo controls in the Playground, with the availability states the contract defines: available, at-beginning (`history.noUndo`), trimmed (`history.retired`), disposed. |
+| **D-2** | History state in the page's own diagnostics envelope: entry count, checkpoint count, retained node total, truncation state. |
+| **D-3** | The verification plan's browser cases: typing coalescing, gesture boundaries, selection restoration, redo invalidation, atomicity, two-session independence. |
+| **D-4** | A performance and retention record at the primary workload, produced by the committed tool, published **outside** `WebEditor/` (the `verification/WE-M1.5-*` convention, because `WebEditor/WebEditor.csproj` keeps default compile items enabled). |
+| **D-5** | Milestone completion record, roadmap and migration-log reconciliation. |
+
+### 5.3 Acceptance criteria for D
+
+| # | Criterion | How it is proved |
+|---|---|---|
+| **AC-D-1** | The affordance reports the four availability states distinctly and never claims success for a `no-change` or a refusal. | Playground cases reading the page's own published state. |
+| **AC-D-2** | History diagnostics are bounded by the reviewed allowances and cannot become a history themselves. | Retention cases on the diagnostics envelope. |
+| **AC-D-3** | The end-to-end user experience matches the contract: type a paragraph, undo it in one press, redo it, format a range, undo the format, split, undo the split. | Scripted browser sequences with canonical and selection assertions. |
+| **AC-D-4** | The retention and cost record is reproducible from the committed tool, which proves served-asset digests before measuring. **No timing threshold is asserted anywhere.** | Tool re-run; report committed outside `WebEditor/`. |
+| **AC-D-5** | The inherited Playground suite is not regressed by WE-M1.5. | Suite comparison against the accepted inherited baseline. |
+
+## 6. Acceptance criteria that apply to every checkpoint
+
+| # | Rule |
+|---|---|
+| **AC-∀-1** | A completion record states **implemented and CI verified**, never *accepted*. Acceptance is a separate review act recorded in `migration-log-v2.md` and an `*-Acceptance.md` record. |
+| **AC-∀-2** | No automated case asserts a duration threshold (plan **PF-4**), and no checkpoint may claim acceptability from the absence of a timing failure (**F08**). |
+| **AC-∀-3** | Verification-only evidence lives outside `WebEditor/` and is LF-pinned where it is byte-verified. |
+| **AC-∀-4** | Every new resource class is a reviewed allowance with a default and a ceiling; nothing is bounded by an unreviewed constant. |
+| **AC-∀-5** | The accepted WE-M1.4 engine suites and the accepted WE-M1.4-P suites pass **unmodified** at every checkpoint. A checkpoint that needs them changed is changing an accepted contract and must say so explicitly. |
+| **AC-∀-6** | No checkpoint reads the DOM as document state (**H-00**), and no checkpoint widens AD-P01 or AD-P07. |
+
+## 7. Sequencing risk, stated honestly
+
+| Risk | Where it bites | Mitigation in this plan |
+|---|---|---|
+| **The certification predicate is too conservative to be useful.** | B. If almost every entry escalates, WE-M1.5 degenerates into Approach A and the memory argument collapses. | **AC-B-3** requires escalation to be exercised *and* entry-kind composition to be reported; **AC-B-4** requires the memory figure at the primary workload. If the mix is bad, that is a finding for **WE-M1.5-R1**, not something to paper over. |
+| **The predicate is optimistic and undo restores a different document.** | B, and it is the worst failure mode in the milestone. | **AC-B-1** compares canonical bytes, not rendered text; **AC-B-2** requires a negative fixture per condition. |
+| **Coalescing changes what users see.** | C. | **AC-C-1** and **AC-C-8**: per-keystroke projection is unchanged, and the accepted suites pass unmodified. |
+| **History becomes an accidental memory leak.** | A and C. | **AC-A-3**, **AC-A-6**, **AC-C-9**, **AC-D-2**: budgets, disposal, and reported retained totals. |
+| **WE-M1.5 forecloses TD-73's fix.** | Architecture, not a checkpoint. | `WE-M1.5-Architecture.md` §8 states the obligations; **AC-∀-5** forbids a transaction- or projection-architecture change here, so the seam stays where the design expects it. |
+
+## 8. Governance
+
+**Nothing in this plan is authorized.** WE-M1.5-CP0 delivers it for review. The review's disposition decides whether
+WE-M1.5-A is authorized at all, and whether the §13 allowance set is accepted as proposed or amended. **WE-M1.6 and M2
+remain unauthorized. TD-72, TD-73 and TD-74 remain open, unchanged, and are not resolved by any checkpoint here.**

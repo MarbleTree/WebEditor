@@ -314,3 +314,38 @@ no figures because they did not do the thing they claim to measure.
 **Governance for the closure.** F02, F03 and the TD-73 disposition are **accepted by the reviewing architect**; **F01
 was not**, and this section is the response. **Formal architectural acceptance of WE-M1.4-P.4.3-R1 as a whole is still not
 claimed here.** Stop after delivery and await review.
+
+## 12. Formal architectural acceptance (2026-12-26)
+
+**This section supersedes §11's closing sentence.** §11 is retained as written — completion records are historical — and
+the reservation it states no longer stands as of 2026-12-26.
+
+**WE-M1.4-P.4.3-R1 and its final evidence closure are formally accepted and closed**, together with **WE-M1.4-P.4.3**, by
+`milestones/WE-M1.4-P.4.3-Acceptance.md` (revision 1.0) at acceptance head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`.
+**F01**, **F02** and **F03** are all closed: **F02** and **F03** and the **TD-73** disposition were accepted by the
+reviewing architect at the R1 round, and **F01**'s remaining evidence work — the whole scope of §11 — is accepted as
+delivered.
+
+**What acceptance adopts as the accepted shape of the measurement layer:** a transaction status is not an outcome, so
+every benchmark cell with an observable product reads that product back through the product's own published interfaces,
+always outside the measured interval; a shape that cannot exercise an operation publishes **NOT APPLICABLE** rather than a
+zero; a cell that did not exercise its path publishes a **path mismatch with its figures withheld**; gap accounting is
+**per-sample containment**, never subtraction of independently calculated medians; a stage a path never reached renders as
+**never measured**; and a disposed session cannot acquire new retained samples while its refusal semantics are unchanged.
+
+**Evidence re-verified at the acceptance head rather than restated:** `verification/WE-M1.4-P.4.3-R1/p43-stages-r1.json`
+**295 801** bytes `261df69bef7575efaf5b4a0d12987dd6d0b1edac9d6dde8055820ac7d4aea527` and `p43-stages-r1.md` **39 800**
+bytes `31be03f45d279c05ddc7a235d80c67dad53c3d8e83c331efea6fe76f84c9c78c` were re-hashed on disk and match; the engine is
+byte-identical at **389 325 bytes** `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69`.
+
+**What acceptance does not change:** **TD-73 remains 🟠 MEDIUM and open**, acknowledged as a valid architectural performance
+concern with its implementation resolution deferred until the WE-M1.5 history architecture has been established — **not
+closed, not re-scoped and not reduced**, and the merge-cost asymmetry §10.5 records belongs to it unchanged. **TD-72
+remains 🟠 MEDIUM, deferred and unchanged.** The vertical-navigation limitation §10.6 records is promoted from an open
+question to registered deferred debt **TD-74** in `WE-TECHNICAL-DEBT.md` §49, with **no resolution milestone allocated** and
+**no navigation behaviour changed** by this milestone, its closure, or the acceptance.
+
+**Governance.** **No further P.4.3 corrective or benchmark cycle is authorized or initiated** — no `WE-M1.4-P.4.3-R2`, no
+further R1 round, no new benchmark run. **WE-M1.5 is authorized at CP0 planning scope only**, and the architecture it
+proposes is what TD-73's deferral was waiting for; **proposing it is not resolving TD-73**. **WE-M1.6 and M2 remain
+unauthorized.** The acceptance changes no source, test, fixture or artifact and initiates no CI transcription cycle.

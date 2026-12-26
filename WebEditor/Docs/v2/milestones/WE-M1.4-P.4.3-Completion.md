@@ -242,3 +242,34 @@ No architectural contract was changed: document authority stays with the engine,
 selection stays logical with position mapping and browser restoration, projection stays a published view that the
 DOM never becomes a source of truth, and the Playground stays development-only with its isolation gate green.
 **WE-M1.5, WE-M1.6 and M2 remain unauthorized** and each requires its own directive.
+
+## 11. Formal architectural acceptance (2026-12-26)
+
+**This section supersedes the header's reservation sentence.** The header above records the disposition *at the delivered
+head* — implemented and Linux CI verified, acceptance reserved — and is retained as written because completion records are
+historical. As of 2026-12-26 the reservation no longer stands.
+
+**WE-M1.4-P.4.3 is formally accepted and closed** by `milestones/WE-M1.4-P.4.3-Acceptance.md` (revision 1.0), at acceptance
+head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, together with **WE-M1.4-P.4.3-R1** and that corrective's final evidence
+closure. The three corrective findings **F01**, **F02** and **F03** are closed; **F02** and **F03** and the **TD-73**
+disposition were already accepted by the reviewing architect at the R1 round, and **F01** was closed by the final evidence
+closure's per-operation outcome read-backs.
+
+**What acceptance adopts as the accepted shape:** the Playground Verification Plan §4 seven-stage measurement contract as
+implemented rather than specified; the measured baseline over seven shapes from 523 to 100 960 characters in both long-
+paragraph and multi-block forms, with the **corrected** R1 figures superseding this document's figures as the current
+record while this document is retained as the historical one; the never-measured distinction; the bounded instrument
+retention governed by the reviewed `maxPerformanceSamples` allowance; and the disclosure of the CI sequence including
+**run 173**'s failure rather than its smoothing over.
+
+**What acceptance does not change here:** **TD-73 remains 🟠 MEDIUM and open** with its implementation resolution deferred
+until the WE-M1.5 history architecture has been established — **not closed, not re-scoped and not reduced**; **TD-72
+remains 🟠 MEDIUM, deferred and unchanged**; the newly identified long-paragraph vertical navigation limitation is
+registered as deferred debt **TD-74** in `WE-TECHNICAL-DEBT.md` §49 and is **not** resolved by this milestone or by its
+acceptance. **No further P.4.3 corrective or benchmark cycle is authorized or initiated.**
+
+**Governance.** **WE-M1.5 is authorized at CP0 planning scope only** — the history architecture, contract, implementation
+plan, verification plan and `adr/ADR-013` are delivered as **proposed** documents and await their own architectural review.
+**WE-M1.6 and M2 remain unauthorized.** The engine is byte-identical at **389 325 bytes**
+`fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69`; the acceptance changes no source, test, fixture or
+artifact, and initiates no CI transcription cycle.
