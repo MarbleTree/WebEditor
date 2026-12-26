@@ -2287,7 +2287,9 @@ the §26 delivery's transcription commit. **One file was changed: `tools/measure
 is **byte-identical** at **389 325** bytes `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69`, and the shared
 browser layer (**238 148** bytes `9717b2e8…`) and Playground runtime (**55 406** bytes `02bdd807…`) are unchanged from §26's
 head, because the tool is not compiled, published or imported by any product artifact or test. **No editing engine, transaction
-architecture, projection architecture or history functionality was touched, and no test's assertions were changed.**
+architecture, projection architecture or history functionality was touched, and no test's assertions were changed. The browser layer and Playground runtime digests are the ones §26 records; the tool reports them in **bytes** (238 148 and 55 406) where §26
+recorded the same artifacts in **characters** (238 146 and 55 332), because both bundles carry non-ASCII label text — the SHA-256
+values are identical, which is the identity that matters.**
 
 **27.1 — A status is not an outcome, and the §26 check could not see the difference.** §26's path verification proved that
 the named command ran and ended in the status the cell names. The closure adds an **outcome read-back** to every cell whose
@@ -2364,7 +2366,7 @@ record of the run that produced them, and **the P.4.3 baseline and its tool rema
 **27.8 — Measures at the closure head.** No product source changed, so the §26 measures are the measures at this head and
 **were not re-run locally**: strict typecheck exit **0**, **116 files / 2 946 tests**, engine browser smoke **4**, live Blazor
 interop **9**, Chromium Playground **230 passed / 0 failed**, canonical fixtures **61** pinned files with **23** accept / **37**
-refuse, default-production isolation green with the four development-only routes HTTP **404**, and .NET **130 passed / 0 failed**.
+refuse, default-production isolation green with the five development-only routes HTTP **404**, and .NET **130 passed / 0 failed**.
 The Linux CI run of the closure commit re-executes all of them on both `ubuntu-24.04` lanes and is confirmed green; following this
 repository's convention a run is recorded one commit behind itself, and because the closure changes no product artifact **no
 further documentation-only CI transcription commit is initiated**.
