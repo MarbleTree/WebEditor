@@ -2,7 +2,7 @@
 
 **Directive:** WE-M1.5-A revision 1.0, received 2026-12-26 against baseline `390158691f22ae4197310f85dd4efe06a47f04d2`,
 authorization **approved for implementation**.
-**Disposition at this head:** **implemented and verified locally; submitted for architectural review.** Implementation
+**Disposition at this head:** **implemented and verified locally and on Linux CI; submitted for architectural review.** Implementation
 completion, architectural acceptance and verification closure remain distinct: this record claims the first and neither of
 the others.
 **Date:** 2026-12-26
@@ -151,6 +151,16 @@ wording changed from "accepted" to "pinned" because the identity it holds now tr
 WE-M1.5-A's acceptance is still pending review — what it proves is unchanged: isolation cannot have been bought by altering
 the engine artifact.
 
+**Linux CI.** The first delivery failed CI, and that is recorded rather than hidden: run **183** (`52057797504`) at head
+`18720f54e3f6110e7e1a7adfbbf849a36b544105` was **failure** at the `host` job's **Default-production isolation** step, for
+exactly the pinned-identity reason above. The follow-up commit re-pins the identity rather than bypassing the gate. **Linux
+CI is green at the delivered head `8dec6856a66d09d22ecf5cd61c1e9cfd5812b318` at run 184 (`52059622346`)** — engine job
+`160969401042` (`04:56:35Z`–`04:58:25Z`) and host job `160969969798` (`04:58:30Z`–`05:07:43Z`), both `ubuntu-24.04`, attempt
+1, with `Upload browser failure diagnostics` the only step that did not run and every other step in both lanes `success`,
+including the Playground browser integration suite and the isolation gate at the new artifact identity. Following this
+repository's convention, the run of the commit that records this is confirmed green out-of-band rather than transcribed
+into a further commit, and no documentation-only CI transcription cycle is initiated.
+
 ## 7. The measured cost at the primary workload
 
 `tools/measure-m1-5-snapshot-retention.mjs` is committed, hashes the bundle it imports before printing any figure, and
@@ -201,7 +211,7 @@ TD-74 remain open and unchanged.**
 
 ## 10. Governance
 
-**Implemented and verified locally; submitted for architectural review.** This record authorizes nothing and accepts
+**Implemented and verified locally and on Linux CI; submitted for architectural review.** This record authorizes nothing and accepts
 nothing. `adr/ADR-013` §Amendments carries the normative form of the decision; the four planning documents carry their
 amendments; `ROADMAP.md` and `migration-log-v2.md` are reconciled at their new revisions. **WE-M1.5-B is re-scoped as the
 hybrid path and is not authorized. WE-M1.5-C is now gated on A rather than on B. WE-M1.5-D is unchanged. WE-M1.5-R1
