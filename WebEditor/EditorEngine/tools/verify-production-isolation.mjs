@@ -2,8 +2,8 @@
 //
 // Publishes the Blazor host with WebEditorDevTooling left at its default (false) and proves two things about
 // that publication: the development-only assets are not published, and the development-only routes are not
-// served. The engine asset is checked byte for byte against the accepted WE-M1.4 identity, so the isolation
-// cannot have been achieved by altering the accepted artifact.
+// served. The engine asset is checked byte for byte against the pinned engine artifact identity, so the isolation
+// cannot have been achieved by altering the engine artifact the repository builds.
 //
 // Usage: npm run test:production-isolation
 //        npm run test:production-isolation -- --skip-publish   (reuse an existing publication)
@@ -27,12 +27,16 @@ const HOST_PORT = Number(process.env.PRODUCTION_ISOLATION_PORT ?? 5291);
 const HOST_URL = `http://localhost:${HOST_PORT}`;
 const HOST_WAIT_MS = Number(process.env.PRODUCTION_ISOLATION_WAIT_MS ?? 300_000);
 
-// The accepted WE-M1.4 engine artifact identity (WE-M1.4-P.1 directive section 6), re-recorded at the WE-M1.4-A4
-// engine revision: Amendment A4 changes the canonical validator and the protection predicate, so the bundle the
-// gate pins necessarily changes. The superseded identity was 389 556 bytes
+// The engine artifact identity this gate pins, re-recorded at the WE-M1.5-A engine revision: the bounded snapshot
+// history foundation adds `src/history/` to the published engine surface, so the bundle the gate pins necessarily
+// changes (389 325 -> 414 649 bytes). WE-M1.5-A's architectural acceptance is still pending review, so this is the
+// current engine revision rather than an accepted one; what the gate proves is unchanged - a default publication must
+// serve exactly the engine artifact the repository builds, byte for byte, and cannot have bought isolation by altering
+// it. The superseded identity was 389 325 bytes
+// `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69`, itself superseding 389 556 bytes
 // `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
-const ENGINE_BYTES = 389_325;
-const ENGINE_SHA256 = 'fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69';
+const ENGINE_BYTES = 414_649;
+const ENGINE_SHA256 = 'a4a2c9549163cda856885a7edfae1efb0057019710a24e7501b5254d6207e9eb';
 
 // Development-only assets that a default publication must not contain.
 const EXCLUDED_ASSETS = [
@@ -144,10 +148,10 @@ async function main() {
 
     const engine = await sizeAndDigest(join(outDir, 'wwwroot', 'js', 'engine', 'index.mjs'));
     if (!engine.exists) {
-        console.error('  FAIL the engine asset is not published; isolation removed the accepted artifact');
+        console.error('  FAIL the engine asset is not published; isolation removed the engine artifact');
         failures += 1;
     } else if (engine.bytes !== ENGINE_BYTES || engine.sha256 !== ENGINE_SHA256) {
-        console.error(`  FAIL the published engine asset is ${engine.bytes} bytes sha256 ${engine.sha256}, not the accepted ${ENGINE_BYTES} bytes sha256 ${ENGINE_SHA256}`);
+        console.error(`  FAIL the published engine asset is ${engine.bytes} bytes sha256 ${engine.sha256}, not the pinned ${ENGINE_BYTES} bytes sha256 ${ENGINE_SHA256}`);
         failures += 1;
     } else {
         console.log(`  ok   the engine asset is published unchanged: ${engine.bytes} bytes sha256 ${engine.sha256}`);
@@ -190,7 +194,7 @@ async function main() {
         }
 
         if (failures === 0) {
-            console.log('[production-isolation] the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the accepted engine asset');
+            console.log('[production-isolation] the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the pinned engine asset byte for byte');
             return 0;
         }
         console.error(`[production-isolation] ${failures} isolation check(s) failed`);

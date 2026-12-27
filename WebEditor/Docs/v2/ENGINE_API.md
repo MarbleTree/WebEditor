@@ -147,7 +147,11 @@ point, signature, allowance key, diagnostic code or public record shape changes*
 `history.entryOversized`, `history.anchorUnavailable`, `history.originStale`, `history.selectionInvalid`, `history.disposed`,
 `history.truncated` and the accepted `validation.snapshotUnowned`. Retention is bounded by three proposed allowances —
 `maxHistoryUndoGroups` **50 / 200**, `maxHistoryRetainedNodes` **32 768 / 131 072**, `maxHistoryRetainedPayloadBytes`
-**8 MiB / 32 MiB** — which retire the oldest entries and report truncation rather than refusing a valid forward edit. See
+**8 MiB / 32 MiB** — which retire the oldest entries and report truncation rather than refusing a valid forward edit.
+**The published engine artifact necessarily changes with the added surface: 414 649 bytes** `a4a2c9549163cda856885a7edfae1efb0057019710a24e7501b5254d6207e9eb`, **from** 389 325
+`fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` — a **+25 324 byte** published cost for the layer. `tools/verify-production-isolation.mjs` re-pins that identity, so
+the default-production isolation gate continues to prove the served engine asset is exactly what the repository builds
+while the Playground, the browser layer and the verification harness stay unpublished and unserved. See
 `adr/ADR-013-HistoryOwnershipUndoRedoAndRetention.md` and `WE-M1.5-A-Completion.md`.
 
 ---

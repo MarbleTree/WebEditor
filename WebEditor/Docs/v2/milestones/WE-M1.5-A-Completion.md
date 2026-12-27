@@ -141,6 +141,16 @@ change, because the layer record stays `DEFERRED`.
 **Baseline preservation.** The WE-M1.4 and WE-M1.4-P suites pass **unmodified**. The unit suite moved from 116 files /
 2 946 tests to 121 files / 3 030 tests, with no inherited assertion altered. `npm run typecheck` is clean.
 
+**The published engine artifact changed, and the gate that pins it was re-recorded rather than bypassed.** The history
+layer joins the published surface, so the bundle moves from **389 325 bytes** `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` to **414 649 bytes**
+`a4a2c9549163cda856885a7edfae1efb0057019710a24e7501b5254d6207e9eb` — a **+25 324 byte** published cost for the layer. `tools/verify-production-isolation.mjs` re-pins the new identity
+with the superseded values recorded in its comment, and the default-production isolation gate then passes end to end:
+the Playground, the browser layer and the verification harness are neither published nor served, the five development
+routes return HTTP **404**, and the served engine asset is byte-identical to what the repository builds. The gate's
+wording changed from "accepted" to "pinned" because the identity it holds now tracks the current engine revision while
+WE-M1.5-A's acceptance is still pending review — what it proves is unchanged: isolation cannot have been bought by altering
+the engine artifact.
+
 ## 7. The measured cost at the primary workload
 
 `tools/measure-m1-5-snapshot-retention.mjs` is committed, hashes the bundle it imports before printing any figure, and
