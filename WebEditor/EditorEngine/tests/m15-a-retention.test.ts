@@ -1,6 +1,7 @@
-// WE-M1.5-A (WP6 items 7-8): the bounded retention allowances, the eviction they cause, the accounting that
-// counts a shared snapshot once, and the way an entry too large to retain is reported instead of silently
-// dropped or used to veto the forward edit.
+// WE-M1.5-A-R1 (WP1 items 3-4): the allowances are enforced across the undo branch, the redo branch and any
+// retained pending group, and the charge counts every unique snapshot a retained group references - including
+// the snapshot the history currently holds, because the newest group's after boundary *is* that snapshot. A
+// document with no retained history reference is not charged.
 //
 // The allowances are deterministic resource limits on what a history retains, not measurements of the JavaScript
 // heap. Every figure asserted here is the accounting the history layer publishes for itself.
@@ -196,14 +197,19 @@ describe('the allowances bound the branch, and retirement is observable', () => 
         const second = step(history, first.after, 'p1', 'B');
 
         // The state the first edit published is the after boundary of one group and the before boundary of the
-        // next. It is held once.
+        // next. It is held once. The state the second edit published is the active snapshot, and the newest
+        // group references it, so WE-M1.5-A-R1 counts it too.
         const retention = history.retention();
-        expect(retention.uniqueSnapshots).toBe(2);
+        expect(retention.uniqueSnapshots).toBe(3);
         expect(retention.entries).toBe(2);
         expect(retention.undoGroups).toBe(2);
-        expect(retention.retainedNodes).toBe(first.after.structuralNodeCount() + origin.structuralNodeCount());
+        expect(retention.retainedNodes).toBe(
+            first.after.structuralNodeCount() + origin.structuralNodeCount() + second.after.structuralNodeCount(),
+        );
         expect(retention.retainedPayloadBytes).toBe(
-            Buffer.byteLength(canonicalOf(first.after), 'utf8') + Buffer.byteLength(canonicalOf(origin), 'utf8'),
+            Buffer.byteLength(canonicalOf(first.after), 'utf8')
+            + Buffer.byteLength(canonicalOf(origin), 'utf8')
+            + Buffer.byteLength(canonicalOf(second.after), 'utf8'),
         );
         expect(second.recorded.recorded).toBe(true);
     });
@@ -234,10 +240,13 @@ describe('the allowances bound the branch, and retirement is observable', () => 
         expect(retention.entries).toBe(5);
 
         // Undo reaches the state the group started from and redo the state it ended in. The four states in
-        // between are reachable by neither operation, so they are not retained: only the pre-group state is
-        // charged here, because the post-group state is the one the history already holds.
-        expect(retention.uniqueSnapshots).toBe(1);
-        expect(retention.retainedPayloadBytes).toBe(Buffer.byteLength(canonicalOf(origin), 'utf8'));
+        // between are reachable by neither operation, so they are not retained: the pre-group state and the
+        // post-group state are charged, the latter because it is the active snapshot and the group's after
+        // boundary refers to it.
+        expect(retention.uniqueSnapshots).toBe(2);
+        expect(retention.retainedPayloadBytes).toBe(
+            Buffer.byteLength(canonicalOf(origin), 'utf8') + Buffer.byteLength(canonicalOf(current), 'utf8'),
+        );
 
         const undone = history.undo(null);
         expect(undone.status).toBe(HISTORY_STATUS.restored);
@@ -250,7 +259,11 @@ describe('the allowances bound the branch, and retirement is observable', () => 
 
     test('the node allowance retires whole groups until the branch fits', () => {
         const origin = own();
-        const history = opened({ maxHistoryUndoGroups: null, maxHistoryRetainedNodes: origin.structuralNodeCount(), maxHistoryRetainedPayloadBytes: null });
+        // One state's node count is no longer a usable allowance: the newest group alone needs two states, since
+        // its after boundary is the active snapshot. Two states is the tightest allowance that can hold any
+        // group at all, which is what this test needs in order to observe retirement rather than refusal.
+        const allowance = 2 * origin.structuralNodeCount();
+        const history = opened({ maxHistoryUndoGroups: null, maxHistoryRetainedNodes: allowance, maxHistoryRetainedPayloadBytes: null });
 
         let current = origin;
         for (let index = 0; index < 3; index += 1) {
@@ -262,8 +275,8 @@ describe('the allowances bound the branch, and retirement is observable', () => 
         const retention = history.retention();
         expect(retention.undoGroups).toBe(1);
         expect(retention.retiredGroups).toBe(2);
-        expect(retention.uniqueSnapshots).toBe(1);
-        expect(retention.retainedNodes).toBeLessThanOrEqual(origin.structuralNodeCount());
+        expect(retention.uniqueSnapshots).toBe(2);
+        expect(retention.retainedNodes).toBeLessThanOrEqual(allowance);
 
         // The newest group survives retirement, so the most recent edit is still undoable.
         expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
@@ -271,15 +284,16 @@ describe('the allowances bound the branch, and retirement is observable', () => 
 
     test('retirement releases the snapshots the branch can no longer reach', () => {
         const origin = own();
-        const history = opened({ maxHistoryUndoGroups: null, maxHistoryRetainedNodes: origin.structuralNodeCount(), maxHistoryRetainedPayloadBytes: null });
+        const allowance = 2 * origin.structuralNodeCount();
+        const history = opened({ maxHistoryUndoGroups: null, maxHistoryRetainedNodes: allowance, maxHistoryRetainedPayloadBytes: null });
 
         let current = origin;
         for (let index = 0; index < 4; index += 1) {
             current = step(history, current, 'p1', 'x' + index).after;
         }
 
-        // Four edits produced four new states; only the one the branch still needs is retained.
-        expect(history.retention().uniqueSnapshots).toBe(1);
+        // Four edits produced four new states; only the pair the newest group still needs is retained.
+        expect(history.retention().uniqueSnapshots).toBe(2);
         expect(history.retention().retiredGroups).toBe(3);
     });
 

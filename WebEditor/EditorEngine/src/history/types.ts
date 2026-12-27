@@ -19,6 +19,11 @@ import { Snapshot } from '../snapshot/snapshot';
 export const HISTORY_STATUS = {
     /** The state was adopted and the current activation replaced. */
     restored: 'restored',
+    /**
+     * WE-M1.5-A-R1 (WP4): the restoration would have changed no canonical content, so no state was adopted and
+     * no success is reported. The group still moves between branches, so the branch structure stays truthful.
+     */
+    noChange: 'no-change',
     /** There was nothing to restore: the branch is empty and was never truncated. */
     noEntry: 'no-entry',
     /** A branch exists but its anchor was retired by retention, so the state is unreachable. */
@@ -28,6 +33,10 @@ export const HISTORY_STATUS = {
     invalid: LOOKUP_STATUS.invalid,
     mismatch: LOOKUP_STATUS.mismatch,
     disposed: 'disposed',
+    /** WE-M1.5-A-R1 (WP4): an open group was closed without mutating the document or recording an entry. */
+    closed: 'closed',
+    /** There was no open group to close. */
+    noGroup: 'no-group',
 };
 
 /**
@@ -52,6 +61,8 @@ export const HISTORY_CODE = {
     disposed: 'history.disposed',
     sessionMismatch: 'history.sessionMismatch',
     groupInvalid: 'history.groupInvalid',
+    /** WE-M1.5-A-R1 (WP2): the state could not be re-published as a fresh engine-owned snapshot. */
+    restoreFailed: 'history.restoreFailed',
 };
 
 /**
@@ -123,12 +134,19 @@ export interface HistoryGroupSummary {
 /**
  * The activation record a history publishes for the state it currently holds. Its identity is fresh for
  * every adoption, including a document load, so a caller holding an activation from before an undo can be
- * told its view is stale rather than being quietly served the new state. The activation names a snapshot
- * identity; it is not a snapshot, and it is not an identity the engine can be handed to reach content.
+ * told its view is stale rather than being quietly served the new state. The record is frozen by the layer
+ * (WE-M1.5-A-R1 WP2), so a caller cannot rewrite what the history believes it holds.
+ *
+ * WE-M1.5-A-R1 (WP2): two identities are named, and they are deliberately not the same thing.
+ *   * `snapshotId` is the identity of the engine snapshot the history has active. After a restoration this is
+ *     the fresh snapshot the engine re-published, never the historical state's own object.
+ *   * `stateId` is the identity of the historical state the activation stands for - the snapshot named by the
+ *     entry or the loaded document. It is what an entry's `beforeSnapshotId` or `afterSnapshotId` matches.
  */
 export interface HistoryActivation {
     readonly identity: string;
     readonly snapshotId: string;
+    readonly stateId: string;
     readonly sequence: number;
 }
 
@@ -144,6 +162,12 @@ export interface HistoryRetention {
     entries: number;
     /** Unique snapshots retained, counted once however many entries share them. */
     uniqueSnapshots: number;
+    /**
+     * WE-M1.5-A-R1 (WP1): how many retained snapshots could not be measured at all, because the engine's own
+     * canonical writer refused them. A failed measurement is never charged as zero cost, and any unmeasurable
+     * retained snapshot leaves the history over budget so the entry is reported rather than treated as free.
+     */
+    unmeasurableSnapshots: number;
     /** Sum of the structural node counts of those unique snapshots. */
     retainedNodes: number;
     /** Sum of the canonical payload byte counts of those unique snapshots. */
@@ -152,6 +176,12 @@ export interface HistoryRetention {
     retiredGroups: number;
     /** How many entries were never retainable at all. */
     oversizedEntries: number;
+    /**
+     * WE-M1.5-A-R1 (WP4): how many groups were removed because their before and after states are canonically
+     * equal, so undoing them could not have changed the document. This is not retirement by a limit and is
+     * reported separately from `retiredGroups`.
+     */
+    zeroNetGroupsRemoved: number;
     /** True when a limit has retired anything or an entry was refused retention. */
     truncated: boolean;
 }
@@ -185,6 +215,14 @@ export interface HistoryRecordResult {
     reason: string;
     /** The group the entry joined, or the kind of the new group it started. */
     groupKind: string;
+    /**
+     * WE-M1.5-A-R1 (WP3): how each supplied selection was admitted - `stored`, `absent` or `rejected`. An
+     * absent selection (the session held none) and a rejected one (the session supplied something that does not
+     * belong to the state it names) are different outcomes, and a rejected one is reported at record time rather
+     * than being stored and failing at undo time.
+     */
+    beforeSelectionStatus: string;
+    afterSelectionStatus: string;
     /** True when recording this entry retired older groups. */
     truncated: boolean;
     /** The published retention accounting after the record. */
@@ -228,9 +266,31 @@ export interface History {
     undo(options: HistoryGuardOptions | null): HistoryRestoreResult;
     redo(options: HistoryGuardOptions | null): HistoryRestoreResult;
     activate(snapshot: Snapshot, options: HistoryGuardOptions | null): HistoryRestoreResult;
+    /** WE-M1.5-A-R1 (WP4): the explicit group boundary. See `HistoryCloseResult` below. */
+    closeGroup(): HistoryCloseResult;
     retention(): HistoryRetention;
     groups(): HistoryGroupSummary[];
     dispose(): HistoryDisposeResult;
+}
+
+/**
+ * The result of `closeGroup` (WE-M1.5-A-R1, WP4). Closing a group ends the undo boundary the open group was
+ * forming: it never mutates the document, never records an entry and never touches the redo branch. A group
+ * whose before and after states are canonically equal is removed, because undoing it could not change the
+ * document; a group that represents a real edit is kept and simply stops accepting further transactions.
+ */
+export interface HistoryCloseResult {
+    status: string;
+    /** Whether an open group was closed. */
+    closed: boolean;
+    /** Whether the closed group was removed as zero-net. */
+    zeroNetGroupRemoved: boolean;
+    /** How many entries the closed group held. */
+    entries: number;
+    /** The published retention accounting after the close. */
+    retention: HistoryRetention;
+    truncated: boolean;
+    diagnostics: Finding[];
 }
 
 /** The record `recordTransaction` accepts: the selections the session held on each side of the transaction. */
@@ -270,4 +330,15 @@ export const SELECTION_RESOLUTION = {
     restored: 'restored',
     absent: 'absent',
     invalid: 'invalid',
+};
+
+/**
+ * The three ways a supplied selection can be admitted at record time (WE-M1.5-A-R1, WP3). `rejected` is
+ * distinct from `absent`: the session supplied something, but it does not belong to the state the entry names,
+ * so it is dropped and reported instead of being stored and poisoning the chain.
+ */
+export const SELECTION_ADMISSION = {
+    stored: 'stored',
+    absent: 'absent',
+    rejected: 'rejected',
 };

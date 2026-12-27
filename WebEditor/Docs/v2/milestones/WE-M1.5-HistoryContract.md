@@ -1,11 +1,13 @@
 # WE-M1.5 — History, undo and redo: contract
 
-**Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint.** §§0–16 are the contract
-WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which rules WE-M1.5-A
-satisfies as written, which it satisfies in a different form, and which it deliberately does not reach.
+**Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint; reconciled at 1.2 against
+the WE-M1.5-A-R1 correction.** §§0–16 are the contract WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is
+required to satisfy. §17 records which rules WE-M1.5-A satisfies as written, which it satisfies in a different form, and
+which it deliberately does not reach. §18 records what WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction
+adds to the contract itself.
 **Date:** 2026-12-26
-**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
-the disposition at §2.1 and §13)
+**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -330,3 +332,69 @@ tests at `tests/m15-a-*.test.ts`.
 
 This section reconciles; it does not accept. `adr/ADR-013` §Amendments carries the normative form of the same decision.
 **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 18. Reconciliation against WE-M1.5-A-R1
+
+WE-M1.5-A-R1 is a targeted correction checkpoint, not a redesign: §§0–16 stand, and §17's dispositions stand except where
+this section supersedes them. Two rules the CP0 proposal did not state are added to the contract, because the correction
+found that the architecture was sound and the *boundaries around it* were not enforced.
+
+### 18.1 New rules
+
+**H-60 (normative): supplied metadata is admitted or refused at the boundary, never stored unverified.** A transaction result
+handed to a history must be one the engine published — its status in the accepted vocabulary, its command count consistent
+with that status, its mapping satisfying the existing `isOwnedMapping` ownership API, its snapshot owned. A before or after
+selection must be resolvable **against the snapshot it is claimed to belong to**: the before selection against the result's
+before state, the after selection against the result's after state. An invalid selection is refused at that moment, is
+**never stored**, and is reported per side as `stored`, `absent` or `rejected` — absent and invalid are reported differently,
+because a caller that supplies nothing and a caller that supplies nonsense are different defects. A refusal never vetoes the
+forward edit (H-43b again), never poisons the chain, and never desynchronises the history from the edit that was accepted.
+
+**H-61 (normative): a group boundary is an operation, and a group that changed nothing net is not offered.** Closing a
+group mutates no document, records no entry and moves no branch. A group whose before and after states are **canonically
+equal** is removed at closure, because undoing it could not change the document; the removal is reported separately from
+limit-driven retirement. Symmetrically, an undo or redo whose target text already equals the active text reports **`no-
+change`** rather than claiming a restoration it did not perform, and publishes no snapshot, no activation and no selection.
+
+### 18.2 Retention (§9, §13) — the numbers stand, the scope is closed
+
+| Rule | Disposition at WE-M1.5-A-R1 |
+|---|---|
+| **H-41** (three dimensions) | Unchanged: groups, structural nodes, canonical payload; same defaults and ceilings as §17.4. |
+| **H-42** (oldest-first, observable eviction) | Satisfied more strictly. Enforcement runs after **every** operation and publishes the figures for the state that operation leaves behind; `truncated` is reported on the operations that hit a limit even when they succeeded. |
+| **H-43** (a state too large for the budget) | Satisfied, and a new sub-rule added: a retained snapshot whose canonical write is **refused** is counted in `unmeasurableSnapshots` and leaves the history over budget. A failed measurement is never zero cost. |
+| **H-44** (retention reported, not assumed) | Extended: `retention()` now also publishes `unmeasurableSnapshots` and `zeroNetGroupsRemoved`. |
+| **Charging scope** | **Amended.** A snapshot is charged once however many retained boundaries name it, **including the active snapshot** when a retained group names it. A document no retained history refers to is charged not at all — which is what keeps F04's "no artificial document size limit" true as an accounting rule rather than an intention. |
+
+### 18.3 Restoration (§5, §10) — §17.5's largest gap, partly closed
+
+§17.5 recorded that the `no-change` undo outcome in §2.2's last row was not implemented at A. **WE-M1.5-A-R1 closes it**:
+a restoration that would reproduce text the session already holds reports `no-change` with nothing published, and a zero-net
+group is removed rather than offered. The vocabulary therefore gains `no-change`, `closed` and `no-group` as statuses and
+`history.restoreFailed` as a code, alongside the §17.5 list.
+
+Restoration additionally now **re-owns** what it publishes:
+
+* every successful undo or redo publishes a **fresh engine-owned snapshot identity**; historical snapshots are never
+  mutated, and their identities and canonical text are exactly what they were before the restoration ran;
+* an activation record carries `snapshotId` (what the session holds) and `stateId` (the historical state reproduced), and
+  they are deliberately different — a stale snapshot-qualified address against a superseded identity is rejected, not served;
+* a stored selection is **re-qualified against the fresh snapshot by container coordinate** and proved against it before
+  publication. This is coordinate re-qualification, not a position mapping: no forward or inverse mapping is fabricated,
+  as §5 and ADR-013 both require;
+* activation records, group records, entries and stored selections are **frozen**, so a caller cannot reach into the chain
+  through a record it was handed.
+
+### 18.4 What §17 leaves in force
+
+The entry architecture (one entry kind, engine-owned snapshots reused not copied), the three allowances, the ownership
+model (an explicitly owned instance, no singleton), the boundary rules for format, paste, split and merge, the atomicity
+rules, the load/replace/export/dispose rules and the session-independence rules are unchanged. The hybrid remains a
+documented future alternative: no inverse record, certification verdict, replay chain or checkpoint escalation exists at
+WE-M1.5-A-R1, and none is added to the public surface.
+
+### 18.5 Governance of this amendment
+
+This section reconciles; it does not accept. `adr/ADR-013` Amendment 2 carries the normative form of the same decision, and
+`milestones/WE-M1.5-A-R1-Completion.md` records the delivered surface and its interpretation. **TD-72, TD-73 and TD-74
+remain open and unchanged.**

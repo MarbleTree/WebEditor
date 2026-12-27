@@ -1,11 +1,12 @@
 # WE-M1.5 — History, undo and redo: implementation plan
 
 **Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review, which authorized and delivered WE-M1.5-A and
-re-scoped WE-M1.5-B as the hybrid path.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as it now stands and
-what WE-M1.5-A actually did against it.
+re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
+and puts the hybrid path on a deferred track of its own.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as
+WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands.
 **Date:** 2026-12-26
-**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
-sequence at §1)
+**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -273,3 +274,48 @@ the review's decision to build A first makes that measurement A's evidence rathe
 
 This section reconciles the plan with the delivered checkpoint; it authorizes nothing. **TD-72, TD-73 and TD-74 remain
 open, unchanged, and are not resolved by any checkpoint here.**
+
+## 10. Reconciliation — the sequence as WE-M1.5-A-R1 sets it
+
+**Revision 1.2, 2026-12-27, on the WE-M1.5-A-R1 directive received against the WE-M1.5-A delivery with authorization
+authorized.** The directive is explicit that this is a targeted correction checkpoint, not a redesign, and it supplies the
+sequence below as the approved one. §§1–9 stand as written; where this section renumbers, it supersedes §9.1.
+
+### 10.1 The approved sequence
+
+| Checkpoint | Scope | Status |
+|---|---|---|
+| **WE-M1.5-CP0** | Architecture and planning. | **Complete.** |
+| **WE-M1.5-A** | History engine foundation. | **Delivered** — submitted for architectural review, not self-declared accepted. |
+| **WE-M1.5-A-R1** | Architectural correction: the retention invariant, snapshot activation and ownership, transaction and selection admission, grouping lifecycle. | **Authorized**, and delivered by this checkpoint; itself submitted for review without claiming acceptance. |
+| **WE-M1.5-B** | Browser session integration. | **Pending.** |
+| **WE-M1.5-C** | Keyboard and toolbar integration. | **Pending.** |
+| **WE-M1.5-D** | Final verification and performance. | **Pending.** |
+| **Hybrid history** | Inverse records, certification, replay chains, checkpoint escalation. | **Deferred** — a documented future alternative on its own track, not a mandatory dependency of B, C or D. |
+
+**The inverse-transaction checkpoint is not retained as a mandatory dependency.** §9.1 re-scoped *WE-M1.5-B* to mean the
+hybrid path; the approved sequence instead frees B, C and D for integration work and moves the hybrid machinery to a
+named deferred track. Where §§3–5 of this plan describe B/C/D scopes, read them against the table above: the *work* they
+describe still has to happen, but the browser integration that §4 planned as "C" is now **B**, its keyboard and toolbar
+affordance is now **C**, and the closure and performance work §5 planned as "D" keeps its letter.
+
+### 10.2 What WE-M1.5-A-R1 adds to the plan's acceptance criteria
+
+| Criterion | Where it comes from | What it requires |
+|---|---|---|
+| **AC-R1-1** | Directive WP1 | All three allowances enforced across undo, redo and any retained pending group, with the figures published for the state each operation leaves behind; a failed payload measurement is never zero cost; an otherwise valid forward edit is never refused for retention reasons; truncation and unavailable history are observable. |
+| **AC-R1-2** | Directive WP2 | Every successful undo and redo activates a **fresh engine-owned snapshot identity**; historical snapshots are preserved unmodified; historical selections are validated and re-bound to the newly activated snapshot; published activation records are immutable; recording, undo and redo all require a valid current activation guard. |
+| **AC-R1-3** | Directive WP3 | Mappings verified through the existing `isOwnedMapping` API; transaction status, command count, origin identity and result identity verified; before/after selections validated against their corresponding snapshots **at record time**; retained selection data defensively copied and frozen; absent distinguished from invalid; invalid metadata cannot poison the chain or desynchronise it from an accepted edit. |
+| **AC-R1-4** | Directive WP4 | Zero-net groups removed by canonical content equivalence; redo invalidation preserved when a real forward edit occurs; undo and redo never report success when content did not change; an explicit group-closing operation that mutates no document and records no entry; the bounded grouping policy preserved. |
+| **AC-R1-5** | Directive WP5 | The listed regression coverage, plus a rerun of the retention measurement at 30 000 and 60 000 characters in both shapes, committed under `verification/WE-M1.5-A-R1/`, with **no machine-dependent performance threshold in CI**. |
+
+### 10.3 What WE-M1.5-A-R1 did **not** do
+
+No browser session integration, no Undo/Redo toolbar or keyboard bindings, no inverse transactions, no hybrid history,
+no persistent history, no DJSON schema change, no deferred IME correction, no unrelated performance optimisation — and
+all previously accepted WE-M1.4 behaviour is preserved, with the WE-M1.4 and WE-M1.4-P suites passing unmodified.
+
+### 10.4 Governance of this reconciliation
+
+This section reconciles the plan with the approved checkpoint sequence; it authorizes nothing and accepts nothing.
+**TD-72, TD-73 and TD-74 remain open, unchanged, and are not resolved by any checkpoint here.**

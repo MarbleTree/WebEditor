@@ -1,9 +1,11 @@
-// WE-M1.5-A (WP6 items 9-12): two editor sessions holding separate histories, what a document load and a
-// disposal do to one, the compare-and-set that stops a caller acting on a state it no longer holds, and the
-// atomicity of a restoration that cannot be completed.
+// WE-M1.5-A (WP6 items 9-12), corrected by WE-M1.5-A-R1 (WP2/WP3): two editor sessions holding separate
+// histories, what a document load and a disposal do to one, the compare-and-set that stops a caller acting on a
+// state it no longer holds, and the atomicity of a restoration that cannot be completed.
 //
 // A history is an explicitly owned instance (AD-H02): there is no global stack and no engine singleton, so
-// nothing one session does can be observed through another.
+// nothing one session does can be observed through another. An activation now carries two identities: `snapshotId`
+// names the engine snapshot the history currently holds, and `stateId` names the historical state that snapshot
+// was re-published from.
 import { describe, test, expect } from 'vitest';
 
 import { loadDocument, createSnapshot, findById } from '../src/api';
@@ -16,6 +18,8 @@ import { DocumentSelection } from '../src/selection/types';
 import {
     HISTORY_STATUS,
     HISTORY_CODE,
+    SELECTION_ADMISSION,
+    SELECTION_RESOLUTION,
     History,
 } from '../src/history/types';
 
@@ -133,10 +137,14 @@ describe('two editor sessions keep separate histories', () => {
         left.undo(null);
 
         // The two sessions edited the same starting document. Each history follows its own session's document.
+        // The left history has undone, so it now holds a fresh snapshot re-published from the origin state: the
+        // historical identity survives as `stateId`, the active identity does not.
         const leftActivation = left.currentActivation();
         const rightActivation = right.currentActivation();
-        expect(leftActivation === null ? '' : leftActivation.snapshotId).toBe(origin.identity);
+        expect(leftActivation === null ? '' : leftActivation.stateId).toBe(origin.identity);
+        expect(leftActivation === null ? '' : leftActivation.snapshotId).not.toBe(origin.identity);
         expect(rightActivation === null ? '' : rightActivation.snapshotId).toBe(rightAfter.identity);
+        expect(rightActivation === null ? '' : rightActivation.stateId).toBe(rightAfter.identity);
         expect(rightAfter.identity).not.toBe(after.identity);
         expect(right.retention().undoGroups).toBe(1);
     });
@@ -334,8 +342,10 @@ describe('a caller acting on a state it no longer holds is refused', () => {
 
         expect(first === null ? '' : first.identity).not.toBe(second === null ? '' : second.identity);
         expect(second === null ? '' : second.identity).not.toBe(third === null ? '' : third.identity);
-        // The engine's own identity for the state is unchanged across all of this; only the history's claim moves.
-        expect(third === null ? '' : third.snapshotId).toBe(after.identity);
+        // WE-M1.5-A-R1 (WP2): a restoration re-publishes, so the active engine identity moves with every undo and
+        // redo. What stays fixed is the historical state identity the activation was re-published from.
+        expect(third === null ? '' : third.stateId).toBe(after.identity);
+        expect(third === null ? '' : third.snapshotId).not.toBe(after.identity);
         expect((first === null ? 0 : first.sequence) < (third === null ? 0 : third.sequence)).toBe(true);
     });
 
@@ -351,7 +361,7 @@ describe('a caller acting on a state it no longer holds is refused', () => {
 // --------------------------------------------------------------------------- 12. atomic restoration
 
 describe('a restoration that cannot be completed leaves nothing half-applied', () => {
-    test('a selection that cannot be placed in the restored state refuses the undo', () => {
+    test('a selection that cannot be placed in the state it belongs to is refused at admission', () => {
         const history = opened();
         const origin = snapshotOf(firstSource);
         history.activate(origin, null);
@@ -364,41 +374,88 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
         const after = transaction.snapshot;
 
         // The session supplied its caret from the wrong state. Addresses are snapshot-qualified, so this selection
-        // belongs to `after` and cannot be placed in `origin`. History does not guess a position for it.
-        const recorded = history.recordTransaction(transaction, { beforeSelection: caretIn(after, 'p1', 1), afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
+        // belongs to `after` and cannot be placed in `origin`, the state the before half of the entry names.
+        const recorded = history.recordTransaction(transaction, {
+            beforeSelection: caretIn(after, 'p1', 1),
+            afterSelection: null,
+            group: null,
+            elapsedMs: null,
+            expectedActivation: null,
+        });
+
+        // WE-M1.5-A-R1 (WP3): the invalid metadata is refused where it is supplied rather than carried into the
+        // chain to fail later, and it never vetoes the forward edit it accompanied.
         expect(recorded.recorded).toBe(true);
+        expect(recorded.beforeSelectionStatus).toBe(SELECTION_ADMISSION.rejected);
+        expect(recorded.afterSelectionStatus).toBe(SELECTION_ADMISSION.absent);
+        expect(recorded.diagnostics.length).toBe(1);
+        expect(recorded.diagnostics[0].code).toBe(HISTORY_CODE.selectionInvalid);
+        expect(recorded.diagnostics[0].severity).toBe('warning');
 
-        const retention = history.retention();
-        const activation = history.currentActivation();
+        // The chain is not poisoned: the undo still reaches the before state, it just carries no caret with it.
         const undone = history.undo(null);
-        expect(undone.status).toBe(HISTORY_STATUS.refused);
-        expect(undone.diagnostics.length).toBe(1);
-        expect(undone.diagnostics[0].code).toBe(HISTORY_CODE.selectionInvalid);
-        expect(undone.snapshot).toBe(null);
-
-        // Nothing moved: the branch, the accounting and the activation are exactly as they were.
-        expect(history.retention()).toEqual(retention);
-        expect(history.groups()[0].boundary).toBe('pending');
-        expect(history.retention().redoGroups).toBe(0);
-        const stillCurrent = history.currentActivation();
-        expect(stillCurrent === null ? '' : stillCurrent.identity).toBe(activation === null ? '' : activation.identity);
+        expect(undone.status).toBe(HISTORY_STATUS.restored);
+        expect(undone.selectionStatus).toBe(SELECTION_RESOLUTION.absent);
+        expect(undone.snapshot === null ? '' : canonicalOf(undone.snapshot)).toBe(canonicalOf(origin));
+        expect(history.groups()[0].boundary).toBe('redo');
+        expect(history.retention().redoGroups).toBe(1);
     });
 
-    test('the refusal is repeatable and the history stays consistent', () => {
+    test('an absent selection and an invalid selection are reported differently', () => {
+        const history = opened();
+        const origin = snapshotOf(firstSource);
+        const after = step(history, origin, 'p1', 'X');
+
+        // Nothing was supplied for either side: the entry carries no caret and nothing is reported.
+        expect(history.groups()[0].entries[0].beforeSnapshotId).toBe(origin.identity);
+        expect(history.groups()[0].entries[0].afterSnapshotId).toBe(after.identity);
+        const cleanUndo = history.undo(null);
+        expect(cleanUndo.status).toBe(HISTORY_STATUS.restored);
+        expect(cleanUndo.selectionStatus).toBe(SELECTION_RESOLUTION.absent);
+        expect(cleanUndo.diagnostics).toEqual([]);
+
+        const other = opened();
+        const origin2 = snapshotOf(firstSource);
+        other.activate(origin2, null);
+        const transaction = applyTransaction(origin2, [insertText(origin2, 'p1', 0, 'X')], null);
+        const supplied = other.recordTransaction(transaction, {
+            beforeSelection: { anchor: null, focus: null } as unknown as DocumentSelection,
+            afterSelection: null,
+            group: null,
+            elapsedMs: null,
+            expectedActivation: null,
+        });
+
+        // Something was supplied, and it is reported as rejected rather than as absent.
+        expect(supplied.beforeSelectionStatus).toBe(SELECTION_ADMISSION.rejected);
+        expect(supplied.afterSelectionStatus).toBe(SELECTION_ADMISSION.absent);
+        expect(supplied.diagnostics[0].code).toBe(HISTORY_CODE.selectionInvalid);
+    });
+
+    test('the history stays consistent after an admission rejection', () => {
         const history = opened();
         const origin = snapshotOf(firstSource);
         history.activate(origin, null);
 
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'X')], null);
-        const after = transaction.snapshot === null ? origin : transaction.snapshot;
-        history.recordTransaction(transaction, { beforeSelection: caretIn(after, 'p1', 1), afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
+        history.recordTransaction(transaction, {
+            beforeSelection: caretIn(transaction.snapshot === null ? origin : transaction.snapshot, 'p1', 1),
+            afterSelection: null,
+            group: null,
+            elapsedMs: null,
+            expectedActivation: null,
+        });
 
         const first = history.undo(null);
         const second = history.undo(null);
-        expect(first.status).toBe(second.status);
-        expect(second.diagnostics[0].code).toBe(HISTORY_CODE.selectionInvalid);
-        expect(history.retention().undoGroups).toBe(1);
-        expect(history.retention().redoGroups).toBe(0);
+        expect(first.status).toBe(HISTORY_STATUS.restored);
+        expect(second.status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.retention().undoGroups).toBe(0);
+        expect(history.retention().redoGroups).toBe(1);
+
+        const redone = history.redo(null);
+        expect(redone.status).toBe(HISTORY_STATUS.restored);
+        expect(redone.snapshot === null ? '' : canonicalOf(redone.snapshot)).toBe(canonicalOf(transaction.snapshot as Snapshot));
     });
 
     test('a redo that cannot place its selection refuses without moving either branch', () => {

@@ -17,22 +17,37 @@
 // nothing. Each group therefore holds references to two snapshots, and a snapshot shared by an adjacent pair of
 // groups is counted once (WP2, WP4).
 //
+// WE-M1.5-A-R1 (WP1) corrects what the accounting charges. Every snapshot referenced by retained history is counted
+// once, including the active snapshot when a retained group references it; only an active document no retained group
+// references is left out. A snapshot whose canonical payload cannot be measured is never charged as zero: it is
+// published as unmeasurable and leaves the history over budget.
+//
 // What restoration is. Restoration is a snapshot adoption, not a transaction: it cannot be refused by a
-// transaction budget, and it never executes an inverse. The adopted state is given a fresh activation identity,
-// so a caller still holding an activation from before the adoption is told its view is stale rather than being
-// quietly served the new state. A stored selection is validated against the snapshot it is being restored into
-// (WE-M1.3-R1's `getSelectionRange`), and a selection that fails validation refuses the whole restoration with
-// nothing changed - a caller never receives a document restored with a caret it cannot trust (AD-H06).
+// transaction budget, and it never executes an inverse. WE-M1.5-A-R1 (WP2, H-09) requires the adopted state to be
+// a fresh, fully validated, engine-owned snapshot produced by the same validation path every other model goes
+// through: the retained historical state is printed canonically, re-loaded and re-published, so the historical
+// state's identity and the active snapshot's identity are never the same object. The historical identity is still
+// what an entry names, and it is what the activation publishes as `stateId`; the fresh snapshot is what it publishes
+// as `snapshotId`. A stored selection is proved against the historical state it was recorded with and then re-qualified
+// with the fresh snapshot's own identity through the engine's `snapshotAddress` seam - a coordinate-space re-qualification
+// of the same structural path, never a position mapping (WP3: nothing here fabricates forward or inverse mappings).
+// A restoration that cannot be completed - a state that cannot be re-published, a selection that will not resolve -
+// leaves the branch, the active state and the activation exactly as they were (AD-H06).
 import { Finding, SEVERITY_ERROR, SEVERITY_WARNING } from '../validation/diagnostics';
+import { loadDocument, createSnapshot } from '../api';
 import { Snapshot, isOwnedSnapshot } from '../snapshot/snapshot';
+import { isOwnedMapping } from '../transactions/mapping';
+import { TRANSACTION_STATUS } from '../transactions/types';
 import { SnapshotAddress, isSnapshotAddress } from '../traversal/types';
+import { LOOKUP_STATUS } from '../identity/types';
 import { DocumentSelection, SELECTION_STATUS } from '../selection/types';
 import { getSelectionRange } from '../selection/selection';
 import {
-    HISTORY_STATUS, HISTORY_CODE, GROUPING_DECISION, GROUP_KIND, SELECTION_RESOLUTION,
+    HISTORY_STATUS, HISTORY_CODE, GROUPING_DECISION, GROUP_KIND, SELECTION_RESOLUTION, SELECTION_ADMISSION,
     HistoryEntryRecord, HistoryGroupSummary, HistoryActivation, HistoryRetention,
-    HistoryRestoreResult, HistoryRecordResult, HistoryDisposeResult,
+    HistoryRestoreResult, HistoryRecordResult, HistoryDisposeResult, HistoryCloseResult,
     HistoryRecordOptions, HistoryGuardOptions, History,
+    refusalFinding,
 } from './types';
 import { normalizeHistorySettings, HistoryLimits } from './limits';
 import { evaluateGrouping, normalizeGroupingPolicy, GroupingPolicy } from './grouping';
@@ -99,6 +114,12 @@ interface RetainedSnapshot {
     snapshot: Snapshot;
     nodes: number;
     payloadBytes: number;
+    /**
+     * True when the engine's canonical writer refused this snapshot, so its payload could not be measured. A
+     * failed measurement is never charged as zero cost (WE-M1.5-A-R1 WP1): the record is published as unmeasurable
+     * and keeps the history over budget until it is retired.
+     */
+    unmeasurable: boolean;
     refs: number;
 }
 
@@ -168,6 +189,7 @@ class OwnedHistory implements History {
 
     #retiredGroups = 0;
     #oversizedEntries = 0;
+    #zeroNetGroupsRemoved = 0;
     #truncated = false;
 
     constructor(limits: HistoryLimits, grouping: GroupingPolicy, maxDiagnostics: number) {
@@ -219,7 +241,8 @@ class OwnedHistory implements History {
             this.#clearBranches();
         }
 
-        this.#adopt(snapshot);
+        this.#adopt(snapshot, snapshot.identity);
+        this.#enforceBudgets(false, false);
         return this.#restoreResult(snapshot, null, SELECTION_RESOLUTION.absent, null);
     }
 
@@ -247,10 +270,10 @@ class OwnedHistory implements History {
             }
         }
 
-        if (captured.status !== 'applied') {
+        if (captured.status !== TRANSACTION_STATUS.applied) {
             // A refused or no-change transaction leaves both branches exactly as they were (WP3). This is an
             // expected outcome rather than a fault, so it carries no diagnostic.
-            return this.#recordOutcome(false, captured.status === 'no-change' ? 'no-change' : 'not-applied', '');
+            return this.#recordOutcome(false, captured.status === TRANSACTION_STATUS.noChange ? 'no-change' : 'not-applied', '');
         }
 
         if (captured.snapshot === null) {
@@ -290,7 +313,15 @@ class OwnedHistory implements History {
         const snapshot = record.snapshot;
         const mapping = record.mapping;
         const commandsApplied = record.commandsApplied;
-        if (typeof status !== 'string' || !Number.isSafeInteger(commandsApplied)) {
+        if (typeof status !== 'string' || !Number.isSafeInteger(commandsApplied) || (commandsApplied as number) < 0) {
+            return null;
+        }
+
+        // WE-M1.5-A-R1 (WP3): the status has to be one the transaction contract publishes. A status string the
+        // engine never names is a fabricated result rather than an outcome this layer simply does not recognise.
+        if (status !== TRANSACTION_STATUS.applied && status !== TRANSACTION_STATUS.noChange
+            && status !== TRANSACTION_STATUS.refused && status !== TRANSACTION_STATUS.invalid
+            && status !== TRANSACTION_STATUS.mismatch) {
             return null;
         }
 
@@ -298,21 +329,32 @@ class OwnedHistory implements History {
             return null;
         }
 
-        if (status !== 'applied') {
-            // A transaction that changed nothing, or that was refused, publishes no snapshot and no mapping. Its
+        if (status !== TRANSACTION_STATUS.applied) {
+            // A transaction that changed nothing, or that was refused, publishes no new snapshot. Its
             // outcome is still worth naming to the caller, so it is captured with empty state identities rather
             // than being rejected as a malformed result.
             return { status, snapshot: null, originSnapshotId: '', resultSnapshotId: '', commandsApplied: commandsApplied as number };
         }
 
-        if (!isOwnedSnapshot(snapshot) || mapping === null || typeof mapping !== 'object') {
+        // WE-M1.5-A-R1 (WP3): an applied result must carry a mapping the mapping layer actually published. A
+        // hand-built record with the right field names is refused here, so history can never be made to describe
+        // a pair of states the engine never established a transaction between.
+        if (!isOwnedSnapshot(snapshot) || !isOwnedMapping(mapping)) {
             return null;
         }
 
         const mappingRecord = mapping as Record<string, unknown>;
         const originSnapshotId = mappingRecord.originSnapshotId;
         const resultSnapshotId = mappingRecord.resultSnapshotId;
-        if (typeof originSnapshotId !== 'string' || typeof resultSnapshotId !== 'string') {
+        const mappingIdentity = mappingRecord.identity;
+        if (typeof originSnapshotId !== 'string' || typeof resultSnapshotId !== 'string'
+            || typeof mappingIdentity !== 'string' || mappingIdentity === '') {
+            return null;
+        }
+
+        // `applied` with no command executed is not a shape the accepted transaction contract produces: a list
+        // that executed nothing is reported as `no-change`, so a zero count under `applied` is a fabricated count.
+        if ((commandsApplied as number) < 1) {
             return null;
         }
 
@@ -371,15 +413,20 @@ class OwnedHistory implements History {
 
             this.#redoGroups = [];
         }
-        const beforeSelection = this.#captureSelection(options === null ? null : options.beforeSelection, dropped);
-        const afterSelection = this.#captureSelection(options === null ? null : options.afterSelection, dropped);
+
+        // WE-M1.5-A-R1 (WP3): each supplied selection is proved against the snapshot its side of the transaction
+        // belongs to - the origin for the before selection, the published result for the after one - before it is
+        // stored. A selection qualified with any other snapshot, or one that does not resolve, is dropped and
+        // reported now rather than stored and failing at undo time, where it would poison the chain.
+        const beforeSelection = this.#captureSelection(options === null ? null : options.beforeSelection, origin, dropped);
+        const afterSelection = this.#captureSelection(options === null ? null : options.afterSelection, after, dropped);
         const entry: HistoryEntry = {
             beforeSnapshotId: captured.originSnapshotId,
             afterSnapshotId: after.identity,
-            beforeSelection,
-            afterSelection,
+            beforeSelection: beforeSelection.selection,
+            afterSelection: afterSelection.selection,
             commandsApplied: captured.commandsApplied,
-            transactionStatus: 'applied',
+            transactionStatus: TRANSACTION_STATUS.applied,
         };
 
         const openGroup = this.#openGroup;
@@ -409,12 +456,14 @@ class OwnedHistory implements History {
 
         this.#acquire(after);
 
-        if (this.#retireToFit()) {
-            this.#adopt(after);
+        if (this.#enforceBudgets(true, false)) {
+            this.#adopt(after, after.identity);
             return {
                 recorded: true,
                 reason: '',
                 groupKind: group.kind,
+                beforeSelectionStatus: beforeSelection.admission,
+                afterSelectionStatus: afterSelection.admission,
                 truncated: this.#truncated,
                 retention: this.retention(),
                 diagnostics: this.#bound(dropped),
@@ -426,11 +475,13 @@ class OwnedHistory implements History {
         this.#oversizedEntries += 1;
         this.#truncated = true;
         this.#sever();
-        this.#adopt(after);
+        this.#adopt(after, after.identity);
         return {
             recorded: false,
             reason: HISTORY_CODE.entryOversized,
             groupKind: group.kind,
+            beforeSelectionStatus: beforeSelection.admission,
+            afterSelectionStatus: afterSelection.admission,
             truncated: true,
             retention: this.retention(),
             diagnostics: this.#bound(dropped.concat([{
@@ -479,19 +530,41 @@ class OwnedHistory implements History {
 
         const selection = group.entries[0].beforeSelection;
         const resolution = this.#validateSelection(target.snapshot, selection);
-        if (resolution === 'invalid') {
+        if (resolution === SELECTION_RESOLUTION.invalid) {
             return this.#refuse(HISTORY_STATUS.refused, HISTORY_CODE.selectionInvalid, 'the selection stored in this undo group does not resolve against the state it would restore, so the document would come back with a caret that cannot be placed; the restoration is refused rather than half-applied.');
+        }
+
+        // WE-M1.5-A-R1 (WP2, H-09): the historical state is re-published as a fresh engine-owned snapshot through
+        // the engine's own load-and-validate path, and the stored selection is re-qualified with that snapshot. A
+        // failure of either leaves the branch, the active state and the activation exactly as they were.
+        const prepared = this.#prepareRestoration(target.snapshot, selection);
+        if (!prepared.ok) {
+            return this.#refuse(HISTORY_STATUS.refused, prepared.code, prepared.message);
         }
 
         this.#undoGroups.pop();
         this.#redoGroups.push(group);
         this.#openGroup = null;
-        while (this.#redoGroups.length > this.#limits.maxHistoryUndoGroups) {
-            this.#retireOldestRedoGroup();
+        this.#enforceBudgets(false, true);
+
+        if (prepared.unchanged) {
+            // WE-M1.5-A-R1 (WP4): this group's before state is canonically the state already held, so undoing it
+            // would change no content. The branch still moves, so the branch structure stays truthful, but no
+            // restoration is reported and no state is adopted.
+            return {
+                status: HISTORY_STATUS.noChange,
+                activation: null,
+                snapshot: null,
+                selection: null,
+                selectionStatus: SELECTION_RESOLUTION.absent,
+                group: this.#summarize(group, 'redo'),
+                diagnostics: [],
+                truncated: this.#truncated,
+            };
         }
 
-        this.#adopt(target.snapshot);
-        return this.#restoreResult(target.snapshot, selection, resolution, this.#summarize(group, 'redo'));
+        this.#adopt(prepared.fresh as Snapshot, group.boundaryBeforeId);
+        return this.#restoreResult(prepared.fresh as Snapshot, prepared.selection, prepared.resolution, this.#summarize(group, 'redo'));
     }
 
     /** Redo the newest redo group, with the same atomicity and the same validation against the restored target. */
@@ -525,28 +598,116 @@ class OwnedHistory implements History {
 
         const selection = group.entries[group.entries.length - 1].afterSelection;
         const resolution = this.#validateSelection(target.snapshot, selection);
-        if (resolution === 'invalid') {
+        if (resolution === SELECTION_RESOLUTION.invalid) {
             return this.#refuse(HISTORY_STATUS.refused, HISTORY_CODE.selectionInvalid, 'the selection stored in this redo group does not resolve against the state it would return to, so the restoration is refused rather than half-applied.');
+        }
+
+        const prepared = this.#prepareRestoration(target.snapshot, selection);
+        if (!prepared.ok) {
+            return this.#refuse(HISTORY_STATUS.refused, prepared.code, prepared.message);
         }
 
         this.#redoGroups.pop();
         this.#undoGroups.push(group);
         this.#openGroup = null;
-        while (this.#undoGroups.length > this.#limits.maxHistoryUndoGroups) {
-            this.#retireOldestUndoGroup();
+        this.#enforceBudgets(true, false);
+
+        if (prepared.unchanged) {
+            return {
+                status: HISTORY_STATUS.noChange,
+                activation: null,
+                snapshot: null,
+                selection: null,
+                selectionStatus: SELECTION_RESOLUTION.absent,
+                group: this.#summarize(group, 'undo'),
+                diagnostics: [],
+                truncated: this.#truncated,
+            };
         }
 
-        this.#adopt(target.snapshot);
-        return this.#restoreResult(target.snapshot, selection, resolution, this.#summarize(group, 'undo'));
+        this.#adopt(prepared.fresh as Snapshot, group.boundaryAfterId);
+        return this.#restoreResult(prepared.fresh as Snapshot, prepared.selection, prepared.resolution, this.#summarize(group, 'undo'));
+    }
+
+    // --------------------------------------------------------------------------- group boundaries
+
+    /**
+     * Close the open group (WE-M1.5-A-R1, WP4). This is the explicit boundary mechanism the browser integration
+     * (WE-M1.5-C) calls when it wants the next accepted transaction to start a new undo group. Closing does not
+     * mutate the document, does not record an entry, and does not touch the redo branch, so a real forward edit
+     * that was already recorded still invalidates redo.
+     *
+     * A group whose before and after states are canonically equal is removed rather than kept: undoing it could
+     * not change the document, so retaining it would spend the budgets on a state the user cannot be returned to
+     * in any meaningful sense. Equivalence is decided by the engine's own canonical writer, never by a stored
+     * length or a revision number.
+     */
+    closeGroup(): HistoryCloseResult {
+        if (this.#disposed) {
+            return {
+                status: HISTORY_STATUS.disposed,
+                closed: false,
+                zeroNetGroupRemoved: false,
+                entries: 0,
+                retention: this.retention(),
+                truncated: this.#truncated,
+                diagnostics: [refusalFinding(HISTORY_CODE.disposed, 'this history has been disposed, so there is no open group to close.')],
+            };
+        }
+
+        const group = this.#openGroup;
+        if (group === null) {
+            return {
+                status: HISTORY_STATUS.noGroup,
+                closed: false,
+                zeroNetGroupRemoved: false,
+                entries: 0,
+                retention: this.retention(),
+                truncated: this.#truncated,
+                diagnostics: [],
+            };
+        }
+
+        this.#openGroup = null;
+
+        let zeroNetGroupRemoved = false;
+        const before = this.#retained.get(group.boundaryBeforeId);
+        const after = this.#retained.get(group.boundaryAfterId);
+        if (before !== undefined && after !== undefined) {
+            const beforeText = before.snapshot.canonicalText();
+            const afterText = after.snapshot.canonicalText();
+            if (beforeText.ok && afterText.ok && beforeText.text === afterText.text) {
+                const index = this.#undoGroups.indexOf(group);
+                if (index !== -1) {
+                    this.#undoGroups.splice(index, 1);
+                    this.#release(group.boundaryBeforeId);
+                    this.#release(group.boundaryAfterId);
+                    this.#zeroNetGroupsRemoved += 1;
+                    zeroNetGroupRemoved = true;
+                }
+            }
+        }
+
+        this.#enforceBudgets(false, false);
+        return {
+            status: HISTORY_STATUS.closed,
+            closed: true,
+            zeroNetGroupRemoved,
+            entries: group.entries.length,
+            retention: this.retention(),
+            truncated: this.#truncated,
+            diagnostics: [],
+        };
     }
 
     // --------------------------------------------------------------------------- retention
 
     /**
-     * The published accounting. The budgets bound what a history retains *in addition to* the document the
-     * session already holds, so the currently active snapshot is not charged: charging it would make the largest
-     * document a history can describe depend on its own size, which would be an artificial document limit
-     * (WP4). The moment a snapshot stops being active it is charged like any other retained state.
+     * The published accounting. WE-M1.5-A-R1 (WP1) counts every snapshot referenced by retained history exactly
+     * once, including the active snapshot when a retained group references it: the active state is the after
+     * boundary of the newest group, so leaving it out under-charged the budgets by a whole document. A document that
+     * is merely active, with no retained group referencing it, is still not charged - that would make the largest
+     * document a history can describe depend on its own size, which would be an artificial document limit (WP4).
      */
     retention(): HistoryRetention {
         const measured = this.#measure();
@@ -565,10 +726,12 @@ class OwnedHistory implements History {
             pendingGroup: this.#openGroup !== null,
             entries,
             uniqueSnapshots: measured.uniqueSnapshots,
+            unmeasurableSnapshots: measured.unmeasurable,
             retainedNodes: measured.nodes,
             retainedPayloadBytes: measured.payloadBytes,
             retiredGroups: this.#retiredGroups,
             oversizedEntries: this.#oversizedEntries,
+            zeroNetGroupsRemoved: this.#zeroNetGroupsRemoved,
             truncated: this.#truncated,
         };
     }
@@ -628,20 +791,29 @@ class OwnedHistory implements History {
      * Mint a fresh activation for the state now held. The engine's snapshot identity is immutable and is never
      * rewritten: what is fresh is the history's own claim about which state it holds, which is what a caller
      * compares against. A stale claim is refused rather than quietly served.
+     *
+     * WE-M1.5-A-R1 (WP2): the record is frozen, so a caller cannot rewrite what this history believes it holds,
+     * and it names two identities - the active engine snapshot and the historical state it stands for. After a
+     * restoration those are different objects by construction.
      */
-    #adopt(snapshot: Snapshot): void {
+    #adopt(snapshot: Snapshot, stateId: string): void {
         this.#sequence += 1;
         this.#active = {
             snapshot,
-            activation: {
+            activation: Object.freeze({
                 identity: 'activation:' + this.#identity + ':' + this.#sequence.toString(36),
                 snapshotId: snapshot.identity,
+                stateId,
                 sequence: this.#sequence,
-            },
+            }) as HistoryActivation,
         };
     }
 
-    /** Take a reference to a snapshot, measuring its cost the first time it is retained. */
+    /**
+     * Take a reference to a snapshot, measuring its cost the first time it is retained. WE-M1.5-A-R1 (WP1): a
+     * snapshot the engine's canonical writer refuses is recorded as unmeasurable rather than as a zero-cost
+     * state, because treating a failed measurement as free would let an unbounded document into the budgets.
+     */
     #acquire(snapshot: Snapshot): void {
         const id = snapshot.identity;
         const existing = this.#retained.get(id);
@@ -654,7 +826,8 @@ class OwnedHistory implements History {
         this.#retained.set(id, {
             snapshot,
             nodes: snapshot.structuralNodeCount(),
-            payloadBytes: utf8ByteLength(canonical.ok ? canonical.text : ''),
+            payloadBytes: canonical.ok ? utf8ByteLength(canonical.text) : 0,
+            unmeasurable: !canonical.ok,
             refs: 1,
         });
     }
@@ -672,46 +845,75 @@ class OwnedHistory implements History {
         }
     }
 
-    #measure(): { uniqueSnapshots: number; nodes: number; payloadBytes: number } {
-        const activeId = this.#active === null ? '' : this.#active.snapshot.identity;
+    /**
+     * Sum what this history retains. Every entry in `#retained` is referenced by a retained group, so every one of
+     * them is charged - including the active snapshot when a group references it (WE-M1.5-A-R1 WP1). A snapshot
+     * that is active but referenced by no group is not in this map at all, which is how an active-only document
+     * stays uncharged without a special case.
+     */
+    #measure(): { uniqueSnapshots: number; nodes: number; payloadBytes: number; unmeasurable: number } {
         let uniqueSnapshots = 0;
         let nodes = 0;
         let payloadBytes = 0;
+        let unmeasurable = 0;
         for (const entry of this.#retained.values()) {
-            if (entry.snapshot.identity === activeId) {
-                continue;
-            }
-
             uniqueSnapshots += 1;
             nodes += entry.nodes;
             payloadBytes += entry.payloadBytes;
+            if (entry.unmeasurable) {
+                unmeasurable += 1;
+            }
         }
 
-        return { uniqueSnapshots, nodes, payloadBytes };
+        return { uniqueSnapshots, nodes, payloadBytes, unmeasurable };
     }
 
-    /** True when the retained state is inside both resource budgets. */
+    /**
+     * True when the retained state is inside both resource budgets. An unmeasurable retained snapshot is always
+     * over budget: the layer cannot prove it fits, so it says so instead of pretending it is free.
+     */
     #fits(): boolean {
         const measured = this.#measure();
-        return measured.nodes <= this.#limits.maxHistoryRetainedNodes
+        return measured.unmeasurable === 0
+            && measured.nodes <= this.#limits.maxHistoryRetainedNodes
             && measured.payloadBytes <= this.#limits.maxHistoryRetainedPayloadBytes;
     }
 
     /**
-     * Make the branch fit. The group-count budget is applied first, then the node and payload budgets, each time
-     * retiring the oldest undo group - the states furthest from what the user is working on. The newest group is
-     * never retired by this loop: if it alone cannot fit, the entry is unretainable instead.
+     * Make the retained state fit every allowance. WE-M1.5-A-R1 (WP1) applies the budgets across undo, redo and
+     * any retained pending group, and is called after every operation so the published accounting always describes
+     * a state that fits rather than one that merely fitted before the last branch move.
+     *
+     * The group-count allowance is applied to both branches first, then the node and payload allowances, each time
+     * retiring the oldest group - the states furthest from what the user is working on. A group can be protected
+     * from being the one that gets retired: the newest undo group while recording, so an entry too large to retain
+     * is reported as unretainable instead of silently erasing the branch, and the group a restoration has just moved
+     * so the operation the caller asked for is not undone by the budget that was meant to bound it.
      */
-    #retireToFit(): boolean {
+    #enforceBudgets(protectUndoNewest: boolean, protectRedoNewest: boolean): boolean {
         while (this.#undoGroups.length > this.#limits.maxHistoryUndoGroups) {
             this.#retireOldestUndoGroup();
         }
 
-        while (this.#undoGroups.length > 1 && !this.#fits()) {
-            this.#retireOldestUndoGroup();
+        while (this.#redoGroups.length > this.#limits.maxHistoryUndoGroups) {
+            this.#retireOldestRedoGroup();
         }
 
-        return this.#fits();
+        while (!this.#fits()) {
+            if (this.#undoGroups.length > (protectUndoNewest ? 1 : 0)) {
+                this.#retireOldestUndoGroup();
+                continue;
+            }
+
+            if (this.#redoGroups.length > (protectRedoNewest ? 1 : 0)) {
+                this.#retireOldestRedoGroup();
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     #retireOldestUndoGroup(): void {
@@ -769,25 +971,57 @@ class OwnedHistory implements History {
     /**
      * Store a selection exactly as the session supplied it, in the coordinate space of the snapshot it belongs
      * to. The two endpoints are copied into frozen records so a caller mutating its own selection object cannot
-     * rewrite what history holds; the container address inside them is already frozen by the engine. A record
-     * that is not a well-formed selection is dropped and reported rather than being stored and failing later.
+     * rewrite what history holds; the container address inside them is already frozen by the engine.
+     *
+     * WE-M1.5-A-R1 (WP3): the record is proved against the snapshot its side of the transaction belongs to before
+     * it is stored - the container must be qualified with that snapshot, and the endpoints must resolve in it. A
+     * selection that fails is dropped and reported now, so invalid metadata can never be stored, poison the chain,
+     * or leave the history silently desynchronised from a forward edit the user already made. An absent selection
+     * and a rejected one are named differently.
      */
-    #captureSelection(candidate: unknown, dropped: Finding[]): DocumentSelection | null {
-        if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
-            return null;
+    #captureSelection(candidate: unknown, owner: Snapshot, dropped: Finding[]): { selection: DocumentSelection | null; admission: string } {
+        if (candidate === null || candidate === undefined) {
+            return { selection: null, admission: SELECTION_ADMISSION.absent };
+        }
+
+        if (typeof candidate !== 'object' || Array.isArray(candidate)) {
+            dropped.push({
+                code: HISTORY_CODE.selectionInvalid,
+                severity: SEVERITY_WARNING,
+                message: 'a selection must be a record naming an anchor and a focus endpoint; the supplied value is not one, so this selection is not retained and the restored state will carry no selection.',
+                path: null,
+            });
+            return { selection: null, admission: SELECTION_ADMISSION.rejected };
         }
 
         const record = candidate as Record<string, unknown>;
-        const anchor = this.#captureEndpoint(record.anchor, dropped);
-        const focus = this.#captureEndpoint(record.focus, dropped);
+        // One finding per rejected selection: the two endpoints' faults are collected locally and only the first
+        // is published, so a caller sees the cause of a rejected caret once rather than twice.
+        const faults: Finding[] = [];
+        const anchor = this.#captureEndpoint(record.anchor, owner, faults);
+        const focus = this.#captureEndpoint(record.focus, owner, faults);
         if (anchor === null || focus === null) {
-            return null;
+            if (faults.length > 0) {
+                dropped.push(faults[0]);
+            }
+            return { selection: null, admission: SELECTION_ADMISSION.rejected };
         }
 
-        return Object.freeze({ anchor, focus });
+        const stored = Object.freeze({ anchor, focus }) as unknown as DocumentSelection;
+        if (getSelectionRange(owner, stored).status !== SELECTION_STATUS.ok) {
+            dropped.push({
+                code: HISTORY_CODE.selectionInvalid,
+                severity: SEVERITY_WARNING,
+                message: 'the supplied selection does not resolve inside the snapshot its side of the transaction belongs to, so it is not retained: history stores no caret it cannot place, and it will not guess one.',
+                path: null,
+            });
+            return { selection: null, admission: SELECTION_ADMISSION.rejected };
+        }
+
+        return { selection: stored, admission: SELECTION_ADMISSION.stored };
     }
 
-    #captureEndpoint(candidate: unknown, dropped: Finding[]): { container: SnapshotAddress; offset: number; affinity: string } | null {
+    #captureEndpoint(candidate: unknown, owner: Snapshot, dropped: Finding[]): { container: SnapshotAddress; offset: number; affinity: string } | null {
         if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
             dropped.push({
                 code: HISTORY_CODE.selectionInvalid,
@@ -809,6 +1043,20 @@ class OwnedHistory implements History {
             return null;
         }
 
+        // WE-M1.5-A-R1 (WP5): a stale snapshot-qualified address is refused here, at the point it is supplied. The
+        // engine's own address classification decides, so a qualifier copied from another snapshot is a mismatch
+        // rather than something this layer infers from the path shape. Whether the address resolves inside its own
+        // snapshot is the selection contract's question, answered just below by `getSelectionRange`.
+        if (owner.resolveAddressQuery(record.container as SnapshotAddress, null).status === LOOKUP_STATUS.mismatch) {
+            dropped.push({
+                code: HISTORY_CODE.selectionInvalid,
+                severity: SEVERITY_WARNING,
+                message: 'the selection endpoint is qualified with a snapshot other than the one this side of the transaction belongs to, so it cannot be placed in it and is not retained.',
+                path: null,
+            });
+            return null;
+        }
+
         return Object.freeze({ container: record.container as SnapshotAddress, offset: record.offset as number, affinity: record.affinity as string });
     }
 
@@ -824,6 +1072,127 @@ class OwnedHistory implements History {
 
         const range = getSelectionRange(snapshot, selection);
         return range.status === SELECTION_STATUS.ok ? SELECTION_RESOLUTION.restored : SELECTION_RESOLUTION.invalid;
+    }
+
+    /**
+     * Re-publish a retained historical state as a fresh engine-owned snapshot (WE-M1.5-A-R1 WP2, H-09).
+     *
+     * The historical state is never adopted as the active state directly: it is printed with the engine's canonical
+     * writer, re-loaded through `loadDocument` - the same validation path every other model goes through - and
+     * published by `createSnapshot`, so the active state has its own identity and its own verified structure while
+     * the historical snapshot stays untouched. The canonical text is also what decides whether the restoration would
+     * change any content at all: a group whose target text equals the text already held is reported as a no-change
+     * rather than a success (WP4).
+     *
+     * Nothing is mutated by this method. A caller that finds `ok` false must leave its branch exactly as it was.
+     */
+    #prepareRestoration(target: Snapshot, selection: DocumentSelection | null): {
+        ok: boolean;
+        unchanged: boolean;
+        fresh: Snapshot | null;
+        selection: DocumentSelection | null;
+        resolution: string;
+        code: string;
+        message: string;
+    } {
+        const printed = target.canonicalText();
+        if (!printed.ok) {
+            return {
+                ok: false,
+                unchanged: false,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: HISTORY_CODE.restoreFailed,
+                message: 'the state this restoration would return to cannot be printed canonically, so it cannot be re-published as a validated snapshot; the restoration is refused rather than adopting an unverified state.',
+            };
+        }
+
+        const held = this.#active === null ? null : this.#active.snapshot.canonicalText();
+        if (held !== null && held.ok && held.text === printed.text) {
+            return {
+                ok: true,
+                unchanged: true,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: '',
+                message: '',
+            };
+        }
+
+        const loaded = loadDocument(printed.text, null);
+        if (!loaded.accepted || loaded.document === null) {
+            return {
+                ok: false,
+                unchanged: false,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: HISTORY_CODE.restoreFailed,
+                message: 'the canonical form of the state this restoration would return to is not accepted by the engine\'s own loader, so no validated snapshot can be published for it; the restoration is refused rather than half-applied.',
+            };
+        }
+
+        const made = createSnapshot(loaded.document, null);
+        if (!made.ok || made.snapshot === null) {
+            return {
+                ok: false,
+                unchanged: false,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: HISTORY_CODE.restoreFailed,
+                message: 'the engine refused to publish the re-loaded state as a snapshot, so the restoration is refused rather than adopting a state it could not verify.',
+            };
+        }
+
+        let rebound: DocumentSelection | null = null;
+        let resolution = SELECTION_RESOLUTION.absent;
+        if (selection !== null) {
+            const rebind = this.#rebindSelection(made.snapshot, selection);
+            if (!rebind.ok) {
+                return {
+                    ok: false,
+                    unchanged: false,
+                    fresh: null,
+                    selection: null,
+                    resolution: SELECTION_RESOLUTION.invalid,
+                    code: HISTORY_CODE.selectionInvalid,
+                    message: 'the selection stored in this group cannot be re-qualified inside the snapshot the engine published for the restored state, so the document would come back with a caret that cannot be placed; the restoration is refused rather than half-applied.',
+                };
+            }
+
+            rebound = rebind.selection;
+            resolution = SELECTION_RESOLUTION.restored;
+        }
+
+        return { ok: true, unchanged: false, fresh: made.snapshot, selection: rebound, resolution, code: '', message: '' };
+    }
+
+    /**
+     * Re-qualify a stored selection with the snapshot the engine has just published for the same content. The
+     * structural path is unchanged - the canonical round-trip preserves it - and only the address qualifier moves,
+     * through the engine's own `snapshotAddress` seam. This is a coordinate-space re-qualification, not a position
+     * mapping: no offset is computed, adjusted or guessed (WP3).
+     */
+    #rebindSelection(fresh: Snapshot, selection: DocumentSelection): { ok: boolean; selection: DocumentSelection | null } {
+        const anchor = selection.anchor as { container: SnapshotAddress; offset: number; affinity: string };
+        const focus = selection.focus as { container: SnapshotAddress; offset: number; affinity: string };
+        if (!isSnapshotAddress(anchor.container) || !isSnapshotAddress(focus.container)) {
+            return { ok: false, selection: null };
+        }
+
+        const rebound = Object.freeze({
+            anchor: Object.freeze({ container: fresh.snapshotAddress(anchor.container.path), offset: anchor.offset, affinity: anchor.affinity }),
+            focus: Object.freeze({ container: fresh.snapshotAddress(focus.container.path), offset: focus.offset, affinity: focus.affinity }),
+        }) as unknown as DocumentSelection;
+
+        if (getSelectionRange(fresh, rebound).status !== SELECTION_STATUS.ok) {
+            return { ok: false, selection: null };
+        }
+
+        return { ok: true, selection: rebound };
     }
 
     /** The public, frozen view of one retained group. */
@@ -853,7 +1222,7 @@ class OwnedHistory implements History {
             selectionStatus: SELECTION_RESOLUTION.absent,
             group: null,
             diagnostics: diagnostics.slice(0, this.#maxDiagnostics),
-            truncated: diagnostics.length > this.#maxDiagnostics,
+            truncated: this.#truncated || diagnostics.length > this.#maxDiagnostics,
         };
     }
 
@@ -881,7 +1250,9 @@ class OwnedHistory implements History {
             selectionStatus: resolution,
             group,
             diagnostics: [],
-            truncated: false,
+            // WE-M1.5-A-R1 (WP1): a restoration that had to retire anything says so. This used to be hard-coded
+            // false, which hid truncation from exactly the caller most likely to need it.
+            truncated: this.#truncated,
         };
     }
 
@@ -890,6 +1261,8 @@ class OwnedHistory implements History {
             recorded: false,
             reason: code,
             groupKind: '',
+            beforeSelectionStatus: SELECTION_ADMISSION.absent,
+            afterSelectionStatus: SELECTION_ADMISSION.absent,
             truncated: this.#truncated,
             retention: this.retention(),
             diagnostics: [{ code, severity: SEVERITY_ERROR, message, path: null }],
@@ -901,6 +1274,8 @@ class OwnedHistory implements History {
             recorded,
             reason,
             groupKind,
+            beforeSelectionStatus: SELECTION_ADMISSION.absent,
+            afterSelectionStatus: SELECTION_ADMISSION.absent,
             truncated: this.#truncated,
             retention: this.retention(),
             diagnostics: [],

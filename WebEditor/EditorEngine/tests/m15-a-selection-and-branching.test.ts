@@ -190,10 +190,11 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
         const stepped = applyAndRecord(history, origin, 'p2', 0, 'Q', { anchor: null, focus: null } as unknown as DocumentSelection, null);
 
         expect(stepped.recorded.recorded).toBe(true);
-        expect(stepped.recorded.diagnostics.length).toBe(2);
-        for (const finding of stepped.recorded.diagnostics) {
-            expect(finding.code).toBe(HISTORY_CODE.selectionInvalid);
-        }
+        // WE-M1.5-A-R1 (WP3): one finding per rejected side of the transaction, naming the first endpoint that
+        // failed, so a caller sees the cause of a rejected caret once rather than twice.
+        expect(stepped.recorded.diagnostics.length).toBe(1);
+        expect(stepped.recorded.diagnostics[0].code).toBe(HISTORY_CODE.selectionInvalid);
+        expect(stepped.recorded.diagnostics[0].severity).toBe('warning');
 
         const undone = history.undo(null);
         expect(undone.status).toBe(HISTORY_STATUS.restored);
@@ -269,10 +270,12 @@ describe('a new edit discards the redo branch', () => {
         history.undo(null);
         const second = applyAndRecord(history, origin, 'p2', 0, 'B', null, null);
 
-        // The first result is no longer reachable from either branch, so history holds no reference to it.
+        // The first result is no longer reachable from either branch, so history holds no reference to it. The
+        // pair that survives is the origin state and the active snapshot the remaining group's after boundary
+        // refers to (WE-M1.5-A-R1 WP1).
         const retention = history.retention();
         expect(retention.entries).toBe(1);
-        expect(retention.uniqueSnapshots).toBe(1);
+        expect(retention.uniqueSnapshots).toBe(2);
         expect(history.groups().length).toBe(1);
         expect(history.groups()[0].entries[0].afterSnapshotId).toBe(published(second.transaction).identity);
         expect(history.groups()[0].entries[0].afterSnapshotId).not.toBe(published(first.transaction).identity);

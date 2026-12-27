@@ -1,12 +1,14 @@
 # WE-M1.5 — History, undo and redo: architecture proposal
 
-**Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review.** §§0–10 are the WE-M1.5-CP0 planning delivery
-exactly as it was submitted, and remain the evidence for the decision: nothing in them was rewritten. §11 records what
-the review decided — bounded immutable snapshot history as the initial WE-M1.5 implementation, the hybrid preserved as a
-documented future alternative — and how each section should now be read.
+**Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review; reconciled at 1.2 against the WE-M1.5-A-R1
+correction.** §§0–10 are the WE-M1.5-CP0 planning delivery exactly as it was submitted, and remain the evidence for the
+decision: nothing in them was rewritten. §11 records what the review decided — bounded immutable snapshot history as the
+initial WE-M1.5 implementation, the hybrid preserved as a documented future alternative — and how each section should now
+be read. §12 records what the correction changed about that architecture, which is the enforcement around it rather than
+the choice itself.
 **Date:** 2026-12-26
-**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A review's amendment, and marks the
-disposition at §5)
+**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A review's amendment, and marks the
+disposition at §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions this
 proposal must obey and does not amend: `adr/ADR-009-SnapshotOwnershipAndIndexLifecycle.md`, `adr/ADR-010-LogicalPositionsAnd
 Selections.md`, `adr/ADR-011-TransactionsAndPositionMapping.md` (including **AD-11**, the undo/redo boundary this milestone
@@ -439,3 +441,35 @@ Three findings follow, and they are the substance the review asked for:
 This section amends the proposal; it does not accept it. `adr/ADR-013` §Amendments carries the normative form of the
 same decision (AD-H03 amended, AD-H04 deferred, AD-H10 amended). The delivered implementation and its evidence are
 recorded in `milestones/WE-M1.5-A-Completion.md`. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 12. Reconciliation — what WE-M1.5-A-R1 changes about the architecture
+
+**Revision 1.2, 2026-12-27, on the WE-M1.5-A-R1 directive received against the WE-M1.5-A delivery with authorization
+authorized.** §§0–11 stand unchanged, including the comparison in §§3–5 and its conclusion. The correction is not a
+re-decision: bounded immutable snapshot history remains the initial implementation, the hybrid remains a documented
+future alternative, and none of the cost analysis below is retracted. What the correction establishes is that three of
+this document's claims were properties of a *well-behaved caller* rather than of the design, and they are now enforced
+at the boundary.
+
+| Claim in §§0–11 | How WE-M1.5-A-R1 puts it in force |
+|---|---|
+| "Snapshots are reused, not copied, and a shared adjacent snapshot is charged once." | Extended to the **active** snapshot: it is charged when a retained group's boundary names it, and charged not at all when nothing retained refers to it. This is what keeps the node and payload bounds from acting as a hidden document size limit. |
+| "Limits retire the oldest entries and report the truncation; they never veto a forward edit." | Now true on **every** operation, including undo and redo and branch replacement, and reported for the state each operation leaves behind. A retained snapshot that cannot be measured is reported in `unmeasurableSnapshots` and leaves the history over budget rather than counting as free. |
+| "Restoration is ownership-safe and rejects stale identity claims." | Strengthened: every successful restoration **mints a fresh active snapshot identity**, so an activation record separates the state reproduced (`stateId`) from the state held (`snapshotId`); historical snapshots are never mutated; stored selections are re-qualified against the fresh snapshot by container coordinate and proved before publication. No position mapping is fabricated, as §5 required. |
+| "An entry records the session's logical selection where it held one." | Now admitted rather than accepted: a selection that does not resolve against the snapshot it is claimed to belong to is refused **at record time**, reported per side as `stored` / `absent` / `rejected`, and never stored — so invalid metadata cannot poison the chain or desynchronise it from the edit that was accepted. |
+| "Grouping is the session's decision; the engine supplies a bounded policy." | The **boundary** is now an operation the session can call: `closeGroup()` changes no document and records no entry, and removes a group whose before and after states are canonically equal. An undo or redo that would reproduce text the session already holds reports `no-change` instead of claiming a restoration. |
+
+### 12.1 What this does for the hybrid comparison
+
+Nothing in §§3–5 is weakened, and the hybrid's case is unchanged: its economy still depends on a certification predicate
+that has not been written, measured or falsified. The correction does make one cost figure in this document more honest
+rather than less: because every restoration now publishes a fresh snapshot, the cost of *walking* history rises slightly,
+and `verification/WE-M1.5-A-R1/snapshot-retention-r1.md` prices it (the retained charge is unchanged across 20 restorations;
+the live-but-unretained work is what grows). A future hybrid or incremental design would reduce the **retained** figures
+above, which is exactly the shape TD-73 has to improve — and remains unresolved.
+
+### 12.2 Governance of this reconciliation
+
+This section reconciles the proposal with the delivered correction; it accepts nothing. `adr/ADR-013` Amendment 2 carries
+the normative form of the same decision, and `milestones/WE-M1.5-A-R1-Completion.md` records the delivered surface.
+**TD-72, TD-73 and TD-74 remain open and unchanged.**

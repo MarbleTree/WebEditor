@@ -1,11 +1,12 @@
 # WE-M1.5 — Verification plan
 
-**Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence.** §§1–10 are the CP0 plan unchanged.
-§11 records the evidence WE-M1.5-A actually produced, the deviations from this plan's case numbering and wording, and
-the measurement that §8 required to be committed.
+**Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
+WE-M1.5-A-R1 correction.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A actually produced, the
+deviations from this plan's case numbering and wording, and the measurement that §8 required to be committed. §12 records
+the additional regression evidence WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up.
 **Date:** 2026-12-26
-**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
-disposition at §4 and §5)
+**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -227,3 +228,48 @@ improve on.
 
 This section records evidence; it accepts nothing. **TD-72, TD-73 and TD-74 remain open and unchanged, and no case here
 resolves any of them.**
+
+## 12. Reconciliation — the evidence WE-M1.5-A-R1 adds
+
+**Revision 1.2, 2026-12-27, on the WE-M1.5-A-R1 directive received against the WE-M1.5-A delivery with authorization
+authorized.** §§1–11 stand. This section records what the correction verified, and closes the one follow-up §11 named.
+
+### 12.1 The new suite
+
+`tests/m15-a-r1-ownership.test.ts` — **34 cases** in six groups, deterministic and engine-level, alongside the five
+WE-M1.5-A suites (82 cases) which were updated only where R1 legitimately changed observable semantics:
+
+| Group | What it pins |
+|---|---|
+| Large and small transitions | A 30 000-character document shrunk to a small one, and a small one grown large, are charged for the pair of states the transition actually spans; a transition that cannot fit is **reported** while the forward edit still advances. |
+| Shared-snapshot accounting | A snapshot named by two boundaries is charged once; the **active** snapshot is charged when a retained group names it; an **active-only** document is charged not at all; a freshly restored snapshot is charged nothing until a group names it. |
+| Restoration identity | Three undos and three redos mint six distinct fresh identities; canonical text and authored ids are preserved byte-for-byte; the historical snapshots are untouched; `stateId` and `snapshotId` differ; published records are frozen. |
+| Admission | Before and after selections qualified with the wrong snapshot, with a third snapshot, and in malformed forms are refused at record time and reported per side; caller mutation of a supplied selection cannot reach the stored one; fabricated mappings, fabricated command counts, unknown statuses and unowned snapshots are refused; a no-change transaction leaves both branches intact. |
+| Group boundaries | `closeGroup()` mutates no document, records no entry and moves no branch; a new group starts after a close; a double close reports `no-group`; a zero-net group is removed; closing with the redo branch parked keeps redo intact; an undo whose text already matches reports `no-change`. |
+| Isolation and disposal | Closing in one session does not close another; a disposed history closes, records and restores nothing and reports `disposed` everywhere. |
+
+### 12.2 The measurement, now a committed artifact
+
+§11 recorded that the retention tool printed its figures to the console and left publishing them as a follow-up the review
+should ask for explicitly. **WE-M1.5-A-R1 asks, and closes it**: the tool now writes
+`verification/WE-M1.5-A-R1/snapshot-retention-r1.json` and the matching `.md` rendering from the same in-memory report,
+with the bundle's bytes and SHA-256 recorded before any figure is read, and a `README.md` beside them giving each file's
+bytes and digest. The run is reproducible with `node --expose-gc tools/measure-m1-5-snapshot-retention.mjs`; without
+`--expose-gc` the heap rows say **not measured** rather than publish a delta the tool cannot trust.
+
+The R1 run adds a **restoration scenario** the A run did not have: 20 undo and redo steps over a 20-group chain, showing
+the retained charge **unchanged** before and after. That is the point of the row — restorations mint fresh live snapshots but
+accumulate no retained state, so the correction's extra work does not show up as growth in the budget the allowances police.
+
+### 12.3 What is deliberately not verified here
+
+No browser session, no keyboard or toolbar affordance, no inverse transaction, no hybrid path, no persistence, no schema
+change and no IME behaviour is tested, because none is implemented. **No machine-dependent performance threshold is
+introduced into CI**: the measurement publishes figures and compares none of them to a target. The full engine suite
+(122 files, 3 065 cases) passes, and the WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
+
+### 12.4 Governance of this reconciliation
+
+This section records evidence; it accepts nothing. `milestones/WE-M1.5-A-R1-Completion.md` carries the delivered surface and
+its interpretation, and `adr/ADR-013` Amendment 2 carries the normative form of the same decision. **TD-72, TD-73 and
+TD-74 remain open and unchanged, and no case here resolves any of them.**

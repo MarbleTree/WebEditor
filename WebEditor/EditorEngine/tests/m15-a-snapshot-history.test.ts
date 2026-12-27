@@ -2,16 +2,18 @@
 // kind, for an atomic multi-command transaction, and with exact canonical restoration.
 //
 // The oracle is the canonical text the engine's own writer prints for the state the history is expected to
-// return to. The stronger claim - that a restored state is the *same object* the engine published for the
-// before state - is pinned directly, because WP2 requires history to reuse engine snapshots rather than
-// manufacture copies of them.
+// return to. WE-M1.5-A-R1 (WP2) separates two identities that WE-M1.5-A had conflated: the *historical state*
+// the entry remembers, whose identity is published as the entry's before/after snapshot id, and the *active
+// engine snapshot* the restoration hands back, which is a fresh owned snapshot carrying that historical
+// document. Reuse is still required of the history layer - recording never copies a snapshot - but a
+// restoration is a re-publication, so the returned object is fresh while its document is byte-identical.
 import { describe, test, expect } from 'vitest';
 
 import { loadDocument, createSnapshot, findById } from '../src/api';
 import { applyTransaction } from '../src/transactions/index';
 import { createHistory, isOwnedHistory } from '../src/history/index';
 import { DocumentModel } from '../src/model/kinds';
-import { Snapshot } from '../src/snapshot/snapshot';
+import { Snapshot, isOwnedSnapshot } from '../src/snapshot/snapshot';
 import { SnapshotAddress } from '../src/traversal/types';
 import {
     ClearMarksCommand,
@@ -231,14 +233,21 @@ describe('undo and redo restore the engine state for each of the seven authorize
             expect(undone.selectionStatus).toBe('restored');
             expect(canonicalOfResult(undone)).toBe(before);
 
-            // The restored state is the object the engine published for the before state, not a copy of it.
-            expect(Object.is(undone.snapshot, origin)).toBe(true);
+            // WE-M1.5-A-R1 (WP2): the restored state is a fresh engine-owned snapshot whose document is the
+            // historical document, not the object the engine published for the before state. The historical
+            // identity survives in the entry; the active identity does not.
+            expect(undone.snapshot === null ? false : isOwnedSnapshot(undone.snapshot)).toBe(true);
+            expect(undone.snapshot === null ? '' : undone.snapshot.identity).not.toBe(origin.identity);
+            expect(undone.snapshot === null ? '' : undone.snapshot.identity).not.toBe((stepped.result.snapshot as Snapshot).identity);
+            expect(history.groups()[0].entries[0].beforeSnapshotId).toBe(origin.identity);
 
             const redone = history.redo(null);
             expect(redone.status).toBe(HISTORY_STATUS.restored);
             expect(redone.selectionStatus).toBe('restored');
             expect(canonicalOfResult(redone)).toBe(after);
-            expect(Object.is(redone.snapshot, stepped.result.snapshot)).toBe(true);
+            expect(redone.snapshot === null ? false : isOwnedSnapshot(redone.snapshot)).toBe(true);
+            expect(redone.snapshot === null ? '' : redone.snapshot.identity).not.toBe((stepped.result.snapshot as Snapshot).identity);
+            expect(redone.snapshot === null ? '' : redone.snapshot.identity).not.toBe(undone.snapshot === null ? '' : undone.snapshot.identity);
         });
     }
 });
@@ -322,7 +331,8 @@ describe('restoration is exact to the canonical byte', () => {
         }
 
         expect(history.retention().undoGroups).toBe(3);
-        expect(history.retention().uniqueSnapshots).toBe(3);
+        // WE-M1.5-A-R1 (WP1): the active snapshot is the newest group's after state, so it is charged once.
+        expect(history.retention().uniqueSnapshots).toBe(4);
 
         for (let index = generations.length - 1; index >= 1; index -= 1) {
             const undone = history.undo(null);

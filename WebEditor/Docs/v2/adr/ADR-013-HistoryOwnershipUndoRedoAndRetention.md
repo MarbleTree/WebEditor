@@ -1,14 +1,16 @@
 # ADR-013 — History ownership, undo/redo semantics and bounded retention
 
-**Status:** **adopted at revision 1.1.** Revision 1.0 was delivered by WE-M1.5-CP0 as a proposed document awaiting
+**Status:** **adopted at revision 1.2.** Revision 1.0 was delivered by WE-M1.5-CP0 as a proposed document awaiting
 architectural review; the review approved the ownership, semantics and bounded-retention decisions, amended the entry
 architecture and the allowance inventory, and authorized **WE-M1.5-A** for implementation. **WE-M1.5-A's own delivery is
 separately submitted for architectural review**, so implementation completion and formal milestone acceptance remain
-distinct. Where a review amends this ADR, the amendment is recorded in the amendments section — the ADR is amended, not
-replaced, following ADR-011's and ADR-012's precedent.
+distinct; that review in turn authorized **WE-M1.5-A-R1**, whose corrections are recorded as Amendment 2. Where a review
+amends this ADR, the amendment is recorded in the amendments section — the ADR is amended, not replaced, following ADR-011's
+and ADR-012's precedent.
 **Date:** 2026-12-26
-**Revision:** 1.1 (1.0 was proposed by WE-M1.5-CP0; 1.1 records the WE-M1.5-A review's amendment of AD-H03 and AD-H10,
-the deferral of AD-H04, and findings F01–F06, in §Amendments)
+**Revision:** 1.2 (1.0 was proposed by WE-M1.5-CP0; 1.1 records the WE-M1.5-A review's amendment of AD-H03 and AD-H10,
+the deferral of AD-H04, and findings F01–F06, in §Amendments; 1.2 records the WE-M1.5-A-R1 review's amendment of AD-H10
+and AD-H06 and its new rules on activation identity, admission and explicit group closure)
 **Supersedes:** nothing. It **fills the boundary ADR-011 AD-11 left open** and consumes ADR-009's snapshot ownership,
 ADR-010's positions and selections, ADR-011's transaction and mapping semantics and ADR-012's AD-P01/AD-P07 unchanged.
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`; the accepted Playground
@@ -253,3 +255,70 @@ rather than obstructing it: history is defined over **transaction results and pu
 snapshots rather than mandating a copy, and the seam where a future incremental or hybrid engine would reduce cost is
 exactly the seam the committed measurement now prices (`tools/measure-m1-5-snapshot-retention.mjs`). **TD-72, TD-73 and
 TD-74 remain open and unchanged.**
+
+### Amendment 2 — WE-M1.5-A-R1: the retention invariant, activation identity and admission are closed
+
+**Date:** 2026-12-27 · **Revision:** 1.2 · **Authority:** the WE-M1.5-A-R1 directive, received against the WE-M1.5-A
+delivery with authorization **authorized** for a targeted correction checkpoint — explicitly *not* a redesign.
+
+**What the review decided.** The Amendment 1 architecture stands: bounded immutable snapshot history, engine-owned
+snapshots reused rather than copied, three named allowances, hybrid deferred. What the review found is that the *invariants*
+around that architecture were not enforced at the boundaries where a caller can reach them. Four of them were, and are now
+part of the contract rather than properties of a well-behaved caller.
+
+**AD-H10 — amended again, on charging rather than on the numbers.** The three allowances and their defaults and ceilings are
+unchanged. What changed is *what is in scope for them*:
+
+* All three allowances are enforced across the undo branch, the redo branch **and any retained pending group**, and the
+  figure published after every operation is the figure for the state that operation actually leaves behind — not the state
+  before it.
+* A snapshot is charged **once** however many retained boundaries name it, and that includes the **active** snapshot whenever
+  a retained group's boundary refers to it. An active-only document that no retained history refers to is charged **not at
+  all**, which is what keeps the allowances from becoming an artificial document size limit (F04's prohibition, restated as
+  an accounting rule rather than an intention).
+* A retained snapshot whose canonical write is **refused** is counted in `unmeasurableSnapshots` and leaves the history
+  over budget. A failed measurement is never treated as zero cost, because a zero-cost reading would let the largest and
+  least measurable states pass the budget silently.
+* Truncation is observable on every operation that hit it, including the operations that succeeded anyway.
+
+**AD-H06 — amended: restoration is atomic *and* it re-owns.** Undo and redo still refuse atomically with nothing moved.
+Amendment 1's restoration seam was additionally found to be insufficient on its own, and the rule is now:
+
+* Every successful undo or redo **publishes a fresh engine-owned snapshot identity**. The historical snapshots are never
+  mutated, and their identities and canonical text are exactly what they were before the restoration ran.
+* An activation record therefore carries **two identities**: `snapshotId`, the active snapshot the session now holds, and
+  `stateId`, the historical state the restoration reproduced. They are deliberately different, and a stale snapshot-qualified
+  address against a superseded identity is rejected rather than served.
+* Historical selections are **re-qualified against the freshly published snapshot** by container coordinate, and the
+  re-qualified selection is proved against that snapshot before it is published. This is coordinate re-qualification, **not**
+  a position mapping: no forward or inverse position mapping is fabricated for history restoration, exactly as Amendment 1
+  required.
+* Published activation records, group records, entries and stored selections are **frozen**, so a caller cannot mutate the
+  history chain through a record it was handed.
+
+**A new rule on admission (H-60).** Amendment 1 said selections are stored rather than reconstructed (AD-H08). It did not say
+what happens to a selection that is *not* valid. WE-M1.5-A-R1 closes that: a supplied before or after selection is proved
+against the snapshot it is claimed to belong to **at record time**, and an invalid one is **never stored** — the entry is
+recorded with that side absent, one warning diagnostic is published per rejected side, and the result names each side's
+admission as `stored`, `absent` or `rejected`. Absent and invalid are reported **differently**. The forward edit is never
+vetoed by an admission failure, and an admission failure never desynchronises the history chain from the edit that was
+accepted. The same proof applies to the transaction result itself: its status must be in the accepted vocabulary, its
+command count must be consistent with that status, and its mapping must satisfy the existing `isOwnedMapping` ownership
+API — so a hand-built or stale transaction result is refused rather than trusted.
+
+**A new rule on group closure (H-61).** Grouping was Amendment 1's caller's decision (AD-H07); the *boundary* was implicit.
+There is now an explicit `closeGroup()` operation that mutates no document, records no entry and moves no branch, and that
+is the trigger for removing a group whose before and after states are **canonically equal** — undoing such a group could not
+have changed the document, so it is not offered. The removal is reported as `zeroNetGroupsRemoved`, separately from
+`retiredGroups`, because it is not pressure from a limit. Relatedly, an undo or redo whose target text already equals the
+active text reports `no-change` rather than claiming a restoration it did not perform.
+
+**Unchanged by this amendment.** AD-H01, AD-H02, AD-H03 as amended by Amendment 1 (one entry kind, snapshots reused not
+copied), AD-H04 (still deferred, still not disproved), AD-H05, AD-H07, AD-H08, AD-H09, AD-H11, AD-H12 and AD-H13 stand as
+written. The hybrid remains a documented future alternative and is still not implemented: no inverse record, no
+certification verdict, no replay chain and no checkpoint escalation exists at WE-M1.5-A-R1.
+
+**What the amendment does not decide.** TD-73 remains open. The R1 correction *raises* the cost of a restoration, because
+each one now publishes a fresh snapshot; the committed R1 measurement prices that explicitly (the restoration scenario shows
+the retained charge unchanged across 20 restorations, which is the point: restorations do not accumulate retained state,
+they accumulate live-but-unretained state). **TD-72, TD-73 and TD-74 remain open and unchanged.**

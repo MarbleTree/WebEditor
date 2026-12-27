@@ -1,4 +1,4 @@
-// WE-M1.5-A (WP4, WP6): the retention cost of the bounded snapshot history over the agreed primary workload.
+// WE-M1.5-A-R1 (WP5): the retention cost of the bounded snapshot history over the agreed primary workload.
 //
 // The primary workload is a document of roughly 30 000 to 60 000 characters. This run measures what one history
 // actually retains for that workload under the initial proposed allowances, in both shapes the review named:
@@ -9,14 +9,21 @@
 //     measurement of the JavaScript heap. The allowances are deterministic resource limits on that accounting.
 //   * "retained payload" is the UTF-8 length of each retained snapshot's canonical text, summed over UNIQUE
 //     snapshots. A snapshot shared by two group boundaries is measured once.
-//   * The currently active snapshot is excluded from the charge, so the rows describe what a history adds to the
-//     document a session already holds rather than double-counting the document itself.
+//   * A snapshot is charged when a retained history entry or open group refers to it, which includes the snapshot
+//     the session currently holds whenever the newest group's after boundary is that snapshot. A document with no
+//     retained history reference is not charged at all, so the allowances never become an artificial document
+//     size limit.
+//   * Undo and redo publish a fresh active snapshot and charge nothing for it: the states a history keeps are the
+//     states its groups name. The restoration rows below show that the charge does not move while restorations run.
 //   * Heap deltas are reported as corroboration only. They are not allocation evidence and nothing here fails on
 //     a threshold: the numbers are evidence, not a target.
 //   * Undo and redo rows prove the retained states are the right states, by canonical byte equality, before any
 //     cost row is worth reading.
 //
 // Run after building:  npm run build && node tools/measure-m1-5-snapshot-retention.mjs
+// Add --expose-gc to get the heap corroboration rows; without it those rows say "not measured" rather than guess.
+// The run writes its evidence to verification/WE-M1.5-A-R1/snapshot-retention-r1.json and the matching
+// .md rendering next to it; set SNAPSHOT_RETENTION_OUT to redirect the JSON.
 
 const engine = await import('../dist/webeditor-engine.esm.js');
 
@@ -132,14 +139,34 @@ function typeOnce(history, origin, group, elapsedMs) {
     return transaction.snapshot;
 }
 
-function row(label, value) {
-    console.log('    ' + label.padEnd(26) + ' | ' + value);
+// Every row the run prints is also recorded, so the same figures can be published as a machine-readable artifact.
+const RECORDS = [];
+let CURRENT = null;
+
+function scenario(name) {
+    CURRENT = { name, rows: [] };
+    RECORDS.push(CURRENT);
+    console.log('  ' + name);
 }
 
+function row(label, value) {
+    console.log('    ' + label.padEnd(26) + ' | ' + value);
+    CURRENT.rows.push({ label, value });
+}
+
+/**
+ * Heap corroboration needs a synchronous collection point. Without `--expose-gc` the engine collects whenever it
+ * likes, which makes a before/after delta meaningless rather than merely imprecise, so the run declines to report
+ * one instead of publishing noise.
+ */
 function heapDelta(closure) {
-    global.gc === undefined ? 0 : global.gc();
+    if (typeof globalThis.gc !== 'function') {
+        return null;
+    }
+    globalThis.gc();
     const before = process.memoryUsage().heapUsed;
     closure();
+    globalThis.gc();
     const after = process.memoryUsage().heapUsed;
     return after - before;
 }
@@ -192,7 +219,7 @@ for (const shape of measured) {
     const retention = history.retention();
     const ratio = retention.retainedPayloadBytes / shape.bytes;
 
-    console.log('  ' + shape.name);
+    scenario(shape.name + ' — default allowances, one undo group per transaction');
     row('undo groups', retention.undoGroups);
     row('entries', retention.entries);
     row('unique snapshots', retention.uniqueSnapshots);
@@ -202,6 +229,8 @@ for (const shape of measured) {
     row('nodes / document', (retention.retainedNodes / shape.nodes).toFixed(2) + ' x');
     row('retired groups', retention.retiredGroups);
     row('truncated', retention.truncated);
+    row('unmeasurable snapshots', retention.unmeasurableSnapshots);
+    row('zero-net groups removed', retention.zeroNetGroupsRemoved);
     row('allowance headroom', (8 * 1024 * 1024 - retention.retainedPayloadBytes) + ' bytes of the 8 MiB budget');
 
     // The retained states have to be the right states before any of the above is worth reading.
@@ -239,7 +268,7 @@ for (const shape of measured) {
     }
 
     const retention = history.retention();
-    console.log('  ' + shape.name);
+    scenario(shape.name + ' — the same workload coalesced into one typing group');
     row('undo groups', retention.undoGroups);
     row('entries', retention.entries);
     row('unique snapshots', retention.uniqueSnapshots);
@@ -248,6 +277,44 @@ for (const shape of measured) {
     row('retired groups', retention.retiredGroups);
     row('truncated', retention.truncated);
     row('group length bound', history.groups()[0].entries.length + ' entries in one boundary');
+    history.dispose();
+}
+
+console.log('');
+console.log('[Restoration: undo and redo publish a fresh active snapshot and charge nothing for it]');
+
+for (const shape of measured) {
+    const snapshot = shape.snapshot;
+    const history = opened(null);
+    history.activate(snapshot, null);
+
+    let current = snapshot;
+    for (let index = 0; index < 20; index += 1) {
+        current = typeOnce(history, current, 'single', null);
+    }
+
+    const before = history.retention();
+    const startedAt = performance.now();
+    let restored = 0;
+    for (let index = 0; index < 10; index += 1) {
+        if (history.undo(null).status === 'restored') {
+            restored += 1;
+        }
+        if (history.redo(null).status === 'restored') {
+            restored += 1;
+        }
+    }
+    const elapsedMs = performance.now() - startedAt;
+    const after = history.retention();
+
+    scenario(shape.name + ' — 10 undo and 10 redo steps over a 20-group chain');
+    row('restorations', restored + ' of 20 attempted');
+    row('elapsed', elapsedMs.toFixed(1) + ' ms (evidence only, no threshold)');
+    row('charge before', before.uniqueSnapshots + ' snapshots, ' + before.retainedPayloadBytes + ' bytes');
+    row('charge after', after.uniqueSnapshots + ' snapshots, ' + after.retainedPayloadBytes + ' bytes');
+    row('charge unchanged', after.uniqueSnapshots === before.uniqueSnapshots && after.retainedPayloadBytes === before.retainedPayloadBytes);
+    const activation = history.currentActivation();
+    row('activation sequence', activation === null ? 'none' : activation.sequence + ' history operations since activation');
     history.dispose();
 }
 
@@ -269,7 +336,7 @@ for (const shape of measured) {
     }
 
     const retention = history.retention();
-    console.log('  ' + shape.name + ' against a node allowance of six documents');
+    scenario(shape.name + ' — eviction against a node allowance of six documents');
     row('undo groups kept', retention.undoGroups);
     row('retired groups', retention.retiredGroups);
     row('truncated', retention.truncated);
@@ -293,8 +360,10 @@ for (const shape of measured) {
             current = typeOnce(history, current, 'single', null);
         }
     });
-    console.log('  ' + shape.name);
-    row('heapUsed delta', delta + ' bytes over 50 published snapshots plus their history records');
+    scenario(shape.name + ' — heap corroboration over 50 published snapshots');
+    row('heapUsed delta', delta === null
+        ? 'not measured (re-run with --expose-gc for a synchronous collection point)'
+        : delta + ' bytes over 50 published snapshots plus their history records');
     history.dispose();
 }
 
@@ -306,3 +375,100 @@ console.log('layer measures, not the engine\'s internal object graph; no row is 
 console.log('TD-73 (the cost of publishing a whole new snapshot per transaction) is not resolved here, and the rows above');
 console.log('are exactly the shape that resolution has to improve - a history that stores per-transaction deltas instead');
 console.log('of whole states would retain far less payload at the same group count.');
+
+// --------------------------------------------------------------------- evidence artifacts
+
+const repoRoot = new URL('../../../', import.meta.url);
+const OUT_DIR = new URL('verification/WE-M1.5-A-R1/', repoRoot);
+const OUT = process.env.SNAPSHOT_RETENTION_OUT
+    ? new URL(process.env.SNAPSHOT_RETENTION_OUT)
+    : new URL('snapshot-retention-r1.json', OUT_DIR);
+const OUT_MD = new URL('snapshot-retention-r1.md', OUT_DIR);
+
+const report = {
+    tool: 'tools/measure-m1-5-snapshot-retention.mjs',
+    checkpoint: 'WE-M1.5-A-R1',
+    workPackage: 'WP5 — reproducible retention measurement at 30 000 and 60 000 characters',
+    runAt: new Date().toISOString(),
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    allowances: {
+        defaults: { groups: 50, retainedNodes: 32_768, retainedPayloadBytes: 8 * 1024 * 1024 },
+        ceilings: { groups: 200, retainedNodes: 131_072, retainedPayloadBytes: 32 * 1024 * 1024 },
+        note: 'deterministic limits on the published accounting, not a guarantee of JavaScript heap consumption',
+    },
+    chargingRule: 'a snapshot is charged once when a retained group or an open group refers to it, including the '
+        + 'snapshot the session currently holds when the newest group names it; a document with no retained '
+        + 'reference is not charged at all',
+    bundle: {
+        path: 'WebEditor/EditorEngine/dist/webeditor-engine.esm.js',
+        bytes: BUNDLE_BYTES.length,
+        sha256: crypto.createHash('sha256').update(BUNDLE_BYTES).digest('hex'),
+    },
+    shapes: measured.map((shape) => ({ name: shape.name, canonicalBytes: shape.bytes, structuralNodes: shape.nodes })),
+    scenarios: RECORDS,
+    limitations: [
+        'every figure is the history layer\'s own published accounting, not a measurement of the JavaScript heap',
+        'the retained payload is the canonical text length of each unique snapshot, not the engine\'s internal object graph',
+        'no row is a phase decomposition of another row',
+        'heap deltas are corroboration only and no row is compared against a machine-dependent threshold',
+        'TD-73 (a whole new snapshot per transaction) is not resolved by this run',
+    ],
+};
+
+fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.writeFileSync(OUT, JSON.stringify(report, null, 2) + '\n', 'utf8');
+
+const markdown = [];
+markdown.push('# WE-M1.5-A-R1 — bounded snapshot retention evidence');
+markdown.push('');
+markdown.push('Produced by `node tools/measure-m1-5-snapshot-retention.mjs` against the built engine bundle.');
+markdown.push('');
+markdown.push('| Field | Value |');
+markdown.push('| --- | --- |');
+markdown.push('| Run (UTC) | ' + report.runAt + ' |');
+markdown.push('| Node | ' + report.node + ' |');
+markdown.push('| Platform | ' + report.platform + ' ' + report.arch + ' |');
+markdown.push('| Bundle bytes | ' + report.bundle.bytes + ' |');
+markdown.push('| Bundle SHA-256 | `' + report.bundle.sha256 + '` |');
+markdown.push('');
+markdown.push('Allowances under which the run was taken: '
+    + '50 groups / 32 768 nodes / 8 MiB payload by default, '
+    + '200 groups / 131 072 nodes / 32 MiB payload at the ceiling. '
+    + 'Charging rule: ' + report.chargingRule + '.');
+markdown.push('');
+markdown.push('## Document shapes');
+markdown.push('');
+markdown.push('| Shape | Canonical bytes | Structural nodes |');
+markdown.push('| --- | ---: | ---: |');
+for (const shape of report.shapes) {
+    markdown.push('| ' + shape.name + ' | ' + shape.canonicalBytes + ' | ' + shape.structuralNodes + ' |');
+}
+markdown.push('');
+markdown.push('## Scenarios');
+for (const record of RECORDS) {
+    markdown.push('');
+    markdown.push('### ' + record.name);
+    markdown.push('');
+    markdown.push('| Measure | Value |');
+    markdown.push('| --- | ---: |');
+    for (const entry of record.rows) {
+        markdown.push('| ' + entry.label + ' | ' + entry.value + ' |');
+    }
+}
+markdown.push('');
+markdown.push('## Limitations these rows do not remove');
+markdown.push('');
+for (const limitation of report.limitations) {
+    markdown.push('- ' + limitation);
+}
+markdown.push('');
+
+fs.writeFileSync(OUT_MD, markdown.join('\n') + '\n', 'utf8');
+
+console.log('');
+console.log('[Evidence written]');
+console.log('  ' + OUT.href);
+console.log('  ' + OUT_MD.href);
+

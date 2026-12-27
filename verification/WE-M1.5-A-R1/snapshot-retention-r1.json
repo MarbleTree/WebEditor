@@ -1,0 +1,751 @@
+{
+  "tool": "tools/measure-m1-5-snapshot-retention.mjs",
+  "checkpoint": "WE-M1.5-A-R1",
+  "workPackage": "WP5 — reproducible retention measurement at 30 000 and 60 000 characters",
+  "runAt": "2026-12-27T17:35:42.525Z",
+  "node": "v26.14.0",
+  "platform": "win32",
+  "arch": "x64",
+  "allowances": {
+    "defaults": {
+      "groups": 50,
+      "retainedNodes": 32768,
+      "retainedPayloadBytes": 8388608
+    },
+    "ceilings": {
+      "groups": 200,
+      "retainedNodes": 131072,
+      "retainedPayloadBytes": 33554432
+    },
+    "note": "deterministic limits on the published accounting, not a guarantee of JavaScript heap consumption"
+  },
+  "chargingRule": "a snapshot is charged once when a retained group or an open group refers to it, including the snapshot the session currently holds when the newest group names it; a document with no retained reference is not charged at all",
+  "bundle": {
+    "path": "WebEditor/EditorEngine/dist/webeditor-engine.esm.js",
+    "bytes": 421282,
+    "sha256": "c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1"
+  },
+  "shapes": [
+    {
+      "name": "30 000 sparse prose",
+      "canonicalBytes": 41926,
+      "structuralNodes": 336
+    },
+    {
+      "name": "30 000 formatted prose",
+      "canonicalBytes": 69155,
+      "structuralNodes": 1388
+    },
+    {
+      "name": "60 000 sparse prose",
+      "canonicalBytes": 83843,
+      "structuralNodes": 670
+    },
+    {
+      "name": "60 000 formatted prose",
+      "canonicalBytes": 137852,
+      "structuralNodes": 2765
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "30 000 sparse prose — default allowances, one undo group per transaction",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 50
+        },
+        {
+          "label": "entries",
+          "value": 50
+        },
+        {
+          "label": "unique snapshots",
+          "value": 51
+        },
+        {
+          "label": "retained nodes",
+          "value": 17136
+        },
+        {
+          "label": "retained payload",
+          "value": "2139501 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "51.03 x"
+        },
+        {
+          "label": "nodes / document",
+          "value": "51.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 0
+        },
+        {
+          "label": "truncated",
+          "value": false
+        },
+        {
+          "label": "unmeasurable snapshots",
+          "value": 0
+        },
+        {
+          "label": "zero-net groups removed",
+          "value": 0
+        },
+        {
+          "label": "allowance headroom",
+          "value": "6249107 bytes of the 8 MiB budget"
+        },
+        {
+          "label": "undo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "redo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "undo of a 50-group chain",
+          "value": "50 further undos, then no-entry"
+        }
+      ]
+    },
+    {
+      "name": "30 000 formatted prose — default allowances, one undo group per transaction",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 22
+        },
+        {
+          "label": "entries",
+          "value": 22
+        },
+        {
+          "label": "unique snapshots",
+          "value": 23
+        },
+        {
+          "label": "retained nodes",
+          "value": 31924
+        },
+        {
+          "label": "retained payload",
+          "value": "1591462 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "23.01 x"
+        },
+        {
+          "label": "nodes / document",
+          "value": "23.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 28
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "unmeasurable snapshots",
+          "value": 0
+        },
+        {
+          "label": "zero-net groups removed",
+          "value": 0
+        },
+        {
+          "label": "allowance headroom",
+          "value": "6797146 bytes of the 8 MiB budget"
+        },
+        {
+          "label": "undo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "redo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "undo of a 50-group chain",
+          "value": "22 further undos, then no-entry"
+        }
+      ]
+    },
+    {
+      "name": "60 000 sparse prose — default allowances, one undo group per transaction",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 47
+        },
+        {
+          "label": "entries",
+          "value": 47
+        },
+        {
+          "label": "unique snapshots",
+          "value": 48
+        },
+        {
+          "label": "retained nodes",
+          "value": 32160
+        },
+        {
+          "label": "retained payload",
+          "value": "4025736 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "48.02 x"
+        },
+        {
+          "label": "nodes / document",
+          "value": "48.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 3
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "unmeasurable snapshots",
+          "value": 0
+        },
+        {
+          "label": "zero-net groups removed",
+          "value": 0
+        },
+        {
+          "label": "allowance headroom",
+          "value": "4362872 bytes of the 8 MiB budget"
+        },
+        {
+          "label": "undo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "redo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "undo of a 50-group chain",
+          "value": "47 further undos, then no-entry"
+        }
+      ]
+    },
+    {
+      "name": "60 000 formatted prose — default allowances, one undo group per transaction",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 10
+        },
+        {
+          "label": "entries",
+          "value": 10
+        },
+        {
+          "label": "unique snapshots",
+          "value": 11
+        },
+        {
+          "label": "retained nodes",
+          "value": 30415
+        },
+        {
+          "label": "retained payload",
+          "value": "1516867 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "11.00 x"
+        },
+        {
+          "label": "nodes / document",
+          "value": "11.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 40
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "unmeasurable snapshots",
+          "value": 0
+        },
+        {
+          "label": "zero-net groups removed",
+          "value": 0
+        },
+        {
+          "label": "allowance headroom",
+          "value": "6871741 bytes of the 8 MiB budget"
+        },
+        {
+          "label": "undo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "redo restores byte-exact",
+          "value": true
+        },
+        {
+          "label": "undo of a 50-group chain",
+          "value": "10 further undos, then no-entry"
+        }
+      ]
+    },
+    {
+      "name": "30 000 sparse prose — the same workload coalesced into one typing group",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 1
+        },
+        {
+          "label": "entries",
+          "value": 50
+        },
+        {
+          "label": "unique snapshots",
+          "value": 2
+        },
+        {
+          "label": "retained payload",
+          "value": "83902 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "2.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 0
+        },
+        {
+          "label": "truncated",
+          "value": false
+        },
+        {
+          "label": "group length bound",
+          "value": "50 entries in one boundary"
+        }
+      ]
+    },
+    {
+      "name": "30 000 formatted prose — the same workload coalesced into one typing group",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 1
+        },
+        {
+          "label": "entries",
+          "value": 50
+        },
+        {
+          "label": "unique snapshots",
+          "value": 2
+        },
+        {
+          "label": "retained payload",
+          "value": "138360 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "2.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 0
+        },
+        {
+          "label": "truncated",
+          "value": false
+        },
+        {
+          "label": "group length bound",
+          "value": "50 entries in one boundary"
+        }
+      ]
+    },
+    {
+      "name": "60 000 sparse prose — the same workload coalesced into one typing group",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 1
+        },
+        {
+          "label": "entries",
+          "value": 50
+        },
+        {
+          "label": "unique snapshots",
+          "value": 2
+        },
+        {
+          "label": "retained payload",
+          "value": "167736 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "2.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 0
+        },
+        {
+          "label": "truncated",
+          "value": false
+        },
+        {
+          "label": "group length bound",
+          "value": "50 entries in one boundary"
+        }
+      ]
+    },
+    {
+      "name": "60 000 formatted prose — the same workload coalesced into one typing group",
+      "rows": [
+        {
+          "label": "undo groups",
+          "value": 1
+        },
+        {
+          "label": "entries",
+          "value": 50
+        },
+        {
+          "label": "unique snapshots",
+          "value": 2
+        },
+        {
+          "label": "retained payload",
+          "value": "275754 bytes"
+        },
+        {
+          "label": "payload / document",
+          "value": "2.00 x"
+        },
+        {
+          "label": "retired groups",
+          "value": 0
+        },
+        {
+          "label": "truncated",
+          "value": false
+        },
+        {
+          "label": "group length bound",
+          "value": "50 entries in one boundary"
+        }
+      ]
+    },
+    {
+      "name": "30 000 sparse prose — 10 undo and 10 redo steps over a 20-group chain",
+      "rows": [
+        {
+          "label": "restorations",
+          "value": "20 of 20 attempted"
+        },
+        {
+          "label": "elapsed",
+          "value": "100.0 ms (evidence only, no threshold)"
+        },
+        {
+          "label": "charge before",
+          "value": "21 snapshots, 880656 bytes"
+        },
+        {
+          "label": "charge after",
+          "value": "21 snapshots, 880656 bytes"
+        },
+        {
+          "label": "charge unchanged",
+          "value": true
+        },
+        {
+          "label": "activation sequence",
+          "value": "41 history operations since activation"
+        }
+      ]
+    },
+    {
+      "name": "30 000 formatted prose — 10 undo and 10 redo steps over a 20-group chain",
+      "rows": [
+        {
+          "label": "restorations",
+          "value": "20 of 20 attempted"
+        },
+        {
+          "label": "elapsed",
+          "value": "222.9 ms (evidence only, no threshold)"
+        },
+        {
+          "label": "charge before",
+          "value": "21 snapshots, 1452465 bytes"
+        },
+        {
+          "label": "charge after",
+          "value": "21 snapshots, 1452465 bytes"
+        },
+        {
+          "label": "charge unchanged",
+          "value": true
+        },
+        {
+          "label": "activation sequence",
+          "value": "41 history operations since activation"
+        }
+      ]
+    },
+    {
+      "name": "60 000 sparse prose — 10 undo and 10 redo steps over a 20-group chain",
+      "rows": [
+        {
+          "label": "restorations",
+          "value": "20 of 20 attempted"
+        },
+        {
+          "label": "elapsed",
+          "value": "206.6 ms (evidence only, no threshold)"
+        },
+        {
+          "label": "charge before",
+          "value": "21 snapshots, 1760913 bytes"
+        },
+        {
+          "label": "charge after",
+          "value": "21 snapshots, 1760913 bytes"
+        },
+        {
+          "label": "charge unchanged",
+          "value": true
+        },
+        {
+          "label": "activation sequence",
+          "value": "41 history operations since activation"
+        }
+      ]
+    },
+    {
+      "name": "60 000 formatted prose — 10 undo and 10 redo steps over a 20-group chain",
+      "rows": [
+        {
+          "label": "restorations",
+          "value": "20 of 20 attempted"
+        },
+        {
+          "label": "elapsed",
+          "value": "458.2 ms (evidence only, no threshold)"
+        },
+        {
+          "label": "charge before",
+          "value": "11 snapshots, 1516537 bytes"
+        },
+        {
+          "label": "charge after",
+          "value": "11 snapshots, 1516537 bytes"
+        },
+        {
+          "label": "charge unchanged",
+          "value": true
+        },
+        {
+          "label": "activation sequence",
+          "value": "41 history operations since activation"
+        }
+      ]
+    },
+    {
+      "name": "30 000 sparse prose — eviction against a node allowance of six documents",
+      "rows": [
+        {
+          "label": "undo groups kept",
+          "value": 5
+        },
+        {
+          "label": "retired groups",
+          "value": 45
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "records that truncated",
+          "value": "45 of 50"
+        },
+        {
+          "label": "oversized entries",
+          "value": 0
+        },
+        {
+          "label": "forward edits all applied",
+          "value": true
+        },
+        {
+          "label": "undo still available",
+          "value": "restored"
+        }
+      ]
+    },
+    {
+      "name": "30 000 formatted prose — eviction against a node allowance of six documents",
+      "rows": [
+        {
+          "label": "undo groups kept",
+          "value": 5
+        },
+        {
+          "label": "retired groups",
+          "value": 45
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "records that truncated",
+          "value": "45 of 50"
+        },
+        {
+          "label": "oversized entries",
+          "value": 0
+        },
+        {
+          "label": "forward edits all applied",
+          "value": true
+        },
+        {
+          "label": "undo still available",
+          "value": "restored"
+        }
+      ]
+    },
+    {
+      "name": "60 000 sparse prose — eviction against a node allowance of six documents",
+      "rows": [
+        {
+          "label": "undo groups kept",
+          "value": 5
+        },
+        {
+          "label": "retired groups",
+          "value": 45
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "records that truncated",
+          "value": "45 of 50"
+        },
+        {
+          "label": "oversized entries",
+          "value": 0
+        },
+        {
+          "label": "forward edits all applied",
+          "value": true
+        },
+        {
+          "label": "undo still available",
+          "value": "restored"
+        }
+      ]
+    },
+    {
+      "name": "60 000 formatted prose — eviction against a node allowance of six documents",
+      "rows": [
+        {
+          "label": "undo groups kept",
+          "value": 5
+        },
+        {
+          "label": "retired groups",
+          "value": 45
+        },
+        {
+          "label": "truncated",
+          "value": true
+        },
+        {
+          "label": "records that truncated",
+          "value": "45 of 50"
+        },
+        {
+          "label": "oversized entries",
+          "value": 0
+        },
+        {
+          "label": "forward edits all applied",
+          "value": true
+        },
+        {
+          "label": "undo still available",
+          "value": "restored"
+        }
+      ]
+    },
+    {
+      "name": "30 000 sparse prose — heap corroboration over 50 published snapshots",
+      "rows": [
+        {
+          "label": "heapUsed delta",
+          "value": "46628880 bytes over 50 published snapshots plus their history records"
+        }
+      ]
+    },
+    {
+      "name": "30 000 formatted prose — heap corroboration over 50 published snapshots",
+      "rows": [
+        {
+          "label": "heapUsed delta",
+          "value": "54872856 bytes over 50 published snapshots plus their history records"
+        }
+      ]
+    },
+    {
+      "name": "60 000 sparse prose — heap corroboration over 50 published snapshots",
+      "rows": [
+        {
+          "label": "heapUsed delta",
+          "value": "89479992 bytes over 50 published snapshots plus their history records"
+        }
+      ]
+    },
+    {
+      "name": "60 000 formatted prose — heap corroboration over 50 published snapshots",
+      "rows": [
+        {
+          "label": "heapUsed delta",
+          "value": "51420392 bytes over 50 published snapshots plus their history records"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "every figure is the history layer's own published accounting, not a measurement of the JavaScript heap",
+    "the retained payload is the canonical text length of each unique snapshot, not the engine's internal object graph",
+    "no row is a phase decomposition of another row",
+    "heap deltas are corroboration only and no row is compared against a machine-dependent threshold",
+    "TD-73 (a whole new snapshot per transaction) is not resolved by this run"
+  ]
+}
