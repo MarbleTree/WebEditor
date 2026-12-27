@@ -1,9 +1,11 @@
 # WE-M1.5 — Verification plan
 
-**Status:** **proposed.** Delivered by WE-M1.5-CP0 for architectural review, so the review can see what evidence WE-M1.5
-would be required to produce before it is accepted. Nothing here is authorized, and no case below exists yet.
+**Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence.** §§1–10 are the CP0 plan unchanged.
+§11 records the evidence WE-M1.5-A actually produced, the deviations from this plan's case numbering and wording, and
+the measurement that §8 required to be committed.
 **Date:** 2026-12-26
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+disposition at §4 and §5)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -54,6 +56,9 @@ checkpoint needs an accepted case changed, that is a finding it must report, not
 
 ## 4. WE-M1.5-A evidence — history layer foundation
 
+> **Disposition (revision 1.1):** this section is what CP0 proposed. WE-M1.5-A's delivered evidence is reconciled against
+> it in §11 — the twelve properties the review named, and the two cases whose vocabulary this checkpoint did not deliver.
+
 All of §4 is **engine-level, deterministic, and closes without a browser.** This is deliberate: the correctness of undo
 must be established before any browser code can be blamed for or excuse a defect in it.
 
@@ -74,6 +79,9 @@ must be established before any browser code can be blamed for or excuse a defect
 | **V-A-13** | Preservation | The accepted WE-M1.4 engine suites pass **unmodified**. |
 
 ## 5. WE-M1.5-B evidence — certification, chains and escalation
+
+> **Disposition (revision 1.1):** **not produced at WE-M1.5-A.** These cases belong to the hybrid path, which the review
+> preserved as a documented alternative rather than building. They remain requirements for that path; see §11.3.
 
 | Case | Property | What it asserts |
 |---|---|---|
@@ -139,3 +147,83 @@ Playground Firefox limitation is carried forward unchanged and is not re-run to 
 **Proposed, not accepted.** This plan states the evidence WE-M1.5-A through -D would have to produce; it authorizes no
 checkpoint and adds no case. **WE-M1.6 and M2 remain unauthorized. TD-72, TD-73 and TD-74 remain open and unchanged, and
 no case in this plan resolves any of them.**
+
+## 11. Amendment — the WE-M1.5-A evidence as delivered
+
+**Revision 1.1, 2026-12-26, on the WE-M1.5-A directive received against head `390158691f22ae4197310f85dd4efe06a47f04d2`
+with authorization approved for implementation.** §§1–10 stand as proposed. This section records the evidence WE-M1.5-A
+actually produced, against the twelve properties the review named rather than against the case numbering CP0 guessed at.
+
+### 11.1 The twelve properties, and where each is closed
+
+| # | Property (the review's list) | Closed by |
+|---|---|---|
+| 1 | Undo and redo for all seven command kinds | `tests/m15-a-snapshot-history.test.ts` |
+| 2 | Atomic multi-command transactions | `tests/m15-a-snapshot-history.test.ts` |
+| 3 | Exact canonical byte restoration | `tests/m15-a-snapshot-history.test.ts` — canonical text is compared, never rendered text |
+| 4 | Before/after selection ownership | `tests/m15-a-selection-and-branching.test.ts` — including that a selection captured against one snapshot is **invalid** against another |
+| 5 | Redo branch invalidation | `tests/m15-a-selection-and-branching.test.ts` — including the case where the forward edit arrives after the session re-activated a state |
+| 6 | Refused and no-change outcomes | `tests/m15-a-selection-and-branching.test.ts` — both preserve the undo and redo branches and record nothing |
+| 7 | Retention limits and observable eviction | `tests/m15-a-retention.test.ts` — counts asserted after every operation, not only at the end |
+| 8 | Oversized history entry handling | `tests/m15-a-retention.test.ts` — the entry is reported unretainable, the chain is severed, and the forward edit still applies |
+| 9 | Cross-session isolation | `tests/m15-a-lifecycle.test.ts` |
+| 10 | Document replacement and disposal | `tests/m15-a-lifecycle.test.ts` |
+| 11 | Stale identity rejection | `tests/m15-a-lifecycle.test.ts` |
+| 12 | Atomic restoration failure | `tests/m15-a-lifecycle.test.ts` — a refused restoration leaves the branch, the active state and the activation unchanged |
+
+The WP5 grouping policy is closed separately at `tests/m15-a-grouping.test.ts`: the bounded policy itself, and the history
+boundaries the policy produces. **81 cases** across the five files.
+
+### 11.2 §4 case dispositions
+
+| Case | Disposition |
+|---|---|
+| **V-A-01 … V-A-04** | Delivered as properties 1–3 and 12 above. `V-A-02`'s authored-id behaviour (`splitBlock` retiring `newId`, `mergeBlocks` re-creating a retired id) is proved by canonical bytes rather than by id inspection. |
+| **V-A-05, V-A-06** | Delivered against the **renamed** allowances: `maxHistoryUndoGroups` and `maxHistoryRetainedNodes` replace `maxHistoryEntries` and the two checkpoint allowances. The "never exceeds the budget at any point" assertion is kept. |
+| **V-A-07** | Delivered: the condition reports `history.entryOversized` rather than `checkpoint-infeasible`, and the forward transaction still succeeds (H-43b). |
+| **V-A-08** | Delivered. |
+| **V-A-09** | Partly. A foreign snapshot refuses the accepted `validation.snapshotUnowned`, as proposed. **`history.sessionMismatch` is not delivered**, because a WE-M1.5-A history carries no session reference — ownership is proved against the history instance and the snapshot, not against a session token. Recorded as a deviation, not a pass. |
+| **V-A-10** | Delivered, including repeated disposal and post-disposal attempts. |
+| **V-A-11** | Delivered against **three** allowances rather than five; the two hybrid-path allowances are not introduced, so there is nothing to test for them at A. |
+| **V-A-12** | Delivered: a different document identity clears both branches; the same identity only refreshes the activation. |
+| **V-A-13** | Delivered — the accepted WE-M1.4 and WE-M1.4-P suites pass **unmodified**. |
+
+### 11.3 §5 (WE-M1.5-B evidence) — not at A
+
+§5's cases are the hybrid path's evidence and are **not** produced at WE-M1.5-A: there is no certification verdict, no
+chain and no escalation to test. They remain valid requirements for that path if and when it is authorized. **V-B-01,
+the differential case, is the test that would decide whether the hybrid is worth building at all** — it requires chain
+replay and checkpoint adoption to agree byte-for-byte — and it is deliberately left unattempted rather than approximated.
+
+### 11.4 V-11 — the committed measurement, and what it does not do
+
+The requirement is met at A rather than at B, because the review's decision to build the snapshot design first makes this
+measurement A's evidence. `tools/measure-m1-5-snapshot-retention.mjs` is committed, imports the built engine bundle,
+**hashes that bundle before printing any figure**, and asserts no threshold.
+
+| Shape | canonical bytes | structural nodes | undo groups kept at the defaults | retained payload | binding allowance |
+|---|---|---|---|---|---|
+| 30 000 sparse prose | 41 926 | 336 | 50 | 2 097 525 B (50.0×) | group allowance (50) |
+| 30 000 formatted prose | 69 155 | 1 388 | 23 | 1 591 439 B (23.0×) | node allowance |
+| 60 000 sparse prose | 83 843 | 670 | 48 | 4 025 688 B (48.0×) | node allowance |
+| 60 000 formatted prose | 137 852 | 2 765 | 11 | 1 516 856 B (11.0×) | node allowance |
+
+The run also reports the coalesced-group cost (**one** unique snapshot, 1.00× the document, against 50× for the same
+transactions uncoalesced), an eviction run against a deliberately tight node allowance, and a `heapUsed` delta reported
+as corroboration only.
+
+**Two deviations from §8's wording, recorded rather than smoothed over.** The tool prints its report to stdout rather than
+publishing a file outside `WebEditor/`, and it hashes the bundle it imports rather than re-verifying a served-asset digest
+chain. Both are within the existing `tools/measure-*.mjs` convention; if the review requires a published artifact, that is
+a small follow-up and should be asked for explicitly.
+
+**The two shapes are both measured**, at both 30 000 and 60 000 characters, as §8 requires. The 6 003-node shape CP0
+named is not reproduced; the heavily formatted shape above reaches 2 765 nodes, and the review's own list asked for
+"heavily formatted content" rather than that specific fixture. **No claim of acceptable performance is made or permitted
+from the absence of a timing failure**, and TD-73 remains open: the heap rows above are the shape its resolution has to
+improve on.
+
+### 11.5 Governance of this amendment
+
+This section records evidence; it accepts nothing. **TD-72, TD-73 and TD-74 remain open and unchanged, and no case here
+resolves any of them.**

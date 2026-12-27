@@ -1,10 +1,14 @@
 # ADR-013 — History ownership, undo/redo semantics and bounded retention
 
-**Status:** **proposed.** Delivered by WE-M1.5-CP0 for architectural review. This ADR records the decision the
-repository would adopt if the review accepts it; it is **not accepted**, and it authorizes no implementation. Where the
-review amends it, the amendment is recorded in an amendments section — the ADR is amended, not replaced, following
-ADR-011's and ADR-012's precedent.
+**Status:** **adopted at revision 1.1.** Revision 1.0 was delivered by WE-M1.5-CP0 as a proposed document awaiting
+architectural review; the review approved the ownership, semantics and bounded-retention decisions, amended the entry
+architecture and the allowance inventory, and authorized **WE-M1.5-A** for implementation. **WE-M1.5-A's own delivery is
+separately submitted for architectural review**, so implementation completion and formal milestone acceptance remain
+distinct. Where a review amends this ADR, the amendment is recorded in the amendments section — the ADR is amended, not
+replaced, following ADR-011's and ADR-012's precedent.
 **Date:** 2026-12-26
+**Revision:** 1.1 (1.0 was proposed by WE-M1.5-CP0; 1.1 records the WE-M1.5-A review's amendment of AD-H03 and AD-H10,
+the deferral of AD-H04, and findings F01–F06, in §Amendments)
 **Supersedes:** nothing. It **fills the boundary ADR-011 AD-11 left open** and consumes ADR-009's snapshot ownership,
 ADR-010's positions and selections, ADR-011's transaction and mapping semantics and ADR-012's AD-P01/AD-P07 unchanged.
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`; the accepted Playground
@@ -179,4 +183,73 @@ relocates the caret, an undo that can fail because of a budget, or a history tha
 
 ## Amendments
 
-**None.** This ADR is proposed at revision 1.0 by WE-M1.5-CP0 and is awaiting architectural review.
+### Amendment 1 — WE-M1.5-A: bounded immutable snapshot history is the initial implementation
+
+**Date:** 2026-12-26 · **Revision:** 1.1 · **Authority:** the WE-M1.5-A directive, received against the committed CP0
+head `390158691f22ae4197310f85dd4efe06a47f04d2` with authorization **approved for implementation**.
+
+**What the review decided.** The comparison in `milestones/WE-M1.5-Architecture.md` §3–§5 stands, and so does its
+reasoning: the hybrid's worst case is the exact design's behaviour, and the exact design's worst case is never its own.
+The review nevertheless did **not** adopt the hybrid as the first thing to build. It adopted the exact design —
+**bounded immutable snapshot history** — as the initial WE-M1.5 implementation, on the ground that the hybrid's
+economy depends entirely on a certification predicate that had not yet been written, measured or falsified, while the
+snapshot design's correctness is a property of the accepted ADR-009 snapshot ownership and needs no new proof. Building
+the exact design first also produces the measurement that the hybrid needs in order to be worth building at all.
+
+**AD-H03 — amended.** The two-entry-kind design is not the initial implementation. What WE-M1.5-A retains instead is
+one entry kind: a record naming the **before** and **after** engine-owned snapshots of one accepted transaction, plus the
+**before** and **after** logical selections where the session held them. Undo restores the before state, redo restores
+the after state. The snapshots are the engine's own published snapshots and are **reused, not copied**, to make a record;
+a snapshot shared by two adjacent boundaries is charged **once**. The hybrid is preserved as a **documented future
+alternative** — `milestones/WE-M1.5-Architecture.md` §3.3 and §6 remain the record of what would be built and why — and
+is not implemented in parallel: no inverse record, no certification verdict, no replay chain and no checkpoint escalation
+exists at WE-M1.5-A, and none is added to the public surface.
+
+**AD-H04 — deferred, not withdrawn.** The certification verdict is not published at WE-M1.5-A, because nothing consumes
+it until the hybrid path exists. The decision is kept in force for that future path and is explicitly **not** disproved:
+the reason it is deferred is that its consumer is deferred.
+
+**AD-H10 — amended.** The five-allowance inventory is replaced, for the initial implementation, by three named
+resource allowances applied across the undo branch, the redo branch and any retained pending group, counting unique
+snapshots:
+
+| Allowance | Default | Ceiling |
+|---|---|---|
+| `maxHistoryUndoGroups` | 50 | 200 |
+| `maxHistoryRetainedNodes` | 32 768 | 131 072 |
+| `maxHistoryRetainedPayloadBytes` | 8 MiB | 32 MiB |
+
+`maxHistoryInversePayload` and `maxHistoryDerivedChain` belong to the hybrid path and are **not introduced** at WE-M1.5-A;
+`maxHistoryCheckpoints` and `maxHistoryCheckpointNodes` are superseded by the two whole-history bounds above. The
+governing-bound rule survives in a new form: at the primary workload the **node** allowance binds first (see
+`milestones/WE-M1.5-A-Completion.md` §7), which is the opposite of what §7 of the architecture document predicted for
+the hybrid. These are **deterministic resource limits on the history layer's own published accounting**, not guarantees
+of JavaScript heap consumption, and the amendment says so rather than implying otherwise. When a limit is reached the
+oldest entries are retired, unreachable snapshots are released, and the truncation is reported; an otherwise valid
+**forward** edit is never refused because retention is unavailable, and no artificial document size limit is introduced.
+
+**Unchanged by this amendment.** AD-H01 (the canonical model is the only document source), AD-H02 (one history per
+session, owned by it, no engine singleton), AD-H05, AD-H06 (atomicity), AD-H07 (entries record gestures; the session
+decides grouping), AD-H08 (selection is stored, not reconstructed), AD-H09 (redo invalidation), AD-H11 (load, replace,
+export, dispose), AD-H12 (session independence) and AD-H13 (what is not decided) stand exactly as written. AD-H02 is
+now **enforced structurally** rather than by convention: a history is an explicitly owned instance created through
+`createHistory`, and a stale activation claim is refused instead of being served.
+
+**Findings F01–F06.** The review's findings are incorporated as follows. The review's own wording is not reproduced in
+this repository, so each finding below is stated as the requirement delta it imposes on the CP0 proposal, and is labelled
+as such wherever it is cited.
+
+| Finding | Requirement delta |
+|---|---|
+| **F01** | The initial implementation is bounded immutable snapshot history; the hybrid is a documented alternative, and its machinery is not built at A. |
+| **F02** | An entry is before/after snapshots plus before/after logical selections, reusing engine-owned snapshots and charging a shared adjacent snapshot once. |
+| **F03** | History is an explicitly owned instance — no global stack, no engine singleton — with an ownership-safe restoration seam that mints a fresh activation and rejects stale identity claims rather than serving them. |
+| **F04** | The allowance inventory is the three named bounds above, applied across undo, redo and the pending group; limits retire and report, they never veto a forward edit, and no document size limit is introduced. |
+| **F05** | Grouping is a bounded policy with an inactivity interval and a maximum group length, testable deterministically because the elapsed interval is supplied by the caller and the engine reads no clock; browser grouping is defined but not implemented at A. |
+| **F06** | Verification is twelve deterministic engine-level properties plus reproducible memory measurements at 30 000 and 60 000 characters in both the sparse and the heavily formatted shape. |
+
+**What the amendment does not decide.** TD-73 remains open and unresolved at WE-M1.5-A. The amendment keeps it resolvable
+rather than obstructing it: history is defined over **transaction results and published mappings**, an entry names
+snapshots rather than mandating a copy, and the seam where a future incremental or hybrid engine would reduce cost is
+exactly the seam the committed measurement now prices (`tools/measure-m1-5-snapshot-retention.mjs`). **TD-72, TD-73 and
+TD-74 remain open and unchanged.**

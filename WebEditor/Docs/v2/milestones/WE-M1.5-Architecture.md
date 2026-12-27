@@ -1,10 +1,12 @@
 # WE-M1.5 — History, undo and redo: architecture proposal
 
-**Status:** **proposed.** This is the WE-M1.5-CP0 planning delivery. Nothing here is accepted, and nothing here authorizes
-implementation: the architecture below is submitted for architectural review, and the review's disposition is recorded in
-`migration-log-v2.md` and `ROADMAP.md` when it arrives.
+**Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review.** §§0–10 are the WE-M1.5-CP0 planning delivery
+exactly as it was submitted, and remain the evidence for the decision: nothing in them was rewritten. §11 records what
+the review decided — bounded immutable snapshot history as the initial WE-M1.5 implementation, the hybrid preserved as a
+documented future alternative — and how each section should now be read.
 **Date:** 2026-12-26
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A review's amendment, and marks the
+disposition at §5)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions this
 proposal must obey and does not amend: `adr/ADR-009-SnapshotOwnershipAndIndexLifecycle.md`, `adr/ADR-010-LogicalPositionsAnd
 Selections.md`, `adr/ADR-011-TransactionsAndPositionMapping.md` (including **AD-11**, the undo/redo boundary this milestone
@@ -188,6 +190,10 @@ A's worst case is never C's.
 
 **Adopt Approach C — a hybrid, snapshot-anchored transaction history.**
 
+> **Disposition (revision 1.1):** the review weighed this recommendation and did not adopt it as the first implementation.
+> It adopted Approach A under the three bounds of AD-H10 §Amendments, and preserved C as a documented future alternative.
+> Read §11 before acting on this section. The three claims below are still the claims the review was asked to weigh.
+
 The justification, stated as the three claims the review is being asked to accept or reject:
 
 1. **Correctness is not a trade-off here, and only A and C provide it.** Undo must restore the exact prior model or refuse
@@ -361,3 +367,75 @@ scope only**. **WE-M1.5 implementation checkpoints A–D are defined in `WE-M1.5
 authorized by this checkpoint**: the review of this proposal is the gate on authorizing WE-M1.5-A. **WE-M1.6 and M2
 remain unauthorized. TD-72 and TD-73 remain open, 🟠 MEDIUM, with their substance unchanged; TD-74 is registered as
 deferred technical debt in `WE-TECHNICAL-DEBT.md` §49 and is not resolved here.**
+
+## 11. Amendment — how the WE-M1.5-A review changed this proposal
+
+**Revision 1.1, 2026-12-26, on the WE-M1.5-A directive received against head `390158691f22ae4197310f85dd4efe06a47f04d2`
+with authorization approved for implementation.** §§0–10 are left exactly as proposed, because the comparison is the
+evidence and evidence is not rewritten when a decision changes. This section records what the review decided and how
+each part of the proposal should now be read.
+
+### 11.1 The decision
+
+The review adopted **Approach A — bounded immutable snapshot history — as the initial WE-M1.5 implementation**, and
+preserved **Approach C — the hybrid — as a documented future alternative** rather than as the next checkpoint. The
+reasoning is not a rejection of §5's argument. It is an ordering argument: the hybrid's economy is entirely a property of
+a certification predicate that did not yet exist, had not been written, and had not been falsified, whereas the snapshot
+design's correctness follows from accepted ADR-009 snapshot ownership and needs no new proof. Building A first also
+produces the measurement C needs in order to be worth building.
+
+### 11.2 How §§3–5 should now be read
+
+The comparison and the decisive §4.3 argument (why an inverse-only design cannot be certified) stand unchanged and are
+still the reason B is not on any path. §5's recommendation should be read as **the recommendation the review was asked
+to weigh**, and claim 2 — that A's cost is unbounded — is now the risk the review **accepted under a bound** instead of
+avoided. The bound is the node allowance, and §11.3 below is the measurement that shows what accepting it actually costs.
+
+### 11.3 The measured cost at the primary workload
+
+`tools/measure-m1-5-snapshot-retention.mjs` (committed at WE-M1.5-A) measures one history over 50 accepted typing
+transactions against each of the four shapes the review named. The figures are the history layer's own published
+accounting, not heap measurements.
+
+| Shape | canonical bytes | structural nodes | undo groups kept at the defaults | retained payload | binding allowance |
+|---|---|---|---|---|---|
+| 30 000 sparse prose | 41 926 | 336 | 50 | 2 097 525 B (50.0×) | group allowance (50) |
+| 30 000 formatted prose | 69 155 | 1 388 | 23 | 1 591 439 B (23.0×) | node allowance |
+| 60 000 sparse prose | 83 843 | 670 | 48 | 4 025 688 B (48.0×) | node allowance |
+| 60 000 formatted prose | 137 852 | 2 765 | 11 | 1 516 856 B (11.0×) | node allowance |
+
+Three findings follow, and they are the substance the review asked for:
+
+1. **The node allowance binds, not the payload allowance, and not the group count.** A 60 000-character heavily
+   formatted document has 2 765 structural nodes, so 32 768 retained nodes is only **11** undo groups — where the 8 MiB
+   payload budget would have allowed roughly 61 and the group allowance 50. The review's §7 prediction that a 200-entry
+   window on run/mark-heavy content is unaffordable is confirmed; the adopted answer is that the allowance cuts the
+   **undo window** on exactly that content. That is the honest price of choosing A first: on heavily formatted documents
+   the user can undo about a dozen gestures, not fifty.
+2. **Grouping is a memory control, not only a UX boundary.** The same 50 transactions coalesced into one typing group
+   retain **one** unique snapshot and cost **1.00×** the document rather than 50×. A group exposes only two reachable
+   states — undo reaches its before boundary, redo its after boundary — so the intermediate states inside a group are
+   released as the group grows. This is the largest single lever in the whole design, and it is available at WE-M1.5-A.
+3. **The heap rows price TD-73, not history.** Over the same 50 transactions the process `heapUsed` delta is 71 MB /
+   111 MB / 141 MB / 278 MB across the four shapes, while the history accounting retains at most 50 snapshots. The
+   difference is the cost of **publishing a whole new snapshot per transaction** — TD-73 — and it is now measured in the
+   shape a future incremental or hybrid engine has to improve on. TD-73 is **not** resolved at WE-M1.5-A.
+
+### 11.4 Dispositions of the §9 open questions
+
+| Question | Disposition at WE-M1.5-A |
+|---|---|
+| **Q-H01** (where the certification verdict lives) | Not reached. The verdict has no consumer until the hybrid path exists, so it is deferred with its consumer (AD-H04 deferred, not withdrawn). |
+| **Q-H02** (nodes or bytes) | **Both**, as whole-history bounds: `maxHistoryRetainedNodes` and `maxHistoryRetainedPayloadBytes`. The measurement above is what showed a byte bound alone is not sufficient on formatted content. |
+| **Q-H03** (refuse or disappear past a truncation) | Refuse, as proposed. Implemented as three distinguishable states: an empty branch, a shortened branch, and a severed anchor. |
+| **Q-H04** (five allowances or fewer) | **Collapsed to three** — groups, nodes, payload. The inverse-payload and derived-chain allowances belong to the hybrid path and are not introduced; the two checkpoint allowances are superseded by the whole-history bounds. |
+| **Q-H05** (engine or session coalescing) | The session, as proposed. The engine supplies a bounded, deterministic **policy** the session applies; it reads no clock of its own. |
+| **Q-H06** (does `no-change` produce an entry) | No, and it must not clear redo — as proposed, and now covered by an engine-level test. |
+| **Q-H07** (how much is testable without a browser) | All of it at A: the twelve properties in `WE-M1.5-VerificationPlan.md` §4 are engine-level and deterministic, and 80 tests close them. |
+| **Q-H08** (schema, IME, production integration) | No, as proposed. |
+
+### 11.5 Governance of this amendment
+
+This section amends the proposal; it does not accept it. `adr/ADR-013` §Amendments carries the normative form of the
+same decision (AD-H03 amended, AD-H04 deferred, AD-H10 amended). The delivered implementation and its evidence are
+recorded in `milestones/WE-M1.5-A-Completion.md`. **TD-72, TD-73 and TD-74 remain open and unchanged.**

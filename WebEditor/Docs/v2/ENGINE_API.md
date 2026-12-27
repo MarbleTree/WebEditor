@@ -1,6 +1,6 @@
 # Engine public API
 
-Revision 1.19 | Date: 2026-12-08 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction, the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`), and the **WE-M1.4 final architectural acceptance** — the surface documented here is the accepted, frozen WE-M1.4 public API. **Superseded for the mark-set colour rule by revision 1.20 (WE-M1.4-A4, 2026-12-21)**, which adopts DocumentPlatform Amendment A4; the entry points, signatures and result shapes are unchanged by it.**
+Revision 1.21 | Date: 2026-12-26 | Status: current for WE-M1.4.5-R1 including its closure patch, the WE-M1.4.6 CP0 counting correction, the WE-M1.4.6 integration audit (mapping composition and transaction safety hardening over the WE-M1.4.5 command families: `insertText`, `deleteSelection`, `replaceSelection`, `splitBlock`, `mergeBlocks`, `setMarks`, `clearMarks`), and the **WE-M1.4 final architectural acceptance** — the surface documented here is the accepted, frozen WE-M1.4 public API. **Superseded for the mark-set colour rule by revision 1.20 (WE-M1.4-A4, 2026-12-21)**, which adopts DocumentPlatform Amendment A4; the entry points, signatures and result shapes are unchanged by it.**
 
 Scope: the framework-independent engine surface published as `webeditor-engine.esm.js` and re-exported by `WebEditor/EditorEngine/src/index.ts`. Nothing in this surface touches the DOM, Blazor, `ArticleService` or `StorageService`, and no read ever falls back to a second document format. Canonical DJSON v2 is the only supported format (ADR-007).
 
@@ -128,6 +128,27 @@ unknown-mark and extension-name warnings, and protection for opaque payloads, un
 family are unchanged. The engine bundle necessarily changes with the canonical validator: **389 325** bytes
 `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69`, superseding the 1.19 identity above. See
 `WE-M1.4-A4-Directive.md` and `WE-M1.4-A4-Completion.md`.
+
+Revision 1.21 records the **WE-M1.5-A bounded snapshot history foundation** (2026-12-26). **This is the first WE-M1.5
+addition to the engine surface, and it is unauthorized pending architectural review — `HISTORY_LAYER.status` remains
+`DEFERRED` at milestone `WE-M1.5`, following the `TRANSACTIONS_LAYER` precedent of a functional layer whose authorization
+is still open.** Four entry points are added: `createHistory(options)` returns an **explicitly owned** `History` instance
+(**no global stack, no engine singleton**); `isOwnedHistory(value)` proves a value is one this engine created; and
+`evaluateGrouping(policy, decision)` with `normalizeGroupingPolicy(overrides)` expose the deterministic grouping policy
+that a later session integration must honour. On the instance: `recordTransaction(transaction, { beforeSelection,
+afterSelection, groupKind })` records an accepted transaction against the engine's **own immutable before and after
+snapshots** (no copy is made merely to record, and a shared adjacent snapshot is counted **once**); `undo()` restores the
+before state and `redo()` the after state; `activate(snapshot)` establishes a **fresh active snapshot identity**; and
+`retention()`, `groups()`, `currentActivation()`, `identity` and `limits` publish the observable state. **No existing entry
+point, signature, allowance key, diagnostic code or public record shape changes**, and nothing under `browser/` or
+`playground/` consumes any of it. Undo and redo publish a **history-specific status vocabulary** — `restored`, `no-entry`,
+`unavailable`, `refused`, `invalid`, `mismatch`, `disposed` — rather than the accepted transaction `applied` / `no-change` /
+`refused`, because a restoration publishes no mapping and must not be indistinguishable from a mutation; the codes include
+`history.entryOversized`, `history.anchorUnavailable`, `history.originStale`, `history.selectionInvalid`, `history.disposed`,
+`history.truncated` and the accepted `validation.snapshotUnowned`. Retention is bounded by three proposed allowances —
+`maxHistoryUndoGroups` **50 / 200**, `maxHistoryRetainedNodes` **32 768 / 131 072**, `maxHistoryRetainedPayloadBytes`
+**8 MiB / 32 MiB** — which retire the oldest entries and report truncation rather than refusing a valid forward edit. See
+`adr/ADR-013-HistoryOwnershipUndoRedoAndRetention.md` and `WE-M1.5-A-Completion.md`.
 
 ---
 
@@ -323,7 +344,7 @@ Style inheritance chains are followed with visited-state tracking through `follo
 
 ## 6. Deliberately absent from this surface
 
-Selection, cursors, text offsets and grapheme navigation are **delivered at WE-M1.3** and documented in §8. Still deliberately absent from this surface: `replaceNode` / `insertNode` / `removeNode` and any mutation primitive or index-mutation API (WE-M1.4); undo/redo and history (WE-M1.5); position rebasing across snapshots (WE-M1.4); incremental indexing; persistent data structures; DOM or Blazor dependencies; production rendering; resource fetching; DJSON v1 compatibility.
+Selection, cursors, text offsets and grapheme navigation are **delivered at WE-M1.3** and documented in §8. Still deliberately absent from this surface: `replaceNode` / `insertNode` / `removeNode` and any mutation primitive or index-mutation API (WE-M1.4); position rebasing across snapshots (WE-M1.4); incremental indexing; persistent data structures; DOM or Blazor dependencies; production rendering; resource fetching; DJSON v1 compatibility. **Undo/redo and history (WE-M1.5) were absent until WE-M1.5-A, which adds the owned bounded snapshot history surface described in the Revision 1.21 note above; that surface is unauthorized and its layer record remains `DEFERRED`, so no browser session, UI or keyboard binding may consume it, and inverse transactions, incremental projection and persistent or collaborative history remain absent.**
 
 ---
 

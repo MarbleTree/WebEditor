@@ -1,11 +1,11 @@
 # WE-M1.5 — History, undo and redo: implementation plan
 
-**Status:** **proposed and not authorized.** This plan is delivered by WE-M1.5-CP0 so the review can see exactly what
-would be built and in what order. **No checkpoint below is authorized until the architectural review of
-`WE-M1.5-Architecture.md` and `WE-M1.5-HistoryContract.md` accepts them**, and this document authorizes nothing by being
-written.
+**Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review, which authorized and delivered WE-M1.5-A and
+re-scoped WE-M1.5-B as the hybrid path.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as it now stands and
+what WE-M1.5-A actually did against it.
 **Date:** 2026-12-26
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+sequence at §1)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -34,6 +34,10 @@ each is a boundary the review must re-authorize if it wants the work done.
 | Long-paragraph vertical navigation (TD-74) | Not touched. **TD-74 is registered deferred debt; no checkpoint here resolves it** |
 
 ## 1. Checkpoint sequence
+
+> **Disposition (revision 1.1):** the sequence below is what CP0 proposed. The review authorized **WE-M1.5-A** as a
+> bounded snapshot foundation and re-scoped **WE-M1.5-B** as the hybrid path rather than the next mandatory checkpoint.
+> Read §9.1 before acting on this table.
 
 | Checkpoint | Scope | Layer | Gate |
 |---|---|---|---|
@@ -212,3 +216,60 @@ performance and memory posture at the primary workload.
 **Nothing in this plan is authorized.** WE-M1.5-CP0 delivers it for review. The review's disposition decides whether
 WE-M1.5-A is authorized at all, and whether the §13 allowance set is accepted as proposed or amended. **WE-M1.6 and M2
 remain unauthorized. TD-72, TD-73 and TD-74 remain open, unchanged, and are not resolved by any checkpoint here.**
+
+## 9. Amendment — the plan as WE-M1.5-A changed it
+
+**Revision 1.1, 2026-12-26, on the WE-M1.5-A directive received against head `390158691f22ae4197310f85dd4efe06a47f04d2`
+with authorization approved for implementation.** §§0–8 stand as proposed. This section records the sequence as it now
+stands and what WE-M1.5-A actually did against it.
+
+### 9.1 The sequence, amended
+
+| Checkpoint | Status after the WE-M1.5-A review |
+|---|---|
+| **WE-M1.5-A** | **Authorized and delivered.** Bounded immutable snapshot history at `src/history/`, engine-level tests, and a committed retention measurement. Submitted for architectural review; acceptance is not claimed by this plan. |
+| **WE-M1.5-B** | **Re-scoped, not authorized.** Inverse derivation, certification, chain replay and escalation are the **hybrid path**, now a documented future alternative. It is gated on the evidence A produces — specifically on whether the undo window A's node allowance gives on heavily formatted content turns out to be short enough to justify the hybrid's cost. B is not the next mandatory checkpoint. |
+| **WE-M1.5-C** | Unchanged in scope (browser session integration, coalescing, gesture boundaries). **Now gated on A rather than on B**, because A already serves exact undo. |
+| **WE-M1.5-D** | Unchanged in scope (Playground affordance, diagnostics, verification closure). |
+| **WE-M1.5-R1** | Still reserved and unallocated. |
+
+### 9.2 §2.2 work items, as delivered
+
+| Planned item | Delivered as |
+|---|---|
+| **A-1** record types | `src/history/types.ts`: one entry kind (before/after snapshot identities plus before/after logical selections), frozen group summaries, activation records, retention accounting, and a history-specific status vocabulary rather than the accepted `TransactionResult` statuses — the deviation §17.5 of the contract records. Prove-before-read (AD-12) is honoured on every options and selection record. |
+| **A-2** `createHistory` / disposal | `createHistory(options)` returns an **owned instance**; there is no session reference and no engine-side registry, so AC-A-4's "the engine holds no stack" is satisfied structurally rather than by inspection. `dispose()` is terminal and idempotent and reports how many snapshots it released. |
+| **A-3** the five allowances | **Three** allowances (`maxHistoryUndoGroups`, `maxHistoryRetainedNodes`, `maxHistoryRetainedPayloadBytes`) with the defaults and ceilings the review named, resolved through a validator that refuses an out-of-ceiling override rather than clamping it. |
+| **A-4** `undo()` / `redo()` | Delivered over two ordered branch arrays rather than a cursor between entries, with the same observable semantics, plus `activate()` as the ownership-safe restoration seam that mints a fresh activation and refuses a stale claim. |
+| **A-5** retention and eviction | Delivered: oldest-first retirement across undo, redo and the pending group, unique-snapshot accounting, an oversized-entry path that severs the chain, and a published `truncated` flag. `history.retired` is not delivered as a code (contract §17.5). |
+| **A-6** history diagnostics | `retention()` and `groups()` publish the counts; diagnostics are bounded per history. |
+| **A-7** baseline and replacement | Delivered: `activate()` over a different document identity clears both branches; the same identity only refreshes the activation. |
+| **A-8** (added by the review) | A bounded, deterministic **grouping policy** — `evaluateGrouping`, with an inactivity interval and a maximum group length, driven by a caller-supplied elapsed interval so the engine reads no clock (AD-10). Defined at A; browser grouping is C. |
+
+### 9.3 §2.3 acceptance criteria, disposition
+
+| Criterion | Disposition |
+|---|---|
+| **AC-A-1** byte-identical restore for every command kind and for atomic multi-command transactions | Met — canonical bytes are compared, for all seven command kinds and for multi-command transactions. |
+| **AC-A-2** every refusal leaves everything as before | Met — including the selection-invalid and stale-activation paths. |
+| **AC-A-3** budgets enforced, oldest-first, truncation observable | Met in amended form: observable through `truncated`, `retiredGroups` and `oversizedEntries` rather than through `history.retired`. |
+| **AC-A-4** no history state reachable from the engine | Met structurally; cross-session isolation is tested. |
+| **AC-A-5** tightening honoured, loosening refused | Met, including the ceiling refusal. |
+| **AC-A-6** disposal releases everything | Met, including repeated disposal and post-disposal attempts. |
+| **AC-A-7** accepted transaction contracts unchanged | Met — the WE-M1.4 and WE-M1.4-P suites pass **unmodified** (2 946 tests at baseline, all still green). |
+
+The review added the criteria the delivered checkpoint is measured against: the twelve deterministic engine-level
+properties and the reproducible memory measurement at 30 000 and 60 000 characters in both shapes, recorded in
+`WE-M1.5-VerificationPlan.md` §4 and evidenced in `WE-M1.5-A-Completion.md`.
+
+### 9.4 What WE-M1.5-A did **not** do
+
+No inverse derivation, no certification, no chain replay, no escalation, no browser code, no DOM reading, no Playground
+change, no schema change, no timing assertion, no persistent storage — §2.4 as written, and the delivered checkpoint
+keeps it. **B-6's committed retention tool is delivered early at A** (`tools/measure-m1-5-snapshot-retention.mjs`), because
+the review's decision to build A first makes that measurement A's evidence rather than B's.
+
+### 9.5 Governance of this amendment
+
+This section reconciles the plan with the delivered checkpoint; it authorizes nothing. **TD-72, TD-73 and TD-74 remain
+open, unchanged, and are not resolved by any checkpoint here.**

@@ -10,6 +10,7 @@ import { describe, test, expect } from 'vitest';
 
 import * as engineSurface from '../src/index';
 import * as transactionSurface from '../src/transactions/index';
+import * as historySurface from '../src/history/index';
 import { loadDocument, createSnapshot, findById, resolveAddress } from '../src/api';
 import { applyTransaction, isOwnedMapping, mapPosition, mapSelection } from '../src/transactions/index';
 import { isOwnedSnapshot } from '../src/snapshot/snapshot';
@@ -149,6 +150,7 @@ describe('WP1: the exported surface is exactly the accepted surface', () => {
             'applyTransaction',
             'collapseSelection',
             'comparePositions',
+            'createHistory',
             'createPosition',
             'createSelection',
             'createSnapshot',
@@ -156,6 +158,7 @@ describe('WP1: the exported surface is exactly the accepted surface', () => {
             'engineBuild',
             'engineId',
             'engineVersion',
+            'evaluateGrouping',
             'findById',
             'findRegistryEntry',
             'getAncestors',
@@ -163,12 +166,14 @@ describe('WP1: the exported surface is exactly the accepted surface', () => {
             'getParent',
             'getSelectionRange',
             'getSiblingAddresses',
+            'isOwnedHistory',
             'isOwnedMapping',
             'isOwnedSnapshot',
             'loadDocument',
             'mapPosition',
             'mapSelection',
             'moveCursor',
+            'normalizeGroupingPolicy',
             'normalizePosition',
             'ping',
             'registerRoot',
@@ -241,14 +246,63 @@ describe('WP1: the exported surface is exactly the accepted surface', () => {
         expect((layer.note as string).length).toBeGreaterThan(0);
     });
 
+    test('the history layer record carries exactly the fields the layer inventory defines', () => {
+        const layer = historySurface.HISTORY_LAYER as Record<string, unknown>;
+        expect(Object.keys(layer).sort()).toEqual(['layer', 'milestone', 'note', 'status']);
+        expect(layer.layer).toBe('history');
+        expect(layer.milestone).toBe('WE-M1.5');
+        // The layer stays marked deferred while browser session integration and inverse transactions remain
+        // unauthorized, exactly as the transaction layer record stayed marked deferred for its own reasons.
+        expect(layer.status).toBe('deferred');
+        expect((layer.note as string).length).toBeGreaterThan(0);
+    });
+
+    test('the history layer exports exactly its layer record and the owned-instance entry points', () => {
+        expect(Object.keys(historySurface).sort()).toEqual([
+            'HISTORY_LAYER',
+            'createHistory',
+            'evaluateGrouping',
+            'isOwnedHistory',
+            'normalizeGroupingPolicy',
+        ]);
+    });
+
+    test('no history internal is reachable from any surface', () => {
+        const internals = [
+            'OwnedHistory',
+            'captureTransaction',
+            'retireOldestUndoGroup',
+            'sever',
+            'adopt',
+            'acquire',
+            'release',
+            'measure',
+            'fits',
+            'validateSelection',
+            'nextHistoryToken',
+            'OWNED_HISTORIES',
+        ];
+
+        for (const internal of internals) {
+            expect(historySurface).not.toHaveProperty(internal);
+            expect(engineSurface).not.toHaveProperty(internal);
+        }
+    });
+
     test('the surface offers no capability the milestone did not authorize', () => {
-        const forbidden = /undo|redo|history|inverse|collab|repair|typing|diff|patch|transform|revert/i;
+        // WE-M1.5-A authorizes history, undo and redo at engine level, so those names are no longer forbidden.
+        // What stays forbidden is the vocabulary for work the milestone did not authorize at all.
+        const forbidden = /inverse|collab|repair|typing|diff|patch|transform|revert/i;
 
         for (const name of Object.keys(engineSurface)) {
             expect(name.search(forbidden)).toBe(-1);
         }
 
         for (const name of Object.keys(transactionSurface)) {
+            expect(name.search(forbidden)).toBe(-1);
+        }
+
+        for (const name of Object.keys(historySurface)) {
             expect(name.search(forbidden)).toBe(-1);
         }
     });

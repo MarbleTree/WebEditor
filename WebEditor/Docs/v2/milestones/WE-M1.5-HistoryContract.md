@@ -1,11 +1,11 @@
 # WE-M1.5 — History, undo and redo: contract
 
-**Status:** **proposed.** This is the normative contract WE-M1.5 is required to satisfy. It is delivered by WE-M1.5-CP0
-for architectural review and is **not accepted**; nothing in it is implementation authorization, and no behaviour described
-here exists yet. Where this contract consumes an accepted rule it does so unchanged and names it; it amends no accepted
-contract.
+**Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint.** §§0–16 are the contract
+WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which rules WE-M1.5-A
+satisfies as written, which it satisfies in a different form, and which it deliberately does not reach.
 **Date:** 2026-12-26
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+the disposition at §2.1 and §13)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -39,6 +39,9 @@ than extending it: the projection remains a derived output, and WE-M1.5 does not
 ## 2. Entry semantics
 
 ### 2.1 What an entry is
+
+> **Disposition (revision 1.1):** the two-kind table below is what CP0 proposed. WE-M1.5-A implements **one** entry kind
+> — before/after snapshots plus before/after logical selections — and §17.1 records the amended form.
 
 An entry is a record of an **accepted transaction**, not a record of a keystroke and not a record of a document. Two kinds
 exist, and only two:
@@ -185,6 +188,9 @@ InteractionContract already publishes what each gesture is; the entry boundary f
 
 ## 13. Allowance inventory introduced by this contract
 
+> **Disposition (revision 1.1):** the five allowances below are what CP0 proposed. WE-M1.5-A introduces **three** —
+> `maxHistoryUndoGroups`, `maxHistoryRetainedNodes`, `maxHistoryRetainedPayloadBytes` — and §17.4 records the inventory.
+
 The five allowances proposed in `WE-M1.5-Architecture.md` §6.4 are the complete new class. They are listed here so the
 review can see the surface it is accepting, in the same shape the presentation allowances are inventoried
 (`maxPerformanceSamples`, default 200, ceiling 1 000, the 18th key of that inventory).
@@ -226,3 +232,101 @@ changes no accepted contract, no accepted vocabulary entry, no accepted allowanc
 them unchanged and names each one it consumes. **WE-M1.5 implementation checkpoints are defined in
 `WE-M1.5-ImplementationPlan.md` and are gated on the review of this contract and of
 `WE-M1.5-Architecture.md`. WE-M1.6 and M2 remain unauthorized. TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 17. Amendment — how WE-M1.5-A implements this contract
+
+**Revision 1.1, 2026-12-26, on the WE-M1.5-A directive received against head `390158691f22ae4197310f85dd4efe06a47f04d2`
+with authorization approved for implementation.** §§0–16 are the CP0 contract exactly as proposed and are not rewritten.
+This section records which rules WE-M1.5-A satisfies as written, which it satisfies in a different form, and which it
+deliberately does not reach — because a contract that a delivered checkpoint is said to satisfy must be reconciled
+against what was actually built, not read as though it were.
+
+### 17.1 Entry semantics (§2.1) — amended to one entry kind
+
+The two-kind table is replaced for the initial implementation. WE-M1.5-A retains **one** kind:
+
+| Field | Content |
+|---|---|
+| before snapshot | The engine-owned snapshot the accepted transaction started from, **reused, not copied**. |
+| after snapshot | The engine-owned snapshot the accepted transaction published, **reused, not copied**. |
+| before selection | The session's logical selection as it held it before the transaction, in the before snapshot's coordinate space, or none. |
+| after selection | The session's logical selection as it held it after the transaction, in the after snapshot's coordinate space, or none. |
+
+Undo restores the before state, redo the after state. A snapshot shared by two adjacent boundaries is charged once, and
+the states **inside** a coalesced group are not retained at all, because a group exposes only its two reachable boundaries.
+**A selection may not be placed in a snapshot it was not captured against**: `SnapshotAddress` is snapshot-qualified, so
+before selections are validated against the before state and after selections against the after state. A selection from
+the wrong coordinate space is reported as invalid and refuses the restoration atomically — it is never silently remapped,
+and no forward or inverse position mapping is fabricated to repair it.
+
+### 17.2 Certification (§3, H-11…H-14) — deferred with its consumer
+
+No certification verdict and no inverse record exists at WE-M1.5-A, because the only design that consumes them — the
+hybrid — is a documented future alternative. The rules are neither withdrawn nor disproved. What was built instead is the
+guarantee the verdict was meant to deliver, obtained structurally: restoration reuses an engine-owned snapshot that was
+validated when it was created, so byte-exactness is a property of the retained state rather than of a proved inverse.
+
+### 17.3 Retention (§9) — amended bounds, same policy
+
+| Rule | Disposition at WE-M1.5-A |
+|---|---|
+| **H-40** (reviewed allowance class, tighten-only) | Satisfied. Three allowances, ceilings enforced at construction: an override above a ceiling is **refused**, not clamped. |
+| **H-41** (two dimensions because two record kinds) | **Amended.** The dimensions are now **groups, structural nodes and canonical payload** of one history, not per-record-kind budgets. The node bound remains the governing one, and the committed measurement confirms it binds first on formatted content. |
+| **H-42** (oldest-first, observable eviction; `history.retired` past the truncation) | Satisfied in a refined form. Retirement shortens the branch and sets `truncated`; reaching the trimmed end reports an **empty branch**, and only a chain that cannot reach the current state at all reports the severed anchor. The distinct "the beginning was trimmed" signal is carried by the published `truncated` flag rather than by a separate refusal code — a deviation from Q-N02's provisional answer, recorded here for the review. |
+| **H-43** (a state too large for the budget truncates and reports) | Satisfied. The condition is reported as `history.entryOversized` with the chain severed at the newest point, rather than as `checkpoint-infeasible`. |
+| **H-43b** (a budget never refuses the forward transaction) | Satisfied, and tested: the forward edit is applied and adopted even when its record cannot be retained. |
+| **H-44** (retention reported, not assumed) | Satisfied through `retention()`: undo and redo group counts, entries, unique snapshots, retained nodes, retained payload bytes, retired groups, oversized entries and truncation. |
+| **H-45** (no inherited buffer) | Satisfied structurally: a history is created by `createHistory` and owns its own branches; nothing is module-level. |
+
+### 17.4 Allowance inventory (§13) — three allowances replace five
+
+| Allowance | Default | Ceiling | Bounds |
+|---|---|---|---|
+| `maxHistoryUndoGroups` | 50 | 200 | Groups in the undo branch, and in the redo branch, and any retained pending group. |
+| `maxHistoryRetainedNodes` | 32 768 | 131 072 | Structural nodes across the **unique** snapshots the history retains. |
+| `maxHistoryRetainedPayloadBytes` | 8 MiB | 32 MiB | Canonical payload bytes across the same unique snapshots. |
+
+`maxHistoryInversePayload` and `maxHistoryDerivedChain` are **not introduced** — they bound the hybrid path.
+`maxHistoryEntries` is superseded by `maxHistoryUndoGroups`, and `maxHistoryCheckpoints` / `maxHistoryCheckpointNodes`
+by the two whole-history bounds. **No existing allowance is widened, retired or bypassed**, as §13 states.
+
+### 17.5 Vocabulary and outcome shape — the deviation the review must look at
+
+H-08 proposed that undo and redo return the accepted transaction result shape (`applied` / `no-change` / `refused`).
+WE-M1.5-A does **not** do this, and the reason is recorded rather than glossed: an undo is not a transaction. It publishes
+no mapping, it cannot be no-change in the transactional sense, and reusing `applied` would make a restoration indistinguishable
+from a mutation in exactly the place the product has to distinguish them. The delivered surface is:
+
+| Status | Meaning |
+|---|---|
+| `restored` | A state was adopted; a fresh activation and the restored selection are published. |
+| `no-entry` | The branch is empty — at the beginning, or at the trimmed end. |
+| `unavailable` | The chain is severed: the branch cannot reach the current state at all. |
+| `refused` | A guard failed — stale activation, disposed history, invalid options. |
+| `invalid` | The stored selection cannot be validated against the state to be restored; nothing changed (H-46 atomicity). |
+| `mismatch` | The history does not own the state it was handed. |
+| `disposed` | The history is disposed. |
+
+Codes delivered: `history.entryOversized`, `history.anchorUnavailable`, `history.originStale`, `history.selectionInvalid`,
+`history.disposed`, `history.transactionInvalid`, `history.groupInvalid`, `settings.invalid`, `validation.settingsInvalid`,
+and the accepted `validation.snapshotUnowned` for foreign state (AD-H02's own wording, rather than a new
+`history.sessionMismatch`). Codes proposed here and **not** delivered: `history.noUndo`, `history.retired`,
+`history.envelopeInvalid`. The `no-change` undo outcome in §2.2's last row is **not** implemented at A: a zero-net coalesced
+run restores its boundary states and reports `restored`. **This is the largest surface difference between this contract and
+the delivered checkpoint, and it is the item the review should read first.**
+
+### 17.6 Rules satisfied as written
+
+H-01…H-05 (ownership, lifecycle, disposal), H-06 (an entry only for an accepted transaction that changed the document,
+created from the result, frozen), H-07 (ordering is structural, never temporal — realized as two ordered branch arrays
+rather than a cursor between entries, with the same observable semantics), H-09 (the restored state is an owned snapshot
+validated when created; ownership is re-proved on adoption), H-10 (a restoration invalidates the projection like a forward
+transaction does — the history publishes the state and the session rebuilds), H-15…H-39's boundary rules for format,
+paste, split and merge, H-46…H-50 (atomicity: nothing is mutated until the restoration is known to be safe), H-51…H-55
+(load, replacement, export, disposal), and H-56…H-59 (session independence) are satisfied and covered by engine-level
+tests at `tests/m15-a-*.test.ts`.
+
+### 17.7 Governance of this amendment
+
+This section reconciles; it does not accept. `adr/ADR-013` §Amendments carries the normative form of the same decision.
+**TD-72, TD-73 and TD-74 remain open and unchanged.**

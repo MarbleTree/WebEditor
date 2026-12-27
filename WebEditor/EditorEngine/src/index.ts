@@ -6,7 +6,7 @@ import { VALIDATION_LAYER } from './validation/index';
 import { IDENTITY_LAYER } from './identity/index';
 import { SELECTION_LAYER } from './selection/index';
 import { TRANSACTIONS_LAYER, applyTransaction, isOwnedMapping, mapPosition, mapSelection } from './transactions/index';
-import { HISTORY_LAYER } from './history/index';
+import { HISTORY_LAYER, createHistory, isOwnedHistory, evaluateGrouping, normalizeGroupingPolicy } from './history/index';
 import { RENDERING_LAYER } from './rendering/index';
 import { LAYOUT_LAYER } from './layout/index';
 import { loadDocument, validateDocument, serializeDocument, createSnapshot, walk, findById, resolveAddress, getParent, getAncestors, getChildAddresses, getSiblingAddresses, findRegistryEntry, resolveReferences, snapshotAddress } from './api';
@@ -44,3 +44,4 @@ export { createSnapshot, walk, findById, resolveAddress, getParent, getAncestors
 export { createPosition, resolvePosition, comparePositions, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, selectRange };
 export { isOwnedSnapshot };
 export { applyTransaction, isOwnedMapping, mapPosition, mapSelection };
+export { createHistory, isOwnedHistory, evaluateGrouping, normalizeGroupingPolicy };
