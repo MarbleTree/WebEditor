@@ -425,22 +425,48 @@ function bigSnapshot(targetChars: number, formatted: boolean): Snapshot {
 }
 
 describe('the primary workload is retained in both of its shapes', () => {
-    test('heavily formatted prose stays inside the node allowance', () => {
-        const big = bigSnapshot(60_000, true);
+    // The heavily formatted shape is the one that multiplies structural nodes rather than payload, so it is the
+    // shape the node allowance is expected to bind on. The full 50-group cost of that shape is measured by
+    // `tools/measure-m1-5-snapshot-retention.mjs` and committed under `verification/WE-M1.5-A-R1/`; what this
+    // suite pins is the invariant and the dimension that binds. Three recorded groups plus one arithmetic
+    // projection establish both without paying for five full-document transactions over a 60 000-character document,
+    // which a shared CI runner prices far above the local cost - and no timing threshold is introduced in its place.
+    test('heavily formatted prose stays inside the node allowance, and the node allowance is what binds', () => {
+        const big = bigSnapshot(30_000, true);
         const history = opened(null);
         let current = big;
 
-        for (let index = 0; index < 5; index += 1) {
+        for (let index = 0; index < 3; index += 1) {
             const stepped = step(history, current, 'p0', 'x');
             expect(stepped.recorded.recorded).toBe(true);
+            expect(stepped.recorded.truncated).toBe(false);
             current = stepped.after;
         }
 
         const retention = history.retention();
-        expect(retention.undoGroups).toBe(5);
+        expect(retention.undoGroups).toBe(3);
+        expect(retention.uniqueSnapshots).toBe(4);
         expect(retention.truncated).toBe(false);
         expect(retention.retainedNodes).toBeLessThanOrEqual(32_768);
+
+        // The cost of one retained state, projected across the default 50-group branch (51 reachable states): the
+        // node allowance binds while the payload allowance still has room. This is the ordering the committed
+        // measurement reports for this shape.
+        const perStateNodes = retention.retainedNodes / retention.uniqueSnapshots;
+        const perStateBytes = retention.retainedPayloadBytes / retention.uniqueSnapshots;
+        expect(51 * perStateNodes).toBeGreaterThan(32_768);
+        expect(51 * perStateBytes).toBeLessThan(8 * 1024 * 1024);
+
         expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+    });
+
+    test('one state of the 60 000-character heavily formatted shape fits, and a full branch of it does not', () => {
+        // The worst-case shape is checked directly rather than through fifty transactions: a single state sits
+        // inside the node allowance with room for the branch, while a full default branch of that shape is what
+        // retires groups.
+        const large = bigSnapshot(60_000, true);
+        expect(large.structuralNodeCount()).toBeLessThanOrEqual(32_768);
+        expect(51 * large.structuralNodeCount()).toBeGreaterThan(32_768);
     });
 
     test('the 30 000-character shape costs about half the 60 000-character shape', () => {

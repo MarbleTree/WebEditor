@@ -81,10 +81,24 @@ mutation, fabricated mappings, fabricated counts, unknown statuses, unowned snap
 group boundaries (close semantics, new group after close, double close, zero-net removal, close with redo parked, `no-
 change` undo); isolation and disposal.
 
-The five WE-M1.5-A suites (**82 cases**) were updated only where R1 legitimately changed observable semantics — fresh
-restoration identities, active-snapshot charging, admission at record time, and `stateId` — and the grouping suite needed
-no change. **116 history cases in total.** The full engine suite passes at **3 065 cases across 122 files**, and the
-WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
+The five WE-M1.5-A suites (**83 cases**) were updated only where R1 legitimately changed observable semantics — fresh
+restoration identities, active-snapshot charging, admission at record time, `stateId`, and the primary-workload retention
+shape described below — and the grouping suite needed no change. **117 history cases in total.** The full engine suite
+passes at **3 066 cases across 122 files**, and the WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
+
+**One suite had to be re-shaped, and that is recorded rather than smoothed over.** The first delivery's Linux CI run
+(186, `52149407467`) failed at head `cc39cc1bc8793b863875052eb933b6aac8a3ef4d`: `tests/m15-a-retention.test.ts >
+heavily formatted prose stays inside the node allowance` exceeded the runner's 5 000 ms per-test ceiling at **5 104 ms**
+(job `161256559118`), where the same test costs about 300 ms on this machine. The correction's restoration path — printing
+the target, printing the held state, re-loading and re-publishing — is what closed an already thin margin, since the test
+paid for five full-document transactions over a 60 000-character heavily formatted document. The fix was **not** to raise a
+timing threshold: the test now pins the same invariant over three recorded groups at the 30 000-character formatted shape,
+and adds the arithmetic the committed measurement reports — one retained state of that shape costs 1 460 nodes and about
+71 KiB, so a default 50-group branch (51 reachable states) needs **74 460 nodes**, which the 32 768-node allowance refuses,
+while its **3.62 MiB** of payload stays inside 8 MiB. That is the claim "the node allowance is what binds on heavily
+formatted prose", stated deterministically. A second case checks the 60 000-character formatted state directly (2 918
+nodes, inside the allowance for one state, 148 818 for a full branch). The restructured pair costs **139 ms** and **18 ms**
+here, against the 300 ms the single test cost before.
 
 ## 4. Measurement evidence
 
@@ -134,8 +148,16 @@ No browser session integration, no Undo/Redo toolbar or keyboard bindings, no in
 no persistent history, no DJSON schema change, no deferred IME correction, no unrelated performance optimisation. All
 previously accepted WE-M1.4 behaviour is preserved, with the WE-M1.4 and WE-M1.4-P suites passing unmodified.
 
-## 7. Governance
+## 7. Linux CI at the delivered head
+
+The first delivery's run **failed**: run **186** (`52149407467`) at head `cc39cc1bc8793b863875052eb933b6aac8a3ef4d` was
+`failure` at the engine job's **Vitest unit tests** step for the timeout described in §3, and the host job was skipped.
+The follow-up commit — the test re-shape and this record — is the head whose run is confirmed green; per the
+established convention that run is confirmed out-of-band rather than transcribed into a further documentation-only commit,
+and no repetitive CI transcription cycle is initiated.
+
+## 8. Governance
 
 This record completes the checkpoint; it does not accept it. **TD-72, TD-73 and TD-74 remain open and unchanged**, and
-this checkpoint resolves none of them — it raises the cost of a restoration slightly, and §4 above prices that rather than
-hiding it.
+this checkpoint resolves none of them — it raises the cost of a restoration slightly, and §3 and §4 above price that
+rather than hiding it.

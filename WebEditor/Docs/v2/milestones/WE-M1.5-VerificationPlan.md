@@ -237,7 +237,8 @@ authorized.** §§1–11 stand. This section records what the correction verifie
 ### 12.1 The new suite
 
 `tests/m15-a-r1-ownership.test.ts` — **34 cases** in six groups, deterministic and engine-level, alongside the five
-WE-M1.5-A suites (82 cases) which were updated only where R1 legitimately changed observable semantics:
+WE-M1.5-A suites (83 cases) which were updated only where R1 legitimately changed observable semantics — including the
+primary-workload retention shape, re-shaped as §12.4 records:
 
 | Group | What it pins |
 |---|---|
@@ -266,9 +267,24 @@ accumulate no retained state, so the correction's extra work does not show up as
 No browser session, no keyboard or toolbar affordance, no inverse transaction, no hybrid path, no persistence, no schema
 change and no IME behaviour is tested, because none is implemented. **No machine-dependent performance threshold is
 introduced into CI**: the measurement publishes figures and compares none of them to a target. The full engine suite
-(122 files, 3 065 cases) passes, and the WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
+(122 files, 3 066 cases) passes, and the WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
 
-### 12.4 Governance of this reconciliation
+### 12.4 The CI ceiling, and what was not done about it
+
+The first R1 delivery's Linux CI run (**186**, `52149407467`, head `cc39cc1bc8793b863875052eb933b6aac8a3ef4d`) failed at the engine job's **Vitest unit tests** step: `tests/m15-a-retention.test.ts > heavily
+formatted prose stays inside the node allowance` exceeded the runner's 5 000 ms per-test ceiling at **5 104 ms** while costing
+about 300 ms locally. The suite already relied on that ceiling; the correction's restoration path closed the margin.
+
+Two responses were rejected: raising the per-test timeout, and adding a duration assertion — both are machine-dependent
+thresholds, which §12.3 forbids. What was done instead is to keep the claim and drop the cost: the case now records three
+groups over the 30 000-character formatted shape and states the binding arithmetic directly (one state costs 1 460 nodes and
+about 71 KiB, so a default 50-group branch needs 74 460 nodes against a 32 768 allowance, while its 3.62 MiB of payload
+stays inside 8 MiB), with a second case checking the 60 000-character formatted state itself (2 918 nodes inside the
+allowance, 148 818 for a full branch). The full 50-group cost of every shape remains the measurement tool's job, and its
+output is the committed artifact under `verification/WE-M1.5-A-R1/`. Deterministic arithmetic over published accounting is
+verifiable in CI; wall-clock cost is not.
+
+### 12.5 Governance of this reconciliation
 
 This section records evidence; it accepts nothing. `milestones/WE-M1.5-A-R1-Completion.md` carries the delivered surface and
 its interpretation, and `adr/ADR-013` Amendment 2 carries the normative form of the same decision. **TD-72, TD-73 and
