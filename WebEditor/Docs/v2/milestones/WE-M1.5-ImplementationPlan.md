@@ -3,14 +3,17 @@
 **Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review, which authorized and delivered WE-M1.5-A and
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
 and puts the hybrid path on a deferred track of its own; reconciled at 1.3 by the WE-M1.5-A-R1 final targeted closure;
-reconciled at 1.4 by the delivered WE-M1.5-B browser session integration.** §§0–8 are the CP0 plan unchanged. §9 records
-the sequence as WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now
-stands; §11 records the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1;
-**§12 records WE-M1.5-B executing the browser integration scope §10 reassigned to it.**
+reconciled at 1.4 by the delivered WE-M1.5-B browser session integration; reconciled at 1.5 by the WE-M1.5-B-R1 integration
+closure.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as WE-M1.5-A left it and what that checkpoint actually
+did against it; §10 records the sequence as it now stands; §11 records the WE-M1.5-A-R1 final targeted closure, which adds
+no checkpoint and closes four criteria inside R1; **§12 records WE-M1.5-B executing the browser integration scope §10
+reassigned to it; §13 records WE-M1.5-B-R1, which adds no checkpoint either and closes four findings inside B's own review
+cycle.**
 **Date:** 2026-12-28
-**Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+**Revision:** 1.5 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
-§11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9)
+§11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
+integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -420,3 +423,54 @@ final targeted closure** as **formally accepted** at head `0eeaf8b844d0a6fdeb74c
 `milestones/WE-M1.5-A-Acceptance.md`, which this delivery creates rather than deferring to a documentation-only checkpoint.
 **WE-M1.5-B itself is submitted for architectural review and does not self-declare acceptance. TD-72, TD-73 and TD-74 remain
 open and unchanged.**
+
+## 13. WE-M1.5-B-R1 — the integration closure as delivered
+
+**Revision 1.5, 2026-12-28, on the WE-M1.5-B-R1 directive received against the WE-M1.5-B delivery head
+`1a804b37b5bed11607c2c42a109c8cd7e0c05f2e`.** Like the WE-M1.5-A-R1 closure at §11, this adds **no checkpoint**: it closes
+four findings inside B's own review cycle, and the directive is explicit that the accepted history engine is not redesigned.
+§10.1's sequence stands; B moves from *Delivered, submitted for review* to *Delivered, closure delivered, submitted again*.
+
+### 13.1 The criteria R1 was measured against
+
+| Criterion | Where it comes from | What it requires | Delivered as |
+|---|---|---|---|
+| **AC-B-R1-1** | Directive WP1 | Actual native keyboard navigation and actual native mouse selection close an open group; probe-driven and event-driven interactions share one boundary mechanism; self-generated events, unchanged captures and refused navigation close nothing; coalescing requires logical selection continuity. | `SelectionContext.caretBoundary`, `navigationMoved`, `captureAtBoundary` in `selection.ts`; `caretBoundary()` and the caret backstop in `session.ts`. |
+| **AC-B-R1-2** | Directive WP2 | Undo and redo obey the session's editing authorization across the six named session states, and a refused operation preserves canonical state, selection, activation and both branches. | The ladder in `restore()`, ordered like the dispatcher's, with `refused` and `unavailable` kept distinct. |
+| **AC-B-R1-3** | Directive WP3 | The historical selection and affinity are preserved, the native readback is consumed and reported, a stale selection is never reported as preserved, unavailable selection state is cleared explicitly, and no duplicate native write is issued where adoption already verified. | `adopt`'s verdict as the sole answer; `selectionStatus: 'unavailable'` with `selectionRestoreUnverified`; `selection.clearSelection()` on the failure path; the trailing re-write removed. |
+| **AC-B-R1-4** | Directive WP4 | Snapshot and activation stay synchronized; nested or reentrant mutation is prevented; an unexpected recording failure is explicit and never silently continued; forward edits survive retention pressure; the safe suspended state is verified after a projection failure; the contract is reconciled with that posture. | `sessionUpdating` around both update sequences; `historyFault` with the guard withdrawn; `HistorySummary.fault`; §21.2 of the contract. |
+| **AC-B-R1-5** | Directive WP5 | Targeted regression coverage for the nine named cases, all existing coverage retained, and **real Chromium** verification of the native event boundaries. | `browser/tests/m15-b-r1-session-history.test.ts` (**19 cases**) and `e2e/playground/browser-history-boundary.spec.ts` (**3 cases**). |
+| **AC-B-R1-6** | Directive scope restrictions | No toolbar control, no keyboard shortcut, no history engine redesign, no hybrid history, no DJSON schema change, no deferred technical debt. | Honoured; **no file under `src/` was modified** and the engine artifact is byte-identical. |
+
+### 13.2 What R1 actually changed
+
+Two files, and both were already in B's own change set. `browser/src/selection.ts` gains the boundary seam — an optional
+context callback, one exported predicate, and one capture variant that answers whether the caret moved — so the controller
+that sees the native event is the layer that reports it. `browser/src/session.ts` gains the caret-continuity backstop, the
+recording fault guard, the authorization ladder, the reentrancy flag, and the selection-verification corrections. **No file
+under `src/` was touched**, so the pinned engine identity did not move and `tools/verify-production-isolation.mjs` needed no
+re-pin.
+
+### 13.3 Decisions this closure made, and one it refused to make
+
+| Decision | Why it is recorded |
+|---|---|
+| The boundary seam **does not retire a toolbar command target**. | The accepted layer leaves a retained target in place across a keyboard navigation and lets it go stale by generation, which is what makes the next formatting request refuse through its own code (F-P3-07). Retiring it from the shared seam turned a *stale* report into an *absent* one and broke an inherited Chromium case. The probe path releases its target where the accepted code always has, beside the call rather than inside it. |
+| A recording failure withdraws the activation guard rather than re-trying or ignoring. | Every other non-recording outcome is a typed answer the history gave. A throw is not an answer; it is the chain broken at a point this layer cannot name, and the canonical state has already been adopted. Withdrawing the guard makes every later record refuse through the accepted origin rule instead of splicing a gap. |
+| `refused` and `unavailable` are kept apart on the history path. | A disabled editor does not have an empty history. Collapsing the two tells the host something it did not observe. |
+| The suspended state after a projection failure is **verified**, not asserted. | H-71's guarantee and the approved post-adoption posture govern different failure points; §21.2 of the contract states the boundary, and the case asserts non-editable, no published selection, and a still-valid guard. |
+| The IME implementation was not touched. | The directive forbids it, and the composition refusal needed no change to composition itself — only to what undo and redo do while one is in flight. |
+
+### 13.4 What R1 did **not** do
+
+No Undo/Redo toolbar button, keyboard shortcut or menu item — that stays **WE-M1.5-C**. No hybrid or inverse-transaction
+history, no persistent history, no DJSON schema change, no incremental projection, no IME correction (**TD-72**), no deferred
+performance optimisation (**TD-73**), and no long-paragraph navigation correction (**TD-74**). The history engine, its
+allowances and its public surface are exactly as B left them.
+
+### 13.5 Governance of this section
+
+This section reconciles the plan with the delivered closure. It records **WE-M1.5-A** and **WE-M1.5-A-R1 including its final
+targeted closure** as **formally accepted** at head `0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2`, and **WE-M1.5-B** as
+**delivered and under review** at head `1a804b37b5bed11607c2c42a109c8cd7e0c05f2e`. **WE-M1.5-B-R1 is submitted for
+architectural review and does not self-declare acceptance. TD-72, TD-73 and TD-74 remain open and unchanged.**

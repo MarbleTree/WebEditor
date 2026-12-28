@@ -76,6 +76,17 @@ export interface SelectionContext {
     mapLogicalPosition(container: SnapshotAddress, offset: number, affinity: string): BridgeCoordinate | BridgeRefusal;
     /** Re-project the accepted snapshot (WP1's controlled recovery). False when there is nothing to re-project. */
     recoverProjection(): boolean;
+    /**
+     * WE-M1.5-B-R1 WP1: tell the owner that the caret moved as a result of an interaction this layer did not author.
+     *
+     * This is the one boundary notification the session's history grouping policy listens to, and it is optional so a host
+     * that owns no history is unaffected. The controller calls it for exactly two cases: a browser-authored `selectionchange`
+     * whose capture really did move the caret, and a `keydown` navigation that reported `moved`. It never calls it for a
+     * self-generated event, a capture that found the caret where it already was, or a navigation that was refused or
+     * resolved to no change - those interrupt nothing, and closing a group on them would split a gesture the user performed
+     * as one continuous activity.
+     */
+    caretBoundary?(kind: 'capture' | 'navigation'): void;
 }
 
 /** The state of the controller's counters. Every field is a scalar; none retains a history (WP6). */
@@ -300,6 +311,18 @@ function sameCaretEndpoints(before: CanonicalSelection, after: CanonicalSelectio
 
 function sameCaretPosition(a: DocumentPosition, b: DocumentPosition): boolean {
     return a.offset === b.offset && sameAddress(a.container, b.container);
+}
+
+/**
+ * WE-M1.5-B-R1 WP1: whether one navigation outcome actually moved the caret.
+ *
+ * `ok` alone cannot answer this: a navigation that resolved to a deterministic boundary no-change result is `ok` and
+ * leaves the selection exactly where it was, and a refusal is not `ok` at all. The published probe path and the native
+ * `keydown` path both decide the boundary from this one predicate, which is what makes them one mechanism rather than
+ * two rules that can drift apart.
+ */
+export function navigationMoved(outcome: InteractionOutcome): boolean {
+    return outcome.ok && outcome.navigationStatus === 'moved';
 }
 
 export function sameAddress(a: SnapshotAddress, b: SnapshotAddress): boolean {
@@ -750,6 +773,25 @@ export class SelectionController {
         this.counters.recoveries += 1;
         if (!this.context.recoverProjection()) return first;
         return this.captureOnce();
+    }
+
+    /**
+     * WE-M1.5-B-R1 WP1: capture the browser's selection *and* answer whether the caret moved.
+     *
+     * A capture that finds the caret where the retained selection already named it is not a movement. That distinction is
+     * what separates a browser-authored caret change - which interrupts the typing or deletion group in progress - from the
+     * re-read of a duplicated or coalesced `selectionchange` for a write this controller already tokened, which interrupts
+     * nothing. The endpoints are compared with the same caret identity `captureOnce` uses (container and offset, not the
+     * affinity the bridge happened to report), so the probe path and the event path agree on what a movement is.
+     */
+    captureAtBoundary(): { outcome: InteractionOutcome; caretMoved: boolean } {
+        const before = this.current;
+        const outcome = this.capture();
+        const after = this.current;
+        return {
+            outcome,
+            caretMoved: outcome.ok && after !== null && (before === null || !sameCaretEndpoints(before, after)),
+        };
     }
 
     private captureOnce(): InteractionOutcome {
@@ -1709,7 +1751,9 @@ export class SelectionController {
         const token = this.token;
         if (token === null) {
             this.counters.externalEvents += 1;
-            this.capture();
+            if (this.captureAtBoundary().caretMoved) {
+                this.context.caretBoundary?.('capture');
+            }
             return;
         }
         if (authority.projectionGeneration !== token.projectionGeneration) {
@@ -1747,7 +1791,12 @@ export class SelectionController {
         this.token = null;
         this.counters.externalEvents += 1;
         this.navigator?.releasePreferred();
-        this.capture();
+        // WE-M1.5-B-R1 WP1: the same boundary the probe-driven capture reports, and only for a capture that really moved
+        // the caret. A duplicated delivery of an event this controller already consumed arrives here with the caret where
+        // it already was, and interrupting nothing must not end a group the user is still in the middle of.
+        if (this.captureAtBoundary().caretMoved) {
+            this.context.caretBoundary?.('capture');
+        }
     };
 
     /**
@@ -1815,7 +1864,13 @@ export class SelectionController {
         }
         if (caretOwned) {
             event.preventDefault();
-            this.navigate(intent.key, event.shiftKey);
+            const navigated = this.navigate(intent.key, event.shiftKey);
+            // WE-M1.5-B-R1 WP1: a native arrow key that moved the caret is the interaction the history grouping policy
+            // has to see, and it reaches the session through the same seam the probe-driven navigation uses. A refusal
+            // or a boundary no-change result moved nothing, so it closes nothing.
+            if (navigationMoved(navigated)) {
+                this.context.caretBoundary?.('navigation');
+            }
             return;
         }
         // Owned and cancelled: the editing context keeps its native behaviour out of a caret it owns, whether or not
@@ -1831,7 +1886,12 @@ export class SelectionController {
             this.fail('navigate', 'both', 'navigationUnsupported', intent.reason);
             return;
         }
-        this.navigate(intent.key, event.shiftKey, event.ctrlKey || event.metaKey);
+        const navigated = this.navigate(intent.key, event.shiftKey, event.ctrlKey || event.metaKey);
+        // WE-M1.5-B-R1 WP1: the visual navigation keys (Up/Down, Home/End, Ctrl+Left/Right) close an open history group
+        // on exactly the same condition the logical pair does, because to the user they are caret movement too.
+        if (navigationMoved(navigated)) {
+            this.context.caretBoundary?.('navigation');
+        }
     };
 
     /**

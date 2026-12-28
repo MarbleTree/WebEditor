@@ -27,7 +27,7 @@ import type { DocumentPosition, DocumentSelection } from '../../src/selection/ty
 import type { RenderOutcome, RenderFault, ProvenanceKind } from './renderer';
 import type { TransactionCommand, TransactionOptions, TransactionResult, TransactionMapping } from '../../src/transactions/types';
 import type { History, HistoryGroupSummary, HistoryLimits, HistoryLimitOverrides, HistoryGroupingOverrides,
-    HistoryRetention, HistoryRestoreResult } from '../../src/history/types';
+    HistoryRecordResult, HistoryRetention, HistoryRestoreResult } from '../../src/history/types';
 
 import { FlowRenderer } from './renderer';
 import { CoordinateBridge } from './bridge';
@@ -42,7 +42,7 @@ import { FormattingController, inspectionOptions, FORMAT_ACTION } from './format
 import type { FormatOutcome, ToolbarSummary } from './formatting';
 import { ClipboardController } from './clipboard';
 import type { ClipboardReport } from './clipboard';
-import { SelectionController, sameEndpoints, sameEndpointPosition, sameAddress } from './selection';
+import { SelectionController, sameEndpoints, sameEndpointPosition, sameAddress, navigationMoved } from './selection';
 import type { CanonicalSelection, CaretOwnership, InteractionOutcome, NavigationReport, SelectionCounters,
     SelectionSummary } from './selection';
 import { VisualNavigator } from './navigation';
@@ -214,6 +214,34 @@ function sameSelection(a: CanonicalSelection, b: CanonicalSelection): boolean {
         return false;
     }
     return sameEndpoints(a, b);
+}
+
+/**
+ * WE-M1.5-B-R1 WP1: whether a coalescible transaction starts from the caret the previous one left behind.
+ *
+ * Coalescing an entry into a running group is a claim that the user is still doing the same continuous thing, and the
+ * grouping interval and the group kind say nothing about where the caret is - they would happily coalesce a typing burst
+ * at the start of a paragraph with one at the end of it. The caret is therefore compared by structural location and
+ * offset. Deliberately narrower than `sameSelection`: consecutive transactions name consecutive snapshots of one document,
+ * so the snapshot identity a coordinate is qualified by differs by construction and cannot be part of the comparison, and
+ * an affinity says which side of a boundary the coordinate bridge chose rather than which caret the user is at.
+ * @returns true when both carets name the same position in the document.
+ */
+function sameCaretLocation(a: DocumentPosition, b: DocumentPosition): boolean {
+    if (a.offset !== b.offset || a.container.path.length !== b.container.path.length) {
+        return false;
+    }
+    for (let index = 0; index < a.container.path.length; index += 1) {
+        if (a.container.path[index].container !== b.container.path[index].container
+            || a.container.path[index].index !== b.container.path[index].index) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function sameStoredCaret(a: DocumentSelection, b: DocumentSelection): boolean {
+    return sameCaretLocation(a.anchor, b.anchor) && sameCaretLocation(a.focus, b.focus);
 }
 
 /**
@@ -402,6 +430,14 @@ export interface HistorySummary {
     retention: HistoryRetention;
     /** The retained groups, oldest first, as the engine's frozen summaries. */
     groups: readonly HistoryGroupSummary[];
+    /**
+     * WE-M1.5-B-R1 WP4: the empty string when the history chain is intact, and the fault that broke it otherwise.
+     *
+     * A history this session could not extend is never silently carried on: the guard is withdrawn so no later transaction
+     * can splice a gap into a chain this layer cannot name, and what broke it stays readable here for as long as the session
+     * lives.
+     */
+    fault: string;
 }
 
 export class EditorSession {
@@ -564,6 +600,38 @@ export class EditorSession {
      * yet, which is the first transaction of a group rather than an inactive one.
      */
     private historyLastTransactionAt: number | null = null;
+    /**
+     * WE-M1.5-B-R1 WP1: the caret the last applied transaction left behind, and the kind of group it belonged to.
+     *
+     * Coalescing an edit into the open group is a claim that the user is still doing the same continuous thing, and the
+     * interval and the group kind alone do not establish that: they say nothing about where the caret is. The session
+     * therefore checks that a coalescible transaction starts from the caret the previous one ended at before it lets the
+     * entry join a running group. A caret that moved somewhere else interrupts the group even when no boundary notification
+     * reached this layer, which is what keeps the boundary rule from depending on every caller remembering to report it.
+     * The caret is compared by structural location and offset rather than by snapshot identity, because consecutive
+     * transactions name consecutive snapshots of the same document.
+     */
+    private historyLastCaret: DocumentSelection | null = null;
+    private historyLastGroupKind = '';
+    /**
+     * WE-M1.5-B-R1 WP4: a history this session could not extend, as distinct from a history that declined to record.
+     *
+     * Every other non-recording outcome in this layer is a typed answer the history itself gave. A throw out of the
+     * recording seam is not an answer, it is the chain being broken, and continuing to append to a chain this layer cannot
+     * account for would present the user with an undo history that silently skips what happened. The guard is withdrawn
+     * so the accepted history refuses every later record as origin-stale instead, and the fault is published.
+     */
+    private historyFault = '';
+    /**
+     * WE-M1.5-B-R1 WP4: whether a session update is in progress.
+     *
+     * A transaction dispatch and a history restoration both replace the snapshot, the projection, the selection and the
+     * history guard as one sequence. A host callback that runs inside that sequence - the painter being the obvious one -
+     * and dispatches a transaction or drives an undo re-enters the sequence with half of it applied, and the outer update
+     * then finishes over state it no longer holds. The flag is what makes that nested call a refusal rather than a second
+     * owner of the same update.
+     */
+    private sessionUpdating = false;
 
     /**
      * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
@@ -629,6 +697,11 @@ export class EditorSession {
             mapLogicalPosition: (container, offset, affinity) =>
                 this.logicalPositionForSelection(container, offset, affinity),
             recoverProjection: () => this.recoverProjection(),
+            // WE-M1.5-B-R1 WP1: the session's half of the caret boundary. The selection controller is the only layer that
+            // sees a native keydown or a native selection change, and the session is the only layer that owns a history
+            // group, so the controller reports the boundary and the session closes the group. Both probe-driven and
+            // event-driven interactions arrive through this one seam, which is what keeps them from diverging.
+            caretBoundary: (kind) => this.caretBoundary(kind),
         }, this.navigator);
         this.editingHost = new EditingHost(this.engine, {
             snapshot: () => this.snapshot,
@@ -842,6 +915,10 @@ export class EditorSession {
         // The interval the grouping policy decides from restarts with the new document, so the first edit of a replacement
         // is the start of a group rather than a continuation of one the replaced document was in.
         this.historyLastTransactionAt = null;
+        // WE-M1.5-B-R1 WP1: so does the caret continuity check. A replacement's first edit cannot be coalesced into a
+        // group the replaced document was in, and the caret it is typed at names a document the previous caret never did.
+        this.historyLastCaret = null;
+        this.historyLastGroupKind = '';
 
         this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
             this.snapshotGeneration, render.projectionId);
@@ -1340,7 +1417,29 @@ export class EditorSession {
      * request is refused with the code that names the fault.
      */
        transact(request: TransactionRequest): TransactionOutcome {
-           const outcome = this.dispatchTransaction(request);
+           // WE-M1.5-B-R1 WP4: one update at a time. A transaction dispatch replaces the snapshot, the projection, the
+           // selection and the history guard as a single sequence, and a host callback that runs partway through that
+           // sequence - the painter being the obvious one - and dispatches a transaction would otherwise commit its own
+           // result and then be overwritten by the outer dispatch's, leaving the history holding an entry for a state no
+           // longer in force. The nested call is refused with the code that names it rather than becoming a second owner
+           // of the same update.
+           if (this.sessionUpdating) {
+               const reentered: StageSpan = {
+                   enteredAt: null, endedAt: null, eventMs: 0, eventCalls: 0, resolutionMs: 0, resolutionCalls: 0,
+                   transactionMs: 0, transactionCalls: 0, mappingMs: 0, mappingCalls: 0, projectionMs: 0,
+                   projectionCalls: 0, restorationMs: 0, restorationCalls: 0,
+               };
+               return this.transactionRefusal('reentrant',
+                   'a transaction was dispatched while this session was still completing another update',
+                   reentered, stageNow());
+           }
+           this.sessionUpdating = true;
+           let outcome: TransactionOutcome;
+           try {
+               outcome = this.dispatchTransaction(request);
+           } finally {
+               this.sessionUpdating = false;
+           }
            // WE-M1.4-P.4.3 §6: one sample per dispatch, into the ring the session's allowance bounds. The collector reads the
            // stage call counts from the timing it is given, so a stage the path never reached is stored as not measured
            // rather than as a duration of zero, and the sample it retains can never grow past the fixed stage vocabulary.
@@ -1937,6 +2036,7 @@ export class EditorSession {
             limits: this.history.limits,
             retention: this.history.retention(),
             groups: this.history.groups(),
+            fault: this.historyFault,
         };
     }
 
@@ -1955,17 +2055,65 @@ export class EditorSession {
      * the same post-transaction path an applied transaction uses, with the stored caret or range and the stored affinity,
      * never mapped or relocated (H-25, H-28). A refusal changes none of it: the branch, the snapshot, both generations,
      * the projection and the published selection are exactly as they were (H-46).
+     *
+     * WE-M1.5-B-R1 WP2 puts the session's editing authorization in front of that. Undo and redo change the document, so they
+     * are editing operations and take the same rules as a dispatched transaction: the ladder below runs in the same order
+     * the dispatcher's does, and a refusal at any rung leaves both branches, the canonical state, the selection and the
+     * activation guard exactly as they were. The order is not arbitrary - a disposed session has no state to speak of, a
+     * session with no document has a history but nothing in force to restore (that is `unavailable`, not a refusal), and
+     * only then does it matter whether the host is currently allowing edits at all.
+     *
+     * WE-M1.5-B-R1 WP4 adds the reentrancy guard. The commit sequence replaces the snapshot, the projection, the selection
+     * and the guard as one unit; a host callback that runs inside it - the painter being the obvious one - and drives
+     * another undo re-enters the sequence over state the outer call no longer holds. The nested call is refused rather
+     * than allowed to become a second owner of the same update.
      */
     private restore(direction: 'undo' | 'redo'): HistoryOutcome {
         if (this.disposed) {
-            return this.historyRefusal(direction, 'sessionDisposed',
+            return this.historyRefusal(direction, 'refused', 'sessionDisposed',
                 'the session has been disposed, so it holds no history to restore');
         }
+        if (this.sessionUpdating) {
+            return this.historyRefusal(direction, 'refused', 'reentrant',
+                direction + ' was driven while this session was still completing another update');
+        }
+        if (this.historyFault !== '') {
+            return this.historyRefusal(direction, 'unavailable', 'historyUnavailable',
+                'this session could not extend its history, so its branches are not trustworthy: ' + this.historyFault);
+        }
         if (this.snapshot === null || this.historyActivation === null) {
-            return this.historyRefusal(direction, 'historyNoEntry',
+            return this.historyRefusal(direction, 'unavailable', 'historyNoEntry',
                 'this session has no document in force, so its history holds no state to restore');
         }
+        if (!this.editing) {
+            return this.historyRefusal(direction, 'refused', 'editingDisabled',
+                'editing is disabled for this session, so a history restoration is refused');
+        }
+        if (this.editingSuspended) {
+            return this.historyRefusal(direction, 'refused', 'projectionFailed',
+                'editing is suspended until the projection is recovered, so a history restoration is refused');
+        }
+        if (this.compositionRecord !== null) {
+            return this.historyRefusal(direction, 'refused', 'compositionActive',
+                'a composition is in flight, so a history restoration is refused until it commits');
+        }
 
+        this.sessionUpdating = true;
+        try {
+            return this.restoreLocked(direction);
+        } finally {
+            this.sessionUpdating = false;
+        }
+    }
+
+    /**
+     * WE-M1.5-B-R1 WP4: the restoration itself, once the session has established it may run one.
+     *
+     * Split out from `restore` so the authorization ladder and the reentrancy flag have one obvious scope: the flag is
+     * cleared by a `finally` whether the restoration restored, refused or threw, which is what stops a fault in the
+     * commit sequence from leaving the session permanently unable to edit.
+     */
+    private restoreLocked(direction: 'undo' | 'redo'): HistoryOutcome {
         const result = direction === 'undo'
             ? this.history.undo({ expectedActivation: this.historyActivation })
             : this.history.redo({ expectedActivation: this.historyActivation });
@@ -2015,10 +2163,16 @@ export class EditorSession {
             this.navigator.releaseGeometry();
             this.historyActivation = result.activation === null ? null : result.activation.identity;
             this.historyLastTransactionAt = null;
+            this.historyLastCaret = null;
+            this.historyLastGroupKind = '';
             this.formatting.invalidateTarget();
             this.commandTarget = null;
             this.editingHost.withdrawComposition('document state restored');
             this.compositionRecord = null;
+            // WE-M1.5-B-R1 WP3: the unavailable selection state is cleared explicitly rather than left holding a caret
+            // into a projection this session no longer has. Reporting `selectionStatus: 'unavailable'` while the
+            // controller still published the previous selection would be a report the session could not honour.
+            this.selection.clearSelection();
             this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code);
             this.diagnostics.record('history', 'projectionFailed',
                 direction + ' restored a state this session could not project',
@@ -2081,11 +2235,26 @@ export class EditorSession {
                 this.diagnostics.record('history', 'selectionUnmappable',
                     direction + ' restored a state whose stored selection is not addressable in the new projection',
                     this.snapshotGeneration, outcome.projectionId);
+            } else if (adopted.ok) {
+                // WE-M1.5-B-R1 WP3: `adopt` is the adoption path, and it already mapped both endpoints through the bridge,
+                // wrote them to the page and proved the write with an independent readback before publishing the pair.
+                // Re-writing the selection after it would be a second native write of a coordinate the browser was just
+                // shown to hold, and a write the readback did not earn. The readback's verdict is the answer.
+                selectionStatus = 'restored';
             } else {
-                selectionStatus = adopted.ok ? 'restored' : 'preserved';
+                // The pair was addressable but the page write could not be proved, so the session says so rather than
+                // claiming the historical selection is in force. `adopt` already decided what the controller retains -
+                // the previous selection where that is still coherent, nothing otherwise - so this layer reports the
+                // outcome it was given and does not paper over it with a second attempt at a coordinate the readback
+                // already rejected.
+                selectionStatus = 'unavailable';
+                code = 'selectionRestoreUnverified';
+                this.diagnostics.record('history', 'selectionRestoreUnverified',
+                    direction + ' restored a state whose selection this session could not prove in the page: ' +
+                    (adopted.diagnostic?.reason ?? ''),
+                    this.snapshotGeneration, outcome.projectionId);
             }
         }
-        this.restoreAndVerifyNativeSelection();
         this.diagnostics.record('history', null,
             direction + ' restored ' + (result.group === null ? 'one state' : result.group.entries.length + ' entr' +
                 (result.group.entries.length === 1 ? '' : 'ies')),
@@ -2110,12 +2279,21 @@ export class EditorSession {
         };
     }
 
-    private historyRefusal(direction: 'undo' | 'redo', code: PlaygroundCode, detail: string): HistoryOutcome {
+    /**
+     * WE-M1.5-B-R1 WP2: a history restoration this session declined before consulting the engine.
+     *
+     * The published `status` distinguishes the two ways a restoration can be declined, because they are different answers
+     * to different questions: `refused` means the session would not perform the operation at all, and `unavailable` means
+     * it would have, but there is nothing in force to restore. Reporting both as `unavailable` would tell a host that a
+     * disabled editor has an empty history, which is not what it observed.
+     */
+    private historyRefusal(direction: 'undo' | 'redo', status: 'refused' | 'unavailable',
+        code: PlaygroundCode, detail: string): HistoryOutcome {
         this.diagnostics.record('history', code, detail, this.snapshotGeneration, this.renderer.projectionId());
         return {
             ok: false,
             direction,
-            status: 'unavailable',
+            status,
             code,
             engineCode: '',
             detail,
@@ -2145,25 +2323,72 @@ export class EditorSession {
      * The activation this session holds is replaced only when the record actually established a new state, or when the
      * history says the entry was oversized and adopted the result anyway. A refusal leaves the guard untouched: silently
      * re-reading the current activation would repair a desynchronised guard and hide the fault it exposed.
+     *
+     * WE-M1.5-B-R1 WP1 adds the caret backstop. The boundary notification is the session's normal way of learning that a
+     * caret moved, and the notification can only come from a layer that saw the movement; the dispatcher cannot know that
+     * the caret the user is now typing at is a different one from the caret the last entry ended at. So before an entry
+     * joins a running group, this layer compares the caret the transaction acted on with the caret the previous applied
+     * transaction left. A discontinuity closes the group first, which makes the coalescing rule hold even on an interaction
+     * path that never reported a boundary.
+     *
+     * WE-M1.5-B-R1 WP4 adds the fault guard. Every other non-recording outcome here is a typed answer the history itself
+     * gave, and this layer reports it and moves on. A throw out of the recording seam is not an answer - it is the chain
+     * being broken at a point this layer cannot account for, and the canonical state has already been adopted by the time
+     * the record is attempted. Continuing to append would present the user with an undo history that silently skips what
+     * happened, so the activation guard is withdrawn instead: every later record then reports its own origin-stale refusal
+     * rather than splicing a gap, and the fault is published on the outcome and in the summary.
      */
     private recordHistory(result: TransactionResult, pre: DocumentSelection | null,
         after: DocumentSelection | null, gesture: string, kind: string): TransactionHistoryRecord {
         const elapsed = this.historyLastTransactionAt === null
             ? null
             : Math.max(0, Math.round(stageNow() - this.historyLastTransactionAt));
-        const record = this.history.recordTransaction(result, {
-            beforeSelection: pre,
-            afterSelection: after,
-            group: this.groupKindFor(gesture, kind),
-            elapsedMs: elapsed,
-            expectedActivation: this.historyActivation,
-        });
+        const groupKind = this.groupKindFor(gesture, kind);
+        if (result.status === 'applied' && this.historyFault === '' && pre !== null
+            && this.historyLastCaret !== null && groupKind === this.historyLastGroupKind
+            && (groupKind === 'typing' || groupKind === 'deletion')
+            && !sameStoredCaret(pre, this.historyLastCaret)) {
+            this.history.closeGroup();
+        }
+        let record: HistoryRecordResult;
+        try {
+            record = this.history.recordTransaction(result, {
+                beforeSelection: pre,
+                afterSelection: after,
+                group: groupKind,
+                elapsedMs: elapsed,
+                expectedActivation: this.historyActivation,
+            });
+        } catch (fault) {
+            this.historyFault = fault instanceof Error ? fault.message : String(fault);
+            this.historyActivation = null;
+            this.historyLastCaret = null;
+            this.historyLastGroupKind = '';
+            this.historyLastTransactionAt = null;
+            this.diagnostics.record('history', 'historyRefused',
+                'the history could not be extended: ' + this.historyFault,
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                recorded: false,
+                reason: 'history.recordingFault',
+                groupKind: '',
+                beforeSelectionStatus: 'absent',
+                afterSelectionStatus: 'absent',
+                truncated: false,
+                retention: this.history.retention(),
+                findings: [],
+            };
+        }
         if (record.recorded || record.reason === 'history.entryOversized') {
             const activation = this.history.currentActivation();
             this.historyActivation = activation === null ? null : activation.identity;
         }
         if (result.status === 'applied') {
             this.historyLastTransactionAt = stageNow();
+            // The caret this transaction left is the caret the next coalescible entry must start from. A no-change or
+            // refused result adopted nothing, so it neither advances nor invalidates that caret (H-19).
+            this.historyLastCaret = after;
+            this.historyLastGroupKind = groupKind;
         }
         return {
             recorded: record.recorded,
@@ -2312,14 +2537,35 @@ export class EditorSession {
         }
     }
 
+    /**
+     * WE-M1.5-B-R1 WP1: the session's half of a caret boundary.
+     *
+     * Directive §10.5 and the WP3 table name one behaviour for both ways a caret can move: the open typing or deletion
+     * group is closed and nothing is recorded. The kind is carried because the two arrive from different native events -
+     * a `selectionchange` this layer did not author, and a `keydown` navigation - and a host that owns a history may need
+     * to tell them apart. It retires nothing of its own: the accepted layer leaves a retained toolbar command target in
+     * place across a keyboard navigation and lets it go stale by generation, which is what makes the next formatting
+     * request refuse through its own code (F-P3-07). The probe-driven path releases its target beside this call, exactly
+     * where the accepted code always has, so closing a group never changes what the toolbar reports.
+     */
+    private caretBoundary(kind: 'capture' | 'navigation'): void {
+        this.closeHistoryGroup();
+    }
+
+    /**
+     * WE-M1.5-B WP3 / R1 WP1: take in a selection the host established by pointing at the page.
+     *
+     * A mouse selection is caret movement by another name - it changes no content - so it closes the typing or deletion
+     * group it interrupted rather than joining it. R1 narrows that to a selection that actually moved the caret: an
+     * unchanged capture interrupted nothing, and closing a group on it would let a host that re-asserts the same selection
+     * shred a continuous typing group into single-entry groups.
+     */
     selectionCapture(): InteractionOutcome {
-        const outcome = this.selection.capture();
-        // WE-M1.5-B WP3: a mouse selection is caret movement by another name - it changes no content - so it closes the
-        // typing or deletion group it interrupted rather than joining it.
-        if (outcome.ok) {
-            this.closeHistoryGroup();
+        const captured = this.selection.captureAtBoundary();
+        if (captured.caretMoved) {
+            this.caretBoundary('capture');
         }
-        return outcome;
+        return captured.outcome;
     }
 
     /** P.2c WP4: write the canonical selection back to the current projection. */
@@ -2370,13 +2616,15 @@ export class EditorSession {
      */
     selectionNavigate(key: string, shift: boolean, control?: boolean): InteractionOutcome {
         const outcome = this.selection.navigate(key, shift, control === true);
-        if (outcome.ok && outcome.navigationStatus === 'moved' && this.commandTarget !== null) {
+        const moved = navigationMoved(outcome);
+        if (moved && this.commandTarget !== null) {
             this.releaseCommandTarget();
         }
-        // WE-M1.5-B WP3: a caret movement closes the open group, but only when it actually moved. A no-change result
-        // interrupted nothing, and a refusal must not close a group it did not perform (H-19).
-        if (outcome.ok && outcome.navigationStatus === 'moved') {
-            this.closeHistoryGroup();
+        // WE-M1.5-B WP3 / R1 WP1: a caret movement closes the open group, but only when it actually moved. A no-change
+        // result interrupted nothing, and a refused navigation must not close a group it did not perform (H-19). The
+        // boundary is the same one the native keydown path reports, so the probe and the keyboard cannot disagree.
+        if (moved) {
+            this.caretBoundary('navigation');
         }
         return outcome;
     }
@@ -2544,6 +2792,8 @@ export class EditorSession {
         this.history.dispose();
         this.historyActivation = null;
         this.historyLastTransactionAt = null;
+        this.historyLastCaret = null;
+        this.historyLastGroupKind = '';
         // R1-03 (F-P42a-03): the navigator is owned by the session rather than by the selection controller, so disposal
         // releases its retained navigation geometry explicitly. `selection.dispose()` would already route here, but the
         // session is the ownership boundary the lifecycle table names, and an owned resource must not depend on a

@@ -2,17 +2,20 @@
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint; reconciled at 1.2 against
 the WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against
-the delivered WE-M1.5-B browser session integration.** §§0–16 are the contract WE-M1.5-CP0 proposed, unchanged, and remain
-the rules WE-M1.5 is required to satisfy. §17 records which rules WE-M1.5-A satisfies as written, which it satisfies in a
-different form, and which it deliberately does not reach. §18 records what WE-M1.5-A-R1 closed, and the two new rules (H-60,
-H-61) the correction adds to the contract itself. §19 records what the final targeted closure (C01–C04) closed inside the
-same checkpoint, and adds H-62…H-65. **§20 records the rules the browser session integration adds (H-66…H-71) — the
-contract's engine-side rules were already accepted; these are the session-side obligations that make them observable to a
-user.**
+the delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure.** §§0–16
+are the contract WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which
+rules WE-M1.5-A satisfies as written, which it satisfies in a different form, and which it deliberately does not reach. §18
+records what WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction adds to the contract itself. §19 records
+what the final targeted closure (C01–C04) closed inside the same checkpoint, and adds H-62…H-65. **§20 records the rules the
+browser session integration adds (H-66…H-71) — the contract's engine-side rules were already accepted; these are the
+session-side obligations that make them observable to a user. §21 records the four rules the integration closure adds
+(H-72…H-75) and reconciles H-71 with the approved post-adoption projection-failure posture.**
 **Date:** 2026-12-28
-**Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+**Revision:** 1.5 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
 the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61; 1.3
-appends §19, the reconciliation against the WE-M1.5-A-R1 final targeted closure, and adds H-62, H-63, H-64 and H-65)
+appends §19, the reconciliation against the WE-M1.5-A-R1 final targeted closure, and adds H-62, H-63, H-64 and H-65; 1.4
+appends §20, the reconciliation against the WE-M1.5-B browser session integration, and adds H-66 through H-71; 1.5 appends
+§21, the reconciliation against WE-M1.5-B-R1, and adds H-72 through H-75)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -528,3 +531,82 @@ This section reconciles; it does not accept **WE-M1.5-B**, which is submitted fo
 **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted closure** are **formally accepted** at head
 `0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2`, on the authority of `milestones/WE-M1.5-A-Acceptance.md`, which this delivery
 creates rather than deferring to a documentation-only checkpoint. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 21. What WE-M1.5-B-R1 adds: the boundary, the authorization and the chain
+
+**Revision 1.5, 2026-12-28, on the WE-M1.5-B-R1 directive received against the WE-M1.5-B delivery head
+`1a804b37b5bed11607c2c42a109c8cd7e0c05f2e`.** §20 stands and is not weakened. The four rules below are the places where
+§20's obligation was true of the layer that wrote it and not yet true of the layer a user actually touches: a boundary the
+session closed only when its own probe asked, an undo path that bypassed the session's own editing rules, a selection
+reported as restored without the page being asked, and a history chain that could be broken silently.
+
+### 21.1 The new rules
+
+**H-72 (normative): a history group boundary is decided by the layer that sees the native interaction, and by one predicate
+for both interaction paths.** The selection controller is the only layer that receives a native `keydown` or a native
+`selectionchange`; a session that owns a history closes the open group on that report, and the probe-driven path reports
+through the same seam rather than through a second rule. The predicate is the same in both: a navigation counts when it
+returned *moved*, and a capture counts when its endpoints actually differ. Nothing closes a group for an interaction that
+moved nothing — a self-generated or duplicated selection event, a re-read of a capture already taken, a refused navigation,
+a navigation that resolved to a boundary no-change result. Coalescing an entry into a running group carries one further
+obligation: the transaction must start from the caret the previous entry ended at. The grouping interval and the group kind
+say nothing about where the caret is, and a group spanning two carets is a claim about the user's activity that the user
+never made.
+
+**H-73 (normative): undo and redo are editing operations, and take the session's editing authorization unchanged.** A
+restoration changes the document, so it is subject to the same rules as a dispatched transaction, in the same order:
+
+| Session state | Undo / redo |
+|---|---|
+| Editing enabled | **allowed**, subject to history availability. |
+| Editing disabled | **refused** (`editingDisabled`). |
+| Editing suspended | **refused** (`projectionFailed`, the code the accepted dispatcher already uses for that state). |
+| Active IME composition | **refused** (`compositionActive`); the composition is left in flight. |
+| Disposed | **refused** (`sessionDisposed`), without reaching a live history. |
+| No document established | **unavailable** (`historyNoEntry`) — a different answer, not a refusal. |
+
+A **refused** restoration leaves the canonical state, the selection, the history activation and **both** branches exactly as
+they were. The distinction between `refused` and `unavailable` is normative: reporting a disabled editor as having an empty
+history tells the host something it did not observe.
+
+**H-74 (normative): a restored selection is verified, or it is reported as not restored.** The historical logical selection
+and its affinity are adopted, and the native readback's verdict is **consumed and reported**: where the page could not be
+proved to hold the coordinate, the outcome reports the selection **unavailable** with `selectionRestoreUnverified` rather
+than claiming it is preserved, and a selection this layer cannot prove is **cleared explicitly** rather than left pointing
+into a projection that no longer exists. Where the adoption path already wrote and verified the coordinate, no second native
+write is issued — a write the readback did not earn is a second claim about a page state this layer has already tested.
+Focus ownership and cross-session isolation are unchanged by a restoration.
+
+**H-75 (normative): a history chain this session cannot account for is a reported fault, never a silent continuation.** The
+canonical snapshot identity and the history activation advance together, and a session update is **one** sequence: a host
+callback that dispatches a transaction or drives an undo while that sequence is half-applied is **refused** rather than
+allowed to become a second owner of it. Where the recording seam fails in a way that is not a typed answer the history gave
+— an unexpected throw — the session withdraws the activation guard so no later transaction can splice a gap into a chain
+this layer cannot name, publishes the fault on the outcome and in the history summary, and reports every later restoration
+against that chain as **unavailable**. Retention pressure still never discards an accepted forward edit.
+
+### 21.2 Reconciling H-71 with the approved post-adoption posture
+
+H-71 says a restoration that cannot complete leaves the session exactly as it was. The accepted dispatcher's posture for a
+transaction whose **projection** step fails after the canonical state was adopted is the opposite: the canonical result
+stands, the outcome reports `canonicalAdvanced: true` with `projectionFailed: true`, and editing enters the safe non-editable
+state. Both are kept, because they govern different failure points, and the boundary between them is now explicit:
+
+* **Up to and including the engine's decision** — authorization refusal, no entry, unavailable branch, a chain this session
+  cannot trust — **nothing is adopted**, so H-71's guarantee is the strong one: canonical state, selection, projection,
+  activation and both branches are each asserted unchanged.
+* **After the engine adopted the state**, the only remaining failure is this layer's render. There is no inverse for an
+  adoption the accepted layer already performed, and fabricating one is forbidden, so the approved posture applies: the
+  canonical result stands, the failure is reported, and the session is verified to be in the **safe suspended state** —
+  non-editable, with **no** selection published and the activation guard still valid, so a recovered projection can resume
+  without a repair this layer invented.
+
+A partial restoration that leaves the projection and the model disagreeing **without** that safe state is still the defect
+H-71 named. What R1 adds is the requirement to *verify* the safe state rather than assert it.
+
+### 21.3 Governance of this amendment
+
+This section reconciles; it does not accept **WE-M1.5-B-R1**, which is submitted for architectural review, and it does not
+re-open **WE-M1.5-B**, whose review produced this closure. No file under `src/` was modified by R1 and the published engine
+artifact is byte-for-byte what the WE-M1.5-B head published, so no engine-side rule in §§0–20 moved. **TD-72, TD-73 and
+TD-74 remain open and unchanged.**

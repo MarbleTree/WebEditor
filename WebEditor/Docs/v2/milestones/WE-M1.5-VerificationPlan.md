@@ -2,17 +2,21 @@
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
 WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against the
-delivered WE-M1.5-B browser session integration.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
-actually produced, the deviations from this plan's case numbering and wording, and the measurement that §8 required to be
-committed. §12 records the additional regression evidence WE-M1.5-A-R1 adds and the committed artifact that §11 left as a
-follow-up. §13 records the evidence the WE-M1.5-A-R1 final targeted closure adds and the measurement re-run at the closure
-bundle. **§14 records the browser-layer evidence WE-M1.5-B adds — the first evidence in this milestone that observes history
-through an editing session rather than through the history layer directly — and the two prohibitions §2 inherited that it
-changes.**
+delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure.** §§1–10
+are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A actually produced, the deviations from this plan's case
+numbering and wording, and the measurement that §8 required to be committed. §12 records the additional regression evidence
+WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up. §13 records the evidence the WE-M1.5-A-R1 final
+targeted closure adds and the measurement re-run at the closure bundle. **§14 records the browser-layer evidence WE-M1.5-B
+adds — the first evidence in this milestone that observes history through an editing session rather than through the history
+layer directly — and the two prohibitions §2 inherited that it changes. §15 records the evidence WE-M1.5-B-R1 adds: the
+first in this milestone that drives history through **actual native events** in Chromium rather than through a session
+method.**
 **Date:** 2026-12-28
-**Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+**Revision:** 1.5 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
-1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle)
+1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
+1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
+1.5 appends §15, the WE-M1.5-B-R1 integration closure, and records the real-Chromium native-event evidence)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -394,3 +398,65 @@ This section records evidence; it does not accept **WE-M1.5-B**, which is submit
 **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted closure** are **formally accepted** at the head named above, on
 the authority of `milestones/WE-M1.5-A-Acceptance.md`, created by this delivery rather than by a documentation-only checkpoint.
 **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 15. WE-M1.5-B-R1 — the native-event and failure-path evidence
+
+**Revision 1.5, 2026-12-28, on the WE-M1.5-B-R1 directive received against the WE-M1.5-B delivery head
+`1a804b37b5bed11607c2c42a109c8cd7e0c05f2e`.** §§1–14 stand. §14's suite drove history through **session methods** —
+`selectionCapture()`, `selectionNavigate()`, `undo()`. That was enough to prove the grouping table and not enough to prove
+the property the review asked about, because the method a probe calls is not the path a user's finger takes. This section
+records the evidence that closes the gap, and the failure paths §14 could not reach.
+
+### 15.1 The new deterministic suite
+
+`browser/tests/m15-b-r1-session-history.test.ts` — **19 deterministic cases in four groups**, jsdom-backed, same harness
+shape as §14's suite: no engine module import, a test-local `ENGINE` literal, and every assertion through the session's
+published records.
+
+| Group | Cases | What it pins |
+|---|---|---|
+| Native caret boundaries (WP1) | 5 | A **real `keydown`** arrow key closes the open typing group and the next keystroke opens a second one; a navigation this layer **refuses** adds no entry, changes no group and leaves the caret alone; a **real `selectionchange`** from a mouse selection is a boundary; **self-generated and repeated unchanged** selection events leave the group open, so a host that re-asserts a selection cannot shred a typing group; a caret that moved **without** any boundary notification still cannot coalesce, because the continuity check is independent of the notification. |
+| History mutation authorization (WP2) | 6 | Undo and redo refused with **editing disabled**, with **editing suspended** (named through `projectionFailed`), and while a **composition is in flight** (the composition survives); a session with **no document** reports **unavailable**, and a **disposed** session reports its own disposition — four answers that must not collapse into one; a refused restoration leaves the caret, the snapshot and the projection exactly as they were. |
+| Selection restoration verification (WP3) | 3 | A native write the browser did not establish is reported **unavailable** with `selectionRestoreUnverified`, never *preserved*; the adoption path performs **exactly one** native write and **one** readback per restoration, so no coordinate is written twice; the caret the restoration claims is proved by reading the **page's own selection**. |
+| Session consistency and failure handling (WP4) | 5 | A history this session **could not extend** is reported, the guard is withdrawn, and no later record splices a gap; a restored state this session **cannot project** leaves the verified **safe suspended state** with no selection published and the guard still valid; a host callback that **dispatches, undoes or redoes mid-update** is refused as `reentrant` and the session recovers; retention pressure still preserves the accepted forward edit and leaves the chain fault-free; a restoration in one session leaves the other session and its history untouched. |
+
+The fault cases are reached by **seams the accepted layer already publishes**, not by reaching into private state: the
+history is an interface, so a delegating object literal can fail its `recordTransaction`; a projection failure is served by
+a **real** oversized snapshot under a tightened `maxProjectedNodes`, which the renderer refuses before it walks anything; and
+a native write failure is a page whose `setBaseAndExtent` declines to establish the coordinate.
+
+### 15.2 The real-Chromium evidence
+
+`e2e/playground/browser-history-boundary.spec.ts` — **3 cases in real Chromium**, against the artifact the Playground host
+actually serves, discovered from the page's own resource timing rather than assumed. Each drives an **independent**
+`EditorSession` staged beside the page's own session, and interrupts it with `page.keyboard.press()` and a real mouse drag
+rather than a session method:
+
+| Case | What it pins |
+|---|---|
+| A real arrow key closes the open typing group | Chromium's own `keydown` reaches the session through the controller and closes the group; the keystroke records nothing; the next typed character opens a second group. The page's own session owns the Playground caret and leaves this projection alone, so only this session's controller acted. |
+| A real mouse drag closes the open typing group | A drag Chromium resolves into a `selectionchange` is a boundary, and the caret the session retained is the one the drag left. |
+| A keystroke this layer refuses closes nothing | `PageDown` on a document with nothing below it is refused, and the open group, the entry count and the caret are all untouched. |
+
+This is the first evidence in the milestone that observes **H-72** rather than the rule it stands in for. The inherited
+Playground suites pass unmodified at the same head, which is what makes the one behaviour the closure had to preserve
+visible: a keyboard navigation leaves a retained toolbar command target **retained but stale** rather than releasing it, so
+the next formatting request refuses through its own code (F-P3-07). That case is inherited, and it is the reason the
+boundary seam closes a group without also retiring a toolbar target.
+
+### 15.3 Suite totals, artifacts and gates
+
+| Gate | Result |
+|---|---|
+| TypeScript unit suite | **125 files / 3 141 cases pass** — §14's **124 / 3 122** plus **19** in one new file. Every inherited WE-M1.4, WE-M1.4-P and WE-M1.5-B assertion passes **unmodified**. |
+| Typecheck | exit **0**. |
+| Chromium Playground suite | **233 cases** — §14's inherited suite plus the three new boundary cases — **232 pass and the one failure is an inherited load-flaky case**, `playground.spec.ts` "navigating away and back leaves one host, one root and one projection (R1 F05)", which exceeds its 30 s navigation timeout only under seven parallel workers against one host and passes in isolation and on re-run; no boundary case fails. |
+| Default-production isolation | re-run end to end; the pinned engine identity is **unchanged** at **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **no re-pin**, because no file under `src/` was modified. |
+| Browser artifact | **246 545 bytes** `048161baa0c31097651c58867309a923c05bf274dd7ec6ec4f38effb412ae11a` → **250 624 bytes** `a24abfa318f229a1dd3d941a0830cdac90adeb0545cb4ead0a8797f8d6aaa1d0` (**+4 079 bytes**), development-only. |
+| Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred. |
+
+### 15.4 Governance of this reconciliation
+
+This section records evidence; it does not accept **WE-M1.5-B-R1**, which is submitted for architectural review, and it does
+not re-open **WE-M1.5-B**, whose review produced this closure. **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted
+closure** remain **formally accepted** at the head named in §14. **TD-72, TD-73 and TD-74 remain open and unchanged.**
