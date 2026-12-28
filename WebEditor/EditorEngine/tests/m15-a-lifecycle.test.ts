@@ -23,6 +23,26 @@ import {
     History,
 } from '../src/history/types';
 
+// WE-M1.5-A-R1 (C01): the activation guard is now required by `recordTransaction`, `undo` and `redo`, so every
+// call in this suite names the activation its history currently holds. `rec` supplies that guard for a caller that
+// has no guard of its own to assert; the tests that deliberately send a stale or foreign guard keep their own
+// value and are left calling the operation directly.
+import { HistoryRecordOptions } from '../src/history/types';
+
+function guardOf(history: History) {
+    const activation = history.currentActivation();
+    return { expectedActivation: activation === null ? null : activation.identity };
+}
+
+function rec(history: History, transaction: unknown, options: HistoryRecordOptions | null) {
+    const guard = guardOf(history).expectedActivation;
+    const supplied = options === null ? null : options.expectedActivation;
+    const withGuard = options === null
+        ? { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: guard }
+        : { ...options, expectedActivation: supplied === null || supplied === undefined ? guard : supplied };
+    return history.recordTransaction(transaction, withGuard);
+}
+
 const head = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],';
 
 function wrap(blocks: string): string {
@@ -100,7 +120,7 @@ function step(history: History, origin: Snapshot, id: string, text: string): Sna
         throw new Error('the edit must apply: ' + transaction.status);
     }
 
-    expect(history.recordTransaction(transaction, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null }).recorded).toBe(true);
+    expect(rec(history, transaction, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null }).recorded).toBe(true);
     return transaction.snapshot;
 }
 
@@ -120,9 +140,9 @@ describe('two editor sessions keep separate histories', () => {
         expect(right.retention().undoGroups).toBe(0);
         expect(right.retention().entries).toBe(0);
         expect(right.currentActivation()).toBe(null);
-        expect(right.undo(null).status).toBe(HISTORY_STATUS.refused);
+        expect(right.undo(guardOf(right)).status).toBe(HISTORY_STATUS.refused);
 
-        expect(left.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(left.undo(guardOf(left)).status).toBe(HISTORY_STATUS.restored);
     });
 
     test('undoing in one session does not move the state the other holds', () => {
@@ -134,7 +154,7 @@ describe('two editor sessions keep separate histories', () => {
         right.activate(origin, null);
         const rightAfter = step(right, origin, 'p1', 'Y');
 
-        left.undo(null);
+        left.undo(guardOf(left));
 
         // The two sessions edited the same starting document. Each history follows its own session's document.
         // The left history has undone, so it now holds a fresh snapshot re-published from the origin state: the
@@ -165,8 +185,8 @@ describe('two editor sessions keep separate histories', () => {
         expect(left.dispose().status).toBe(HISTORY_STATUS.disposed);
 
         expect(right.retention().undoGroups).toBe(1);
-        expect(right.redo(null).status).toBe(HISTORY_STATUS.noEntry);
-        expect(right.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(right.redo(guardOf(right)).status).toBe(HISTORY_STATUS.noEntry);
+        expect(right.undo(guardOf(right)).status).toBe(HISTORY_STATUS.restored);
         expect(right.retention().redoGroups).toBe(1);
     });
 });
@@ -192,7 +212,7 @@ describe('a document load clears the history and disposal releases it', () => {
 
         const activation = history.currentActivation();
         expect(activation === null ? '' : activation.snapshotId).toBe(replacement.identity);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.noEntry);
     });
 
     test('a history of one document cannot be used to undo into another', () => {
@@ -202,7 +222,7 @@ describe('a document load clears the history and disposal releases it', () => {
         history.activate(snapshotOf(secondSource), null);
 
         // The state the first edit replaced belongs to the document that was replaced. It is not reachable here.
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.noEntry);
     });
 
@@ -267,10 +287,10 @@ describe('a document load clears the history and disposal releases it', () => {
         step(history, snapshotOf(firstSource), 'p1', 'X');
         history.dispose();
 
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.disposed);
-        expect(history.redo(null).status).toBe(HISTORY_STATUS.disposed);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.disposed);
+        expect(history.redo(guardOf(history)).status).toBe(HISTORY_STATUS.disposed);
         expect(history.activate(snapshotOf(firstSource), null).status).toBe(HISTORY_STATUS.disposed);
-        expect(history.recordTransaction(applyTransaction(snapshotOf(firstSource), [], null), null).recorded).toBe(false);
+        expect(rec(history, applyTransaction(snapshotOf(firstSource), [], null), null).recorded).toBe(false);
         expect(history.dispose().releasedSnapshots).toBe(0);
         expect(history.currentActivation()).toBe(null);
     });
@@ -297,7 +317,7 @@ describe('a caller acting on a state it no longer holds is refused', () => {
         step(history, first, 'p1', 'Y');
 
         const stale = history.currentActivation();
-        history.undo(null);
+        history.undo(guardOf(history));
         const moved = history.currentActivation();
         expect(stale === null ? '' : stale.identity).not.toBe(moved === null ? '' : moved.identity);
 
@@ -318,10 +338,10 @@ describe('a caller acting on a state it no longer holds is refused', () => {
         step(history, origin, 'p1', 'X');
 
         const stale = history.currentActivation();
-        history.undo(null);
+        history.undo(guardOf(history));
 
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'Z')], null);
-        const recorded = history.recordTransaction(transaction, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: stale === null ? '' : stale.identity });
+        const recorded = rec(history, transaction, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: stale === null ? '' : stale.identity });
         expect(recorded.recorded).toBe(false);
         expect(recorded.reason).toBe(HISTORY_CODE.activationStale);
         expect(recorded.diagnostics[0].code).toBe(HISTORY_CODE.activationStale);
@@ -335,9 +355,9 @@ describe('a caller acting on a state it no longer holds is refused', () => {
         const after = step(history, origin, 'p1', 'X');
 
         const first = history.currentActivation();
-        history.undo(null);
+        history.undo(guardOf(history));
         const second = history.currentActivation();
-        history.redo(null);
+        history.redo(guardOf(history));
         const third = history.currentActivation();
 
         expect(first === null ? '' : first.identity).not.toBe(second === null ? '' : second.identity);
@@ -375,7 +395,7 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
 
         // The session supplied its caret from the wrong state. Addresses are snapshot-qualified, so this selection
         // belongs to `after` and cannot be placed in `origin`, the state the before half of the entry names.
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: caretIn(after, 'p1', 1),
             afterSelection: null,
             group: null,
@@ -393,7 +413,7 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
         expect(recorded.diagnostics[0].severity).toBe('warning');
 
         // The chain is not poisoned: the undo still reaches the before state, it just carries no caret with it.
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.selectionStatus).toBe(SELECTION_RESOLUTION.absent);
         expect(undone.snapshot === null ? '' : canonicalOf(undone.snapshot)).toBe(canonicalOf(origin));
@@ -409,7 +429,7 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
         // Nothing was supplied for either side: the entry carries no caret and nothing is reported.
         expect(history.groups()[0].entries[0].beforeSnapshotId).toBe(origin.identity);
         expect(history.groups()[0].entries[0].afterSnapshotId).toBe(after.identity);
-        const cleanUndo = history.undo(null);
+        const cleanUndo = history.undo(guardOf(history));
         expect(cleanUndo.status).toBe(HISTORY_STATUS.restored);
         expect(cleanUndo.selectionStatus).toBe(SELECTION_RESOLUTION.absent);
         expect(cleanUndo.diagnostics).toEqual([]);
@@ -418,7 +438,7 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
         const origin2 = snapshotOf(firstSource);
         other.activate(origin2, null);
         const transaction = applyTransaction(origin2, [insertText(origin2, 'p1', 0, 'X')], null);
-        const supplied = other.recordTransaction(transaction, {
+        const supplied = rec(other, transaction, {
             beforeSelection: { anchor: null, focus: null } as unknown as DocumentSelection,
             afterSelection: null,
             group: null,
@@ -438,7 +458,7 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
         history.activate(origin, null);
 
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'X')], null);
-        history.recordTransaction(transaction, {
+        rec(history, transaction, {
             beforeSelection: caretIn(transaction.snapshot === null ? origin : transaction.snapshot, 'p1', 1),
             afterSelection: null,
             group: null,
@@ -446,14 +466,14 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
             expectedActivation: null,
         });
 
-        const first = history.undo(null);
-        const second = history.undo(null);
+        const first = history.undo(guardOf(history));
+        const second = history.undo(guardOf(history));
         expect(first.status).toBe(HISTORY_STATUS.restored);
         expect(second.status).toBe(HISTORY_STATUS.noEntry);
         expect(history.retention().undoGroups).toBe(0);
         expect(history.retention().redoGroups).toBe(1);
 
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.restored);
         expect(redone.snapshot === null ? '' : canonicalOf(redone.snapshot)).toBe(canonicalOf(transaction.snapshot as Snapshot));
     });
@@ -462,11 +482,11 @@ describe('a restoration that cannot be completed leaves nothing half-applied', (
         const history = opened();
         const origin = snapshotOf(firstSource);
         const after = step(history, origin, 'p1', 'X');
-        history.undo(null);
+        history.undo(guardOf(history));
         expect(history.retention().redoGroups).toBe(1);
 
         // The redo group carries no selection, so this restoration succeeds; the branch then moves back.
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(redone.snapshot as Snapshot)).toBe(canonicalOf(after));
         expect(history.retention().redoGroups).toBe(0);

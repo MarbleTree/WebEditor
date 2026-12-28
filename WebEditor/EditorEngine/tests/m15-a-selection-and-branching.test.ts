@@ -21,6 +21,26 @@ import {
 } from '../src/history/types';
 import { TRANSACTION_STATUS, TransactionResult } from '../src/transactions/types';
 
+// WE-M1.5-A-R1 (C01): the activation guard is now required by `recordTransaction`, `undo` and `redo`, so every
+// call in this suite names the activation its history currently holds. `rec` supplies that guard for a caller that
+// has no guard of its own to assert; the tests that deliberately send a stale or foreign guard keep their own
+// value and are left calling the operation directly.
+import { HistoryRecordOptions } from '../src/history/types';
+
+function guardOf(history: History) {
+    const activation = history.currentActivation();
+    return { expectedActivation: activation === null ? null : activation.identity };
+}
+
+function rec(history: History, transaction: unknown, options: HistoryRecordOptions | null) {
+    const guard = guardOf(history).expectedActivation;
+    const supplied = options === null ? null : options.expectedActivation;
+    const withGuard = options === null
+        ? { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: guard }
+        : { ...options, expectedActivation: supplied === null || supplied === undefined ? guard : supplied };
+    return history.recordTransaction(transaction, withGuard);
+}
+
 const head = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],';
 
 function wrap(blocks: string): string {
@@ -104,7 +124,7 @@ function applyAndRecord(
     const activated = history.activate(origin, null);
     expect(activated.status).toBe(HISTORY_STATUS.restored);
     const transaction = applyTransaction(origin, [insertAt(origin, id, offset, text)], null);
-    const recorded = history.recordTransaction(transaction, {
+    const recorded = rec(history, transaction, {
         beforeSelection,
         afterSelection,
         group: null,
@@ -130,7 +150,7 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
         const history = opened();
         applyAndRecord(history, origin, 'p2', 0, 'Q', caretOn(origin, 'p1', 1, 3), caretOn(origin, 'p2', 1, 2));
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.selectionStatus).toBe('restored');
         expect(undone.selection !== null).toBe(true);
@@ -152,7 +172,7 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
 
         // The after selection is expressed in the after state's own coordinates, exactly as the before selection
         // is expressed in the before state's. Addresses are snapshot-qualified, so this is not interchangeable.
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: caretOn(origin, 'p2', 0, 0),
             afterSelection: caretOn(after, 'p2', 1, 1),
             group: null,
@@ -161,8 +181,8 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
         });
         expect(recorded.recorded).toBe(true);
 
-        history.undo(null);
-        const redone = history.redo(null);
+        history.undo(guardOf(history));
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.restored);
         expect(redone.selectionStatus).toBe('restored');
 
@@ -178,7 +198,7 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
         const history = opened();
         applyAndRecord(history, origin, 'p2', 0, 'Q', null, null);
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.selection).toBe(null);
         expect(undone.selectionStatus).toBe('absent');
@@ -196,7 +216,7 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
         expect(stepped.recorded.diagnostics[0].code).toBe(HISTORY_CODE.selectionInvalid);
         expect(stepped.recorded.diagnostics[0].severity).toBe('warning');
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.selectionStatus).toBe('absent');
     });
@@ -211,7 +231,7 @@ describe('a stored selection belongs to the snapshot it was recorded against', (
         // into frozen records, so this mutation cannot reach the stored selection.
         (supplied as unknown as { anchor: { offset: number } }).anchor.offset = 99;
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.selectionStatus).toBe('restored');
         const range = getSelectionRange(undone.snapshot as Snapshot, undone.selection as DocumentSelection);
@@ -241,7 +261,7 @@ describe('a new edit discards the redo branch', () => {
         const first = applyAndRecord(history, origin, 'p2', 0, 'A', null, null);
         const afterFirst = canonicalOf(published(first.transaction));
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(undone.snapshot as Snapshot)).toBe(canonicalOf(origin));
         expect(history.retention().redoGroups).toBe(1);
@@ -253,11 +273,11 @@ describe('a new edit discards the redo branch', () => {
         expect(history.retention().redoGroups).toBe(0);
         expect(history.retention().undoGroups).toBe(1);
 
-        const refusedRedo = history.redo(null);
+        const refusedRedo = history.redo(guardOf(history));
         expect(refusedRedo.status).toBe(HISTORY_STATUS.noEntry);
         expect(refusedRedo.snapshot).toBe(null);
         expect(canonicalOf(published(second.transaction))).not.toBe(afterFirst);
-        const undoneAgain = history.undo(null);
+        const undoneAgain = history.undo(guardOf(history));
         expect(undoneAgain.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(undoneAgain.snapshot as Snapshot)).toBe(canonicalOf(origin));
         expect(afterFirst).not.toBe(canonicalOf(published(second.transaction)));
@@ -267,7 +287,7 @@ describe('a new edit discards the redo branch', () => {
         const origin = own();
         const history = opened();
         const first = applyAndRecord(history, origin, 'p2', 0, 'A', null, null);
-        history.undo(null);
+        history.undo(guardOf(history));
         const second = applyAndRecord(history, origin, 'p2', 0, 'B', null, null);
 
         // The first result is no longer reachable from either branch, so history holds no reference to it. The
@@ -295,14 +315,14 @@ describe('refused and no-change transactions leave both branches exactly as they
         expect(unchanged.status).toBe(TRANSACTION_STATUS.noChange);
         expect(Object.is(unchanged.snapshot, origin)).toBe(true);
 
-        const recorded = history.recordTransaction(unchanged, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
+        const recorded = rec(history, unchanged, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
         expect(recorded.recorded).toBe(false);
         expect(recorded.reason).toBe('no-change');
         expect(recorded.diagnostics).toEqual([]);
         expect(recorded.retention.entries).toBe(before.entries);
         expect(recorded.retention.undoGroups).toBe(before.undoGroups);
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(undone.snapshot as Snapshot)).toBe(canonicalOf(origin));
     });
@@ -311,12 +331,12 @@ describe('refused and no-change transactions leave both branches exactly as they
         const origin = own();
         const history = opened();
         const first = applyAndRecord(history, origin, 'p2', 0, 'A', null, null);
-        history.undo(null);
+        history.undo(guardOf(history));
         expect(history.retention().redoGroups).toBe(1);
 
-        history.recordTransaction(applyTransaction(origin, [], null), { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
+        rec(history, applyTransaction(origin, [], null), { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
 
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(redone.snapshot as Snapshot)).toBe(canonicalOf(published(first.transaction)));
     });
@@ -332,16 +352,16 @@ describe('refused and no-change transactions leave both branches exactly as they
         expect([TRANSACTION_STATUS.refused, TRANSACTION_STATUS.invalid]).toContain(refused.status);
         expect(refused.snapshot).toBe(null);
 
-        const recorded = history.recordTransaction(refused, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
+        const recorded = rec(history, refused, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null });
         expect(recorded.recorded).toBe(false);
         expect(recorded.reason).toBe('not-applied');
         expect(recorded.diagnostics).toEqual([]);
         expect(history.retention().entries).toBe(1);
         expect(history.retention().undoGroups).toBe(1);
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(redone.snapshot as Snapshot)).toBe(canonicalOf(published(first.transaction)));
     });
@@ -351,7 +371,7 @@ describe('refused and no-change transactions leave both branches exactly as they
         const origin = own();
         history.activate(origin, null);
 
-        const recorded = history.recordTransaction({ status: 'applied', snapshot: null, mapping: null, commandsApplied: 0, diagnostics: [], truncated: false }, null);
+        const recorded = rec(history, { status: 'applied', snapshot: null, mapping: null, commandsApplied: 0, diagnostics: [], truncated: false }, null);
         expect(recorded.recorded).toBe(false);
         expect(recorded.reason).toBe(HISTORY_CODE.transactionInvalid);
         expect(recorded.diagnostics[0].code).toBe(HISTORY_CODE.transactionInvalid);

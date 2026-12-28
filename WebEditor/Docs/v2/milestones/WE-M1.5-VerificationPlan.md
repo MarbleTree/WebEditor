@@ -1,12 +1,15 @@
 # WE-M1.5 — Verification plan
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
-WE-M1.5-A-R1 correction.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A actually produced, the
+WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure.** §§1–10 are the CP0 plan
+unchanged. §11 records the evidence WE-M1.5-A actually produced, the
 deviations from this plan's case numbering and wording, and the measurement that §8 required to be committed. §12 records
-the additional regression evidence WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up.
-**Date:** 2026-12-26
-**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
-disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up)
+the additional regression evidence WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up. §13 records
+the evidence the WE-M1.5-A-R1 final targeted closure adds and the measurement re-run at the closure bundle.
+**Date:** 2026-12-28
+**Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
+1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -289,3 +292,46 @@ verifiable in CI; wall-clock cost is not.
 This section records evidence; it accepts nothing. `milestones/WE-M1.5-A-R1-Completion.md` carries the delivered surface and
 its interpretation, and `adr/ADR-013` Amendment 2 carries the normative form of the same decision. **TD-72, TD-73 and
 TD-74 remain open and unchanged, and no case here resolves any of them.**
+
+## 13. Reconciliation — the evidence the WE-M1.5-A-R1 final targeted closure adds
+
+**Revision 1.3, 2026-12-28, on the WE-M1.5-A-R1 final closure directive received against the R1 delivery head
+`d2dda8ce7c279d0a9a63a1dec289cdfe0e7a0938`.** §§1–12 stand. The closure adds one suite and re-runs one measurement; it
+adds no new verification property, because the four corrections close properties §12 already claimed and had not fully
+enforced.
+
+### 13.1 The closure suite
+
+`tests/m15-a-r1-closure.test.ts` — **19 cases** in four groups, deterministic and engine-level:
+
+| Group | What it pins |
+|---|---|
+| C01 — the guard | A missing, null or malformed guard on `recordTransaction`, `undo` or `redo` reports `invalid` / `history-invalid`; a guard this history issued but the session superseded reports `refused` / `activation-stale`; a guard from another history reports `refused` / `session-mismatch`; `activate()` remains the guard-free seam; a refused call leaves the branches and the open group exactly as they were. |
+| C02 — deep ownership | Mutating a caller-created **address step**, the **path array**, or the **offsets and affinity** after recording cannot change the retained selection, which undo then re-publishes unchanged. |
+| C03 — constraints | Undo and redo re-publish under the historical target's tightened model, wire and diagnostic allowances; canonical equivalence and a fresh identity hold; a subsequent transaction that exceeds a restored allowance is still refused with `validation.limit-exceeded`. |
+| C04 — zero-net finalisation | A zero-net group is dropped at an **automatic** boundary as well as at an explicit close; an undo cannot park one in the redo branch and cannot spend a user-visible step on it; a dropped group releases exactly the snapshots it owned; a real group is never dropped; redo invalidation on a real forward edit is preserved. |
+
+One §12.1 case changed outcome legitimately: the "no-change undo" case now asserts `no-entry` with `undoGroups: 0`,
+`redoGroups: 0` and `zeroNetGroupsRemoved: 1`, because under C04 the zero-net group is no longer in the undo branch at all.
+The six history suites were also migrated to the mandatory guard signature — 35 `recordTransaction`, 61 `undo` and 20
+`redo` call sites — which changes no assertion.
+
+### 13.2 The measurement, re-run at the closure bundle
+
+The tool was updated for the mandatory guard and re-run against the **424 678-byte** closure bundle
+(`fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`). The committed files under `verification/WE-M1.5-A-R1/`
+are that run, and `README.md` records their current digests. **Every deterministic row is identical to the first R1 run** —
+retained snapshot counts and canonical byte charges across the four document shapes, and the unchanged charge across 20
+restorations — with only the timestamp, elapsed-time rows and heap-delta rows moving. That identity is the verification that
+C01–C04 changed no retention accounting, and it is the kind of claim §2's inherited prohibitions require: the figure is
+reported, not inferred.
+
+`tools/verify-production-isolation.mjs` is re-pinned to the same bundle and re-run green: the publication excludes the
+Playground, the browser layer and the verification harness, and preserves the pinned engine asset byte for byte. The full
+engine suite now passes at **123 files, 3 085 cases**, and the WE-M1.4 and WE-M1.4-P suites still pass **unmodified**.
+
+### 13.3 Governance of this reconciliation
+
+This section records evidence; it accepts nothing. `milestones/WE-M1.5-A-R1-Completion.md` §9 carries the delivered closure,
+`adr/ADR-013` Amendment 3 and `WE-M1.5-HistoryContract.md` §19 carry the normative form. **TD-72, TD-73 and TD-74 remain
+open and unchanged.**

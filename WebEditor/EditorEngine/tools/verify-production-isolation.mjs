@@ -27,16 +27,17 @@ const HOST_PORT = Number(process.env.PRODUCTION_ISOLATION_PORT ?? 5291);
 const HOST_URL = `http://localhost:${HOST_PORT}`;
 const HOST_WAIT_MS = Number(process.env.PRODUCTION_ISOLATION_WAIT_MS ?? 300_000);
 
-// The engine artifact identity this gate pins, re-recorded at the WE-M1.5-A-R1 engine revision: the correction to the
-// bounded snapshot history layer changes the published engine surface, so the bundle the gate pins necessarily changes
-// (414 649 -> 421 282 bytes). WE-M1.5-A-R1's architectural acceptance is still pending review, so this is the current
-// engine revision rather than an accepted one; what the gate proves is unchanged - a default publication must serve
-// exactly the engine artifact the repository builds, byte for byte, and cannot have bought isolation by altering it. The
-// superseded identity was 414 649 bytes `a4a2c9549163cda856885a7edfae1efb0057019710a24e7501b5254d6207e9eb`, itself
-// superseding 389 325 bytes `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` and, before that, 389 556
-// bytes `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
-const ENGINE_BYTES = 421_282;
-const ENGINE_SHA256 = 'c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1';
+// The engine artifact identity this gate pins, re-recorded at the WE-M1.5-A-R1 closure revision: the C01-C04 corrections
+// to the bounded snapshot history layer change the published engine surface, so the bundle the gate pins necessarily
+// changes (421 282 -> 424 678 bytes). WE-M1.5-A-R1's architectural acceptance is still pending review, so this is the
+// current engine revision rather than an accepted one; what the gate proves is unchanged - a default publication must
+// serve exactly the engine artifact the repository builds, byte for byte, and cannot have bought isolation by altering
+// it. The superseded identity was 421 282 bytes `c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1`, itself
+// superseding 414 649 bytes `a4a2c9549163cda856885a7edfae1efb0057019710a24e7501b5254d6207e9eb`, 389 325 bytes
+// `fb1c5ba468e6b28ac00650feaf4d00db2c32cca0900cf6ec67aa016e874a3c69` and, before that, 389 556 bytes
+// `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`.
+const ENGINE_BYTES = 424_678;
+const ENGINE_SHA256 = 'fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e';
 
 // Development-only assets that a default publication must not contain.
 const EXCLUDED_ASSETS = [

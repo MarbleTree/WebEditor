@@ -120,6 +120,16 @@ function opened(overrides) {
     return made.history;
 }
 
+// WE-M1.5-A-R1 (C01): recording, undo and redo each require the activation the caller believes is current, so the
+// measurement names the activation its history publishes at the moment of the call.
+function guardOf(history) {
+    const activation = history.currentActivation();
+    if (activation === null) {
+        throw new Error('the history must hold a state before an operation can name it');
+    }
+    return activation.identity;
+}
+
 /** Apply one accepted typing transaction against the state the history holds and record it. */
 function typeOnce(history, origin, group, elapsedMs) {
     const transaction = engine.applyTransaction(origin, [typed(origin, 0, 'x')], null);
@@ -131,7 +141,7 @@ function typeOnce(history, origin, group, elapsedMs) {
         afterSelection: null,
         group,
         elapsedMs,
-        expectedActivation: null,
+        expectedActivation: guardOf(history),
     });
     if (!recorded.recorded) {
         throw new Error('the entry must be retainable at this size: ' + recorded.reason);
@@ -236,18 +246,18 @@ for (const shape of measured) {
     // The retained states have to be the right states before any of the above is worth reading.
     const expectedBefore = previous.canonicalText().text;
     const expectedAfter = current.canonicalText().text;
-    const undone = history.undo(null);
+    const undone = history.undo({ expectedActivation: guardOf(history) });
     const restored = undone.status === 'restored' ? undone.snapshot.canonicalText().text : '';
-    const redone = history.redo(null);
+    const redone = history.redo({ expectedActivation: guardOf(history) });
     const returned = redone.status === 'restored' ? redone.snapshot.canonicalText().text : '';
     row('undo restores byte-exact', restored === expectedBefore);
     row('redo restores byte-exact', returned === expectedAfter);
     row('undo of a 50-group chain', (() => {
         let steps = 0;
-        let walk = history.undo(null);
+        let walk = history.undo({ expectedActivation: guardOf(history) });
         while (walk.status === 'restored') {
             steps += 1;
-            walk = history.undo(null);
+            walk = history.undo({ expectedActivation: guardOf(history) });
         }
         return steps + ' further undos, then ' + walk.status;
     })());
@@ -297,10 +307,10 @@ for (const shape of measured) {
     const startedAt = performance.now();
     let restored = 0;
     for (let index = 0; index < 10; index += 1) {
-        if (history.undo(null).status === 'restored') {
+        if (history.undo({ expectedActivation: guardOf(history) }).status === 'restored') {
             restored += 1;
         }
-        if (history.redo(null).status === 'restored') {
+        if (history.redo({ expectedActivation: guardOf(history) }).status === 'restored') {
             restored += 1;
         }
     }
@@ -343,7 +353,7 @@ for (const shape of measured) {
     row('records that truncated', refused + ' of 50');
     row('oversized entries', retention.oversizedEntries);
     row('forward edits all applied', retention.entries + retention.retiredGroups === 50);
-    row('undo still available', history.undo(null).status);
+    row('undo still available', history.undo({ expectedActivation: guardOf(history) }).status);
     history.dispose();
 }
 

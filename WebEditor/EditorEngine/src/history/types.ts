@@ -21,7 +21,9 @@ export const HISTORY_STATUS = {
     restored: 'restored',
     /**
      * WE-M1.5-A-R1 (WP4): the restoration would have changed no canonical content, so no state was adopted and
-     * no success is reported. The group still moves between branches, so the branch structure stays truthful.
+     * no success is reported. The group still moves between branches, so the branch structure stays truthful. WE-M1.5-A-R1
+     * (C04) makes this the defensive backstop rather than the normal outcome: a group whose own boundaries are canonically
+     * equal is dropped when the group is finalized, so it never reaches the point of being undone at all.
      */
     noChange: 'no-change',
     /** There was nothing to restore: the branch is empty and was never truncated. */
@@ -304,11 +306,20 @@ export interface HistoryRecordOptions {
      * it. The engine never reads a clock of its own, so the grouping decision stays deterministic (AD-10).
      */
     elapsedMs: number | null;
-    /** The activation the caller believes is current. A mismatch refuses the record without changing anything. */
+    /**
+     * The activation the caller believes is current. WE-M1.5-A-R1 (C01): required by `recordTransaction`; a record
+     * the caller cannot prove was applied to the state this history holds would splice a gap into the undo chain.
+     */
     expectedActivation: string | null;
 }
 
-/** The guard `undo`, `redo` and `activate` accept. */
+/**
+ * The guard `undo`, `redo` and `activate` accept. WE-M1.5-A-R1 (C01): required by `undo` and `redo`, which cannot
+ * tell a caller who is current from one whose guard was dropped without it. `activate` keeps it optional because it
+ * is the seam that establishes the first activation: before it runs there is no current activation to compare against.
+ * A guard this history published but no longer holds is refused as stale; a guard another history published is refused
+ * as a session mismatch; anything else is refused as a malformed guard.
+ */
 export interface HistoryGuardOptions {
     expectedActivation: string | null;
 }

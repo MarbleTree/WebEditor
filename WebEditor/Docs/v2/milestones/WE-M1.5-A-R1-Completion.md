@@ -1,11 +1,14 @@
 # WE-M1.5-A-R1 — History invariant and ownership closure: completion record
 
 **Directive:** WE-M1.5-A-R1, received 2026-12-27 against the WE-M1.5-A delivery head `2877bd80585a2b63e185f876504cef53bfb01636`,
-authorization **authorized**. The directive states plainly that this is a **targeted correction checkpoint, not a redesign**.
+authorization **authorized**, together with the **final targeted closure** of the same checkpoint received 2026-12-28 against
+the R1 delivery head `d2dda8ce7c279d0a9a63a1dec289cdfe0e7a0938`. The directive states plainly that this is a **targeted
+correction checkpoint, not a redesign**, and the closure states plainly that it completes four named corrections **without
+introducing another architectural redesign**.
 **Disposition at this head:** **implemented and verified locally and on Linux CI; submitted for architectural review.**
 Implementation completion, architectural acceptance and verification closure remain distinct: this record claims the first
 and neither of the others.
-**Date:** 2026-12-27
+**Date:** 2026-12-28
 
 ## 0. What this checkpoint is
 
@@ -45,11 +48,9 @@ export is introduced.
 
 ### 2.1 Interpretation the review should know about
 
-* **Activation guards remain optional but are enforced when supplied.** `undo(null)` / `redo(null)` and
-  `recordTransaction(..., { expectedActivation: null })` are still legal, and a supplied guard is checked against the
-  current activation and refused on mismatch. The directive's "require valid current activation guards" is implemented as
-  *no stale guard is ever served* rather than *every call must pass one*: making the parameter mandatory would break the
-  accepted WE-M1.5-A call sites and the suites that pin them, which the directive requires to be preserved.
+* **Activation guards were optional at the first R1 head and are mandatory from the closure.** `undo(null)` / `redo(null)` and
+  `recordTransaction(..., { expectedActivation: null })` were legal and merely checked when supplied; **C01 supersedes that**
+  — see §9.1. The wording below describes the first R1 head and is retained so the review can see what changed.
 * **The active snapshot is charged when a retained group names it.** This is the direct consequence of "count each unique
   snapshot referenced by retained history once, including an active snapshot if it is referenced by a retained group". The
   paired rule — an active-only document with no retained reference is charged not at all — is what keeps the node and
@@ -60,8 +61,9 @@ export is introduced.
   layer, so the undo-time selection check that WE-M1.5-A relied on is now a defensive guard rather than the primary line of
   defence. A stored selection that validated at record time re-resolves against the re-published snapshot, so undo of a
   recorded selection no longer depends on the historical snapshot still being addressable.
-* **`closeGroup()` is the only trigger for zero-net removal.** Groups are not eagerly closed when a new one starts, because
-  that would break the `pendingGroup` and `boundary: 'pending'` semantics the A checkpoint published and tested.
+* **`closeGroup()` was the only trigger for zero-net removal at the first R1 head; the closure widens it to every finalisation**
+  (§9.4). Groups are still not eagerly closed when a new one starts, because that would break the `pendingGroup` and
+  `boundary: 'pending'` semantics the A checkpoint published and tested.
 * **Restoration re-qualifies selection coordinates; it does not map positions.** A stored endpoint is rebuilt as
   `fresh.snapshotAddress(container.path)` and then proved against the fresh snapshot with `getSelectionRange`. No forward
   or inverse position mapping is fabricated, as ADR-013 and contract §5 both require.
@@ -83,8 +85,13 @@ change` undo); isolation and disposal.
 
 The five WE-M1.5-A suites (**83 cases**) were updated only where R1 legitimately changed observable semantics — fresh
 restoration identities, active-snapshot charging, admission at record time, `stateId`, and the primary-workload retention
-shape described below — and the grouping suite needed no change. **117 history cases in total.** The full engine suite
-passes at **3 066 cases across 122 files**, and the WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
+shape described below — and the grouping suite needed no change. **117 history cases in total** at the first R1 head. The full
+engine suite passes at **3 066 cases across 122 files**, and the WE-M1.4 and WE-M1.4-P suites pass **unmodified**.
+
+The closure adds **`tests/m15-a-r1-closure.test.ts` — 19 cases** (§9.5), bringing the history coverage to **136 cases** and
+the full engine suite to **3 085 cases across 123 files**. The six history suites were also migrated mechanically to the now
+mandatory guard — 35 `recordTransaction`, 61 `undo` and 20 `redo` call sites — which is a signature change, not a semantics
+change; one ownership test was rewritten because C04 legitimately changes its outcome (see §9.4).
 
 **One suite had to be re-shaped, and that is recorded rather than smoothed over.** The first delivery's Linux CI run
 (186, `52149407467`) failed at head `cc39cc1bc8793b863875052eb933b6aac8a3ef4d`: `tests/m15-a-retention.test.ts >
@@ -107,8 +114,8 @@ active snapshot is excluded) and now publishes its report instead of only printi
 
 | Path | Bytes | SHA-256 |
 |---|---|---|
-| `verification/WE-M1.5-A-R1/snapshot-retention-r1.json` | 18 222 | `6fa66ed657c77f3d2553439982ac03f5330a5048b27f9b0a0aec6785098fe9c0` |
-| `verification/WE-M1.5-A-R1/snapshot-retention-r1.md` | 9 035 | `8297c5fd5783abe0a2e08af9f92fc46ce639e15eb29bc8ea6f70a5437479c8f0` |
+| `verification/WE-M1.5-A-R1/snapshot-retention-r1.json` | 18 222 | `c8e3c0aa71e5b916d5a39040c9e0e7ab7a00c595d1a94c532b6ab1fb86fe21e8` |
+| `verification/WE-M1.5-A-R1/snapshot-retention-r1.md` | 9 035 | `f2d3e1076d13bfcfd2d3b029b3ac6f58e8f1b483f5746683c7cc93f13427f1c3` |
 | `verification/WE-M1.5-A-R1/README.md` | the archive's own statement of scope, reproduction command and per-file digests | — |
 
 Reproduce with `npm run build && node --expose-gc tools/measure-m1-5-snapshot-retention.mjs`. Without `--expose-gc` the
@@ -117,9 +124,13 @@ before/after `heapUsed` differences with no collection point, which produced neg
 
 The run adds a **restoration scenario** the A run did not have: 20 undo and redo steps over a 20-group chain, showing the
 retained charge **unchanged** before and after. Restorations mint fresh live snapshots but accumulate no retained state, so
-the correction's extra work does not appear as growth in the budget the allowances police. The bundle the run hashed is
-421 282 bytes, `c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1`, which is also the identity now pinned by
-`tools/verify-production-isolation.mjs`.
+the correction's extra work does not appear as growth in the budget the allowances police. The bundle the first R1 run hashed
+was 421 282 bytes, `c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1`; the closure re-ran the tool against the
+closure bundle, **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`, which is the identity now
+pinned by `tools/verify-production-isolation.mjs`. **Every deterministic row is identical across the two runs** — the same
+retained snapshot counts and canonical byte charges at 30 000 and 60 000 characters in sparse and heavily formatted shapes,
+and the same unchanged charge across 20 restorations. Only the timestamp, the elapsed-time rows and the heap-delta rows (which
+jitter by tens of thousands of bytes on a 90 MiB delta) moved. That is the evidence that C01–C04 changed no retention accounting.
 
 **No machine-dependent performance threshold is introduced into CI.** The measurement publishes figures and compares none
 of them to a target.
@@ -130,7 +141,7 @@ of them to a target.
 |---|---|---|
 | **WE-M1.5-CP0** | Architecture and planning | **Complete** |
 | **WE-M1.5-A** | History engine foundation | **Delivered** |
-| **WE-M1.5-A-R1** | Architectural correction | **Authorized**, delivered by this record, submitted for review |
+| **WE-M1.5-A-R1** | Architectural correction | **Authorized**, delivered by this record together with its final targeted closure (C01–C04), submitted for review |
 | **WE-M1.5-B** | Browser session integration | **Pending** |
 | **WE-M1.5-C** | Keyboard and toolbar integration | **Pending** |
 | **WE-M1.5-D** | Final verification and performance | **Pending** |
@@ -139,8 +150,9 @@ of them to a target.
 The original inverse-transaction checkpoint is **not retained as a mandatory dependency**: `WE-M1.5-ImplementationPlan.md`
 §9.1 had re-scoped *B* to mean the hybrid path, and §10 of that document restores B/C/D to integration work and moves the
 hybrid machinery onto its own deferred track. `WE-M1.5-HistoryContract.md` §18 adds the two rules the correction establishes
-(H-60 admission at the boundary, H-61 explicit group closure and no-change restoration), and `adr/ADR-013` Amendment 2
-carries their normative form.
+(H-60 admission at the boundary, H-61 explicit group closure and no-change restoration), §19 adds the four the closure
+establishes (H-62 mandatory activation guard, H-63 deep selection ownership, H-64 constraint inheritance on restoration,
+H-65 universal zero-net finalisation), and `adr/ADR-013` Amendments 2 and 3 carry their normative form.
 
 ## 6. Explicit exclusions, honoured
 
@@ -152,12 +164,82 @@ previously accepted WE-M1.4 behaviour is preserved, with the WE-M1.4 and WE-M1.4
 
 The first delivery's run **failed**: run **186** (`52149407467`) at head `cc39cc1bc8793b863875052eb933b6aac8a3ef4d` was
 `failure` at the engine job's **Vitest unit tests** step for the timeout described in §3, and the host job was skipped.
-The follow-up commit — the test re-shape and this record — is the head whose run is confirmed green; per the
-established convention that run is confirmed out-of-band rather than transcribed into a further documentation-only commit,
-and no repetitive CI transcription cycle is initiated.
+The follow-up commit — the test re-shape and this record — reached green at `d2dda8ce7c279d0a9a63a1dec289cdfe0e7a0938`, the
+head the closure was made against. The closure's own head is confirmed green out-of-band per the established convention; that
+run is not transcribed into a further documentation-only commit, and no repetitive CI transcription cycle is initiated.
 
 ## 8. Governance
 
 This record completes the checkpoint; it does not accept it. **TD-72, TD-73 and TD-74 remain open and unchanged**, and
 this checkpoint resolves none of them — it raises the cost of a restoration slightly, and §3 and §4 above price that
 rather than hiding it.
+
+## 9. The final targeted closure (C01–C04)
+
+Received against the R1 delivery head `d2dda8ce7c279d0a9a63a1dec289cdfe0e7a0938`, scoped to four corrections inside the same
+checkpoint. No architectural choice is revisited: one entry kind, engine-owned snapshots reused rather than copied, three
+named allowances with the same figures, hybrid history still deferred and unimplemented, and no new module-level export.
+
+### 9.1 C01 — the activation guard is mandatory
+
+`recordTransaction`, `undo` and `redo` now require a guard naming the activation the caller believes is current, evaluated
+**before** any transaction is read or any branch is touched, so a refused call cannot leave a half-recorded group behind. The
+three failure shapes are reported differently on purpose: missing, null or malformed → `invalid` / `history-invalid` (a
+programming defect, not a session state); a guard this history issued that the session has superseded → `refused` /
+`activation-stale`; a guard issued by another history → `refused` / `session-mismatch`. The activation identity format
+`activation:<historyIdentity>:<sequence>` makes stale and cross-session decidable without any registry. `activate()` remains
+the only guard-free seam — it is the operation that establishes the guard — and initialization through it is unchanged.
+
+### 9.2 C02 — selection ownership is deep
+
+Freezing the stored selection record left the caller holding the address inside it. A retained selection is now **rebuilt**
+through the engine's own address construction mechanism — qualified address, path array, each path step, offsets and affinity
+— after the supplied qualifier has been proved to belong to the snapshot it names, using the existing ownership probe rather
+than a new public snapshot method. A caller that mutates an address, a path array or a path step it previously supplied cannot corrupt what the history stored.
+
+### 9.3 C03 — restoration preserves constraints
+
+The restoration seam now reads the historical target's effective model, wire and diagnostic allowances with the engine's
+existing constraint-ownership APIs and passes them verbatim into both the re-load and the freshly created snapshot. Canonical
+equivalence and a fresh snapshot identity are verified inside the same operation, so inheritance cannot be bought by silently
+relaxing a limit. A session that restored a state produced under `maxTextRunCodePoints: 8` still has a 20-code-point run refused
+afterwards with `validation.limit-exceeded` — the tightened allowance survives the round trip.
+
+### 9.4 C04 — zero-net groups are dropped at every finalisation
+
+The first R1 head dropped a canonically equal group only at `closeGroup()`. An automatic boundary — a policy break, the
+inactivity interval, the maximum group length — could still publish one, an undo could then park it in the redo branch, and the
+user would spend an undo step that undid nothing. Every finalisation now drops such a group: automatic boundaries, explicit
+closes, and both restoration paths (undo skips forward past zero-net groups, redo finalises the open group first). `no-change`
+therefore survives as a defensive backstop rather than the primary mechanism. Redo invalidation on a real forward edit is
+preserved, and a dropped group releases exactly the snapshots it owned — reference accounting for every other snapshot is
+unchanged.
+
+**One test outcome legitimately changed.** `m15-a-r1-ownership.test.ts`'s "a no-change undo is never reported as a restoration"
+previously asserted `status: 'no-change'` on an undo of a zero-net group. Under C04 that group is no longer in the undo branch
+at all, so the undo now reports `no-entry` with `undoGroups: 0`, `redoGroups: 0` and `zeroNetGroupsRemoved: 1`. The rewritten
+assertion is the stronger claim: the group was removed, not merely refused.
+
+### 9.5 Closure regression coverage
+
+`tests/m15-a-r1-closure.test.ts` — **19 cases** in four groups: C01 missing / null / malformed / stale / cross-session guards,
+refusal atomicity, and `activate` as the guard-free seam (6); C02 caller-mutable address step, path array and offsets against a
+retained selection (3); C03 undo and redo re-publishing under tightened model, wire and diagnostic allowances with canonical
+equivalence, fresh identity and a subsequent over-limit refusal (4); C04 zero-net removal at automatic boundaries, no redo
+parking, no consumed undo step, reference accounting, real groups preserved and redo invalidation intact (6).
+
+The six history suites were also migrated mechanically to the now mandatory guard — 35 `recordTransaction`, 61 `undo` and 20
+`redo` call sites — which is a signature change, not a semantics change.
+
+### 9.6 Production isolation at the closure head
+
+`tools/verify-production-isolation.mjs` was re-pinned to the closure bundle (421 282 → **424 678 bytes**, sha256 `fcf8b97c…`)
+and re-run: the default publication excludes the Playground, the browser layer and the verification harness, serves no
+development-only route, and preserves the pinned engine asset byte for byte. The bundle necessarily changes because the history
+layer is part of the published engine surface; the gate's purpose — proving isolation was not bought by altering the artifact —
+is unchanged.
+
+### 9.7 Governance of the closure
+
+The closure completes the checkpoint; it does not accept it. `adr/ADR-013` Amendment 3 and `WE-M1.5-HistoryContract.md` §19
+(1.2 → **1.3**, rules H-62…H-65) carry the normative form. **TD-72, TD-73 and TD-74 remain open and unchanged.**

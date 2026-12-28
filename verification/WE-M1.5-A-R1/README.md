@@ -23,8 +23,15 @@ prose cannot drift from the data it describes.
 
 | Path | Role | Bytes | SHA-256 |
 |---|---|---|---|
-| `snapshot-retention-r1.json` | The machine-readable report: environment, the allowances and charging rule the run was taken under, the hashed identity of the bundle it imported, the four document shapes, every scenario's rows, and the limitations the rows do not remove. | 18 222 | `6fa66ed657c77f3d2553439982ac03f5330a5048b27f9b0a0aec6785098fe9c0` |
-| `snapshot-retention-r1.md` | The same figures rendered for a human reader, generated from the same report object. | 9 035 | `8297c5fd5783abe0a2e08af9f92fc46ce639e15eb29bc8ea6f70a5437479c8f0` |
+| `snapshot-retention-r1.json` | The machine-readable report: environment, the allowances and charging rule the run was taken under, the hashed identity of the bundle it imported, the four document shapes, every scenario's rows, and the limitations the rows do not remove. | 18 222 | `c8e3c0aa71e5b916d5a39040c9e0e7ab7a00c595d1a94c532b6ab1fb86fe21e8` |
+| `snapshot-retention-r1.md` | The same figures rendered for a human reader, generated from the same report object. | 9 035 | `f2d3e1076d13bfcfd2d3b029b3ac6f58e8f1b483f5746683c7cc93f13427f1c3` |
+
+The preserved run is the one taken after the **WE-M1.5-A-R1 final targeted closure (C01–C04)**, against the 424 678-byte
+engine bundle the closure builds. The earlier R1 run hashed the 421 282-byte bundle; every deterministic row — retained
+snapshot counts and canonical byte charges across the four document shapes, and the unchanged charge across 20 restorations —
+is **identical** in both, which is the evidence that the closure changed no retention accounting. Only the timestamp, the
+elapsed-time rows and the heap-delta rows differ. The digests above therefore supersede the ones recorded in
+`Docs/v2/milestones/WE-M1.5-A-R1-Completion.md` §4 for the first R1 run.
 
 ## How to reproduce
 

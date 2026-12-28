@@ -34,6 +34,26 @@ import {
     HistoryRestoreResult,
 } from '../src/history/types';
 
+// WE-M1.5-A-R1 (C01): the activation guard is now required by `recordTransaction`, `undo` and `redo`, so every
+// call in this suite names the activation its history currently holds. `rec` supplies that guard for a caller that
+// has no guard of its own to assert; the tests that deliberately send a stale or foreign guard keep their own
+// value and are left calling the operation directly.
+import { HistoryRecordOptions } from '../src/history/types';
+
+function guardOf(history: History) {
+    const activation = history.currentActivation();
+    return { expectedActivation: activation === null ? null : activation.identity };
+}
+
+function rec(history: History, transaction: unknown, options: HistoryRecordOptions | null) {
+    const guard = guardOf(history).expectedActivation;
+    const supplied = options === null ? null : options.expectedActivation;
+    const withGuard = options === null
+        ? { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: guard }
+        : { ...options, expectedActivation: supplied === null || supplied === undefined ? guard : supplied };
+    return history.recordTransaction(transaction, withGuard);
+}
+
 const head = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],';
 
 function wrap(blocks: string): string {
@@ -185,7 +205,7 @@ function step(
         throw new Error('the transaction must apply: ' + result.status + ' ' + JSON.stringify(result.diagnostics));
     }
 
-    const recorded = history.recordTransaction(result, {
+    const recorded = rec(history, result, {
         beforeSelection: selectionOn(origin, beforeContainerId),
         afterSelection: selectionOn(result.snapshot, afterContainerId),
         group: null,
@@ -228,7 +248,7 @@ describe('undo and redo restore the engine state for each of the seven authorize
             expect(stepped.recorded.recorded).toBe(true);
             expect(stepped.recorded.groupKind).toBe('single');
 
-            const undone = history.undo(null);
+            const undone = history.undo(guardOf(history));
             expect(undone.status).toBe(HISTORY_STATUS.restored);
             expect(undone.selectionStatus).toBe('restored');
             expect(canonicalOfResult(undone)).toBe(before);
@@ -241,7 +261,7 @@ describe('undo and redo restore the engine state for each of the seven authorize
             expect(undone.snapshot === null ? '' : undone.snapshot.identity).not.toBe((stepped.result.snapshot as Snapshot).identity);
             expect(history.groups()[0].entries[0].beforeSnapshotId).toBe(origin.identity);
 
-            const redone = history.redo(null);
+            const redone = history.redo(guardOf(history));
             expect(redone.status).toBe(HISTORY_STATUS.restored);
             expect(redone.selectionStatus).toBe('restored');
             expect(canonicalOfResult(redone)).toBe(after);
@@ -270,14 +290,14 @@ describe('one multi-command transaction is one undo unit', () => {
         expect(stepped.recorded.retention.entries).toBe(1);
         expect(stepped.recorded.retention.undoGroups).toBe(1);
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOfResult(undone)).toBe(before);
         expect(undone.group !== null ? undone.group.entries.length : 0).toBe(1);
 
         // A second undo finds an empty branch: the transaction was one unit, so there is no half-undone state
         // where only the merge or only the marks had been reversed.
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.noEntry);
     });
 
     test('the group summary names the transaction the entry was recorded from', () => {
@@ -318,7 +338,7 @@ describe('restoration is exact to the canonical byte', () => {
             expect(activation.status).toBe(HISTORY_STATUS.restored);
             const result = applyTransaction(current, applyEdits[index](current), null);
             expect(result.status).toBe(TRANSACTION_STATUS.applied);
-            const recorded = history.recordTransaction(result, {
+            const recorded = rec(history, result, {
                 beforeSelection: selectionOn(current, 'p1'),
                 afterSelection: selectionOn(result.snapshot as Snapshot, 'p1'),
                 group: null,
@@ -335,20 +355,20 @@ describe('restoration is exact to the canonical byte', () => {
         expect(history.retention().uniqueSnapshots).toBe(4);
 
         for (let index = generations.length - 1; index >= 1; index -= 1) {
-            const undone = history.undo(null);
+            const undone = history.undo(guardOf(history));
             expect(undone.status).toBe(HISTORY_STATUS.restored);
             expect(canonicalOfResult(undone)).toBe(generations[index - 1]);
         }
 
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.noEntry);
 
         for (let index = 1; index < generations.length; index += 1) {
-            const redone = history.redo(null);
+            const redone = history.redo(guardOf(history));
             expect(redone.status).toBe(HISTORY_STATUS.restored);
             expect(canonicalOfResult(redone)).toBe(generations[index]);
         }
 
-        expect(history.redo(null).status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.redo(guardOf(history)).status).toBe(HISTORY_STATUS.noEntry);
     });
 
     test('a restored document keeps IDs, marks, run boundaries and opaque content unchanged', () => {
@@ -359,7 +379,7 @@ describe('restoration is exact to the canonical byte', () => {
 
         expect(canonicalOf(stepped.result.snapshot as Snapshot)).not.toBe(before);
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
 
         // The canonical form carries the authored block IDs, the run partition and the mark records, so an

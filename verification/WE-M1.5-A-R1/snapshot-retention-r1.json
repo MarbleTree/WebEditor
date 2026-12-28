@@ -2,7 +2,7 @@
   "tool": "tools/measure-m1-5-snapshot-retention.mjs",
   "checkpoint": "WE-M1.5-A-R1",
   "workPackage": "WP5 — reproducible retention measurement at 30 000 and 60 000 characters",
-  "runAt": "2026-12-27T17:35:42.525Z",
+  "runAt": "2026-12-28T01:16:22.809Z",
   "node": "v26.14.0",
   "platform": "win32",
   "arch": "x64",
@@ -22,8 +22,8 @@
   "chargingRule": "a snapshot is charged once when a retained group or an open group refers to it, including the snapshot the session currently holds when the newest group names it; a document with no retained reference is not charged at all",
   "bundle": {
     "path": "WebEditor/EditorEngine/dist/webeditor-engine.esm.js",
-    "bytes": 421282,
-    "sha256": "c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1"
+    "bytes": 424678,
+    "sha256": "fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e"
   },
   "shapes": [
     {
@@ -465,7 +465,7 @@
         },
         {
           "label": "elapsed",
-          "value": "100.0 ms (evidence only, no threshold)"
+          "value": "131.7 ms (evidence only, no threshold)"
         },
         {
           "label": "charge before",
@@ -494,7 +494,7 @@
         },
         {
           "label": "elapsed",
-          "value": "222.9 ms (evidence only, no threshold)"
+          "value": "368.0 ms (evidence only, no threshold)"
         },
         {
           "label": "charge before",
@@ -523,7 +523,7 @@
         },
         {
           "label": "elapsed",
-          "value": "206.6 ms (evidence only, no threshold)"
+          "value": "260.9 ms (evidence only, no threshold)"
         },
         {
           "label": "charge before",
@@ -552,7 +552,7 @@
         },
         {
           "label": "elapsed",
-          "value": "458.2 ms (evidence only, no threshold)"
+          "value": "592.6 ms (evidence only, no threshold)"
         },
         {
           "label": "charge before",
@@ -709,7 +709,7 @@
       "rows": [
         {
           "label": "heapUsed delta",
-          "value": "46628880 bytes over 50 published snapshots plus their history records"
+          "value": "46645952 bytes over 50 published snapshots plus their history records"
         }
       ]
     },
@@ -718,7 +718,7 @@
       "rows": [
         {
           "label": "heapUsed delta",
-          "value": "54872856 bytes over 50 published snapshots plus their history records"
+          "value": "54876720 bytes over 50 published snapshots plus their history records"
         }
       ]
     },
@@ -727,7 +727,7 @@
       "rows": [
         {
           "label": "heapUsed delta",
-          "value": "89479992 bytes over 50 published snapshots plus their history records"
+          "value": "89474736 bytes over 50 published snapshots plus their history records"
         }
       ]
     },
@@ -736,7 +736,7 @@
       "rows": [
         {
           "label": "heapUsed delta",
-          "value": "51420392 bytes over 50 published snapshots plus their history records"
+          "value": "51455856 bytes over 50 published snapshots plus their history records"
         }
       ]
     }

@@ -4,11 +4,11 @@ Produced by `node tools/measure-m1-5-snapshot-retention.mjs` against the built e
 
 | Field | Value |
 | --- | --- |
-| Run (UTC) | 2026-12-27T17:35:42.525Z |
+| Run (UTC) | 2026-12-28T01:16:22.809Z |
 | Node | v26.14.0 |
 | Platform | win32 x64 |
-| Bundle bytes | 421282 |
-| Bundle SHA-256 | `c094e73621b6c5a72a04726805cd91831e51d3c0c7ec4cb9981196d407e107d1` |
+| Bundle bytes | 424678 |
+| Bundle SHA-256 | `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` |
 
 Allowances under which the run was taken: 50 groups / 32 768 nodes / 8 MiB payload by default, 200 groups / 131 072 nodes / 32 MiB payload at the ceiling. Charging rule: a snapshot is charged once when a retained group or an open group refers to it, including the snapshot the session currently holds when the newest group names it; a document with no retained reference is not charged at all.
 
@@ -160,7 +160,7 @@ Allowances under which the run was taken: 50 groups / 32 768 nodes / 8 MiB paylo
 | Measure | Value |
 | --- | ---: |
 | restorations | 20 of 20 attempted |
-| elapsed | 100.0 ms (evidence only, no threshold) |
+| elapsed | 131.7 ms (evidence only, no threshold) |
 | charge before | 21 snapshots, 880656 bytes |
 | charge after | 21 snapshots, 880656 bytes |
 | charge unchanged | true |
@@ -171,7 +171,7 @@ Allowances under which the run was taken: 50 groups / 32 768 nodes / 8 MiB paylo
 | Measure | Value |
 | --- | ---: |
 | restorations | 20 of 20 attempted |
-| elapsed | 222.9 ms (evidence only, no threshold) |
+| elapsed | 368.0 ms (evidence only, no threshold) |
 | charge before | 21 snapshots, 1452465 bytes |
 | charge after | 21 snapshots, 1452465 bytes |
 | charge unchanged | true |
@@ -182,7 +182,7 @@ Allowances under which the run was taken: 50 groups / 32 768 nodes / 8 MiB paylo
 | Measure | Value |
 | --- | ---: |
 | restorations | 20 of 20 attempted |
-| elapsed | 206.6 ms (evidence only, no threshold) |
+| elapsed | 260.9 ms (evidence only, no threshold) |
 | charge before | 21 snapshots, 1760913 bytes |
 | charge after | 21 snapshots, 1760913 bytes |
 | charge unchanged | true |
@@ -193,7 +193,7 @@ Allowances under which the run was taken: 50 groups / 32 768 nodes / 8 MiB paylo
 | Measure | Value |
 | --- | ---: |
 | restorations | 20 of 20 attempted |
-| elapsed | 458.2 ms (evidence only, no threshold) |
+| elapsed | 592.6 ms (evidence only, no threshold) |
 | charge before | 11 snapshots, 1516537 bytes |
 | charge after | 11 snapshots, 1516537 bytes |
 | charge unchanged | true |
@@ -251,25 +251,25 @@ Allowances under which the run was taken: 50 groups / 32 768 nodes / 8 MiB paylo
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 46628880 bytes over 50 published snapshots plus their history records |
+| heapUsed delta | 46645952 bytes over 50 published snapshots plus their history records |
 
 ### 30 000 formatted prose — heap corroboration over 50 published snapshots
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 54872856 bytes over 50 published snapshots plus their history records |
+| heapUsed delta | 54876720 bytes over 50 published snapshots plus their history records |
 
 ### 60 000 sparse prose — heap corroboration over 50 published snapshots
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 89479992 bytes over 50 published snapshots plus their history records |
+| heapUsed delta | 89474736 bytes over 50 published snapshots plus their history records |
 
 ### 60 000 formatted prose — heap corroboration over 50 published snapshots
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 51420392 bytes over 50 published snapshots plus their history records |
+| heapUsed delta | 51455856 bytes over 50 published snapshots plus their history records |
 
 ## Limitations these rows do not remove
 

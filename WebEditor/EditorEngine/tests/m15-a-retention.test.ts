@@ -27,6 +27,26 @@ import {
     defaultHistoryLimits,
 } from '../src/history/limits';
 
+// WE-M1.5-A-R1 (C01): the activation guard is now required by `recordTransaction`, `undo` and `redo`, so every
+// call in this suite names the activation its history currently holds. `rec` supplies that guard for a caller that
+// has no guard of its own to assert; the tests that deliberately send a stale or foreign guard keep their own
+// value and are left calling the operation directly.
+import { HistoryRecordOptions } from '../src/history/types';
+
+function guardOf(history: History) {
+    const activation = history.currentActivation();
+    return { expectedActivation: activation === null ? null : activation.identity };
+}
+
+function rec(history: History, transaction: unknown, options: HistoryRecordOptions | null) {
+    const guard = guardOf(history).expectedActivation;
+    const supplied = options === null ? null : options.expectedActivation;
+    const withGuard = options === null
+        ? { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: guard }
+        : { ...options, expectedActivation: supplied === null || supplied === undefined ? guard : supplied };
+    return history.recordTransaction(transaction, withGuard);
+}
+
 const head = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],';
 
 function wrap(blocks: string): string {
@@ -101,7 +121,7 @@ function step(history: History, origin: Snapshot, id: string, text: string): { a
         throw new Error('the edit must apply: ' + transaction.status);
     }
 
-    return { after: transaction.snapshot, recorded: history.recordTransaction(transaction, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null }) };
+    return { after: transaction.snapshot, recorded: rec(history, transaction, { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null }) };
 }
 
 // --------------------------------------------------------------------------- the proposed allowances
@@ -182,10 +202,10 @@ describe('the allowances bound the branch, and retirement is observable', () => 
         // Three undos reach back exactly as far as the allowance keeps; the fourth reports an empty branch
         // rather than a severed one, because retirement shortens the branch instead of breaking it.
         for (let index = 0; index < 3; index += 1) {
-            expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+            expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
         }
 
-        const past = history.undo(null);
+        const past = history.undo(guardOf(history));
         expect(past.status).toBe(HISTORY_STATUS.noEntry);
         expect(past.diagnostics).toEqual([]);
     });
@@ -222,7 +242,7 @@ describe('the allowances bound the branch, and retirement is observable', () => 
         let current = origin;
         for (let index = 0; index < 5; index += 1) {
             const transaction = applyTransaction(current, [insertText(current, 'p1', 0, 'x' + index)], null);
-            const recorded = history.recordTransaction(transaction, {
+            const recorded = rec(history, transaction, {
                 beforeSelection: null,
                 afterSelection: null,
                 group: 'typing',
@@ -248,11 +268,11 @@ describe('the allowances bound the branch, and retirement is observable', () => 
             Buffer.byteLength(canonicalOf(origin), 'utf8') + Buffer.byteLength(canonicalOf(current), 'utf8'),
         );
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(undone.snapshot as Snapshot)).toBe(canonicalOf(origin));
 
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(redone.snapshot as Snapshot)).toBe(canonicalOf(current));
     });
@@ -279,7 +299,7 @@ describe('the allowances bound the branch, and retirement is observable', () => 
         expect(retention.retainedNodes).toBeLessThanOrEqual(allowance);
 
         // The newest group survives retirement, so the most recent edit is still undoable.
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
     });
 
     test('retirement releases the snapshots the branch can no longer reach', () => {
@@ -338,14 +358,14 @@ describe('an entry too large to retain is reported, and the chain is severed rat
         const history = unretainable();
         step(history, own(), 'p1', 'A');
 
-        const severed = history.undo(null);
+        const severed = history.undo(guardOf(history));
         expect(severed.status).toBe(HISTORY_STATUS.unavailable);
         expect(severed.diagnostics.length).toBe(1);
         expect(severed.diagnostics[0].code).toBe(HISTORY_CODE.anchorUnavailable);
 
         const empty = opened(null);
         empty.activate(own(), null);
-        const emptyUndo = empty.undo(null);
+        const emptyUndo = empty.undo(guardOf(empty));
         expect(emptyUndo.status).toBe(HISTORY_STATUS.noEntry);
         expect(emptyUndo.status).not.toBe(severed.status);
     });
@@ -354,7 +374,7 @@ describe('an entry too large to retain is reported, and the chain is severed rat
         const history = unretainable();
         step(history, own(), 'p1', 'A');
 
-        const severed = history.redo(null);
+        const severed = history.redo(guardOf(history));
         expect(severed.status).toBe(HISTORY_STATUS.unavailable);
         expect(severed.diagnostics[0].code).toBe(HISTORY_CODE.anchorUnavailable);
     });
@@ -379,7 +399,7 @@ describe('an entry too large to retain is reported, and the chain is severed rat
         expect(retention.truncated).toBe(false);
         expect(retention.retainedPayloadBytes).toBeGreaterThan(60_000);
         expect(retention.retainedPayloadBytes).toBeLessThan(8 * 1024 * 1024);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
     });
 });
 
@@ -457,7 +477,7 @@ describe('the primary workload is retained in both of its shapes', () => {
         expect(51 * perStateNodes).toBeGreaterThan(32_768);
         expect(51 * perStateBytes).toBeLessThan(8 * 1024 * 1024);
 
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
     });
 
     test('one state of the 60 000-character heavily formatted shape fits, and a full branch of it does not', () => {

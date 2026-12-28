@@ -1,16 +1,18 @@
 # ADR-013 — History ownership, undo/redo semantics and bounded retention
 
-**Status:** **adopted at revision 1.2.** Revision 1.0 was delivered by WE-M1.5-CP0 as a proposed document awaiting
+**Status:** **adopted at revision 1.3.** Revision 1.0 was delivered by WE-M1.5-CP0 as a proposed document awaiting
 architectural review; the review approved the ownership, semantics and bounded-retention decisions, amended the entry
 architecture and the allowance inventory, and authorized **WE-M1.5-A** for implementation. **WE-M1.5-A's own delivery is
 separately submitted for architectural review**, so implementation completion and formal milestone acceptance remain
-distinct; that review in turn authorized **WE-M1.5-A-R1**, whose corrections are recorded as Amendment 2. Where a review
-amends this ADR, the amendment is recorded in the amendments section — the ADR is amended, not replaced, following ADR-011's
-and ADR-012's precedent.
-**Date:** 2026-12-26
-**Revision:** 1.2 (1.0 was proposed by WE-M1.5-CP0; 1.1 records the WE-M1.5-A review's amendment of AD-H03 and AD-H10,
+distinct; that review in turn authorized **WE-M1.5-A-R1**, whose corrections are recorded as Amendment 2 and whose final
+targeted closure (C01–C04) is recorded as Amendment 3. Where a review amends this ADR, the amendment is recorded in the
+amendments section — the ADR is amended, not replaced, following ADR-011's and ADR-012's precedent.
+**Date:** 2026-12-28
+**Revision:** 1.3 (1.0 was proposed by WE-M1.5-CP0; 1.1 records the WE-M1.5-A review's amendment of AD-H03 and AD-H10,
 the deferral of AD-H04, and findings F01–F06, in §Amendments; 1.2 records the WE-M1.5-A-R1 review's amendment of AD-H10
-and AD-H06 and its new rules on activation identity, admission and explicit group closure)
+and AD-H06 and its new rules on activation identity, admission and explicit group closure; 1.3 records the WE-M1.5-A-R1
+final targeted closure's mandatory activation guard, deep selection ownership, constraint inheritance on restoration and
+universal zero-net group finalisation)
 **Supersedes:** nothing. It **fills the boundary ADR-011 AD-11 left open** and consumes ADR-009's snapshot ownership,
 ADR-010's positions and selections, ADR-011's transaction and mapping semantics and ADR-012's AD-P01/AD-P07 unchanged.
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`; the accepted Playground
@@ -322,3 +324,52 @@ certification verdict, no replay chain and no checkpoint escalation exists at WE
 each one now publishes a fresh snapshot; the committed R1 measurement prices that explicitly (the restoration scenario shows
 the retained charge unchanged across 20 restorations, which is the point: restorations do not accumulate retained state,
 they accumulate live-but-unretained state). **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+### Amendment 3 — WE-M1.5-A-R1 final targeted closure: the guard, the selection, the constraints and the boundary are enforced
+
+**Date:** 2026-12-28 · **Revision:** 1.3 · **Authority:** the WE-M1.5-A-R1 final closure directive, received against the
+R1 delivery head `d2dda8ce7c279d0a9a63a1dec289cdfe0e7a0938` and scoped to four corrections inside the same checkpoint.
+
+**What the closure decided.** Amendment 2's architecture stands unchanged. Four of its rules were still enforced only for a
+cooperative caller, and the closure makes them properties of the layer. No new decision id is introduced: the closure amends
+AD-H06 (atomicity and the guard seam), AD-H08 (selection storage), AD-H09 (branch rule at boundaries) and AD-H10 (retention
+accounting at finalisation), and adds H-62…H-65 to the contract.
+
+**The activation guard is now mandatory (H-62).** Amendment 2 required a guard to be *honoured when supplied*; that left
+`undo(null)` legal and made cross-session confusion a caller discipline rather than an engine rule. `recordTransaction`,
+`undo` and `redo` now each require a guard naming the activation the caller believes is current, evaluated **before** any
+transaction is read or any branch is touched. The three failure shapes are reported differently on purpose: a missing, null
+or malformed guard is `invalid` with code `history-invalid` (a programming defect, not a session state); a guard this history
+issued but the session has superseded is `refused` with code `activation-stale`; a guard issued by another history is
+`refused` with code `session-mismatch`. The identity format makes stale and cross-session decidable without consulting any
+registry. `activate()` remains the only guard-free seam, because it is the operation that establishes the guard; initialization
+through it is unchanged.
+
+**Selection ownership is deep, not shallow (H-63).** Amendment 2 froze the stored selection record, which still left the
+caller holding the address inside it. A retained selection is now **rebuilt** through the engine's own address construction
+mechanism — qualified address, path array, each path step, offsets and affinity — after the supplied qualifier has been
+proved to belong to the snapshot it names. A caller mutating anything it previously supplied cannot corrupt the chain. The
+proof is done with the existing ownership probe, so no public snapshot method is added for the history layer's convenience.
+
+**Restoration inherits constraints (H-64).** A restoration now carries the historical target's effective model, wire and
+diagnostic allowances into the re-load and into the freshly published snapshot, reusing the engine's existing constraint-
+ownership APIs. Restoring a state that was produced under tightened allowances leaves the session bound by those allowances:
+a subsequent transaction that exceeds one is refused exactly as it would have been before the restoration. Canonical
+equivalence and a fresh snapshot identity are verified inside the same operation, so the constraint inheritance cannot be
+achieved by silently relaxing a limit.
+
+**Zero-net finalisation is universal (H-65), superseding part of Amendment 2.** Amendment 2 made `closeGroup()` *the* trigger
+for removing a canonically equal group. That left automatic boundaries — a policy break, the inactivity interval, the maximum
+group length — able to publish a zero-net group, which an undo could then park in the redo branch and which would consume a
+user-visible undo step that undid nothing. Every finalisation now drops such a group: automatic boundaries, explicit closes and
+both restoration paths. `no-change` therefore survives as a defensive backstop rather than the primary mechanism, redo
+invalidation is preserved when a real forward edit occurs, and a dropped group releases exactly the snapshots it owned — no
+other snapshot's charge changes, which the committed measurement confirms.
+
+**Unchanged by this amendment.** AD-H01, AD-H02, AD-H03 as amended by Amendment 1, AD-H04 (still deferred, still not
+disproved), AD-H05, AD-H07, AD-H11, AD-H12 and AD-H13 stand as written. The three allowances and their figures are untouched,
+as is the charging scope Amendment 2 established. The hybrid remains a documented future alternative and is still not
+implemented, and no new module-level export is introduced.
+
+**What the amendment does not decide.** TD-73 remains open; the closure adds canonical printing at group boundaries and at
+restoration, which the committed measurement prices rather than hides. **TD-72, TD-73 and TD-74 remain open and unchanged.**

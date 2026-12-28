@@ -1,13 +1,15 @@
 # WE-M1.5 — History, undo and redo: contract
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint; reconciled at 1.2 against
-the WE-M1.5-A-R1 correction.** §§0–16 are the contract WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is
-required to satisfy. §17 records which rules WE-M1.5-A satisfies as written, which it satisfies in a different form, and
-which it deliberately does not reach. §18 records what WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction
-adds to the contract itself.
-**Date:** 2026-12-26
-**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
-the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61)
+the WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure.** §§0–16 are the contract
+WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which rules WE-M1.5-A
+satisfies as written, which it satisfies in a different form, and which it deliberately does not reach. §18 records what
+WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction adds to the contract itself. §19 records what the
+final targeted closure (C01–C04) closed inside the same checkpoint, and adds H-62…H-65.
+**Date:** 2026-12-28
+**Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61; 1.3
+appends §19, the reconciliation against the WE-M1.5-A-R1 final targeted closure, and adds H-62, H-63, H-64 and H-65)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -397,4 +399,58 @@ WE-M1.5-A-R1, and none is added to the public surface.
 
 This section reconciles; it does not accept. `adr/ADR-013` Amendment 2 carries the normative form of the same decision, and
 `milestones/WE-M1.5-A-R1-Completion.md` records the delivered surface and its interpretation. **TD-72, TD-73 and TD-74
+remain open and unchanged.**
+
+## 19. Reconciliation against the WE-M1.5-A-R1 final targeted closure
+
+The closure is the last work inside the same checkpoint, not a new checkpoint: §§0–16 stand, §17's dispositions stand, and
+§18 stands **except where this section supersedes it**. Four properties the R1 correction left as caller conventions are
+now properties of the layer, and four rules are added.
+
+### 19.1 New rules
+
+**H-62 (normative): an activation guard is mandatory on every history operation that is not the activation itself.**
+`recordTransaction`, `undo` and `redo` each require a guard naming the activation the caller believes is current. A missing,
+null or malformed guard is **`invalid`** with code `history-invalid` — it is a programming defect, not a state of the session,
+and it is reported differently from a guard that simply no longer matches. A guard that belongs to this history but names an
+activation the session has since superseded is **`refused`** with code `activation-stale`; a guard belonging to another
+history is **`refused`** with code `session-mismatch`. `activate()` is the only guard-free seam, because it is the operation
+that establishes the guard. A guard is evaluated **before** any transaction is read or any branch is touched, so a refused
+call cannot leave a half-recorded group behind. §18.1's "guards remain optional but are enforced when supplied" is **superseded**
+by this rule.
+
+**H-63 (normative): retained selection data is owned deeply, not shallowly.** Freezing the selection record alone would leave
+the caller holding the address inside it. Every retained selection is therefore **rebuilt** through the engine's own address
+construction mechanism — the snapshot-qualified address, its path array, each path step, the offsets and the affinity are all
+re-created and frozen — after the supplied qualifier has been proved to belong to the snapshot it is claimed to belong to. A
+caller that mutates an address, a path array or a path step it previously supplied cannot corrupt what the history stored.
+
+**H-64 (normative): a restoration inherits the constraints of the state it restores.** The effective model, wire and
+diagnostic constraints of the historical target are carried into the re-load and into the freshly published snapshot, using
+the engine's existing constraint-ownership APIs. A session that restored a state produced under tightened allowances is still
+bound by them: a transaction that exceeds a restored allowance is refused exactly as it was before the restoration ran.
+Canonical equivalence and a fresh snapshot identity are both verified as part of the same operation.
+
+**H-65 (normative): a zero-net group is removed whenever a group is finalised, not only when a caller closes one explicitly.**
+The automatic boundaries the grouping policy creates — a policy break, an inactivity interval, a maximum group length — and
+the restoration paths all finalise the open group, and finalisation drops a group whose before and after states are canonically
+equal. The consequences are that a zero-net group can never be parked in the redo branch by an undo, can never consume a user-
+visible undo step, and that `no-change` (§18.1, H-61) survives as a **defensive backstop** rather than the primary mechanism.
+Redo invalidation and reference accounting are unaffected: a dropped group releases exactly the snapshots it owned, and no
+other snapshot's charge changes. §18.1's "`closeGroup()` is the only trigger for zero-net removal" is **superseded** by this
+rule.
+
+### 19.2 What the closure deliberately did not change
+
+The entry architecture, the three allowances and their figures, the charging scope §18.2 amended, the fresh-identity and
+coordinate re-qualification rules of §18.3, and the boundary rules for format, paste, split and merge are untouched. The
+committed retention measurement confirms it: the deterministic rows — retained snapshot counts and canonical byte charges at
+30 000 and 60 000 characters in sparse and heavily formatted shapes — are **identical** before and after the closure, with
+only elapsed-time and heap-delta jitter and the bundle identity differing. No new module-level export is introduced, and the
+published engine surface changes only in that the guard parameter became required.
+
+### 19.3 Governance of this amendment
+
+This section reconciles; it does not accept. `adr/ADR-013` Amendment 3 carries the normative form of the same decision, and
+`milestones/WE-M1.5-A-R1-Completion.md` §9 records the delivered closure and its interpretation. **TD-72, TD-73 and TD-74
 remain open and unchanged.**

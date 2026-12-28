@@ -33,6 +33,26 @@ import {
     InsertTextCommand,
 } from '../src/transactions/types';
 
+// WE-M1.5-A-R1 (C01): the activation guard is now required by `recordTransaction`, `undo` and `redo`, so every
+// call in this suite names the activation its history currently holds. `rec` supplies that guard for a caller that
+// has no guard of its own to assert; the tests that deliberately send a stale or foreign guard keep their own
+// value and are left calling the operation directly.
+import { HistoryRecordOptions } from '../src/history/types';
+
+function guardOf(history: History) {
+    const activation = history.currentActivation();
+    return { expectedActivation: activation === null ? null : activation.identity };
+}
+
+function rec(history: History, transaction: unknown, options: HistoryRecordOptions | null) {
+    const guard = guardOf(history).expectedActivation;
+    const supplied = options === null ? null : options.expectedActivation;
+    const withGuard = options === null
+        ? { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: guard }
+        : { ...options, expectedActivation: supplied === null || supplied === undefined ? guard : supplied };
+    return history.recordTransaction(transaction, withGuard);
+}
+
 const head = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],';
 
 function wrap(blocks: string): string {
@@ -123,7 +143,7 @@ function step(history: History, origin: Snapshot, text: string): { transaction: 
     expect(activated.status).toBe(HISTORY_STATUS.restored);
 
     const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, text)], null);
-    const recorded = history.recordTransaction(transaction, {
+    const recorded = rec(history, transaction, {
         beforeSelection: null,
         afterSelection: null,
         group: null,
@@ -166,7 +186,7 @@ describe('a transition between a large and a small document is charged on the st
         const after = transaction.snapshot as Snapshot;
         expect(costOf(after)).toBeLessThan(costOf(big));
 
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: caretIn(big, 'p1', 0),
             afterSelection: caretIn(after, 'p1', 0),
             group: null,
@@ -179,7 +199,7 @@ describe('a transition between a large and a small document is charged on the st
         expect(recorded.retention.uniqueSnapshots).toBe(2);
         expect(recorded.retention.retainedPayloadBytes).toBe(costOf(big) + costOf(after));
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.snapshot === null ? '' : canonicalOf(undone.snapshot)).toBe(canonicalOf(big));
         expect(undone.selectionStatus).toBe(SELECTION_RESOLUTION.restored);
@@ -198,7 +218,7 @@ describe('a transition between a large and a small document is charged on the st
 
         expect(history.activate(small, null).status).toBe(HISTORY_STATUS.restored);
 
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: null,
             afterSelection: null,
             group: null,
@@ -210,7 +230,7 @@ describe('a transition between a large and a small document is charged on the st
 
         // The budgets describe the final state of the operation, so undoing back into the small state cannot
         // leave the accounting above the allowance it was given.
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
         expect(history.retention().retainedPayloadBytes).toBe(costOf(small) + costOf(after));
         expect(history.retention().retainedPayloadBytes).toBeLessThanOrEqual(allowance);
     });
@@ -223,7 +243,7 @@ describe('a transition between a large and a small document is charged on the st
         const transaction = applyTransaction(big, [deleteSelection(big, 'p1', 0, 4000)], null);
         const after = transaction.snapshot as Snapshot;
 
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: null,
             afterSelection: null,
             group: null,
@@ -241,7 +261,7 @@ describe('a transition between a large and a small document is charged on the st
         const activation = history.currentActivation();
         expect(activation === null ? '' : activation.snapshotId).toBe(after.identity);
         expect(activation === null ? '' : activation.stateId).toBe(after.identity);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.unavailable);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.unavailable);
     });
 });
 
@@ -264,7 +284,7 @@ describe('the allowances hold after recording, undoing, redoing and replacing a 
         expect(history.retention().retiredGroups).toBe(1);
         expect(history.retention().retainedNodes).toBeLessThanOrEqual(allowance);
 
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
         const afterUndo = history.retention();
         expect(afterUndo.undoGroups).toBe(0);
         expect(afterUndo.redoGroups).toBe(1);
@@ -283,8 +303,8 @@ describe('the allowances hold after recording, undoing, redoing and replacing a 
             current = stepped.transaction.snapshot as Snapshot;
         }
 
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
-        expect(history.redo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
+        expect(history.redo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
 
         const afterRedo = history.retention();
         expect(afterRedo.undoGroups).toBe(1);
@@ -303,13 +323,13 @@ describe('the allowances hold after recording, undoing, redoing and replacing a 
             current = stepped.transaction.snapshot as Snapshot;
         }
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(history.retention().redoGroups).toBe(1);
 
         // The session types something new instead of redoing. The redo branch is discarded first, so the new
         // group's two states are all the budgets have to hold.
-        const replacement = history.recordTransaction(
+        const replacement = rec(history, 
             applyTransaction(undone.snapshot as Snapshot, [insertText(undone.snapshot as Snapshot, 'p1', 0, 'z')], null),
             { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: null },
         );
@@ -366,7 +386,7 @@ describe('a snapshot referenced by more than one retained boundary is charged on
         const stepped = step(history, origin, 'x');
         const after = stepped.transaction.snapshot as Snapshot;
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         const fresh = undone.snapshot as Snapshot;
 
@@ -386,7 +406,7 @@ describe('a snapshot referenced by more than one retained boundary is charged on
         let current = origin;
         for (let index = 0; index < 5; index += 1) {
             const transaction = applyTransaction(current, [insertText(current, 'p1', 0, 'x' + index)], null);
-            const recorded = history.recordTransaction(transaction, {
+            const recorded = rec(history, transaction, {
                 beforeSelection: null,
                 afterSelection: null,
                 group: 'typing',
@@ -423,7 +443,7 @@ describe('every restoration publishes a fresh engine-owned snapshot', () => {
 
         const identities: string[] = [];
         for (let index = generations.length - 1; index >= 1; index -= 1) {
-            const undone = history.undo(null);
+            const undone = history.undo(guardOf(history));
             expect(undone.status).toBe(HISTORY_STATUS.restored);
             const snapshot = undone.snapshot as Snapshot;
             expect(isOwnedSnapshot(snapshot)).toBe(true);
@@ -432,7 +452,7 @@ describe('every restoration publishes a fresh engine-owned snapshot', () => {
         }
 
         for (let index = 1; index < generations.length; index += 1) {
-            const redone = history.redo(null);
+            const redone = history.redo(guardOf(history));
             expect(redone.status).toBe(HISTORY_STATUS.restored);
             const snapshot = redone.snapshot as Snapshot;
             expect(isOwnedSnapshot(snapshot)).toBe(true);
@@ -450,7 +470,7 @@ describe('every restoration publishes a fresh engine-owned snapshot', () => {
         const history = opened(null);
         const stepped = step(history, origin, 'Q');
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         const snapshot = undone.snapshot as Snapshot;
         expect(canonicalOf(snapshot)).toBe(canonicalOf(origin));
@@ -470,7 +490,7 @@ describe('every restoration publishes a fresh engine-owned snapshot', () => {
         const stepped = step(history, origin, 'Q');
         const after = stepped.transaction.snapshot as Snapshot;
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(undone.snapshot === null ? '' : undone.snapshot.identity).not.toBe(origin.identity);
         expect(undone.snapshot === null ? '' : undone.snapshot.identity).not.toBe(after.identity);
@@ -487,13 +507,13 @@ describe('every restoration publishes a fresh engine-owned snapshot', () => {
         const stepped = step(history, origin, 'Q');
         const after = stepped.transaction.snapshot as Snapshot;
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         const activation = undone.activation;
         expect(activation === null ? '' : activation.stateId).toBe(origin.identity);
         expect(activation === null ? '' : activation.snapshotId).toBe((undone.snapshot as Snapshot).identity);
         expect(activation === null ? '' : activation.snapshotId).not.toBe(activation === null ? '' : activation.stateId);
 
-        const redone = history.redo(null);
+        const redone = history.redo(guardOf(history));
         expect(redone.activation === null ? '' : redone.activation.stateId).toBe(after.identity);
     });
 
@@ -502,7 +522,7 @@ describe('every restoration publishes a fresh engine-owned snapshot', () => {
         const history = opened(null);
         expect(history.activate(origin, null).status).toBe(HISTORY_STATUS.restored);
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'Q')], null);
-        expect(history.recordTransaction(transaction, {
+        expect(rec(history, transaction, {
             beforeSelection: caretIn(origin, 'p1', 0),
             afterSelection: null,
             group: null,
@@ -535,7 +555,7 @@ describe('supplied selections and transaction results are proved before anything
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'Q')], null);
         const after = transaction.snapshot as Snapshot;
 
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: caretIn(after, 'p1', 1),
             afterSelection: null,
             group: null,
@@ -555,7 +575,7 @@ describe('supplied selections and transaction results are proved before anything
         expect(history.activate(origin, null).status).toBe(HISTORY_STATUS.restored);
 
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'Q')], null);
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: caretIn(origin, 'p1', 0),
             afterSelection: caretIn(origin, 'p1', 1),
             group: null,
@@ -580,7 +600,7 @@ describe('supplied selections and transaction results are proved before anything
         expect(history.activate(origin, null).status).toBe(HISTORY_STATUS.restored);
 
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'Q')], null);
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: caretIn(other, 'p1', 0),
             afterSelection: null,
             group: null,
@@ -604,7 +624,7 @@ describe('supplied selections and transaction results are proved before anything
         ]) {
             const fresh = opened(null);
             expect(fresh.activate(origin, null).status).toBe(HISTORY_STATUS.restored);
-            const recorded = fresh.recordTransaction(transaction, {
+            const recorded = rec(fresh, transaction, {
                 beforeSelection: malformed as unknown as DocumentSelection,
                 afterSelection: null,
                 group: null,
@@ -625,7 +645,7 @@ describe('supplied selections and transaction results are proved before anything
 
         const supplied = caretIn(origin, 'p1', 1);
         const transaction = applyTransaction(origin, [insertText(origin, 'p1', 0, 'Q')], null);
-        const recorded = history.recordTransaction(transaction, {
+        const recorded = rec(history, transaction, {
             beforeSelection: supplied,
             afterSelection: null,
             group: null,
@@ -664,7 +684,7 @@ describe('supplied selections and transaction results are proved before anything
             truncated: false,
         } as unknown as TransactionResult;
 
-        const recorded = history.recordTransaction(fabricated, {
+        const recorded = rec(history, fabricated, {
             beforeSelection: null,
             afterSelection: null,
             group: null,
@@ -694,7 +714,7 @@ describe('supplied selections and transaction results are proved before anything
             truncated: false,
         } as unknown as TransactionResult;
 
-        const recorded = history.recordTransaction(swapped, {
+        const recorded = rec(history, swapped, {
             beforeSelection: null,
             afterSelection: null,
             group: null,
@@ -718,7 +738,7 @@ describe('supplied selections and transaction results are proved before anything
         const unowned = { ...genuine, snapshot: { identity: origin.identity } } as unknown as TransactionResult;
 
         for (const candidate of [zeroCount, unknownStatus, unowned]) {
-            const recorded = history.recordTransaction(candidate, {
+            const recorded = rec(history, candidate, {
                 beforeSelection: null,
                 afterSelection: null,
                 group: null,
@@ -741,7 +761,7 @@ describe('supplied selections and transaction results are proved before anything
         const unchanged = applyTransaction(origin, [], null);
         expect(unchanged.status).toBe(TRANSACTION_STATUS.noChange);
 
-        const recorded = history.recordTransaction(unchanged, {
+        const recorded = rec(history, unchanged, {
             beforeSelection: null,
             afterSelection: null,
             group: null,
@@ -795,7 +815,7 @@ describe('a group boundary is explicit, and a group that changed nothing net is 
 
         const activated = history.activate(afterFirst, null);
         expect(activated.status).toBe(HISTORY_STATUS.restored);
-        const second = history.recordTransaction(
+        const second = rec(history, 
             applyTransaction(afterFirst, [insertText(afterFirst, 'p1', 0, 'R')], null),
             { beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: 0, expectedActivation: null },
         );
@@ -804,9 +824,9 @@ describe('a group boundary is explicit, and a group that changed nothing net is 
         expect(second.recorded).toBe(true);
         expect(second.groupKind).toBe('typing');
         expect(history.retention().undoGroups).toBe(2);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.noEntry);
     });
 
     test('closing twice reports that there is no open group', () => {
@@ -830,14 +850,14 @@ describe('a group boundary is explicit, and a group that changed nothing net is 
         // The session typed a character and then deleted it inside one typing group. Net, nothing happened.
         const typed = applyTransaction(origin, [insertText(origin, 'p1', 0, 'x')], null);
         expect(typed.status).toBe(TRANSACTION_STATUS.applied);
-        expect(history.recordTransaction(typed, {
+        expect(rec(history, typed, {
             beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: null, expectedActivation: null,
         }).recorded).toBe(true);
 
         const current = typed.snapshot as Snapshot;
         const deleted = applyTransaction(current, [deleteSelection(current, 'p1', 0, 1)], null);
         expect(deleted.status).toBe(TRANSACTION_STATUS.applied);
-        expect(history.recordTransaction(deleted, {
+        expect(rec(history, deleted, {
             beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: 0, expectedActivation: null,
         }).recorded).toBe(true);
 
@@ -856,21 +876,21 @@ describe('a group boundary is explicit, and a group that changed nothing net is 
 
         // Undoing a group that changed nothing would report a success the user could not observe, so the group
         // is gone rather than waiting to be undone.
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.noEntry);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.noEntry);
     });
 
     test('a close with a redo branch parked leaves that branch alone', () => {
         const origin = snapshotOf(smallSource);
         const history = opened(null);
         step(history, origin, 'Q');
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
         const before = history.retention();
         expect(before.redoGroups).toBe(1);
 
         const closed = history.closeGroup();
         expect(closed.status).toBe(HISTORY_STATUS.noGroup);
         expect(history.retention()).toEqual(before);
-        expect(history.redo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(history.redo(guardOf(history)).status).toBe(HISTORY_STATUS.restored);
     });
 
     test('a no-change undo is never reported as a restoration', () => {
@@ -878,19 +898,22 @@ describe('a group boundary is explicit, and a group that changed nothing net is 
         const history = opened(null);
         expect(history.activate(origin, null).status).toBe(HISTORY_STATUS.restored);
 
-        // A group kept open across a net-zero pair is undone before it is closed: the branch moves, but no
-        // content changes, so the outcome is a no-change rather than a success.
+        // WE-M1.5-A-R1 (C04): a group kept open across a net-zero pair is dropped when the boundary closes, so
+        // undo has nothing to park in the redo branch and the user never spends a step on it. The no-change status
+        // survives only as a backstop for a group that somehow slips past finalisation.
         const typed = applyTransaction(origin, [insertText(origin, 'p1', 0, 'x')], null);
-        history.recordTransaction(typed, { beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: null, expectedActivation: null });
+        rec(history, typed, { beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: null, expectedActivation: null });
         const current = typed.snapshot as Snapshot;
         const deleted = applyTransaction(current, [deleteSelection(current, 'p1', 0, 1)], null);
-        history.recordTransaction(deleted, { beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: 0, expectedActivation: null });
+        rec(history, deleted, { beforeSelection: null, afterSelection: null, group: 'typing', elapsedMs: 0, expectedActivation: null });
 
-        const undone = history.undo(null);
-        expect(undone.status).toBe(HISTORY_STATUS.noChange);
+        const undone = history.undo(guardOf(history));
+        expect(undone.status).toBe(HISTORY_STATUS.noEntry);
         expect(undone.snapshot).toBe(null);
         expect(undone.activation).toBe(null);
-        expect(history.retention().redoGroups).toBe(1);
+        expect(history.retention().undoGroups).toBe(0);
+        expect(history.retention().redoGroups).toBe(0);
+        expect(history.retention().zeroNetGroupsRemoved).toBe(1);
     });
 });
 
@@ -926,8 +949,8 @@ describe('histories stay independent, and disposal releases what they held', () 
 
         expect(history.closeGroup().status).toBe(HISTORY_STATUS.disposed);
         expect(history.closeGroup().diagnostics[0].code).toBe(HISTORY_CODE.disposed);
-        expect(history.undo(null).status).toBe(HISTORY_STATUS.disposed);
-        expect(history.redo(null).status).toBe(HISTORY_STATUS.disposed);
+        expect(history.undo(guardOf(history)).status).toBe(HISTORY_STATUS.disposed);
+        expect(history.redo(guardOf(history)).status).toBe(HISTORY_STATUS.disposed);
         expect(history.currentActivation()).toBe(null);
         expect(history.activate(origin, null).status).toBe(HISTORY_STATUS.disposed);
     });
@@ -941,7 +964,7 @@ describe('histories stay independent, and disposal releases what they held', () 
         const rightEdit = step(right, shared, 'R');
         const rightBefore = right.retention();
 
-        const leftUndo = left.undo(null);
+        const leftUndo = left.undo(guardOf(left));
         expect(leftUndo.status).toBe(HISTORY_STATUS.restored);
         expect(leftUndo.snapshot === null ? '' : canonicalOf(leftUndo.snapshot)).toBe(canonicalOf(shared));
 
@@ -949,7 +972,7 @@ describe('histories stay independent, and disposal releases what they held', () 
         expect(right.currentActivation() === null ? '' : right.currentActivation()!.snapshotId).toBe((rightEdit.transaction.snapshot as Snapshot).identity);
         expect(right.retention()).toEqual(rightBefore);
         expect((leftEdit.transaction.snapshot as Snapshot).identity).not.toBe((rightEdit.transaction.snapshot as Snapshot).identity);
-        expect(right.undo(null).status).toBe(HISTORY_STATUS.restored);
+        expect(right.undo(guardOf(right)).status).toBe(HISTORY_STATUS.restored);
         expect(right.retention()).not.toEqual(rightBefore);
     });
 });

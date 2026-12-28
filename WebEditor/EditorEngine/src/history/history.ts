@@ -33,9 +33,16 @@
 // of the same structural path, never a position mapping (WP3: nothing here fabricates forward or inverse mappings).
 // A restoration that cannot be completed - a state that cannot be re-published, a selection that will not resolve -
 // leaves the branch, the active state and the activation exactly as they were (AD-H06).
+//
+// WE-M1.5-A-R1 (C01) makes the activation guard mandatory on `recordTransaction`, `undo` and `redo`: a caller that
+// sends no guard cannot be told apart from one whose guard was dropped, so the guard is required rather than honoured
+// only when supplied. `activate` keeps the optional form because it is the seam that establishes the first activation.
+// WE-M1.5-A-R1 (C04) applies the zero-net group decision at every group finalization - an automatic boundary, an
+// explicit `closeGroup`, and the branch moves in `undo` and `redo` - so a group that changed nothing net can neither
+// consume a user-visible undo step nor be parked in the redo branch.
 import { Finding, SEVERITY_ERROR, SEVERITY_WARNING } from '../validation/diagnostics';
 import { loadDocument, createSnapshot } from '../api';
-import { Snapshot, isOwnedSnapshot } from '../snapshot/snapshot';
+import { Snapshot, isOwnedSnapshot, effectiveConstraintsOf } from '../snapshot/snapshot';
 import { isOwnedMapping } from '../transactions/mapping';
 import { TRANSACTION_STATUS } from '../transactions/types';
 import { SnapshotAddress, isSnapshotAddress } from '../traversal/types';
@@ -107,6 +114,12 @@ interface HistoryGroup {
     entries: HistoryEntry[];
     boundaryBeforeId: string;
     boundaryAfterId: string;
+    /**
+     * WE-M1.5-A-R1 (C04): whether this group changed anything net, decided once when it stops accepting entries and
+     * cached so the canonical writer is not run on the same pair of boundaries again. Null means the group is still
+     * open, or the decision could not be made because a boundary could not be printed.
+     */
+    zeroNet: boolean | null;
 }
 
 /** A snapshot this history holds a reference to, with its measured cost. */
@@ -252,22 +265,24 @@ class OwnedHistory implements History {
      * Record one accepted transaction result. The forward edit is never refused because of retention: by the
      * time this is called the engine has already committed the edit, and a history that cannot keep up reports
      * that rather than undoing work the user did (WP4).
+     *
+     * WE-M1.5-A-R1 (C01): the activation guard is required. Recording an entry the caller cannot prove was applied
+     * to the state this history holds is what lets a stale caller splice a gap into the undo chain, so a missing,
+     * null, malformed, stale or foreign guard refuses the record before the transaction is read.
      */
     recordTransaction(transaction: unknown, options: HistoryRecordOptions | null): HistoryRecordResult {
         if (this.#disposed) {
             return this.#recordRefusal(HISTORY_CODE.disposed, 'this history has been disposed, so it records nothing.');
         }
 
+        const fault = this.#guardFault(options);
+        if (fault !== null) {
+            return this.#recordRefusal(fault.code, fault.message);
+        }
+
         const captured = this.#captureTransaction(transaction);
         if (captured === null) {
             return this.#recordRefusal(HISTORY_CODE.transactionInvalid, 'a history records the result an engine transaction published; the supplied value is not such a result, so its before and after states cannot be named.');
-        }
-
-        if (options !== null && options !== undefined && options.expectedActivation !== null && options.expectedActivation !== undefined) {
-            const current = this.#active === null ? null : this.#active.activation.identity;
-            if (typeof options.expectedActivation !== 'string' || options.expectedActivation !== current) {
-                return this.#recordRefusal(HISTORY_CODE.activationStale, 'the activation this caller supplied is not the activation this history currently holds, so the transaction it describes was not applied to the state this history believes is current.');
-            }
         }
 
         if (captured.status !== TRANSACTION_STATUS.applied) {
@@ -430,9 +445,17 @@ class OwnedHistory implements History {
         };
 
         const openGroup = this.#openGroup;
+
+        // WE-M1.5-A-R1 (C04): an automatic boundary finalizes the group it ends, exactly as an explicit `closeGroup`
+        // does. A group that changed nothing net is removed at that moment, so it can never sit in the undo branch
+        // waiting to consume a step the user did not ask for, nor be moved into the redo branch by a later undo.
+        if (openGroup !== null && !placement.continues) {
+            this.#finalizeOpenGroup();
+        }
+
         const group: HistoryGroup = openGroup !== null && placement.continues
             ? openGroup
-            : { kind: placement.kind, entries: [], boundaryBeforeId: captured.originSnapshotId, boundaryAfterId: after.identity };
+            : { kind: placement.kind, entries: [], boundaryBeforeId: captured.originSnapshotId, boundaryAfterId: after.identity, zeroNet: null };
         const continues = group === openGroup;
         if (!continues) {
             this.#undoGroups.push(group);
@@ -505,13 +528,11 @@ class OwnedHistory implements History {
             return this.#refuse(HISTORY_STATUS.disposed, HISTORY_CODE.disposed, 'this history has been disposed, so it holds no state to undo.');
         }
 
-        const guard = this.#guard(options);
-        if (guard !== null) {
-            return guard;
-        }
-
-        if (this.#active === null) {
-            return this.#refuse(HISTORY_STATUS.refused, HISTORY_CODE.originStale, 'no state has been activated in this history, so there is nothing to undo.');
+        // WE-M1.5-A-R1 (C01): the guard is required, and it also answers the no-activation case, since a history
+        // that has never activated a state has no current activation any guard could name.
+        const fault = this.#guardFault(options);
+        if (fault !== null) {
+            return this.#refuse(fault.status, fault.code, fault.message);
         }
 
         if (this.#undoGroups.length === 0) {
@@ -522,7 +543,25 @@ class OwnedHistory implements History {
             return this.#noEntry();
         }
 
-        const group = this.#undoGroups[this.#undoGroups.length - 1];
+        // WE-M1.5-A-R1 (C04): a group that changed nothing net is not a step the user can take, so undo skips past
+        // it rather than spending the call on it. The decision is cached on the group and mutates nothing observable;
+        // the groups themselves are dropped only once this undo is known to proceed, so a refusal still leaves the
+        // branch exactly as it was (AD-H06).
+        let skipped = 0;
+        while (skipped < this.#undoGroups.length && this.#zeroNetGroup(this.#undoGroups[this.#undoGroups.length - 1 - skipped])) {
+            skipped += 1;
+        }
+
+        if (skipped === this.#undoGroups.length) {
+            for (let index = 0; index < skipped; index += 1) {
+                this.#dropZeroNetGroup(this.#undoGroups[this.#undoGroups.length - 1]);
+            }
+
+            this.#enforceBudgets(false, true);
+            return this.#noEntry();
+        }
+
+        const group = this.#undoGroups[this.#undoGroups.length - 1 - skipped];
         const target = this.#retained.get(group.boundaryBeforeId);
         if (target === undefined) {
             return this.#refuse(HISTORY_STATUS.unavailable, HISTORY_CODE.anchorUnavailable, 'the state this undo group would restore is no longer retained, so it cannot be adopted.');
@@ -542,6 +581,12 @@ class OwnedHistory implements History {
             return this.#refuse(HISTORY_STATUS.refused, prepared.code, prepared.message);
         }
 
+        // The skipped groups are dropped now that the restoration is known to be safe, and the group being undone
+        // is released from the open-group slot along with them.
+        for (let index = 0; index < skipped; index += 1) {
+            this.#dropZeroNetGroup(this.#undoGroups[this.#undoGroups.length - 1]);
+        }
+
         this.#undoGroups.pop();
         this.#redoGroups.push(group);
         this.#openGroup = null;
@@ -550,7 +595,9 @@ class OwnedHistory implements History {
         if (prepared.unchanged) {
             // WE-M1.5-A-R1 (WP4): this group's before state is canonically the state already held, so undoing it
             // would change no content. The branch still moves, so the branch structure stays truthful, but no
-            // restoration is reported and no state is adopted.
+            // restoration is reported and no state is adopted. WE-M1.5-A-R1 (C04) makes this the defensive backstop
+            // rather than the normal outcome: a group whose boundaries are canonically equal is dropped by the skip
+            // loop above instead of being moved into the redo branch to be reported as a no-change.
             return {
                 status: HISTORY_STATUS.noChange,
                 activation: null,
@@ -573,13 +620,10 @@ class OwnedHistory implements History {
             return this.#refuse(HISTORY_STATUS.disposed, HISTORY_CODE.disposed, 'this history has been disposed, so it holds no state to redo.');
         }
 
-        const guard = this.#guard(options);
-        if (guard !== null) {
-            return guard;
-        }
-
-        if (this.#active === null) {
-            return this.#refuse(HISTORY_STATUS.refused, HISTORY_CODE.originStale, 'no state has been activated in this history, so there is nothing to redo.');
+        // WE-M1.5-A-R1 (C01): the guard is required, and answers the no-activation case as `undo` does.
+        const fault = this.#guardFault(options);
+        if (fault !== null) {
+            return this.#refuse(fault.status, fault.code, fault.message);
         }
 
         if (this.#redoGroups.length === 0) {
@@ -607,6 +651,12 @@ class OwnedHistory implements History {
             return this.#refuse(HISTORY_STATUS.refused, prepared.code, prepared.message);
         }
 
+        // WE-M1.5-A-R1 (C04): this branch move ends the group that was still open on the undo side, so the zero-net
+        // decision runs here too. A group that changed nothing net is dropped rather than left in the undo branch
+        // waiting to consume a step the user did not ask for. No skip loop is needed on the redo side: a group only
+        // reaches the redo branch through `undo`, which has already decided it is not zero-net.
+        this.#finalizeOpenGroup();
+
         this.#redoGroups.pop();
         this.#undoGroups.push(group);
         this.#openGroup = null;
@@ -630,6 +680,71 @@ class OwnedHistory implements History {
     }
 
     // --------------------------------------------------------------------------- group boundaries
+
+    /**
+     * WE-M1.5-A-R1 (C04): decide once whether a group changed anything net, and cache the answer on the group so the
+     * canonical writer is never run twice on the same pair of boundaries. Equivalence is the engine's own canonical
+     * writer on the two boundary states - never a stored length, a revision number or a snapshot identity. A group
+     * whose boundaries are canonically equal is not a step the user can observe, so it is removed rather than kept.
+     * A boundary that cannot be printed leaves the answer undecided: the layer will not claim a change it cannot prove
+     * either way, and the restoration path refuses that state on its own terms.
+     */
+    #zeroNetGroup(group: HistoryGroup): boolean {
+        if (group.zeroNet !== null) {
+            return group.zeroNet;
+        }
+
+        const before = this.#retained.get(group.boundaryBeforeId);
+        const after = this.#retained.get(group.boundaryAfterId);
+        if (before === undefined || after === undefined) {
+            return false;
+        }
+
+        const beforeText = before.snapshot.canonicalText();
+        const afterText = after.snapshot.canonicalText();
+        if (!beforeText.ok || !afterText.ok) {
+            return false;
+        }
+
+        group.zeroNet = beforeText.text === afterText.text;
+        return group.zeroNet;
+    }
+
+    /** Remove a group that changed nothing net from the undo branch and release the references it held. */
+    #dropZeroNetGroup(group: HistoryGroup): void {
+        const index = this.#undoGroups.indexOf(group);
+        if (index === -1) {
+            return;
+        }
+
+        this.#undoGroups.splice(index, 1);
+        if (this.#openGroup === group) {
+            this.#openGroup = null;
+        }
+
+        this.#release(group.boundaryBeforeId);
+        this.#release(group.boundaryAfterId);
+        this.#zeroNetGroupsRemoved += 1;
+    }
+
+    /**
+     * Finalize the group that is still open. Every path that ends a group runs the same decision, so a zero-net group
+     * cannot survive to the undo branch or the redo branch merely because no caller called `closeGroup` (C04).
+     */
+    #finalizeOpenGroup(): boolean {
+        const group = this.#openGroup;
+        if (group === null) {
+            return false;
+        }
+
+        this.#openGroup = null;
+        if (!this.#zeroNetGroup(group)) {
+            return false;
+        }
+
+        this.#dropZeroNetGroup(group);
+        return true;
+    }
 
     /**
      * Close the open group (WE-M1.5-A-R1, WP4). This is the explicit boundary mechanism the browser integration
@@ -671,21 +786,9 @@ class OwnedHistory implements History {
         this.#openGroup = null;
 
         let zeroNetGroupRemoved = false;
-        const before = this.#retained.get(group.boundaryBeforeId);
-        const after = this.#retained.get(group.boundaryAfterId);
-        if (before !== undefined && after !== undefined) {
-            const beforeText = before.snapshot.canonicalText();
-            const afterText = after.snapshot.canonicalText();
-            if (beforeText.ok && afterText.ok && beforeText.text === afterText.text) {
-                const index = this.#undoGroups.indexOf(group);
-                if (index !== -1) {
-                    this.#undoGroups.splice(index, 1);
-                    this.#release(group.boundaryBeforeId);
-                    this.#release(group.boundaryAfterId);
-                    this.#zeroNetGroupsRemoved += 1;
-                    zeroNetGroupRemoved = true;
-                }
-            }
+        if (this.#zeroNetGroup(group)) {
+            this.#dropZeroNetGroup(group);
+            zeroNetGroupRemoved = true;
         }
 
         this.#enforceBudgets(false, false);
@@ -773,7 +876,7 @@ class OwnedHistory implements History {
 
     // --------------------------------------------------------------------------- internals
 
-    /** Compare-and-set on the activation the caller believes is current. */
+    /** Compare-and-set on the activation the caller believes is current, as `activate` accepts it (optional). */
     #guard(options: HistoryGuardOptions | null): HistoryRestoreResult | null {
         if (options === null || options === undefined || options.expectedActivation === null || options.expectedActivation === undefined) {
             return null;
@@ -785,6 +888,78 @@ class OwnedHistory implements History {
         }
 
         return null;
+    }
+
+    /**
+     * WE-M1.5-A-R1 (C01): the mandatory form of the guard, required by `recordTransaction`, `undo` and `redo`.
+     *
+     * `activate` is the seam that establishes the first activation, so it keeps the optional compare-and-set above;
+     * every other operation has a current activation to name or refuses. The faults are named apart rather than
+     * collapsed into one refusal: a guard carrying this history's own identity prefix is stale (the caller is looking
+     * at a state that has already moved on), a guard carrying another history's prefix is a cross-session mix-up,
+     * and anything else is a guard this engine never published the shape of. Activation identities are minted as
+     * `activation:<history identity>:<sequence>`, so that distinction is decidable from the string itself.
+     */
+    #guardFault(options: HistoryGuardOptions | null): { status: string; code: string; message: string } | null {
+        if (this.#active === null) {
+            return {
+                status: HISTORY_STATUS.refused,
+                code: HISTORY_CODE.originStale,
+                message: 'no state has been activated in this history, so there is no current activation any guard could name and nothing is changed.',
+            };
+        }
+
+        if (options === null || options === undefined) {
+            return {
+                status: HISTORY_STATUS.invalid,
+                code: HISTORY_CODE.historyInvalid,
+                message: 'this operation requires the activation its caller believes is current; with no guard at all the history cannot tell a caller who is current from one whose guard was dropped, so nothing is changed.',
+            };
+        }
+
+        const supplied = options.expectedActivation;
+        if (supplied === null || supplied === undefined) {
+            return {
+                status: HISTORY_STATUS.invalid,
+                code: HISTORY_CODE.historyInvalid,
+                message: 'the activation guard is required and was sent as no activation; a caller that cannot name the state it believes is current is refused rather than served a state it may have moved past.',
+            };
+        }
+
+        if (typeof supplied !== 'string' || supplied === '') {
+            return {
+                status: HISTORY_STATUS.invalid,
+                code: HISTORY_CODE.historyInvalid,
+                message: 'the activation guard is not an activation identity this engine publishes the shape of, so it cannot be compared against the state this history holds.',
+            };
+        }
+
+        const current = this.#active.activation.identity;
+        if (supplied === current) {
+            return null;
+        }
+
+        if (supplied.startsWith('activation:' + this.#identity + ':')) {
+            return {
+                status: HISTORY_STATUS.refused,
+                code: HISTORY_CODE.activationStale,
+                message: 'the activation this caller supplied was published by this history but is not the activation it currently holds, so the state it believes is current has already moved on.',
+            };
+        }
+
+        if (supplied.startsWith('activation:')) {
+            return {
+                status: HISTORY_STATUS.refused,
+                code: HISTORY_CODE.sessionMismatch,
+                message: 'the activation this caller supplied was published by a different history, so this caller is holding another session\'s view of the current state; nothing is changed in this one.',
+            };
+        }
+
+        return {
+            status: HISTORY_STATUS.invalid,
+            code: HISTORY_CODE.historyInvalid,
+            message: 'the activation guard is not an activation identity this engine publishes the shape of, so it cannot be compared against the state this history holds.',
+        };
     }
 
     /**
@@ -971,7 +1146,8 @@ class OwnedHistory implements History {
     /**
      * Store a selection exactly as the session supplied it, in the coordinate space of the snapshot it belongs
      * to. The two endpoints are copied into frozen records so a caller mutating its own selection object cannot
-     * rewrite what history holds; the container address inside them is already frozen by the engine.
+     * rewrite what history holds; the container address inside them is rebuilt as the engine's own frozen copy (C02),
+     * because a caller-built address is not frozen and its steps are reachable through the stored endpoint.
      *
      * WE-M1.5-A-R1 (WP3): the record is proved against the snapshot its side of the transaction belongs to before
      * it is stored - the container must be qualified with that snapshot, and the endpoints must resolve in it. A
@@ -1057,7 +1233,14 @@ class OwnedHistory implements History {
             return null;
         }
 
-        return Object.freeze({ container: record.container as SnapshotAddress, offset: record.offset as number, affinity: record.affinity as string });
+        // WE-M1.5-A-R1 (C02): the endpoint is stored with the engine's own copy of the address, rebuilt through
+        // `snapshotAddress` from the path just proved to belong to this snapshot. `isSnapshotAddress` proves the shape
+        // of a caller-supplied address but cannot prove it frozen: a hand-built address carries a plain array of
+        // plain steps, so storing the caller's object would let a later mutation of that array or of one of its steps
+        // rewrite what history holds. The rebuild is a coordinate-space copy of the same path under the same qualifier
+        // - the mismatch check above is what proves the qualifier is this snapshot's - so no offset is computed, adjusted
+        // or guessed (WP3).
+        return Object.freeze({ container: owner.snapshotAddress((record.container as SnapshotAddress).path), offset: record.offset as number, affinity: record.affinity as string });
     }
 
     /**
@@ -1121,7 +1304,27 @@ class OwnedHistory implements History {
             };
         }
 
-        const loaded = loadDocument(printed.text, null);
+        // WE-M1.5-A-R1 (C03): the budgets the historical state was published under are the budgets the fresh snapshot
+        // is published under. They are read through the engine's own constraint accessor, which proves snapshot
+        // ownership before a single allowance is read, and handed verbatim to both the loader and the snapshot builder.
+        // Restoring under the approved defaults instead would silently widen a session's tightened model, wire and
+        // diagnostic allowances, so the transaction the user runs next would be measured against limits its own state
+        // was never published under. Within one branch every state inherits its predecessor's allowances, so the
+        // target's own records are the right ones for the state being returned to.
+        const constraints = effectiveConstraintsOf(target);
+        if (constraints === null) {
+            return {
+                ok: false,
+                unchanged: false,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: HISTORY_CODE.restoreFailed,
+                message: 'the retained state carries no verifiable constraints, so it cannot be re-published under the allowances it was published under; the restoration is refused rather than widening them.',
+            };
+        }
+
+        const loaded = loadDocument(printed.text, { wire: constraints.wire, model: constraints.model });
         if (!loaded.accepted || loaded.document === null) {
             return {
                 ok: false,
@@ -1134,7 +1337,12 @@ class OwnedHistory implements History {
             };
         }
 
-        const made = createSnapshot(loaded.document, null);
+        const made = createSnapshot(loaded.document, {
+            limits: constraints.model,
+            wire: constraints.wire,
+            maxDiagnostics: constraints.maxDiagnostics,
+            revision: target.revision,
+        });
         if (!made.ok || made.snapshot === null) {
             return {
                 ok: false,
@@ -1143,7 +1351,37 @@ class OwnedHistory implements History {
                 selection: null,
                 resolution: SELECTION_RESOLUTION.absent,
                 code: HISTORY_CODE.restoreFailed,
-                message: 'the engine refused to publish the re-loaded state as a snapshot, so the restoration is refused rather than adopting a state it could not verify.',
+                message: 'the engine refused to publish the re-loaded state as a snapshot under the constraints the historical state carried, so the restoration is refused rather than adopting a state it could not verify.',
+            };
+        }
+
+        // WE-M1.5-A-R1 (C03): the state that was asked for and the state that was published are proved to be the same
+        // document by the engine's own canonical writer, and the published snapshot is proved to be a different engine
+        // object from the historical state it stands for (H-09). Both are checked before anything is adopted, so a
+        // restoration that would hand back the historical snapshot itself, or a document that is not the one retained,
+        // is refused rather than reported as a success.
+        const republished = made.snapshot.canonicalText();
+        if (!republished.ok || republished.text !== printed.text) {
+            return {
+                ok: false,
+                unchanged: false,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: HISTORY_CODE.restoreFailed,
+                message: 'the snapshot the engine published for the restored state does not print canonically as the state this history retained, so the restoration is refused rather than adopting a document that is not the one asked for.',
+            };
+        }
+
+        if (made.snapshot.identity === target.identity) {
+            return {
+                ok: false,
+                unchanged: false,
+                fresh: null,
+                selection: null,
+                resolution: SELECTION_RESOLUTION.absent,
+                code: HISTORY_CODE.restoreFailed,
+                message: 'the restored state would be published under the identity of the historical state itself, so the historical state and the active state would be one object; the restoration is refused rather than collapsing them.',
             };
         }
 

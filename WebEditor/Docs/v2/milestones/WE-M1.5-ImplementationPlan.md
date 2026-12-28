@@ -3,10 +3,12 @@
 **Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review, which authorized and delivered WE-M1.5-A and
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
 and puts the hybrid path on a deferred track of its own.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as
-WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands.
-**Date:** 2026-12-26
-**Revision:** 1.2 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
-sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence)
+WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands; §11 records
+the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1.
+**Date:** 2026-12-28
+**Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
+§11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -319,3 +321,39 @@ all previously accepted WE-M1.4 behaviour is preserved, with the WE-M1.4 and WE-
 
 This section reconciles the plan with the approved checkpoint sequence; it authorizes nothing and accepts nothing.
 **TD-72, TD-73 and TD-74 remain open, unchanged, and are not resolved by any checkpoint here.**
+
+## 11. Closure — the plan as the WE-M1.5-A-R1 final targeted closure leaves it
+
+**Revision 1.3, 2026-12-28, on the WE-M1.5-A-R1 final closure directive received against the R1 delivery head
+`d2dda8ce7c279d0a9a63a1dec289cdfe0e7a0938`.** The directive names four corrections and forbids another redesign, so **no
+checkpoint is added**: the closure completes **WE-M1.5-A-R1**, and the §10.1 sequence table stands unchanged.
+
+### 11.1 Two of the R1 criteria were only partly met at the first R1 head
+
+| Criterion | Disposition after the closure |
+|---|---|
+| **AC-R1-2** | The activation-guard clause — "recording, undo and redo all require a valid current activation guard" — was met in the weaker form *enforced when supplied*. **C01 meets it as written**: the guard is mandatory, and missing / malformed, stale and cross-session guards are reported as three different outcomes. |
+| **AC-R1-4** | The zero-net clause was met only at the explicit close. **C04 meets it as written**: every finalisation — automatic boundary, explicit close, and both restoration paths — drops a canonically equal group, so none can be parked in the redo branch or consume a user-visible undo step. |
+
+### 11.2 What the closure adds
+
+| Criterion | Where it comes from | What it requires |
+|---|---|---|
+| **AC-R1-6** (C01) | Closure C01 | `recordTransaction`, `undo` and `redo` each require a valid current activation guard; missing, null, malformed, stale and cross-session guards are refused with distinct outcomes; initialization through the authorized activation seam is preserved; existing history tests and callers are updated to the mandatory form. |
+| **AC-R1-7** (C02) | Closure C02 | The complete retained selection is defensively copied and frozen — nested snapshot addresses, paths and path steps — using the engine's existing address construction mechanism; regression coverage uses caller-mutable addresses and proves that mutating the original cannot corrupt a retained selection. |
+| **AC-R1-8** (C03) | Closure C03 | Effective model, wire and diagnostic constraints are preserved across restoration using the engine's existing constraint-ownership APIs; canonical equivalence and fresh snapshot identity are verified; undo/redo regression tests under tightened snapshot constraints confirm that subsequent transactions still respect them. |
+| **AC-R1-9** (C04) | Closure C04 | Zero-net removal applies whenever an open group is finalised, including automatic boundaries; undo cannot park a zero-net group in the redo branch; zero-net groups consume no user-visible undo step; redo invalidation and retention reference accounting are preserved. |
+
+### 11.3 What the closure did **not** do
+
+No browser session integration, no Undo/Redo toolbar or keyboard bindings, no inverse transactions, no hybrid history,
+no persistent history, no DJSON schema change, no deferred IME correction, no unrelated performance optimisation. The
+allowances, the entry architecture and the public export surface are unchanged; the published engine bundle changes only
+because the history layer is part of it, and `tools/verify-production-isolation.mjs` is re-pinned to that bundle rather than
+the isolation claim being weakened.
+
+### 11.4 Governance of this closure
+
+This section reconciles; it authorizes nothing and accepts nothing. `adr/ADR-013` Amendment 3 and `WE-M1.5-HistoryContract.md`
+§19 carry the normative form, and `milestones/WE-M1.5-A-R1-Completion.md` §9 records the delivery. **TD-72, TD-73 and TD-74
+remain open, unchanged, and are not resolved by the closure.**

@@ -147,6 +147,26 @@ describe('the placement decision is decided in a fixed order and named', () => {
 
 // --------------------------------------------------------------------------- boundaries in a real history
 
+// WE-M1.5-A-R1 (C01): the activation guard is now required by `recordTransaction`, `undo` and `redo`, so every
+// call in this suite names the activation its history currently holds. `rec` supplies that guard for a caller that
+// has no guard of its own to assert; the tests that deliberately send a stale or foreign guard keep their own
+// value and are left calling the operation directly.
+import { HistoryRecordOptions } from '../src/history/types';
+
+function guardOf(history: History) {
+    const activation = history.currentActivation();
+    return { expectedActivation: activation === null ? null : activation.identity };
+}
+
+function rec(history: History, transaction: unknown, options: HistoryRecordOptions | null) {
+    const guard = guardOf(history).expectedActivation;
+    const supplied = options === null ? null : options.expectedActivation;
+    const withGuard = options === null
+        ? { beforeSelection: null, afterSelection: null, group: null, elapsedMs: null, expectedActivation: guard }
+        : { ...options, expectedActivation: supplied === null || supplied === undefined ? guard : supplied };
+    return history.recordTransaction(transaction, withGuard);
+}
+
 const head = '{"schema":"djson","version":2,"layoutMode":"flow","features":["styles","sections"],';
 
 function wrap(blocks: string): string {
@@ -208,7 +228,7 @@ function type(history: History, origin: Snapshot, offset: number, text: string, 
         throw new Error('the edit must apply: ' + transaction.status);
     }
 
-    const recorded = history.recordTransaction(transaction, grouped(group, elapsedMs));
+    const recorded = rec(history, transaction, grouped(group, elapsedMs));
     expect(recorded.recorded).toBe(true);
     return transaction.snapshot;
 }
@@ -226,7 +246,7 @@ describe('a group is one undo boundary over transactions already applied', () =>
         expect(history.groups()[0].entries.length).toBe(3);
 
         // One undo returns the document to the state before the first keystroke of the run, not one keystroke back.
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(undone.snapshot as Snapshot)).toBe(canonicalOf(origin));
         expect(history.retention().undoGroups).toBe(0);
@@ -241,7 +261,7 @@ describe('a group is one undo boundary over transactions already applied', () =>
 
         expect(history.retention().undoGroups).toBe(2);
 
-        const undone = history.undo(null);
+        const undone = history.undo(guardOf(history));
         expect(undone.status).toBe(HISTORY_STATUS.restored);
         expect(canonicalOf(undone.snapshot as Snapshot)).toBe(canonicalOf(afterTyping));
         expect(canonicalOf(undone.snapshot as Snapshot)).not.toBe(canonicalOf(afterFormatting));
@@ -291,7 +311,7 @@ describe('a group is one undo boundary over transactions already applied', () =>
         expect(history.activate(origin, null).status).toBe(HISTORY_STATUS.restored);
 
         const transaction = applyTransaction(origin, [typed(origin, 0, 'a')], null);
-        const recorded = history.recordTransaction(transaction, grouped('typing-not-a-kind', null));
+        const recorded = rec(history, transaction, grouped('typing-not-a-kind', null));
         expect(recorded.recorded).toBe(false);
         expect(recorded.reason).toBe('history.groupInvalid');
         expect(recorded.diagnostics[0].code).toBe('history.groupInvalid');
