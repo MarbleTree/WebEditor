@@ -453,6 +453,7 @@ boundary seam closes a group without also retiring a toolbar target.
 | Chromium Playground suite | **233 cases** — §14's inherited suite plus the three new boundary cases — **232 pass and the one failure is an inherited load-flaky case**, `playground.spec.ts` "navigating away and back leaves one host, one root and one projection (R1 F05)", which exceeds its 30 s navigation timeout only under seven parallel workers against one host and passes in isolation and on re-run; no boundary case fails. |
 | Default-production isolation | re-run end to end; the pinned engine identity is **unchanged** at **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **no re-pin**, because no file under `src/` was modified. |
 | Browser artifact | **246 545 bytes** `048161baa0c31097651c58867309a923c05bf274dd7ec6ec4f38effb412ae11a` → **250 624 bytes** `a24abfa318f229a1dd3d941a0830cdac90adeb0545cb4ead0a8797f8d6aaa1d0` (**+4 079 bytes**), development-only. |
+| Linux CI | **run 191 (`52388689109`) green on the first attempt** at the implementation head `f27fc9e7156ad8048d91e379e4561aabf67b2815` on `ubuntu-24.04` with Node pinned to **26** — `engine` and `host` both success, the `host` job green through the **.NET tests**, the **Playground browser integration tests** and **Default-production isolation**. |
 | Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred. |
 
 ### 15.4 Governance of this reconciliation

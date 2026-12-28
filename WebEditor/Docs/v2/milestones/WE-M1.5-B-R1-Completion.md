@@ -237,13 +237,27 @@ pinned engine identity did not move.
 | `milestones/WE-M1.5-VerificationPlan.md` | **1.4 → 1.5** — §15 records the 19 deterministic cases, the 3 real-Chromium cases, the gate table and the artifact identities. |
 | `milestones/WE-M1.5-ImplementationPlan.md` | **1.4 → 1.5** — §13 records the closure's criteria **AC-B-R1-1…AC-B-R1-6**, what changed, and the decisions it made and refused. |
 | `ROADMAP.md` | **1.69 → 1.70** — WE-M1.5-B recorded with its closure delivered and submitted for review. |
-| `migration-log-v2.md` | **1.83 → 1.84** — the WE-M1.5-B-R1 entry appended; no earlier entry edited. |
+| `migration-log-v2.md` | **1.83 → 1.84** — the WE-M1.5-B-R1 entry appended and the status chain extended; the header had lagged at **1.82** while the chain already reached **1.83** with the WE-M1.5-B entry, and this delivery restores the header to the chain's current figure. No earlier entry is edited. |
 | `WE-TECHNICAL-DEBT.md` | **not edited.** TD-72, TD-73 and TD-74 remain open and unchanged. |
 
 **Checkpoint sequence after this delivery:** CP0 Complete, **A Delivered and formally accepted**, **A-R1 Authorized including
 its final closure, and formally accepted**, **B Delivered with its closure delivered, both submitted for architectural
 review**, **C keyboard and toolbar integration Pending**, **D final verification and performance Pending**, **hybrid history
 Deferred**. **WE-M1.5-R1 remains reserved and unallocated; WE-M1.6 and M2 remain unauthorized.**
+
+## 11. Linux CI at the delivered head
+
+The implementation head **`f27fc9e7156ad8048d91e379e4561aabf67b2815`** is green on the `we-m1-toolchain` workflow, **run 191
+(`52388689109`)**, on `ubuntu-24.04` with Node pinned to **26**, on the **first attempt**:
+
+| Job | Steps | Window |
+|---|---|---|
+| `engine` | **success** — `npm ci`, strict typecheck, engine build, upstream fixture provenance, **Vitest unit tests** (the 125 files / 3 141 cases including the 19 new ones), Chromium install, Playwright browser smoke tests, live Blazor host interop. | 21:24:33 → 21:26:12 |
+| `host` | **success** — engine and development artifact publication, .NET restore/build/publish, **.NET tests**, **Playground browser integration tests** (the 233-case suite including the three new boundary cases) and **Default-production isolation**, which therefore re-executes the pinned-engine gate on the runner rather than inheriting it. | 21:26:14 → 21:34:51 |
+
+No step failed, no step was retried, and the failure-diagnostics upload step is **skipped** because there was nothing to upload. The
+documentation head's own run is confirmed green **out-of-band** per the established convention, and **no further CI transcription
+cycle is initiated**.
 
 **Delivery stops here for architectural review.**
 
