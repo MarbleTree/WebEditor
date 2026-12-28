@@ -15,14 +15,14 @@
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
-    findById, getSiblingAddresses } from '../../src/index';
+    findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { EditorSession, EngineModule, BridgeAffinity, InteractionOutcome } from '../src/index';
 import { SnapshotAddress } from '../../src/traversal/types';
 
 const ENGINE: EngineModule = {
     loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
     moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses,
+    selectRange, findById, getSiblingAddresses, createHistory,
 };
 
 function flowDocument(blocks: object[]): string {

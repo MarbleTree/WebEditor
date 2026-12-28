@@ -12,7 +12,7 @@
 import { describe, beforeEach, afterEach, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition, createPosition,
     normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, applyTransaction, mapPosition,
-    mapSelection, selectRange, findById, getSiblingAddresses } from '../../src/index';
+    mapSelection, selectRange, findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { wePlaygroundAttach, wePlaygroundCommand } from '../src/index';
 import {
     DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,
@@ -25,7 +25,7 @@ const ENGINE_URL = '../../src/index';
 // and the P.3 transaction, mapping, selection-content and identity surface the editing layer declares.
 const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
     createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection,
-    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses };
+    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses, createHistory };
 const BUDGET = DEFAULT_ALLOWANCES.maxInteropResponseBytes;
 
 /** How much of the canonical text the export response may show. The downloaded file is never cut. */

@@ -19,7 +19,7 @@
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
     createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection,
-    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses } from '../../src/index';
+    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { PlaygroundHost, HOST_ALLOWANCES, FormatReport } from '../src/host';
 import { MIN_INTEROP_RESPONSE_BYTES, PERFORMANCE_STAGES } from '../../browser/src/index';
 import { PERFORMANCE_DISCLAIMER } from '../src/perfPanel';
@@ -27,7 +27,7 @@ import type { PerformancePanel, PerformancePanelRow } from '../src/perfPanel';
 
 const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
     createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection,
-    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses };
+    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses, createHistory };
 
 const TWO_PARAGRAPHS = JSON.stringify({
     schema: 'djson',

@@ -20,7 +20,7 @@
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses } from '../../src/index';
+    selectRange, findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { EditingHost } from '../src/index';
 import type { EditingContext } from '../src/index';
 import type { EngineModule } from '../src/engine';
@@ -32,7 +32,7 @@ import type { Snapshot } from '../../src/snapshot/snapshot';
 
 const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
     moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses };
+    selectRange, findById, getSiblingAddresses, createHistory };
 
 const SNAPSHOT_ID = 'snap-1';
 const BLOCK_PATH = [{ container: 'sections', index: 0 }, { container: 'blocks', index: 0 }];

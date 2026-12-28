@@ -11,7 +11,7 @@
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, resolvePosition, createPosition, normalizePosition, moveCursor,
     createSelection, getSelectionRange, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses } from '../../src/index';
+    selectRange, findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { FlowRenderer, RenderOutcome } from '../src/renderer';
 import { EditorSession } from '../src/session';
 import { CoordinateBridge, BRIDGE_AFFINITY, BridgeConversion } from '../src/bridge';
@@ -43,6 +43,7 @@ const ENGINE = {
     selectRange: selectRange,
     findById: findById,
     getSiblingAddresses: getSiblingAddresses,
+    createHistory: createHistory,
 };
 
 function snapshotOf(documentText: object) {

@@ -1,11 +1,14 @@
 # WE-M1.5 — History, undo and redo: contract
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint; reconciled at 1.2 against
-the WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure.** §§0–16 are the contract
-WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which rules WE-M1.5-A
-satisfies as written, which it satisfies in a different form, and which it deliberately does not reach. §18 records what
-WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction adds to the contract itself. §19 records what the
-final targeted closure (C01–C04) closed inside the same checkpoint, and adds H-62…H-65.
+the WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against
+the delivered WE-M1.5-B browser session integration.** §§0–16 are the contract WE-M1.5-CP0 proposed, unchanged, and remain
+the rules WE-M1.5 is required to satisfy. §17 records which rules WE-M1.5-A satisfies as written, which it satisfies in a
+different form, and which it deliberately does not reach. §18 records what WE-M1.5-A-R1 closed, and the two new rules (H-60,
+H-61) the correction adds to the contract itself. §19 records what the final targeted closure (C01–C04) closed inside the
+same checkpoint, and adds H-62…H-65. **§20 records the rules the browser session integration adds (H-66…H-71) — the
+contract's engine-side rules were already accepted; these are the session-side obligations that make them observable to a
+user.**
 **Date:** 2026-12-28
 **Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
 the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61; 1.3
@@ -454,3 +457,74 @@ published engine surface changes only in that the guard parameter became require
 This section reconciles; it does not accept. `adr/ADR-013` Amendment 3 carries the normative form of the same decision, and
 `milestones/WE-M1.5-A-R1-Completion.md` §9 records the delivered closure and its interpretation. **TD-72, TD-73 and TD-74
 remain open and unchanged.**
+
+---
+
+## 20. What WE-M1.5-B adds to the contract: the session side
+
+WE-M1.5-A and its closure made the history engine correct as an isolated, DOM-independent layer. WE-M1.5-B is the checkpoint
+that makes it reachable from an editing session, and a contract is only real where a user can observe it. The rules below are
+**additive**: none of §§0–19 is weakened, and the engine-side rules are quoted here only where the session has to honour them
+rather than merely avoid breaking them.
+
+### 20.1 The new rules
+
+**H-66 (normative): an editing session owns exactly one history instance, and that instance's lifetime is the session's.**
+The instance is created with the session, activated when the session establishes its document, cleared when a different
+document replaces it, and disposed with the session; independent sessions are isolated, and an operation on a disposed session
+reports that session's own disposition rather than throwing or reaching a live history. A host may **tighten** the approved
+retention allowances for its sessions; a figure outside the approved range is **refused, never clamped**. No global stack,
+engine singleton or session-external registry is permitted at this layer either.
+
+**H-67 (normative): history recording happens inside the accepted transaction dispatcher, at its outcome sites, and never
+between the dispatcher and the caller.** An applied transaction is recorded with its before and after logical selections and
+the activation guard the session believes is current; the active snapshot identity and the history activation advance
+**together**, so the session never holds a snapshot the history does not know about, or the reverse. A **refused**, **no-change**
+or projection-failed outcome records no entry and leaves both the undo and the redo branch exactly as it was, and the refusal
+carries an explicit not-recorded history outcome so that "this edit never reached the engine" is an observable fact rather than
+an inference. Recording beside the dispatcher — in a command wrapper, a UI handler or the projection path — is prohibited, because
+it would create a second account of what happened.
+
+**H-68 (normative): retention pressure can never change the outcome of an edit.** Whether a transaction applied is decided by
+the accepted transaction engine alone. History retirement, truncation and zero-net removal are reported through the history
+summary; they are never reported through the edit's outcome, and an edit is never refused because history could not be
+retained. This is the session-side half of §18.2's rule, and it is the property a naive integration breaks first.
+
+**H-69 (normative): coalescing changes only a gesture's history representation, never its application.** Every keystroke
+applies immediately and independently, with its own transaction, its own budget and its own projection; only the history entry
+is coalesced. Continuous typing forms a `typing` group and continuous Backspace or Delete a `deletion` group; formatting, paste,
+cut, paragraph split and paragraph merge open **independent** groups; caret movement and mouse selection **close** the open
+without creating one; loading a document resets history. A **refused** navigation does not close a group it did not perform —
+closing a boundary the user never crossed is itself a state change. The approved **64**-operation and **1 500 ms** limits and
+the **4 096 / 60 000 ms** ceilings are the ones the session inherits unless a host tightens them.
+
+**H-70 (normative): session undo and redo drive the engine history API and rebuild the projection from the canonical model.**
+The engine-owned snapshot the history returned, the historical logical selection and its affinity, and the fresh activation
+identity the history issued are installed as one update, and the rendered projection is then rebuilt **from the canonical
+model** — the DOM is never consulted as a document source, which is **H-C01** applied at the layer where it is easiest to
+violate. **Unavailable history**, **refusal** and **no-entry** are three distinct reported outcomes, and **no native browser
+undo history is used**: the code that refuses an attempt to drive native undo remains distinct from the codes describing this
+layer's own history operations, so an empty branch is never confused with a request that was never allowed.
+
+**H-71 (normative): a restoration that cannot complete leaves the session exactly as it was.** Canonical document state,
+active snapshot identity, history activation, logical selection, rendered projection and undo/redo availability form **one**
+update at this layer. The verification obligation is therefore the stronger one: after a refused restoration, the canonical text,
+the caret, the projection and the history summary are each asserted **unchanged** — not that a rollback ran. A partial restoration
+that leaves the session's projection and its model disagreeing is a defect regardless of which of the six is stale.
+
+### 20.2 What this checkpoint deliberately did not change
+
+The entry architecture, the three allowances and their figures, the charging scope §18.2 amended, the fresh-identity and
+coordinate re-qualification rules of §18.3, the mandatory guard of H-62 and the deep selection ownership of H-63 are untouched
+— **no file under `src/` was modified**, and the published engine artifact is byte-for-byte what the closure head published.
+Two session-side choices are recorded rather than smoothed over: a **cut** is grouped as `single` rather than `deletion`, which
+changes what one undo step covers and is recorded in `milestones/WE-M1.5-B-Completion.md` §4; and a restoration whose **projection
+step** fails follows §3.3's posture rather than rolling the model back, recorded in §6 of the same file. No new engine export
+is introduced; the four new browser-layer type re-exports are this layer's own records.
+
+### 20.3 Governance of this amendment
+
+This section reconciles; it does not accept **WE-M1.5-B**, which is submitted for architectural review. It does record that
+**WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted closure** are **formally accepted** at head
+`0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2`, on the authority of `milestones/WE-M1.5-A-Acceptance.md`, which this delivery
+creates rather than deferring to a documentation-only checkpoint. **TD-72, TD-73 and TD-74 remain open and unchanged.**

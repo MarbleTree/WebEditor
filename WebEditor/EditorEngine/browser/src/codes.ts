@@ -161,6 +161,23 @@ export const PLAYGROUND_CODES = [
     // document or projection replacement, editing being switched off, or session disposal. The document is unchanged and
     // the selection the user had before composing is restored (composition contract §10 and §13).
     'compositionCancelled',
+    // WE-M1.5-B: the session-level history codes. These name what the session's own undo/redo dispatch did, and they are
+    // deliberately distinct from `historyUnsupported` above, which is P.3's refusal of the *native browser* undo history
+    // and stays exactly as it was (directive §4: the session does not use native undo).
+    // The state the history held was restored, the projection rebuilt from it, and the stored selection re-established.
+    'historyRestored',
+    // The branch held no entry to restore, or this session had no document in force so its history held no state at all.
+    'historyNoEntry',
+    // An entry existed but the state it names is no longer retained - the branch was severed by retention pressure - so
+    // there is nothing to restore and the history reports why rather than restoring a partial result.
+    'historyUnavailable',
+    // The history refused the restoration: a guard this session supplied did not match the activation it holds, a stored
+    // selection was not qualified by the state it names, or the history itself was unusable. Nothing about the session
+    // changed (H-46).
+    'historyRefused',
+    // The branch moved but the restored state is the one already in force, so no snapshot was adopted and the document is
+    // unchanged. The history still consumed the entry; this session reports the fact rather than inventing a change.
+    'historyNoChange',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

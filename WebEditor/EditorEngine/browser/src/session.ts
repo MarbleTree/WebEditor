@@ -26,6 +26,8 @@ import type { Finding } from '../../src/validation/diagnostics';
 import type { DocumentPosition, DocumentSelection } from '../../src/selection/types';
 import type { RenderOutcome, RenderFault, ProvenanceKind } from './renderer';
 import type { TransactionCommand, TransactionOptions, TransactionResult, TransactionMapping } from '../../src/transactions/types';
+import type { History, HistoryGroupSummary, HistoryLimits, HistoryLimitOverrides, HistoryGroupingOverrides,
+    HistoryRetention, HistoryRestoreResult } from '../../src/history/types';
 
 import { FlowRenderer } from './renderer';
 import { CoordinateBridge } from './bridge';
@@ -313,6 +315,93 @@ export interface TransactionOutcome {
     selectionStatus: string;
     projectionFailed: boolean;
     timing: TransactionTiming;
+    /** WE-M1.5-B WP2: what the session's history did with this transaction (H-44: reported, never assumed). */
+    history: TransactionHistoryRecord;
+}
+
+/**
+ * WE-M1.5-B WP1: the history allowances and grouping policy a host may pass to one editing session.
+ *
+ * Every field is optional and inherits when unset, and the engine's own settings validation is the authority on the
+ * ranges: an allowance outside the approved ceiling refuses the session rather than being clamped into it (H-46,
+ * WE-M1.5-A-R1 WP1). A host may tighten the three retention allowances and the two grouping limits; it may not widen
+ * either family past the ceiling the history layer publishes.
+ */
+export interface HistorySettings {
+    limits?: Partial<HistoryLimitOverrides> | null;
+    grouping?: Partial<HistoryGroupingOverrides> | null;
+}
+
+/**
+ * WE-M1.5-B WP2: what one transaction's history record published.
+ *
+ * The record is the engine's own accounting, bounded for display the same way every other finding is. `recorded: false`
+ * is an outcome rather than a fault: a refused or no-change transaction records nothing and leaves both branches exactly
+ * as they were (H-30, H-31), and an oversized entry reports `history.entryOversized` while the forward edit still stands
+ * (H-33).
+ */
+export interface TransactionHistoryRecord {
+    recorded: boolean;
+    /** Why nothing was recorded: `no-change`, `not-applied`, a refusal code, or the empty string. */
+    reason: string;
+    /** The group the entry joined, or the kind of the group it started. */
+    groupKind: string;
+    /** `stored` / `absent` / `rejected` for each side of the transaction (WE-M1.5-A-R1 WP3). */
+    beforeSelectionStatus: string;
+    afterSelectionStatus: string;
+    truncated: boolean;
+    retention: HistoryRetention;
+    findings: BoundedFinding[];
+}
+
+/**
+ * WE-M1.5-B WP4: the outcome of one session-level undo or redo.
+ *
+ * The five outcomes the directive asks to be reported apart are all visible here without any of them being folded into
+ * another: `restored` adopted a state, `no-change` moved a branch without adopting one, `no-entry` found an empty branch,
+ * `unavailable` found a branch whose anchor retention retired, and `refused` declined for a named reason and changed
+ * nothing. The engine's own code accompanies a refusal; this layer never invents a Playground label for a canonical
+ * decision (H-47, InteractionContract §10).
+ */
+export interface HistoryOutcome {
+    ok: boolean;
+    direction: 'undo' | 'redo';
+    status: string;
+    code: PlaygroundCode | null;
+    /** The engine's own first finding code, or the empty string when this layer declined first. */
+    engineCode: string;
+    detail: string;
+    findings: BoundedFinding[];
+    /** True when the session adopted a different canonical snapshot. */
+    canonicalAdvanced: boolean;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    /** `restored` / `cleared` / `preserved` / `unavailable`. */
+    selectionStatus: string;
+    projectionFailed: boolean;
+    /** The group the operation adopted, as the engine's frozen summary. */
+    group: HistoryGroupSummary | null;
+    /** How many entries that group held. */
+    entries: number;
+    retention: HistoryRetention;
+    truncated: boolean;
+}
+
+/**
+ * WE-M1.5-B WP1/WP5: the scalar state of the history this session owns.
+ *
+ * `identity` is what makes cross-session isolation observable: two sessions hold two histories, and their activation
+ * identities are minted from different history identities, so a guard from one is refused by the other as a session
+ * mismatch rather than being silently accepted (H-56…H-59). Nothing here retains a snapshot or a selection.
+ */
+export interface HistorySummary {
+    disposed: boolean;
+    identity: string;
+    activation: string | null;
+    limits: HistoryLimits;
+    retention: HistoryRetention;
+    /** The retained groups, oldest first, as the engine's frozen summaries. */
+    groups: readonly HistoryGroupSummary[];
 }
 
 export class EditorSession {
@@ -385,6 +474,18 @@ export class EditorSession {
     private readonly clipboard: ClipboardController;
 
     /**
+     * WE-M1.5-B WP1: the one bounded snapshot history this editing session owns.
+     *
+     * It is created with the session and disposed with it, so there is exactly one history per editing session and no
+     * global undo stack anywhere in the browser layer (H-51, H-54, ADR-013). It is not a second document state owner:
+     * it holds references to the snapshots the engine published, and the session's own `snapshot` field stays the single
+     * authority on what the page is presenting. The history is opened before any collaborator is constructed, so a host
+     * that supplies an allowance outside the approved ceiling gets a refusal at construction rather than a session that
+     * half-integrates history.
+     */
+    private readonly history: History;
+
+    /**
      * The host's DOM insertion for a projection this session created. The session never touches the page itself, so a
      * controlled projection recovery has to ask the host to place the root it just made; without that, the recovered
      * projection is off-page and every coordinate in it is refused as outside the projected root.
@@ -446,10 +547,30 @@ export class EditorSession {
     private identitySequence = 0;
 
     /**
+     * WE-M1.5-B WP2: this session's own record of the activation it believes the history currently holds.
+     *
+     * The accepted history contract makes that activation a required guard on `recordTransaction`, `undo` and `redo`
+     * (H-62), and the guard has to be held by the caller rather than read out of the history at the point of use: a
+     * session that re-read the current activation immediately before recording could never report the desynchronisation
+     * the guard exists to catch. The session therefore updates this field only at the points where it knows an adoption
+     * happened - an activation, a committed record, a restoration - and leaves it untouched when the history refused.
+     */
+    private historyActivation: string | null = null;
+    /**
+     * WE-M1.5-B WP3: when this session last accepted a transaction, on the same monotonic clock the stage spans use.
+     *
+     * The grouping policy's inactivity boundary is decided from the interval the *session* measured, because the engine
+     * reads no clock of its own (AD-10). Null means the session has activated a state but accepted no transaction into it
+     * yet, which is the first transaction of a group rather than an inactive one.
+     */
+    private historyLastTransactionAt: number | null = null;
+
+    /**
      * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
      * same resolved module URL and therefore share one module instance (Q-P05).
      */
-    constructor(engine: EngineModule, allowances?: Partial<PresentationAllowances> | null) {
+    constructor(engine: EngineModule, allowances?: Partial<PresentationAllowances> | null,
+        history?: HistorySettings | null) {
         if (!isEngineModule(engine)) {
             throw new TypeError('the injected module is not the published engine module');
         }
@@ -460,6 +581,19 @@ export class EditorSession {
         }
         this.engine = engine;
         this.allowances = resolved.allowances;
+        // WE-M1.5-B WP1: one history per editing session, opened from the host's tightened allowances and nothing else.
+        // The engine's own settings validation decides what an approved allowance is, so this layer does not restate the
+        // ceilings and cannot be talked into widening one; a refusal names the allowance the host got wrong.
+        const settings = history ?? null;
+        const opened = engine.createHistory({
+            limits: settings === null || settings.limits === undefined ? null : settings.limits,
+            grouping: settings === null || settings.grouping === undefined ? null : settings.grouping,
+        });
+        if (!opened.ok || opened.history === null) {
+            throw new TypeError('invalid history settings: ' + opened.diagnostics.map((finding) =>
+                finding.code + ': ' + finding.message).join('; '));
+        }
+        this.history = opened.history;
         // The collector is built after the allowances are resolved, so an override bounds diagnostic retention and
         // payload size as well as projection size.
         this.diagnostics = new DiagnosticsCollector(this.allowances);
@@ -688,6 +822,26 @@ export class EditorSession {
         this.snapshotGeneration += 1;
         this.applyEditingHost(render.root);
         this.bridge.attach(created.snapshot, render);
+        // WE-M1.5-B WP1: the history follows the document. `activate` is the document-loading seam the accepted contract
+        // names, and it is the only guard-free seam because it is what establishes the first activation (H-51, H-62). A
+        // snapshot whose identity differs from the one held clears both branches, so a replacement retires the history of
+        // the document it replaced and the new document starts with an empty undo branch rather than an undo chain that
+        // describes a document no longer in force.
+        const activated = this.history.activate(created.snapshot, null);
+        if (activated.status === 'restored' && activated.activation !== null) {
+            this.historyActivation = activated.activation.identity;
+        } else {
+            // The session refuses to hold a guard it cannot prove. Every later record then reports the history's own
+            // origin-stale refusal rather than splicing a gap into a chain this layer cannot name.
+            this.historyActivation = null;
+            this.diagnostics.record('open', null,
+                'the history could not activate the document this session opened: ' +
+                (activated.diagnostics[0]?.code ?? 'no reason given'),
+                this.snapshotGeneration, render.projectionId);
+        }
+        // The interval the grouping policy decides from restarts with the new document, so the first edit of a replacement
+        // is the start of a group rather than a continuation of one the replaced document was in.
+        this.historyLastTransactionAt = null;
 
         this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
             this.snapshotGeneration, render.projectionId);
@@ -1463,6 +1617,9 @@ export class EditorSession {
         if (result.status === 'no-change') {
             // No-change preserves snapshot identity and rebuilds nothing. The selection is left exactly as it was,
             // because nothing about the document moved.
+            // WE-M1.5-B WP2: the history is told about the transaction and records nothing, which is what keeps a redo
+            // the user could still perform available across a keystroke that changed no content (H-30).
+            const history = this.recordHistory(result, pre, null, gesture, commands[0].kind);
             return {
                 ok: true,
                 status: result.status,
@@ -1478,6 +1635,7 @@ export class EditorSession {
                 selectionStatus: 'preserved',
                 projectionFailed: false,
                 timing: this.timing(started, stages),
+                history,
             };
         }
 
@@ -1499,6 +1657,10 @@ export class EditorSession {
             this.diagnostics.record('transaction', null,
                 'refused ' + gesture + ': ' + (result.diagnostics[0]?.code ?? result.status),
                 originGeneration, originProjection);
+            // WE-M1.5-B WP2: a refused transaction is reported to the history and records nothing, so neither branch
+            // moves and a redo the user has not yet taken survives the refusal (H-30, H-19: a refusal neither extends
+            // nor closes the open group).
+            const history = this.recordHistory(result, pre, null, gesture, commands[0].kind);
             return {
                 ok: false,
                 status: result.status,
@@ -1514,6 +1676,7 @@ export class EditorSession {
                 selectionStatus: restored.ok ? 'preserved' : 'unavailable',
                 projectionFailed: false,
                 timing: this.timing(started, stages),
+                history,
             };
         }
 
@@ -1561,6 +1724,10 @@ export class EditorSession {
             this.diagnostics.record('transaction', 'projectionFailed',
                 'applied ' + gesture + ' but the result could not be projected',
                 this.snapshotGeneration, originProjection);
+            // WE-M1.5-B WP2: the canonical result the engine published stands, so the history follows the document even
+            // though this layer could not present it. The entry is recorded against the states the engine established,
+            // not against a projection this session does not have.
+            const history = this.recordHistory(result, pre, mapped.positions, gesture, commands[0].kind);
             return {
                 ok: true,
                 status: result.status,
@@ -1576,6 +1743,7 @@ export class EditorSession {
                 selectionStatus: 'unavailable',
                 projectionFailed: true,
                 timing: this.timing(started, stages),
+                history,
             };
         }
 
@@ -1623,6 +1791,14 @@ export class EditorSession {
         // object happened to be built there (P.4.3-R1 F02).
         stages.endedAt = restorationFinished;
 
+        // WE-M1.5-B WP2: the history records the transaction after the interaction interval closes, exactly as the
+        // diagnostic record does, so P-6 and P-7 keep the boundaries the accepted P.4.3 contract gives them. The record
+        // carries the session's logical selection on each side of the transaction - the coordinate the dispatcher acted
+        // on, qualified by the origin snapshot, and the post-transaction coordinate the mapping produced, qualified by the
+        // result snapshot (H-24, H-25) - and the guard this session holds rather than one read out of the history at the
+        // point of use (H-62).
+        const history = this.recordHistory(result, pre, mapped.positions, gesture, commands[0].kind);
+
         this.diagnostics.record('transaction', null,
             'applied ' + gesture + ' (' + result.commandsApplied + ' command' +
             (result.commandsApplied === 1 ? '' : 's') + ')',
@@ -1643,6 +1819,7 @@ export class EditorSession {
             selectionStatus,
             projectionFailed: false,
             timing: this.timing(started, stages),
+            history,
         };
     }
 
@@ -1723,6 +1900,342 @@ export class EditorSession {
             selectionStatus: 'preserved',
             projectionFailed: false,
             timing: this.timing(started, stages),
+            // A refusal this layer made never reached the engine, so there is no transaction to report to the history and
+            // no branch to move.
+            history: this.noHistoryRecord('not-dispatched'),
+        };
+    }
+
+    /**
+     * WE-M1.5-B WP4: undo the most recent editing group this session's history holds.
+     *
+     * The accepted history engine owns the branch and the retained states; this method is the session-level dispatch that
+     * puts a restored state into force and reports what happened. It is deliberately not the browser's own undo: directive
+     * §4 forbids native browser undo history, and `historyUnsupported` (P.3 §10) remains the code for a request that tries
+     * to drive it.
+     */
+    undo(): HistoryOutcome {
+        return this.restore('undo');
+    }
+
+    /** WE-M1.5-B WP4: redo the most recently undone editing group. */
+    redo(): HistoryOutcome {
+        return this.restore('redo');
+    }
+
+    /**
+     * WE-M1.5-B WP6: the history this session currently holds, as a bounded scalar record.
+     *
+     * Entry identities and group kinds are reported; the retained states themselves are never handed out, so a caller cannot
+     * acquire a document state the session is not showing.
+     */
+    historySummary(): HistorySummary {
+        return {
+            disposed: this.disposed,
+            identity: this.history.identity,
+            activation: this.historyActivation,
+            limits: this.history.limits,
+            retention: this.history.retention(),
+            groups: this.history.groups(),
+        };
+    }
+
+    /**
+     * WE-M1.5-B WP4/WP5: one history restoration, in either direction.
+     *
+     * The engine decides whether a restoration is available and performs the snapshot adoption; this method decides what
+     * "the session is now in the restored state" means, and it does that in one order. The projection is prepared *before*
+     * anything about the session changes, so a restoration this layer cannot present never leaves the session holding a
+     * canonical state the page is not showing while still claiming the old projection.
+     *
+     * Once the projection is in hand, the commit is a single sequence with no failure point left in it: the snapshot and its
+     * generation, the navigation state that was qualified by the superseded snapshot, the editing host and bridge, the
+     * host's paint, the activation identity the history published for the restored state, the toolbar target and in-flight
+     * composition that were captured against a snapshot which no longer exists, and finally the selection - restored through
+     * the same post-transaction path an applied transaction uses, with the stored caret or range and the stored affinity,
+     * never mapped or relocated (H-25, H-28). A refusal changes none of it: the branch, the snapshot, both generations,
+     * the projection and the published selection are exactly as they were (H-46).
+     */
+    private restore(direction: 'undo' | 'redo'): HistoryOutcome {
+        if (this.disposed) {
+            return this.historyRefusal(direction, 'sessionDisposed',
+                'the session has been disposed, so it holds no history to restore');
+        }
+        if (this.snapshot === null || this.historyActivation === null) {
+            return this.historyRefusal(direction, 'historyNoEntry',
+                'this session has no document in force, so its history holds no state to restore');
+        }
+
+        const result = direction === 'undo'
+            ? this.history.undo({ expectedActivation: this.historyActivation })
+            : this.history.redo({ expectedActivation: this.historyActivation });
+
+        if (result.status !== 'restored') {
+            const code: PlaygroundCode = result.status === 'no-entry'
+                ? 'historyNoEntry'
+                : result.status === 'unavailable'
+                    ? 'historyUnavailable'
+                    : result.status === 'no-change'
+                        ? 'historyNoChange'
+                        : 'historyRefused';
+            this.diagnostics.record('history', null,
+                direction + ' reported ' + result.status +
+                (result.diagnostics.length === 0 ? '' : ': ' + result.diagnostics[0].code),
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                ok: result.status === 'no-change',
+                direction,
+                status: result.status,
+                code,
+                engineCode: result.diagnostics[0]?.code ?? '',
+                detail: result.diagnostics[0]?.message ?? '',
+                findings: this.bound(result.diagnostics),
+                canonicalAdvanced: false,
+                snapshotGeneration: this.snapshotGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+                selectionStatus: 'preserved',
+                projectionFailed: false,
+                group: result.group,
+                entries: result.group === null ? 0 : result.group.entries.length,
+                retention: this.history.retention(),
+                truncated: result.truncated,
+            };
+        }
+
+        const restored = result.snapshot as Snapshot;
+        const outcome = this.renderer.render(restored);
+        if (outcome === null || !outcome.ok) {
+            // The engine has already adopted the state, and a snapshot adoption inside the accepted layer has no inverse,
+            // so the canonical result stands. The presentation failure is published exactly as directive §3.3 requires it
+            // for a transaction - `canonicalAdvanced: true` with `projectionFailed: true` - and editing enters the safe
+            // non-editable state rather than continuing against a projection this session no longer has.
+            this.snapshot = restored;
+            this.snapshotGeneration += 1;
+            this.navigator.releasePreferred();
+            this.navigator.releaseGeometry();
+            this.historyActivation = result.activation === null ? null : result.activation.identity;
+            this.historyLastTransactionAt = null;
+            this.formatting.invalidateTarget();
+            this.commandTarget = null;
+            this.editingHost.withdrawComposition('document state restored');
+            this.compositionRecord = null;
+            this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code);
+            this.diagnostics.record('history', 'projectionFailed',
+                direction + ' restored a state this session could not project',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                ok: true,
+                direction,
+                status: 'restored',
+                code: 'projectionFailed',
+                engineCode: '',
+                detail: outcome === null ? '' : outcome.faults[0].detail,
+                findings: [],
+                canonicalAdvanced: true,
+                snapshotGeneration: this.snapshotGeneration,
+                projectionGeneration: this.renderer.projectionId(),
+                selectionStatus: 'unavailable',
+                projectionFailed: true,
+                group: result.group,
+                entries: result.group === null ? 0 : result.group.entries.length,
+                retention: this.history.retention(),
+                truncated: result.truncated,
+            };
+        }
+
+        this.snapshot = restored;
+        this.snapshotGeneration += 1;
+        this.navigator.releasePreferred();
+        this.navigator.releaseGeometry();
+        this.applyEditingHost(outcome.root);
+        this.bridge.attach(restored, outcome);
+        if (this.painter !== null) {
+            this.painter(outcome.root);
+        }
+        // The activation the history published for the restored state replaces the one this session held. The identity the
+        // previous state carried is now correctly refused as stale, which is what stops a second restoration from being
+        // driven off the guard the session had before this one ran (H-62).
+        this.historyActivation = result.activation === null ? null : result.activation.identity;
+        this.historyLastTransactionAt = null;
+        // A restoration supersedes the snapshot, so a toolbar target or an in-flight composition captured against it names
+        // state that no longer exists. Both are retired here for the same reason `open()` retires them across a document
+        // replacement.
+        this.formatting.invalidateTarget();
+        this.commandTarget = null;
+        this.editingHost.withdrawComposition('document state restored');
+        this.compositionRecord = null;
+
+        let selectionStatus: HistoryOutcome['selectionStatus'] = 'preserved';
+        let code: PlaygroundCode = 'historyRestored';
+        if (result.selection === null) {
+            // The entry stored no selection, so the session publishes none rather than leaving the previous one pointing
+            // into a projection that has been replaced.
+            this.selection.clearSelection();
+            selectionStatus = 'cleared';
+        } else {
+            const adopted = this.selection.adopt(result.selection.anchor, result.selection.focus);
+            if (adopted.status === 'unmappable') {
+                this.selection.clearSelection();
+                selectionStatus = 'cleared';
+                code = 'selectionUnmappable';
+                this.diagnostics.record('history', 'selectionUnmappable',
+                    direction + ' restored a state whose stored selection is not addressable in the new projection',
+                    this.snapshotGeneration, outcome.projectionId);
+            } else {
+                selectionStatus = adopted.ok ? 'restored' : 'preserved';
+            }
+        }
+        this.restoreAndVerifyNativeSelection();
+        this.diagnostics.record('history', null,
+            direction + ' restored ' + (result.group === null ? 'one state' : result.group.entries.length + ' entr' +
+                (result.group.entries.length === 1 ? '' : 'ies')),
+            this.snapshotGeneration, outcome.projectionId);
+        return {
+            ok: true,
+            direction,
+            status: 'restored',
+            code,
+            engineCode: '',
+            detail: '',
+            findings: this.bound(result.diagnostics),
+            canonicalAdvanced: true,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: outcome.projectionId,
+            selectionStatus,
+            projectionFailed: false,
+            group: result.group,
+            entries: result.group === null ? 0 : result.group.entries.length,
+            retention: this.history.retention(),
+            truncated: result.truncated,
+        };
+    }
+
+    private historyRefusal(direction: 'undo' | 'redo', code: PlaygroundCode, detail: string): HistoryOutcome {
+        this.diagnostics.record('history', code, detail, this.snapshotGeneration, this.renderer.projectionId());
+        return {
+            ok: false,
+            direction,
+            status: 'unavailable',
+            code,
+            engineCode: '',
+            detail,
+            findings: [],
+            canonicalAdvanced: false,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+            selectionStatus: 'preserved',
+            projectionFailed: false,
+            group: null,
+            entries: 0,
+            retention: this.history.retention(),
+            truncated: false,
+        };
+    }
+
+    /**
+     * WE-M1.5-B WP2: report a dispatched transaction to the history.
+     *
+     * The record carries the session's logical selection on each side of the transaction - the coordinate the dispatcher
+     * acted on, qualified by the origin snapshot, and the post-transaction coordinate the mapping produced, qualified by
+     * the result snapshot (H-24, H-25) - plus the grouping key this session decided and the interval since the previous
+     * applied transaction, which is what the accepted inactivity rule closes a group on (H-33). The guard is the identity
+     * this session holds rather than one read out of the history at the point of use, so a history this session was never
+     * told about reports its own origin-stale refusal instead of splicing a gap into a chain this layer cannot name (H-62).
+     *
+     * The activation this session holds is replaced only when the record actually established a new state, or when the
+     * history says the entry was oversized and adopted the result anyway. A refusal leaves the guard untouched: silently
+     * re-reading the current activation would repair a desynchronised guard and hide the fault it exposed.
+     */
+    private recordHistory(result: TransactionResult, pre: DocumentSelection | null,
+        after: DocumentSelection | null, gesture: string, kind: string): TransactionHistoryRecord {
+        const elapsed = this.historyLastTransactionAt === null
+            ? null
+            : Math.max(0, Math.round(stageNow() - this.historyLastTransactionAt));
+        const record = this.history.recordTransaction(result, {
+            beforeSelection: pre,
+            afterSelection: after,
+            group: this.groupKindFor(gesture, kind),
+            elapsedMs: elapsed,
+            expectedActivation: this.historyActivation,
+        });
+        if (record.recorded || record.reason === 'history.entryOversized') {
+            const activation = this.history.currentActivation();
+            this.historyActivation = activation === null ? null : activation.identity;
+        }
+        if (result.status === 'applied') {
+            this.historyLastTransactionAt = stageNow();
+        }
+        return {
+            recorded: record.recorded,
+            reason: record.reason,
+            groupKind: record.groupKind,
+            beforeSelectionStatus: record.beforeSelectionStatus,
+            afterSelectionStatus: record.afterSelectionStatus,
+            truncated: record.truncated,
+            retention: record.retention,
+            findings: this.bound(record.diagnostics),
+        };
+    }
+
+    /**
+     * WE-M1.5-B WP3: the grouping key for one dispatched transaction.
+     *
+     * The accepted policy coalesces only typing and deletion, so the key is what separates the gestures that may join a
+     * running group from the ones that must stand alone. A cut is reported as `single` rather than `deletion` even though
+     * its command is `deleteSelection`: coalescing a cut into a typing group would merge two gestures the user did not
+     * perform as one continuous activity. A gesture this table does not name gets `single`, which is always a unit.
+     */
+    private groupKindFor(gesture: string, kind: string): string {
+        if (gesture === 'paste') {
+            return 'paste';
+        }
+        if (gesture === 'cut') {
+            return 'single';
+        }
+        if (kind === 'insertText' || kind === 'replaceSelection') {
+            return 'typing';
+        }
+        if (kind === 'deleteSelection') {
+            return 'deletion';
+        }
+        if (kind === 'splitBlock') {
+            return 'split';
+        }
+        if (kind === 'mergeBlocks') {
+            return 'merge';
+        }
+        if (kind === 'setMarks' || kind === 'clearMarks') {
+            return 'formatting';
+        }
+        return 'single';
+    }
+
+    /**
+     * WE-M1.5-B WP3: close the open group.
+     *
+     * Caret movement and mouse selection change no content, so they end the typing or deletion group they interrupted rather
+     * than joining it or starting a new one (H-31, H-32). `closeGroup` mutates no branch and takes no guard, so a refusal
+     * from either interaction can be handled without the history having to be rolled back - which is why the close is
+     * conditional on the interaction having succeeded (H-19: a refusal neither extends nor closes a group).
+     */
+    private closeHistoryGroup(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.history.closeGroup();
+    }
+
+    /** A transaction this layer never dispatched has no history record; this is the shape of that absence. */
+    private noHistoryRecord(reason: string): TransactionHistoryRecord {
+        return {
+            recorded: false,
+            reason,
+            groupKind: '',
+            beforeSelectionStatus: 'absent',
+            afterSelectionStatus: 'absent',
+            truncated: false,
+            retention: this.history.retention(),
+            findings: [],
         };
     }
 
@@ -1800,7 +2313,13 @@ export class EditorSession {
     }
 
     selectionCapture(): InteractionOutcome {
-        return this.selection.capture();
+        const outcome = this.selection.capture();
+        // WE-M1.5-B WP3: a mouse selection is caret movement by another name - it changes no content - so it closes the
+        // typing or deletion group it interrupted rather than joining it.
+        if (outcome.ok) {
+            this.closeHistoryGroup();
+        }
+        return outcome;
     }
 
     /** P.2c WP4: write the canonical selection back to the current projection. */
@@ -1853,6 +2372,11 @@ export class EditorSession {
         const outcome = this.selection.navigate(key, shift, control === true);
         if (outcome.ok && outcome.navigationStatus === 'moved' && this.commandTarget !== null) {
             this.releaseCommandTarget();
+        }
+        // WE-M1.5-B WP3: a caret movement closes the open group, but only when it actually moved. A no-change result
+        // interrupted nothing, and a refusal must not close a group it did not perform (H-19).
+        if (outcome.ok && outcome.navigationStatus === 'moved') {
+            this.closeHistoryGroup();
         }
         return outcome;
     }
@@ -2012,6 +2536,14 @@ export class EditorSession {
         // P.3 WP6: the clipboard listeners and the last clipboard report go away with the session. The report holds
         // bounded scalars rather than clipboard text, but releasing it keeps disposal free of any retained content.
         this.clipboard.dispose();
+        // WE-M1.5-B WP1: the history is owned by the session, so disposal releases it rather than leaving the retained
+        // states reachable through a closure. `dispose()` releases every snapshot the history still holds and marks the
+        // history unusable, so a disposed session cannot keep a document alive any more than it can through a snapshot
+        // reference of its own. The activation and the grouping interval go with it: a disposed history reports its own
+        // disposed status rather than accepting a guard from a session that no longer exists.
+        this.history.dispose();
+        this.historyActivation = null;
+        this.historyLastTransactionAt = null;
         // R1-03 (F-P42a-03): the navigator is owned by the session rather than by the selection controller, so disposal
         // releases its retained navigation geometry explicitly. `selection.dispose()` would already route here, but the
         // session is the ownership boundary the lifecycle table names, and an owned resource must not depend on a

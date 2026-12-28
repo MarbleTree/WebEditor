@@ -1,11 +1,14 @@
 # WE-M1.5 — Verification plan
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
-WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure.** §§1–10 are the CP0 plan
-unchanged. §11 records the evidence WE-M1.5-A actually produced, the
-deviations from this plan's case numbering and wording, and the measurement that §8 required to be committed. §12 records
-the additional regression evidence WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up. §13 records
-the evidence the WE-M1.5-A-R1 final targeted closure adds and the measurement re-run at the closure bundle.
+WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against the
+delivered WE-M1.5-B browser session integration.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
+actually produced, the deviations from this plan's case numbering and wording, and the measurement that §8 required to be
+committed. §12 records the additional regression evidence WE-M1.5-A-R1 adds and the committed artifact that §11 left as a
+follow-up. §13 records the evidence the WE-M1.5-A-R1 final targeted closure adds and the measurement re-run at the closure
+bundle. **§14 records the browser-layer evidence WE-M1.5-B adds — the first evidence in this milestone that observes history
+through an editing session rather than through the history layer directly — and the two prohibitions §2 inherited that it
+changes.**
 **Date:** 2026-12-28
 **Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
@@ -335,3 +338,59 @@ engine suite now passes at **123 files, 3 085 cases**, and the WE-M1.4 and WE-M1
 This section records evidence; it accepts nothing. `milestones/WE-M1.5-A-R1-Completion.md` §9 carries the delivered closure,
 `adr/ADR-013` Amendment 3 and `WE-M1.5-HistoryContract.md` §19 carry the normative form. **TD-72, TD-73 and TD-74 remain
 open and unchanged.**
+
+---
+
+## 14. WE-M1.5-B — the browser-layer evidence
+
+**Revision 1.4, 2026-12-28, on the WE-M1.5-B directive received against the accepted head
+`0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2`.** §§1–13 stand. This section records what was actually observed at the session
+layer, and it is the first evidence in this milestone that exercises history **through** an editing session — the layer where
+the DOM, the projection and the logical selection can each be made to disagree with the model.
+
+### 14.1 The new suite
+
+`browser/tests/m15-b-session-history.test.ts` — **37 deterministic cases in six groups**, jsdom-backed, with **no engine
+module import**: the session is driven through its published surface and a test-local `ENGINE` literal, exactly as the
+inherited browser suites are. Every case asserts through the session's own published records — canonical text, the logical
+selection, the rendered projection and `historySummary()` — never by reaching into the history instance.
+
+| Group | Cases | What it pins |
+|---|---|---|
+| Session history ownership and lifecycle (WP1) | 5 | Establishing a document establishes the history that describes it; the approved defaults apply when the host supplies no policy; a host may **tighten** the allowances without widening any; an allowance outside the approved ceiling **refuses the session** rather than being clamped; disposing the session disposes its history and a later undo **says so**. |
+| Transaction recording (WP2) | 6 | An applied transaction records one entry carrying both selections; a refused transaction records nothing and leaves both branches exactly as they were; a transaction this layer never dispatched reports the **absence of a record**, not a fault; a no-change transaction records nothing and does **not** invalidate a redo the user can still take; retention pressure reports an oversized entry **without discarding the forward edit**; retention pressure retires the oldest groups and keeps the newest forward edit. |
+| Grouping behaviour (WP3) | 11 | Continuous typing is one group **and every keystroke still applied immediately**; continuous Backspace and continuous Delete each form one coalesced deletion group; a caret movement and a mouse selection each **close** the group and add no entry; a caret movement that **moved** closes the group; a navigation this session **refuses** leaves the open group untouched; a change of activity closes the group; a **cut** is a unit even though its command is a deletion; inactivity closes the group; the approved group-length limit closes the group. |
+| Undo and redo dispatch (WP4) | 8 | Undo restores the state and the caret the group started from; redo restores the state and the caret it ended at; undo restores a **range selection with the affinity it was captured with**; an empty undo branch and an empty redo branch both report **no entry**; a session with no document reports **unavailable** history rather than a fault; formatting, a paragraph split and a paragraph merge are each **independent groups** that undo on their own. |
+| Branch truth and restoration atomicity (WP2, WP5) | 6 | A forward edit discards the redo branch it would have superseded; a keystroke that changed nothing costs the user **no undo step**; a refused restoration leaves **every part of the session as it was**; a branch whose anchor retention retired reports **unavailable**, not *no entry*; retention pressure retires the oldest group without losing the newer ones; a restoration leaves the canonical model, the projection, the selection and the branch **in agreement**. |
+| Cross-session isolation (WP1) | 1 | Two editing sessions hold two histories that cannot act on each other. |
+
+### 14.2 Two inherited prohibitions this checkpoint had to honour, and one it changed
+
+* **The DOM is never a document source** (**H-C01**) is now tested where it is easiest to violate: the restoration cases assert
+  the projection rebuilt **from the canonical model**, and no case reads the DOM to decide what the document is.
+* **No native browser undo history** is asserted by construction — the suite drives `undo()` and `redo()` on the session and
+  never a `document.execCommand`, and the code that refuses an attempt to drive native undo remains distinct from the codes
+  describing this layer's own history operations.
+* **The one deviation from §2's determinism rules is the inactivity case.** It cannot be made deterministic by shrinking the
+  interval, because on a loaded runner two back-to-back keystrokes can exceed a 5 ms interval, which would make the *negative*
+  half of the property fail. The case therefore widens the policy interval to **1 000 ms** and waits **1 200 ms**, so the
+  boundary is decided by the pause rather than by scheduling noise. This is the same shape the WE-M1.5-A-R1 CI correction
+  chose, and it is recorded here rather than smoothed over.
+
+### 14.3 Suite totals, artifacts and gates
+
+| Gate | Result |
+|---|---|
+| TypeScript unit suite | **124 files / 3 122 cases pass** — the inherited **123 / 3 085** plus **37** in one new file. The **WE-M1.4 and WE-M1.4-P suites pass unmodified**; eleven inherited files gain only `createHistory` in their test-local `ENGINE` literals. |
+| Typecheck | exit **0**. |
+| Compiled browser suites and Chromium end-to-end | pass; the served module remains byte-identical to the published bundle. |
+| Default-production isolation | passes end to end with the Playground, the browser layer and the verification harness unpublished and unserved and the development routes HTTP **404**. The pinned engine identity is **unchanged** at **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **no re-pin**, because no file under `src/` was modified. |
+| Browser artifact | **238 148 bytes** `9717b2e8c6487b962e03879d09d3924759f435176654b9a79dfa9db88ee211cc` → **246 545 bytes** `048161baa0c31097651c58867309a923c05bf274dd7ec6ec4f38effb412ae11a` (**+8 397 bytes**), development-only. |
+| Performance thresholds | **none added.** No duration assertion, no retention budget assertion, no machine-dependent figure in CI. The **TD-73** work this integration makes reachable stays deferred. |
+
+### 14.4 Governance of this reconciliation
+
+This section records evidence; it does not accept **WE-M1.5-B**, which is submitted for architectural review. It records that
+**WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted closure** are **formally accepted** at the head named above, on
+the authority of `milestones/WE-M1.5-A-Acceptance.md`, created by this delivery rather than by a documentation-only checkpoint.
+**TD-72, TD-73 and TD-74 remain open and unchanged.**

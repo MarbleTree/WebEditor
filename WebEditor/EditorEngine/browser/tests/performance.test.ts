@@ -21,7 +21,7 @@
 import { afterEach, describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
-    findById, getSiblingAddresses } from '../../src/index';
+    findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { EditorSession, EngineModule } from '../src/index';
 import { DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, PresentationAllowances } from '../src/limits';
 import { PERFORMANCE_STAGES, InteractionTimer, PerformanceCollector, stageNow, clockResolutionMs } from '../src/performance';
@@ -30,7 +30,7 @@ import type { InsertTextCommand } from '../../src/transactions/types';
 
 const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
     moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses };
+    selectRange, findById, getSiblingAddresses, createHistory };
 
 const TWO_PARAGRAPHS = JSON.stringify({
     schema: 'djson',

@@ -8,7 +8,7 @@
 import { describe, test, expect, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition, createPosition,
     normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection, applyTransaction, mapPosition,
-    mapSelection, selectRange, findById, getSiblingAddresses } from '../../src/index';
+    mapSelection, selectRange, findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { PlaygroundHost, HOST_ALLOWANCES, OPEN_INPUT_ID, FILE_INPUT_ID, SAMPLE_SELECT_ID, PROBE_INPUT_ID, SELECTION_INPUT_ID, fitFindingsList,
     fitTextResponse, OUTCOME_WRAPPER_BYTES } from '../src/host';
 import { MIN_INTEROP_RESPONSE_BYTES, utf8Length } from '../../browser/src/index';
@@ -18,7 +18,7 @@ import { projectInspectorJson } from '../src/inspectorJson';
 // and the P.3 transaction, mapping, selection-content and identity surface the editing layer declares.
 const ENGINE = { loadDocument, createSnapshot, registerRoot, disposeRoot, registeredRootCount, resolvePosition,
     createPosition, normalizePosition, moveCursor, createSelection, getSelectionRange, collapseSelection,
-    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses };
+    applyTransaction, mapPosition, mapSelection, selectRange, findById, getSiblingAddresses, createHistory };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',

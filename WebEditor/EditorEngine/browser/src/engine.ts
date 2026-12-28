@@ -23,6 +23,10 @@ import type {
     TransactionCommand, TransactionOptions, TransactionResult, TransactionMapping,
     MappedPositionResult, MappedSelectionResult,
 } from '../../src/transactions/types';
+import type { History, HistoryActivation, HistoryCloseResult, HistoryGroupSummary, HistoryLimits,
+    HistoryLimitOverrides, HistoryRetention, HistoryRestoreResult, HistoryRecordOptions, HistoryRecordResult,
+    HistoryGuardOptions, HistoryDisposeResult } from '../../src/history/types';
+import type { HistoryResult } from '../../src/history/history';
 
 export interface EngineModule {
     /** The published canonical boundary: parse, validate and build a model in one call. */
@@ -95,6 +99,14 @@ export interface EngineModule {
     findById(snapshot: Snapshot, id: string, foreign: null): LookupResult;
     /** The qualified addresses of the collection an occurrence's own step indexes. */
     getSiblingAddresses(snapshot: Snapshot, address: SnapshotAddress): AddressList;
+
+    // WE-M1.5-B: the history factory. `createHistory` is already exported by the pinned engine artifact, so this is a
+    // browser-layer declaration of an existing capability and not an engine change: the declaration is type-only, the
+    // shipped browser artifact still carries no engine import, and the engine bundle stays byte-identical (Q-P05, AD-P01,
+    // R1-05). `isOwnedHistory` is deliberately absent - no browser-layer call site needs it, and a capability the layer
+    // does not exercise must not be claimed.
+    /** Open one bounded snapshot history for one editing session (WE-M1.5-A, ADR-013). */
+    createHistory(options: unknown): HistoryResult;
 }
 
 /** The entry points an injected module must provide to be the engine this layer was written against. */
@@ -116,6 +128,9 @@ const ENGINE_CAPABILITIES = [
     'selectRange',
     'findById',
     'getSiblingAddresses',
+    // WE-M1.5-B: the history factory every editing session opens. An engine without it is refused at construction
+    // naming the entry point it lacks, which is what keeps a session from half-integrating history.
+    'createHistory',
 ] as const;
 
 /** The root name this layer claims in the engine's registry. */

@@ -24,7 +24,7 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
-    findById, getSiblingAddresses } from '../../src/index';
+    findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { EditorSession, EngineModule, BridgeAffinity } from '../src/index';
 import { NAVIGATION_GESTURE, navigationGestureOf, keyIntentOf, INTENT_OWNER } from '../src/intents';
 import { DEFAULT_ALLOWANCES } from '../src/limits';
@@ -44,8 +44,8 @@ const ENGINE: EngineModule = {
         return applyTransaction(snapshot, commands, options);
     },
     mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses,
-};
+         selectRange, findById, getSiblingAddresses, createHistory,
+    };
 
 function flowDocument(blocks: object[]): string {
     return JSON.stringify({

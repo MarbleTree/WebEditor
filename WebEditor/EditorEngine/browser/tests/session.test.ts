@@ -11,7 +11,7 @@
 import { afterEach, describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
-    findById, getSiblingAddresses } from '../../src/index';
+    findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { EditorSession, EngineModule, PLAYGROUND_ROOT, pathKeyOf } from '../src/index';
 import { DEFAULT_ALLOWANCES, PresentationAllowances } from '../src/limits';
 import { structuralPathKey } from '../../src/traversal/types';
@@ -23,7 +23,7 @@ import type { TransactionRequest } from '../src/session';
 // identity entry points its editing layer calls, so an engine missing any of them is still refused by name.
 const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
     moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses };
+    selectRange, findById, getSiblingAddresses, createHistory };
 
 const VALID_EMPTY = JSON.stringify({
     schema: 'djson',

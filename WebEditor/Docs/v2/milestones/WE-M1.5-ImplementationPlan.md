@@ -2,9 +2,11 @@
 
 **Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review, which authorized and delivered WE-M1.5-A and
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
-and puts the hybrid path on a deferred track of its own.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as
-WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands; §11 records
-the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1.
+and puts the hybrid path on a deferred track of its own; reconciled at 1.4 by the delivered WE-M1.5-B browser session
+integration.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as WE-M1.5-A left it and what that checkpoint
+actually did against it; §10 records the sequence as it now stands; §11 records the WE-M1.5-A-R1 final targeted closure,
+which adds no checkpoint and closes four criteria inside R1; **§12 records WE-M1.5-B executing the browser integration
+scope §10 reassigned to it.**
 **Date:** 2026-12-28
 **Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
@@ -357,3 +359,64 @@ the isolation claim being weakened.
 This section reconciles; it authorizes nothing and accepts nothing. `adr/ADR-013` Amendment 3 and `WE-M1.5-HistoryContract.md`
 §19 carry the normative form, and `milestones/WE-M1.5-A-R1-Completion.md` §9 records the delivery. **TD-72, TD-73 and TD-74
 remain open, unchanged, and are not resolved by the closure.**
+
+---
+
+## 12. WE-M1.5-B — the browser session integration as delivered
+
+**Revision 1.4, 2026-12-28, on the WE-M1.5-B directive received against the accepted head
+`0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2`.** The directive's binding constraint is that the integration must introduce
+**no second document state owner** and must **change no accepted transaction architecture**. §10.1's table stands; this
+section records B moving from **Pending** to **Delivered**.
+
+### 12.1 Which criteria B was measured against
+
+The **`AC-B-1 … AC-B-7`** criteria in §3 are the *hybrid* criteria — canonical-bytes replay, certification verdicts, chain
+depth, escalation. Under §10.1 those belong to the **deferred hybrid track** and are **not** WE-M1.5-B's criteria; B was
+measured against the criteria its own directive supplied, recorded here as **`AC-B-I1 … AC-B-I7`** so the two sets never read
+as one.
+
+| Criterion | Where it comes from | What it requires | Delivered as |
+|---|---|---|---|
+| **AC-B-I1** | Directive WP1 | One history instance per editing session, initialized when a document is established, cleared on document replacement, disposed with its owning session, isolated across sessions, with hosts able to tighten the approved retention allowances. | `session.ts` constructor and `open()`; `dispose()`; out-of-range allowances refused, never clamped. |
+| **AC-B-I2** | Directive WP2 | Recording integrated into the existing session dispatcher, with before/after selections, the current activation guard supplied, and the active snapshot and history activation synchronised; refused and no-change transactions must not invalidate redo; retention pressure must not discard a valid forward edit. | `recordHistory` at every dispatcher outcome site; `not-dispatched` outcome on the refusal path; the transaction result is decided by the engine alone. |
+| **AC-B-I3** | Directive WP3 | The grouping table as specified — typing, Backspace and Delete coalesced; caret movement, mouse selection, formatting, paste/cut, split/merge as boundaries; document load resetting history — with the approved limits preserved and every keystroke still applying immediately. | `groupKindFor`, `closeHistoryGroup`, boundaries in `selectionCapture` and `selectionNavigate`. |
+| **AC-B-I4** | Directive WP4 | Session-level undo and redo through the accepted history API, restoring the engine-owned snapshot, the logical selection and affinity, updating the active activation identity, rebuilding the projection from the canonical model, and reporting unavailable / refused / no-entry accurately, with no native browser undo history. | `undo()`, `redo()`, `restore()`, `historyRefusal()`. |
+| **AC-B-I5** | Directive WP5 | Consistency across canonical state, active snapshot identity, history activation, logical selection, rendered projection and undo/redo availability, with a refused restoration leaving the session not partially updated. | One update sequence in `restore()`; §20.1 **H-71** is the normative form. |
+| **AC-B-I6** | Directive WP6 | Deterministic browser-layer regression tests for the listed properties, with all previously accepted WE-M1.4 suites still green. | `browser/tests/m15-b-session-history.test.ts`, **37 cases**; **124 files / 3 122 tests** pass. |
+| **AC-B-I7** | Directive scope exclusions | No toolbar or keyboard affordance, no hybrid or inverse history, no persistent history, no DJSON schema change, no TD-72/73/74 work. | Honoured; **no file under `src/` was modified**. |
+
+### 12.2 What B actually changed
+
+`browser/src/session.ts` carries the whole integration — the history instance, its activation, the recording seam, the group
+boundaries, `undo` / `redo` / `historySummary` / `restore` / `dispose`. `browser/src/engine.ts` publishes `createHistory` on
+the engine module surface and adds it to `ENGINE_CAPABILITIES`; `browser/src/index.ts` re-exports this layer's four history
+records; `browser/src/codes.ts` adds five codes. **Eleven** inherited test files gain `createHistory` in their test-local
+`ENGINE` literals — the harness matching the published module shape, with no assertion altered. **No file under `src/` was
+touched**, which is why the pinned engine identity did not move and why `tools/verify-production-isolation.mjs` needed no
+re-pin.
+
+### 12.3 Decisions the plan did not anticipate
+
+| Decision | Why it is recorded |
+|---|---|
+| A **cut** is grouped as `single`, not `deletion`. | It changes what one undo step covers, so it is a user-visible grouping choice rather than an implementation detail. Recorded in `milestones/WE-M1.5-B-Completion.md` §4. |
+| A restoration whose **projection** step fails follows the contract's §3.3 posture rather than rolling the model back. | The model and the returned snapshot already agree; only the render failed. Silently reverting would contradict H-70. |
+| `HistorySettings` publishes **partial** override records. | The accepted runtime resolves an unset allowance from the inherited family; requiring a host to restate all three to tighten one would be a worse interface than the plan implied. The engine still decides validity. |
+| `HistorySummary` publishes this layer's own **group records**. | `HistoryGroupSummary` expresses openness only as `boundary === 'pending'`, so grouping would otherwise be unobservable at the browser layer. No retained snapshot is exposed. |
+| A **refused** navigation does not close a group it did not perform. | Closing a boundary the user never crossed is itself a state change; the rule is H-69's second clause. |
+
+### 12.4 What B did **not** do
+
+No Undo/Redo toolbar button, keyboard shortcut or menu item — that is **WE-M1.5-C**. No hybrid or inverse-transaction history,
+no persistent or collaborative history, no DJSON schema change, no incremental projection, no IME correction (**TD-72**), no
+deferred performance optimisation (**TD-73**), and no long-paragraph navigation correction (**TD-74**). The engine's accepted
+architecture, allowances and public surface are exactly as accepted.
+
+### 12.5 Governance of this section
+
+This section reconciles the plan with the delivered checkpoint. It records **WE-M1.5-A** and **WE-M1.5-A-R1 including its
+final targeted closure** as **formally accepted** at head `0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2` on the authority of
+`milestones/WE-M1.5-A-Acceptance.md`, which this delivery creates rather than deferring to a documentation-only checkpoint.
+**WE-M1.5-B itself is submitted for architectural review and does not self-declare acceptance. TD-72, TD-73 and TD-74 remain
+open and unchanged.**

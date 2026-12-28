@@ -12,7 +12,7 @@
 import { describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
     createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection, selectRange,
-    findById, getSiblingAddresses } from '../../src/index';
+    findById, getSiblingAddresses, createHistory } from '../../src/index';
 import { EditorSession, EngineModule } from '../src/index';
 import { FlowRenderer } from '../src/renderer';
 import { DiagnosticsCollector } from '../src/diagnostics';
@@ -32,7 +32,7 @@ import {
 // identity entry points its editing layer calls, so an engine missing any of them is still refused by name.
 const ENGINE: EngineModule = { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition,
     moveCursor, createSelection, collapseSelection, applyTransaction, mapPosition, mapSelection,
-    selectRange, findById, getSiblingAddresses };
+    selectRange, findById, getSiblingAddresses, createHistory };
 
 const ALL_KEYS = [
     'maxImportBytes',
