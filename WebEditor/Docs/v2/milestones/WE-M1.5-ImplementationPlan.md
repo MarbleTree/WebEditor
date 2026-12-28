@@ -2,11 +2,11 @@
 
 **Status:** **proposed at 1.0; amended at 1.1 by the WE-M1.5-A review, which authorized and delivered WE-M1.5-A and
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
-and puts the hybrid path on a deferred track of its own; reconciled at 1.4 by the delivered WE-M1.5-B browser session
-integration.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as WE-M1.5-A left it and what that checkpoint
-actually did against it; §10 records the sequence as it now stands; §11 records the WE-M1.5-A-R1 final targeted closure,
-which adds no checkpoint and closes four criteria inside R1; **§12 records WE-M1.5-B executing the browser integration
-scope §10 reassigned to it.**
+and puts the hybrid path on a deferred track of its own; reconciled at 1.3 by the WE-M1.5-A-R1 final targeted closure;
+reconciled at 1.4 by the delivered WE-M1.5-B browser session integration.** §§0–8 are the CP0 plan unchanged. §9 records
+the sequence as WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now
+stands; §11 records the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1;
+**§12 records WE-M1.5-B executing the browser integration scope §10 reassigned to it.**
 **Date:** 2026-12-28
 **Revision:** 1.3 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
