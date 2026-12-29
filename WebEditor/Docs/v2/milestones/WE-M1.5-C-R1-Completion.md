@@ -231,9 +231,13 @@ No file under `WebEditor/EditorEngine/src/` was modified. The isolation gate was
 |---|---|
 | Reviewed HEAD | `967fe9ebee29607d4b8f696d83e5cf04c13259b4` |
 | Implementation commit | `0e3c1397339f788c670090d508675ff55f543c89` — `browser/src/session.ts`, `browser/src/editing.ts`, `browser/tests/m15-c-history-intents.test.ts`, `browser/tests/m15-c-r1-recovery.test.ts` |
-| Documentation commit | recorded below once pushed |
-| Delivered HEAD | recorded below once pushed |
-| Linux CI | recorded below once observed |
+| Documentation commit | `e08b88836e712ef96e7f3915ada9e263a8303e6e` — this record plus the §23, §18, §16, ROADMAP and migration-log reconciliation. |
+| Traceability commit | `7b32cb28c6b06d2ddb5a4b9412719788521231c3` — comment-only, tags the four F-C02 cases with **V-CR1-07…V-CR1-10**. |
+| Delivered HEAD | `7b32cb28c6b06d2ddb5a4b9412719788521231c3` |
+| Linux CI | **run 198 (`52632026905`) green on the first attempt** at the delivered head, on `ubuntu-24.04` with Node pinned to **26** — the `engine` job green through strict typecheck, the engine build, fixture provenance, the Vitest unit suite including the 10 new cases, the Playwright smoke tests and the live Blazor interop test; the `host` job green through the .NET tests, the Playground browser integration tests, and Default-production isolation, which re-executes the pinned-engine gate on the runner. The documentation head's own run 197 (`52631952059`) is likewise green. |
+
+No performance threshold and no machine-dependent figure was added to CI, and **no further CI transcription cycle is
+initiated by this record.**
 
 ---
 

@@ -659,7 +659,7 @@ intent file's describe block is titled for **F-C02** so the coverage is traceabl
 | Engine artifact | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **byte-for-byte unchanged**, **no re-pin**, because no file under `WebEditor/EditorEngine/src/` was modified. |
 | Browser artifact | **260 213 bytes** `6726fc2b7785c71daf4bf87c20437e3400df9b9c933bc04b384f0bd17d54475d` — **+192 bytes** over §17's **260 021 bytes** `bec3770a…`, which is the two ordering corrections; development-only. |
 | Playground artifact | **57 332 bytes** `ca4637a153ab973202b108847879b6eabaf7189d40e41cf4e43bb2398999d065` — **unchanged**; the page references the browser artifact rather than bundling it. |
-| Linux CI | recorded at §8 of `WE-M1.5-C-R1-Completion.md` once observed at the delivered head. |
+| Linux CI | **run 198 (`52632026905`) green on the first attempt** at the delivered head `7b32cb28c6b06d2ddb5a4b9412719788521231c3` on `ubuntu-24.04` with Node pinned to **26** — the `engine` job green through strict typecheck, the engine build, fixture provenance, the Vitest unit suite including the 10 new cases, the Playwright smoke tests and the live Blazor interop test; the `host` job green through the .NET tests, the Playground browser integration tests, and Default-production isolation, which re-executes the pinned-engine gate on the runner. The documentation head's run 197 (`52631952059`) is likewise green. |
 | Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred and full performance and retention verification remains **WE-M1.5-D**. |
 
 ### 18.4 Governance of this reconciliation
