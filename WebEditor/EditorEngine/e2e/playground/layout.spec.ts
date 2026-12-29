@@ -446,28 +446,54 @@ test.describe('WE-M1.4-P.4.1 Playground organisation', () => {
             return {
                 marks: Array.from(bar.querySelectorAll('[data-role="playground-format"]')).map((b) => b.getAttribute('data-argument')),
                 accessible: Array.from(bar.querySelectorAll('button')).every((b) => b.getAttribute('aria-label') !== null && b.getAttribute('title') !== null),
-                future: bar.querySelectorAll('.we-playground-future').length,
+                history: Array.from(bar.querySelectorAll('[data-role="playground-history"]')).map((b) => b.getAttribute('data-command')),
                 states: Array.from(bar.querySelectorAll('[data-role="playground-state-chip"]')).map((c) => c.getAttribute('data-control')),
             };
         });
         expect(toolbar.marks).toEqual(['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript']);
         expect(toolbar.accessible).toBe(true);
-        // The two disabled future controls live in this toolbar, beside the controls that do work.
-        expect(toolbar.future).toBe(2);
+        // WE-M1.5-C WP2 supersedes the case that pinned two always-disabled "Future" controls in this toolbar. Undo and
+        // Redo are now real controls carrying commands, and they are the first group in the toolbar rather than the last.
+        expect(toolbar.history).toEqual(['undo', 'redo']);
         expect(toolbar.states).toEqual(['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript', 'color', 'highlight', 'link', 'clear']);
+
+        const order = await page.evaluate(() => {
+            const bar = document.querySelector('[data-role="playground-toolbar"]');
+            if (bar === null) throw new Error('no formatting toolbar');
+            const names: string[] = [];
+            bar.querySelectorAll('span.we-playground-group, button').forEach((node) => {
+                if (node.tagName === 'BUTTON') {
+                    names.push(node.getAttribute('data-role') ?? '');
+                    return;
+                }
+                names.push((node.textContent ?? '').trim());
+            });
+            return names;
+        });
+        // Directive WP2: the two history controls sit together near the beginning of the toolbar, ahead of the basic
+        // formatting group P.3 opened it with.
+        expect(order.slice(0, 4)).toEqual(['History', 'playground-history', 'playground-history', 'Basic']);
     });
 
-    test('undo and redo are shown as explicitly unavailable and carry no command', async ({ page }) => {
-        const future = await page.evaluate(() => Array.from(document.querySelectorAll('.we-playground-future')).map((b) => ({
+    // WE-M1.5-C WP2 supersedes the inherited case "undo and redo are shown as explicitly unavailable and carry no
+    // command", which pinned P.3's deliberate gap: two always-disabled buttons with no `data-command` and a label saying
+    // "not available". WE-M1.5-C closes that gap, so the guarantee the case carried - a person can always tell what the
+    // controls will and will not do - is restated below as a positive assertion: the controls carry commands, they are
+    // named accessibly, their tooltip states the shortcuts, and with nothing in force to restore they start out disabled
+    // rather than clickable-and-refusing.
+    test('the history controls carry commands, name their shortcuts, and start out disabled', async ({ page }) => {
+        const history = await page.evaluate(() => Array.from(document.querySelectorAll('[data-role="playground-history"]')).map((b) => ({
             label: b.getAttribute('aria-label'),
+            title: b.getAttribute('title'),
             command: b.getAttribute('data-command'),
             disabled: b.hasAttribute('disabled'),
         })));
-        expect(future).toHaveLength(2);
-        for (const control of future) {
-            expect(control.command).toBe(null);
+        expect(history.map((control) => control.command)).toEqual(['undo', 'redo']);
+        expect(history.map((control) => control.label)).toEqual(['Undo', 'Redo']);
+        for (const control of history) {
             expect(control.disabled).toBe(true);
-            expect(control.label).toMatch(/not available/);
+            expect(control.title).toMatch(/Ctrl\+Z|Ctrl\+Y|Ctrl\+Shift\+Z/);
+            expect(control.title).toMatch(/Command/);
         }
     });
 

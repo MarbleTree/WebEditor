@@ -3,22 +3,26 @@
 **Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
 WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against the
 delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure; reconciled
-at 1.6 against the WE-M1.5-B-R1 final consistency closure.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
+at 1.6 against the WE-M1.5-B-R1 final consistency closure; reconciled at 1.7 against the delivered WE-M1.5-C keyboard and toolbar integration.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
 actually produced, the deviations from this plan's case
 numbering and wording, and the measurement that §8 required to be committed. §12 records the additional regression evidence
 WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up. §13 records the evidence the WE-M1.5-A-R1 final
 targeted closure adds and the measurement re-run at the closure bundle. **§14 records the browser-layer evidence WE-M1.5-B
 adds — the first evidence in this milestone that observes history through an editing session rather than through the history
 layer directly — and the two prohibitions §2 inherited that it changes. §15 records the evidence WE-M1.5-B-R1 adds: the
-first in this milestone that drives history through **actual native events** in Chromium rather than through a session
-method.**
-**Date:** 2026-12-28
+ first in this milestone that drives history through **actual native events** in Chromium rather than through a session
+method.** §16 records the evidence the WE-M1.5-B-R1 final consistency closure adds. §17 records the evidence the delivered
+WE-M1.5-C keyboard and toolbar integration adds — the first evidence in this milestone that drives history through actual
+keyboard and toolbar gestures in Chromium — and the deviation from §10's case numbering that the sixteen named workflows
+introduce.
 **Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
 1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
 1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
 1.5 appends §15, the WE-M1.5-B-R1 integration closure, and records the real-Chromium native-event evidence; 1.6 appends §16,
-the WE-M1.5-B-R1 final consistency closure, and records the evidence that re-executes §15's at the closure head)
+the WE-M1.5-B-R1 final consistency closure, and records the evidence that re-executes §15's at the closure head; 1.7 appends
+§17, the WE-M1.5-C keyboard and toolbar integration, and records the sixteen real-Chromium workflows it adds and the intent-level
+and recovery-level unit cases behind them)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -524,3 +528,70 @@ throw is injected at the presentation boundary through the published `setProject
 
 This section records evidence; it does not accept the closure, which remains submitted for architectural review, and it does
 not re-open **WE-M1.5-B** or the R1 closure's approved work packages. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+---
+
+## §17. WE-M1.5-C — the keyboard and toolbar integration's evidence
+
+**Revision 1.7, 2026-12-29, on the WE-M1.5-C directive received against the WE-M1.5-B-R1 final consistency closure head
+`a043dc8d7d8014180fb09cea5cb2207e50b1d892`.** §16 stands and is not weakened: its 12 deterministic cases pass unmodified,
+and this checkpoint's WP0 **extends §16's C03 group** rather than replacing it, because the defect it closes is the last
+point of the lifecycle that group already covers.
+
+### 17.1 The sixteen real-Chromium workflows
+
+`e2e/playground/history.spec.ts` — **16 named workflows in one file**, driven through the Playground host in real Chromium
+against the artifact this head publishes, with every assertion made through the host's published records and the rendered page
+rather than through private state.
+
+| Item | Workflow | Directive's named requirement |
+|---|---|---|
+| **V-C-01** | the toolbar Undo and Redo controls restore the document | 1 — Toolbar Undo and Redo. |
+| **V-C-02** | the keyboard shortcuts restore the document, in both directions | 2 — Keyboard Undo and Redo. |
+| **V-C-03** | continuous typing is one undo group | 3 — Continuous typing as one undo group. |
+| **V-C-04** | a caret movement separates undo groups | 4 — Caret movement separating undo groups. |
+| **V-C-05** | a formatting command is restored | 5 — Formatting restoration. |
+| **V-C-06** | a paragraph split and a paragraph merge are both restored | 6 — Paragraph split and merge restoration. |
+| **V-C-07** | a cut and a paste are both restored | 7 — Paste and cut restoration. |
+| **V-C-08** | a new edit invalidates the redo branch | 8 — Redo invalidation after a new edit. |
+| **V-C-09** | a restoration puts the caret, the selection and its direction back | 9 — Caret, selection and affinity restoration. |
+| **V-C-10** | the controls are disabled exactly when the session would refuse | 10 — Correct disabled-button states. |
+| **V-C-11** | a document replacement resets the history | 11 — Document replacement resetting history. |
+| **V-C-12** | a history shortcut outside the owning editor is left alone | 12 — Keyboard shortcuts outside the editor. |
+| **V-C-13** | a duplicate history event does not run the intent twice | 13 — Duplicate keyboard and beforeinput event suppression. |
+| **V-C-14** | Undo and Redo stay refused while a composition is in flight | 14 — Undo/Redo authorization during composition. |
+| **V-C-15** | a projection fault and a history fault both withdraw the restoration | 15 — History fault and projection-suspension behavior. |
+| **V-C-16** | two sessions keep independent histories | 16 — Two-session history independence. |
+
+### 17.2 The deterministic evidence behind the workflows
+
+| Suite | Cases | What it adds |
+|---|---|---|
+| `browser/tests/m15-c-history-intents.test.ts` | **11 new** | The intent layer in isolation, jsdom-backed and with no engine module import: Ctrl+Z dispatching one undo and cancelling the browser gesture; Ctrl+Y and Ctrl+Shift+Z being redo, with Ctrl+Shift+Z not read as a modified undo; the macOS Command equivalents carrying the same directions **with no platform branch**; a bare `z` or `y` staying ordinary typing; an Alt combination being owned, cancelled and refused rather than dispatched; a history key aimed at another control being left completely untouched; the beforeinput and input events behind one keydown not executing the intent twice; a history beforeinput with no editor-owned intent behind it still being refused; an active composition owning the keyboard so a history key cannot reach the session; a restoration the session refused being reported as refused rather than as a restoration; and a history gesture while editing is locked being left to the browser. |
+| `browser/tests/m15-b-r1-consistency.test.ts` | **15 — 12 + 3 new** | The C03 group extended with the WP0 lifecycle: a recovery this session cannot project leaving it suspended **and the displayed DOM non-editable**; recovery after **repeated** failed attempts re-synchronizing the session while the history still restores; and a suspension the host established **not** being lifted by this layer's own projection recovery. |
+
+### 17.3 Gates at the delivered head
+
+| Gate | Result |
+|---|---|
+| TypeScript unit suite | **127 files / 3 167 cases pass** — §16's **126 / 3 153** plus **11** intent cases in one new file and **3** recovery cases in the existing consistency file. Every inherited WE-M1.4, WE-M1.4-P, WE-M1.5-B and WE-M1.5-B-R1 assertion passes **unmodified**. |
+| Typecheck | exit **0**. |
+| .NET host suite | **130 cases pass** with `-p:WebEditorDevTooling=true`, re-run after the Razor toolbar change. |
+| Chromium Playground suite | **249 cases pass** — §16's **233** plus the 16 new workflows — run under host ownership, with the inherited load-flaky case §15.3 records (R1 F05) passing at **24.3 s** inside its 30 s allowance. |
+| Default-production isolation | exit **0**, every exclusion `ok`, the engine asset byte-identical. |
+| Engine artifact | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **unchanged**, **no re-pin**, because no file under `src/` was modified. |
+| Browser artifact | **260 021 bytes** `bec3770a66d7b921596d8305114c4e4d386e7d37746590ef454b0332a2594da7`, development-only. |
+| Playground artifact | **57 332 bytes** `ca4637a153ab973202b108847879b6eabaf7189d40e41cf4e43bb2398999d065`. |
+| Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred and full performance and retention verification remains **WE-M1.5-D**. |
+
+### 17.4 Deviations from §10's prediction
+
+§10 predicted case numbering for this checkpoint. The delivered evidence instead follows **the directive's sixteen named
+workflows**, numbered **V-C-01…V-C-16** in the directive's own order, and the WP0 recovery cases **extend §16's C03 group**
+rather than opening a new file, which is what keeps the R1 lifecycle evidence in one place. The two inherited Playground cases
+that asserted history gestures were refused are **updated, not deleted**: their subject was the absence of this affordance,
+which this checkpoint deliberately removes.
+
+### 17.5 Governance of this reconciliation
+
+This section records evidence; it does not accept **WE-M1.5-C**, which is submitted for architectural review, and it does not
+re-open **WE-M1.5-B**, the R1 closure, or their approved work packages. **TD-72, TD-73 and TD-74 remain open and unchanged.**

@@ -20,7 +20,7 @@
 import { EngineModule, isEngineModule, utf8Length, DEFAULT_ALLOWANCES, capText, PlaygroundCode, codeText } from '../../browser/src/index';
 import {
     PlaygroundHost, HostOutcome, HostSummary, ProbeReport, SelectionReport,
-    FormatReport, ToolbarReport, EditingReport, ClipboardReport,
+    FormatReport, ToolbarReport, EditingReport, ClipboardReport, HistoryReport,
     fitFindingsList, fitTextResponse, wrapperBytes,
 } from './host';
 import type { PerformancePanel } from './perfPanel';
@@ -303,6 +303,7 @@ export async function wePlaygroundCommand(
     | { kind: 'toolbar'; toolbar: ToolbarReport }
     | { kind: 'editing'; editing: EditingReport }
     | { kind: 'clipboard'; clipboard: ClipboardReport }
+    | { kind: 'history'; history: HistoryReport }
     | { kind: 'palette'; palette: { color: string[]; highlight: string[] } }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
     | { kind: 'performance'; performance: PerformancePanel }
@@ -488,6 +489,14 @@ export async function wePlaygroundCommand(
             return { kind: 'outcome', outcome: host.setEditing(false) };
         case 'editing':
             return { kind: 'editing', editing: host.editingReport() };
+        // WE-M1.5-C WP2: the two history controls. The command names no target, no direction and no document content - the
+        // page only says which of the two buttons was pressed - and the host routes both through the same session
+        // operation the Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z shortcuts reach, so neither affordance has a path of its own to
+        // drift from the other.
+        case 'undo':
+            return { kind: 'history', history: host.undo() };
+        case 'redo':
+            return { kind: 'history', history: host.redo() };
         case 'format':
             if (argument === null || argument.length === 0) {
                 return refusal('commandUnknown', 'the formatting command needs a mark kind');

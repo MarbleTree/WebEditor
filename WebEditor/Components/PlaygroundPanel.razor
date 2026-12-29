@@ -142,12 +142,13 @@
             font-size: 11px;
         }
 
-        /* A control the Playground shows but does not implement. It is never clickable and carries no command. */
-        .we-playground-future {
+        /* WE-M1.5-C WP2: the two history controls. They are ordinary toolbar buttons, so they inherit the toolbar's
+           own glyph-and-label presentation; what they carry that the others do not is a `disabled` state the browser
+           layer writes from the session's own availability read. The rule below only keeps that state visibly distinct
+           without inventing a second look for the toolbar. */
+        .we-playground-history[disabled] {
             color: #9aa3af;
             background: #f2f4f7;
-            border-style: dashed;
-            cursor: not-allowed;
         }
 
         .we-playground-glyph-strike {
@@ -446,7 +447,7 @@
            The page owns the buttons and the entry controls; the browser layer owns every decision about what a press
            does. A press is not a document mutation: the toolbar's own mousedown handler captures the current canonical
            selection as a transient command target, and the formatting layer revalidates it against both generations
-           before dispatching one canonical mark command (directive §7.2). The colour and hyperlink values are read from
+           before dispatching one canonical mark command (directive Â§7.2). The colour and hyperlink values are read from
            these controls inside the browser layer, exactly like the open, probe and selection controls, so no colour and
            no href crosses the interop boundary in either direction and no @bind puts a round trip in front of a
            formatting command.
@@ -455,8 +456,31 @@
            and clearing - with the v1 toolbar's glyph-and-tooltip presentation reused (a short recognisable label plus a
            `title` and an `aria-label`, which is how the v1 toolbar already names its controls). The state readout at the
            end is the browser layer's own bounded toolbar report, so the four states a person sees come from canonical
-           selection content and never from rendered CSS. *@
+           selection content and never from rendered CSS.
+
+           WE-M1.5-C WP2: Undo and Redo are now real controls, and they sit at the beginning of the toolbar rather than
+           in the "Future" group P.3 used to close it with, because they are the two operations a person reaches for
+           most often while editing. They carry the same `data-command` path every other toolbar control uses and route
+           to the same session operations the Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z shortcuts reach. Their `disabled` state is
+           deliberately not a Blazor binding: the browser layer writes it from the session's own availability read, and a
+           Blazor re-render after a command would otherwise put back an attribute the session has since taken away. *@
         <div class="toolbar we-playground-toolbar" id="@ToolbarId" data-role="playground-toolbar">
+            <span class="we-playground-group">History</span>
+
+            @* WE-M1.5-C WP2: the two history controls, together and first. The glyph is the conventional undo and redo
+               mark (U+21BA counterclockwise, U+21BB clockwise), the label and tooltip name it in words, and the tooltip
+               states the shortcuts this build accepts - including the macOS Command forms, which the same key table
+               serves. No `disabled` binding here: see the group comment above. *@
+            <button type="button" class="toolbar-text we-playground-history" id="@UndoButtonId" data-role="playground-history"
+                    data-command="undo"
+                    title="Undo the last edit (Ctrl+Z, or Command+Z on macOS)" aria-label="Undo"
+                    @onclick="UndoAsync">&#x21BA;</button>
+            <button type="button" class="toolbar-text we-playground-history" id="@RedoButtonId" data-role="playground-history"
+                    data-command="redo"
+                    title="Redo the last undone edit (Ctrl+Y or Ctrl+Shift+Z, or Command+Shift+Z on macOS)" aria-label="Redo"
+                    @onclick="RedoAsync">&#x21BB;</button>
+
+            <span class="we-playground-separator"></span>
             <span class="we-playground-group">Basic</span>
 
             @foreach (var mark in MarkControls)
@@ -513,14 +537,6 @@
                     disabled="@(_playground is null)" @onclick="ClearFormatAsync">Clear</button>
 
             <span class="we-playground-separator"></span>
-            <span class="we-playground-group">Future</span>
-
-            @* Directive §7: undo and redo are shown as explicitly unavailable and are never implemented. The controls
-               carry no command and are always disabled, so a person can see the gap rather than guess at it. *@
-            <button type="button" class="toolbar-text we-playground-future" disabled title="Undo is not available in this build" aria-label="Undo, not available">Undo</button>
-            <button type="button" class="toolbar-text we-playground-future" disabled title="Redo is not available in this build" aria-label="Redo, not available">Redo</button>
-
-            <span class="we-playground-separator"></span>
             <span class="we-playground-group">State</span>
 
             @* The four states the accepted toolbar report can answer with, so the readout below can be read without
@@ -541,7 +557,7 @@
 
             }
 
-            @* WE-M1.4-P.4.1 (WP1, §4.2): the editing surface. The stage is the one element the browser layer may write into,
+            @* WE-M1.4-P.4.1 (WP1, Â§4.2): the editing surface. The stage is the one element the browser layer may write into,
                and it is now a visibly bounded document region rather than a zero-height block sitting in the control row: a
                neutral workspace around it, a distinct page background, content padding, a minimum editing height and a
                responsive width. Flow layout is preserved - no fixed paper dimensions, no pagination and no nested scroller -
@@ -557,7 +573,7 @@
 
             @if (RefusalText is null)
             {
-                @* WE-M1.4-P.4.1 (WP1, §4.5): the compact status bar. The full 17-field record moves into the developer panel;
+                @* WE-M1.4-P.4.1 (WP1, Â§4.5): the compact status bar. The full 17-field record moves into the developer panel;
                    these are the figures a person editing a document watches, plus the single-engine-instance count, which stays
                    visible because it is the integrity figure the page exists to show. *@
                 <div class="we-playground-statusbar" data-role="playground-statusbar">
@@ -655,7 +671,7 @@
                                 title="Run one selection interaction and read the bounded report" aria-label="Inspect the selection"
                                 disabled="@(_playground is null)" @onclick="SelectionAsync">Selection</button>
 
-                        @* P.3 §7.2: retain the current selection as a transient command target. A diagnostic, not part of the
+                        @* P.3 Â§7.2: retain the current selection as a transient command target. A diagnostic, not part of the
                            editing path: a stale target can only be observed by capturing one and then replacing the document. *@
                         <button type="button" class="toolbar-text" data-role="playground-target-capture" data-command="captureTarget"
                                 title="Capture the current selection as a transient command target" aria-label="Capture command target"
@@ -667,7 +683,7 @@
                         <button type="button" class="toolbar-text" data-role="playground-command" data-command="diagnostics"
                                 title="List the bounded diagnostic records" aria-label="Show diagnostics"
                                 disabled="@(_playground is null)" @onclick="DiagnosticsAsync">Diagnostics</button>
-                        @* WE-M1.4-P.4.3 §3: the seven-stage interaction panel and its window control. Like the probe,
+                        @* WE-M1.4-P.4.3 Â§3: the seven-stage interaction panel and its window control. Like the probe,
                            selection and diagnostics controls the page only clicks a button: the browser layer reads the
                            session's own bounded collector and publishes counts, durations and labels, so no document
                            content, snapshot, mapping or engine handle crosses the interop boundary in either direction. *@
@@ -747,8 +763,14 @@
 
     // P.3 WP5: the toolbar group. Named here for the same reason as the controls above - one owner for the id - and
     // never passed anywhere: the browser layer binds the group's mousedown event itself, which is what lets a control
-    // press capture a command target before the browser moves focus (directive §7.2).
+    // press capture a command target before the browser moves focus (directive Â§7.2).
     private const string ToolbarId = "we-playground-toolbar";
+
+    // WE-M1.5-C WP2: the two history controls. Named here for the same reason as the toolbar group above - one owner
+    // for the id - and never passed anywhere: the browser layer binds them by id, which is what lets the session's own
+    // availability read decide their enabled state without a command, a count or a selection crossing the boundary.
+    private const string UndoButtonId = "we-playground-undo";
+    private const string RedoButtonId = "we-playground-redo";
 
     // P.3 WP5: the colour, highlight and hyperlink entry controls. Read by the browser layer, like the open, probe and
     // selection controls: a colour and an href are document content, so a @bind would put a server round trip in front
@@ -760,7 +782,7 @@
     // P.3 WP4: the six toggle controls, in the order the toolbar shows them. The vocabulary is the browser layer's own
     // P.3 mark list; a kind outside it is refused by the formatting layer rather than reaching the engine. The three
     // payload marks (text colour, highlight, hyperlink) get their own controls below because they need a value the
-    // person chooses, and a payload-less command for those kinds is a removal only (directive §6.2).
+    // person chooses, and a payload-less command for those kinds is a removal only (directive Â§6.2).
     private static readonly string[] MarkControls =
     [
         "bold", "italic", "underline", "strike", "superscript", "subscript",
@@ -804,7 +826,7 @@
     private string? RefusalText => HostEnvironment.IsDevelopment() ? _refusal : DevelopmentRefusal;
     private int _engineRootCount;
     private List<string> _sampleNames = new();
-    // P.3 §6.3: the colour options the toolbar offers, read back from the browser layer's own palette. The page does not
+    // P.3 Â§6.3: the colour options the toolbar offers, read back from the browser layer's own palette. The page does not
     // restate them in C#, so a colour the renderer is not verified to display can never appear as an option here.
     private List<string> _colorPalette = new();
     private List<string> _highlightPalette = new();
@@ -820,7 +842,7 @@
 
     // WE-M1.4-P.4.1 (WP3): one row per exposed toolbar control, taken from the browser layer's own bounded toolbar
     // report. This is the only formatting state the page shows, and it is never inferred from how the projection looks
-    // (directive §7.3).
+    // (directive Â§7.3).
     private List<(string Control, string State)> _toolbarStates = new();
 
     // R1 F06 follow-up: Blazor does not serialise event handlers, so two quick clicks run their command chains
@@ -855,7 +877,7 @@
         // R1 F04: the browser layer owns the file chooser's change event, so the page only tells it which element to
         // bind. Binding is what makes the selected file visible to the open-file control.
         await BindFileAsync();
-        // P.3 §6.3: the toolbar's colour options are the browser layer's palette, so the page reads them once at attach
+        // P.3 Â§6.3: the toolbar's colour options are the browser layer's palette, so the page reads them once at attach
         // time rather than restating them in C#. StateHasChanged below is what makes them visible.
         await PaletteAsync();
         // OnAfterRenderAsync completion does not schedule another render.
@@ -923,12 +945,12 @@
     private async Task ProbeAsync() => await RunAsync("probe", null);
     private async Task SelectionAsync() => await RunAsync("selection", null);
     private async Task DiagnosticsAsync() => await RunAsync("diagnostics", null);
-    // WE-M1.4-P.4.3 §3: the stage panel is a read-only diagnostic on the same gated path, so it cannot race a document
+    // WE-M1.4-P.4.3 Â§3: the stage panel is a read-only diagnostic on the same gated path, so it cannot race a document
     // replacement and it refreshes the same status strip as every other control.
     private async Task PerformanceAsync() => await RunAsync("performance", null);
     private async Task PerformanceClearAsync() => await RunAsync("performance-clear", null);
 
-    // P.3 §7.1: the editing and formatting controls run through the same gated command path as the diagnostic controls
+    // P.3 Â§7.1: the editing and formatting controls run through the same gated command path as the diagnostic controls
     // above, so a formatting command cannot race a document replacement and every one of them refreshes the same status
     // strip. The argument carries the canonical mark type or the payload the control is authoring.
     private async Task EditOnAsync() => await RunAsync("editOn", null);
@@ -950,11 +972,17 @@
     private async Task ToolbarAsync() => await RunAsync("toolbar", null);
     private async Task ClipboardAsync() => await RunAsync("clipboard", null);
 
-    // P.3 §7.2: retain the current selection as a transient command target. A diagnostic, not part of the editing path:
+    // WE-M1.5-C WP2: the two history controls run through the same gated command path as every other toolbar control, so
+    // an Undo cannot race a document replacement and it refreshes the same status strip. The command names only which
+    // button was pressed: no target, no direction and no document content crosses the interop boundary.
+    private async Task UndoAsync() => await RunAsync("undo", null);
+    private async Task RedoAsync() => await RunAsync("redo", null);
+
+    // P.3 Â§7.2: retain the current selection as a transient command target. A diagnostic, not part of the editing path:
     // a stale target can only be observed by capturing one and then replacing the document.
     private async Task CaptureTargetAsync() => await RunAsync("captureTarget", null);
 
-    // P.3 §6.3: the colour options come from the browser layer's own palette, so the toolbar can only offer values the
+    // P.3 Â§6.3: the colour options come from the browser layer's own palette, so the toolbar can only offer values the
     // renderer is verified to display. The page reads them out of the envelope the palette command produces.
     private async Task PaletteAsync()
     {
@@ -1034,7 +1062,7 @@
         return "toolbar-label";
     }
 
-    // The four states the accepted toolbar report answers with (InteractionContract §25). `not-applied` is spelled with
+    // The four states the accepted toolbar report answers with (InteractionContract Â§25). `not-applied` is spelled with
     // a space for a person reading the strip and kept verbatim in `data-state` for anything reading it programmatically.
     private static readonly Dictionary<string, string> StateWords = new()
     {
@@ -1074,7 +1102,7 @@
     private async Task ToggleDevToolsAsync()
     {
         // A page-side control with no command behind it: the toggle cannot reach the canonical document, which is what
-        // directive §8 scenario 12 checks from the other side.
+        // directive Â§8 scenario 12 checks from the other side.
         _devToolsOpen = !_devToolsOpen;
     }
 

@@ -29,7 +29,7 @@ import type { EngineModule } from './engine';
 import type { PlaygroundCode } from './codes';
 import type { CaretOwnership, CanonicalSelection } from './selection';
 import { sameEndpoints } from './selection';
-import type { TransactionOutcome, TransactionRequest } from './session';
+import type { TransactionOutcome, TransactionRequest, HistoryOutcome } from './session';
 import { InteractionTimer } from './performance';
 import type { PositionContext } from '../../src/selection/types';
 import type { TransactionCommand } from '../../src/transactions/types';
@@ -60,6 +60,8 @@ export interface EditingCounters {
     ownershipRefusals: number;
     compositionRefusals: number;
     historyRefusals: number;
+    /** WE-M1.5-C WP1: history restorations this host dispatched through the session's own undo/redo operations. */
+    historyIntents: number;
     mutationsRecovered: number;
     idsAuthored: number;
     // WE-M1.4-P.4.2b §8: the bounded composition diagnostics. Every field is a scalar and none of them retains text,
@@ -119,6 +121,15 @@ export interface EditingContext {
     establishCaret(event: Event): CaretOwnership;
     currentSelection(): CanonicalSelection | null;
     transact(request: TransactionRequest): TransactionOutcome;
+    /**
+     * WE-M1.5-C WP1: run one history restoration in the given direction.
+     *
+     * The session's own `undo`/`redo` operations, with the whole authorization ladder in front of them. This host does not
+     * decide whether a restoration is allowed, whether the projection can carry it, or what the resulting state is - it
+     * asks, and reports the answer. Returning the outcome rather than a boolean is what lets the intent report name the
+     * reason a restoration did not restore (no entry, unavailable, refused, no change).
+     */
+    historyRestore(direction: 'undo' | 'redo'): HistoryOutcome;
     recoverProjection(): boolean;
     suspendEditing(reason: string): void;
     authorNewId(): string | null;
@@ -266,6 +277,7 @@ export class EditingHost {
         ownershipRefusals: 0,
         compositionRefusals: 0,
         historyRefusals: 0,
+        historyIntents: 0,
         mutationsRecovered: 0,
         idsAuthored: 0,
         compositionStarts: 0,
@@ -403,10 +415,18 @@ export class EditingHost {
         }
 
         if (intent.owner === INTENT_OWNER.history) {
-            this.refuseHistory(intent.reason);
-            if (event.cancelable) {
-                event.preventDefault();
+            // WE-M1.5-C WP1: undo and redo are editor-owned intents now, so the supported answer routes to the session's
+            // own history rather than being refused. A recognized intent with no accepted representation - the Alt
+            // combination the table refuses above - is still owned, still cancelled inside the editing context, and still
+            // diagnosed, never silently allowed (contract §1).
+            if (intent.support !== INTENT_SUPPORT.supported) {
+                this.refuseHistory(intent.reason);
+                if (event.cancelable) {
+                    event.preventDefault();
+                }
+                return;
             }
+            this.runHistoryIntent(intent.gesture, event);
             return;
         }
 
@@ -471,10 +491,34 @@ export class EditingHost {
         }
 
         if (intent.owner === INTENT_OWNER.history) {
-            this.refuseHistory(intent.reason);
+            // WE-M1.5-C WP1: `keydown` is the primary authority for a history gesture, so a `historyUndo`/`historyRedo`
+            // `beforeinput` is always secondary for an intent this handler may already have dispatched. F-P3-06 applies
+            // unchanged: an event this editor does not own is left completely untouched.
+            if (this.context.nodeOwnership(event.target) === 'foreign') {
+                this.counters.ownershipRefusals += 1;
+                return;
+            }
+            // The browser's own document history is never allowed to mutate the projection, so the event is cancelled
+            // whichever way this branch answers (contract §3.8, AD-P07, as amended by WE-M1.5-C).
             if (event.cancelable) {
                 event.preventDefault();
             }
+            if (this.isDuplicate(intent.gesture)) {
+                // The keydown for this very gesture already dispatched it at this generation pair, so this event is the
+                // follow-on it expects and nothing else. This is the "without executing the same intent twice" case.
+                this.counters.duplicatesSuppressed += 1;
+                this.publish(intent.gesture, 'reentrant',
+                    'a secondary event carrying a history intent already dispatched at this generation');
+                return;
+            }
+            // No slot record for this gesture at this generation, so no editor-owned intent stands behind it. It is
+            // cancelled and counted as a native-history refusal rather than dispatched: dispatching here would give the
+            // same intent two authoritative paths, and `historyUnsupported` keeps its P.3 meaning for exactly that case
+            // (contract §10).
+            this.counters.historyRefusals += 1;
+            this.counters.refused += 1;
+            this.publish('history', 'historyUnsupported',
+                'a native history event arrived with no editor-owned intent behind it at this generation');
             return;
         }
         if (intent.owner === INTENT_OWNER.clipboard) {
@@ -1316,13 +1360,13 @@ export class EditingHost {
         );
     }
 
-    private recordSlot(gesture: string, transaction: TransactionOutcome): void {
+    private recordSlot(gesture: string, outcome: TransactionOutcome | HistoryOutcome): void {
         this.epoch += 1;
         this.slot = {
             gesture,
             epoch: this.epoch,
-            snapshotGeneration: transaction.snapshotGeneration,
-            projectionGeneration: transaction.projectionGeneration,
+            snapshotGeneration: outcome.snapshotGeneration,
+            projectionGeneration: outcome.projectionGeneration,
         };
     }
 
@@ -1540,6 +1584,48 @@ export class EditingHost {
         this.counters.refused += 1;
         this.context.record('historyUnsupported', `native undo/redo is WE-M1.5 scope: ${reason}`);
         this.publish('history', 'historyUnsupported', `native undo/redo is WE-M1.5 scope: ${reason}`);
+    }
+
+    /**
+     * WE-M1.5-C WP1: run one editor-owned undo or redo dispatched from the keyboard.
+     *
+     * The gesture is the identity the shared intent slot compares, which is what lets the `beforeinput` and `input` events
+     * a browser fires after this keydown recognise themselves as duplicates of an intent already dispatched rather than
+     * becoming a second execution of it (directive §9.4). The event is cancelled before the restoration runs, so the
+     * browser's own document history never mutates the projection behind the session's back.
+     *
+     * No caret is resolved here, and that is deliberate: a restoration does not act at the caret, and requiring a resolved
+     * caret would refuse an undo whose stored selection this restoration is precisely there to put back. The one gate is
+     * F-P3-06 ownership - a history key this editor does not own belongs to another control or another editor instance,
+     * and this layer leaves it completely untouched so the shortcut still works outside the editor (WP1, and e2e case 12).
+     */
+    private runHistoryIntent(gesture: string, event: KeyboardEvent): void {
+        if (this.context.nodeOwnership(event.target) === 'foreign') {
+            this.counters.ownershipRefusals += 1;
+            return;
+        }
+        if (event.cancelable) {
+            event.preventDefault();
+        }
+        const direction = gesture === 'redo' ? 'redo' : 'undo';
+        const outcome = this.context.historyRestore(direction);
+        this.recordSlot(gesture, outcome);
+        this.counters.historyIntents += 1;
+        this.counters.dispatched += 1;
+        if (!outcome.ok) {
+            this.counters.refused += 1;
+        }
+        this.last = {
+            gesture,
+            command: '',
+            owner: INTENT_OWNER.history,
+            support: INTENT_SUPPORT.supported,
+            cancelled: true,
+            dispatched: true,
+            transaction: null,
+            code: outcome.code,
+            detail: outcome.detail,
+        };
     }
 
     /**

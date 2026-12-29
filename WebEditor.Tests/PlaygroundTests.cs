@@ -39,9 +39,10 @@ public class PlaygroundTests
     // buttons carry their own data-role values, which is how the page keeps document editing visibly apart from the
     // diagnostic controls (directive §7.1). `palette` and `formatStyle` are deliberately absent: the first is issued by
     // the panel itself at attach time and the second is exercised through the browser suite, so neither is a button the
-    // person can click.
+    // person can click. WE-M1.5-C WP2 adds undo and redo, which are the two commands the new history controls issue.
     private static readonly string[] ToolbarCommandNames =
-        ["editOn", "editOff", "editing", "format", "clearFormat", "color", "link", "toolbar", "clipboard", "captureTarget"];
+        ["editOn", "editOff", "editing", "format", "clearFormat", "color", "link", "toolbar", "clipboard", "captureTarget",
+         "undo", "redo"];
 
     // The six payload-free formatting controls the toolbar loops over. The three payload marks get their own controls
     // because the person has to choose a colour or an href, which the browser layer then reads from the page.
@@ -240,6 +241,15 @@ public class PlaygroundTests
         Assert.Equal(3, rendered.FindAll("button[data-role='playground-toolbar-state']," +
             "button[data-role='playground-editing-state'],button[data-role='playground-clipboard-state']").Count);
         Assert.Single(rendered.FindAll("button[data-role='playground-target-capture']"));
+        // WE-M1.5-C WP2: the two history controls carry their own data-role, so the population above stays pinned to the
+        // formatting, colour, link and state controls it was before. Two of them, both with a command - P.3's always-disabled
+        // "Future" pair is gone, and a later milestone cannot fold these back into the formatting group.
+        Assert.Equal(2, rendered.FindAll("button[data-role='playground-history']").Count);
+        Assert.Empty(rendered.FindAll("button[data-role='playground-history'][data-command='']"));
+        Assert.True(rendered.Find("button[id='we-playground-undo'][data-command='undo']") is not null,
+            "The page names the Undo control so the browser layer can bind it without a command crossing the boundary.");
+        Assert.True(rendered.Find("button[id='we-playground-redo'][data-command='redo']") is not null,
+            "The page names the Redo control for the same reason.");
         // WE-M1.4-P.4.3 §3: the seven-stage panel control carries its own data-role, like the other state readers, so the
         // command-control population above stays pinned to FixedCommandNames and cannot absorb a diagnostic control.
         Assert.Single(rendered.FindAll("button[data-role='playground-performance-state'][data-command='performance']"));

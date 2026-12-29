@@ -4,18 +4,18 @@
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
 and puts the hybrid path on a deferred track of its own; reconciled at 1.3 by the WE-M1.5-A-R1 final targeted closure;
 reconciled at 1.4 by the delivered WE-M1.5-B browser session integration; reconciled at 1.5 by the WE-M1.5-B-R1 integration
-closure; reconciled at 1.6 by the WE-M1.5-B-R1 final consistency closure.** §§0–8 are the CP0 plan unchanged. §9 records the
+closure; reconciled at 1.6 by the WE-M1.5-B-R1 final consistency closure; reconciled at 1.7 by the delivered WE-M1.5-C keyboard and toolbar integration, which also closes the final point of the R1 recovery lifecycle at WP0.** §§0–8 are the CP0 plan unchanged. §9 records the
 sequence as WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands; §11
 records the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1; **§12 records
 WE-M1.5-B executing the browser integration scope §10 reassigned to it; §13 records WE-M1.5-B-R1, which adds no checkpoint either
 and closes four findings inside B's own review cycle; §14 records the final consistency closure, which adds no checkpoint a
-third time and closes three residual F04 items inside R1's.**
-**Date:** 2026-12-28
+third time and closes three residual F04 items inside R1's; §15 records the delivered WE-M1.5-C keyboard and toolbar integration, which adds no checkpoint a fourth time and closes the recovery lifecycle's final point inside this delivery.**
+**Date:** 2026-12-29
 **Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
 §11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
 integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6;
-1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03)
+1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03; 1.7 appends §15, the WE-M1.5-C keyboard and toolbar integration, and adds AC-C-01…AC-C-06)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -533,3 +533,65 @@ This section reconciles the plan with the delivered closure. **WE-M1.5-A** and *
 closure** remain **formally accepted**; **WE-M1.5-B** remains **delivered with its closure delivered**; and **WE-M1.5-B-R1 with
 its final consistency closure is submitted for architectural review and does not self-declare acceptance.** **WE-M1.5-C** may
 not be started until that review accepts it. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+---
+
+## §15. WE-M1.5-C — the keyboard and toolbar integration
+
+**Delivered 2026-12-29 against the WE-M1.5-B-R1 final consistency closure head `a043dc8d7d8014180fb09cea5cb2207e50b1d892`,
+and submitted for architectural review with acceptance not claimed.** §10 predicted this checkpoint: the history engine was
+accepted, the session owned it, and nothing a person could reach it with existed. This checkpoint adds **no new architectural
+mechanism** — it makes the accepted mechanism reachable, and it first closes the one lifecycle point §14 left open.
+
+### 15.1 Criteria this checkpoint claims
+
+| Criterion | What it requires | Where it is met |
+|---|---|---|
+| **AC-C-01** | The recovery lifecycle's final point is closed: a recovery attempt that fails changes nothing, and one that succeeds synchronizes editing authorization, actual DOM editability, coordinate authority and history activation, preserving the accepted document and both branches. | `session.setEditingLocked` lifts the suspension only after a successful reconstruction; `SuspensionOrigin` decides whether the automatic path may lift it; `retireDisplayedEditing` on a refused attempt; the C03 group's three new cases. |
+| **AC-C-02** | Undo and redo are editor-owned intents on the supported keys, routed through the session's own `undo`/`redo`, with the browser's document history never mutating the projection, one dispatch per gesture, and unrelated keys outside the owning editor untouched. | `intents.ts` keydown and `beforeinput` rows; `editing.ts runHistoryIntent` and the `historyRestore` seam; the bounded generation-qualified intent slot. |
+| **AC-C-03** | The Playground carries Undo and Redo together near the beginning of the existing toolbar, with icons, accessible names and tooltips naming the shortcuts, driving the same two operations the shortcuts do, and no separate history panel. | `Components/PlaygroundPanel.razor`; `host.undo()`/`host.redo()`; `UndoAsync`/`RedoAsync` through the existing command path. |
+| **AC-C-04** | Control state comes from the session's own history-and-authorization read and is re-published on every occasion the directive lists, with no second stack in the host and no no-entry, no-change or refused operation reported as a restoration. | `session.historyAvailability()`, `setHistoryObserver`, `notifyHistory` at every occasion; `host.bindHistoryControls` and `applyHistoryAvailability`; `historyOutcome` builds `HistoryReport`. |
+| **AC-C-05** | The affordance is verified in real Chromium across the sixteen named workflows, with the inherited evidence re-executed unmodified. | `e2e/playground/history.spec.ts` (16); `browser/tests/m15-c-history-intents.test.ts` (11); the extended C03 group (3); **127 files / 3 167 cases**, **249** Chromium cases, **130** .NET cases. |
+| **AC-C-06** | The exclusions hold: no engine change, no inverse or hybrid history, no persistent history, no DJSON schema change, no IME change, no unrelated toolbar redesign, no incremental projection, and TD-72, TD-73 and TD-74 unchanged. | No file under `WebEditor/EditorEngine/src/`; the engine bundle byte-identical at **424 678 bytes**; the debt register not edited. |
+
+### 15.2 What changed
+
+| Area | Change |
+|---|---|
+| Suspension lifecycle | `SuspensionOrigin = 'projection' — 'host'` replaces the `projectionSuspension` boolean; `suspendEditing(reason, origin = 'host')` records the origin once and never rewrites it under an existing suspension. |
+| Recovery attempt | `setEditingLocked(true)` sets `editing = true` only, and lifts the suspension after `renderer.render()` succeeds; a refusal while suspended retires the displayed editing attribute and returns `false`. |
+| Automatic recovery | `recoverProjection()` lifts only a `'projection'`-origin suspension, and retires the displayed surface on both of its failure paths. |
+| Intent table | The keydown history row and the `historyUndo`/`historyRedo` rows move from `refused` to `supported`, keeping their `history` owner; `shiftKey` decides the direction and Alt stays refused. |
+| Editing host | `runHistoryIntent` with the ownership gate first, cancellation before restoration, the `historyRestore` seam into `session.undo`/`redo`, and the new `historyIntents` counter beside `duplicatesSuppressed` and `historyRefusals`. |
+| Session availability | `historyAvailability()` splitting `historyAvailable` from `authorized` with group counts and a `reason`; `setHistoryObserver`/`notifyHistory` at every occasion the directive lists. |
+| Playground host | `bindHistoryControls`, `applyHistoryAvailability` writing only `disabled`, `undo`/`redo` and the bounded `HistoryReport`. |
+| Blazor page | The `History` group with the two controls replacing the "Future" placeholders, and `.we-playground-history[disabled]` styling. |
+
+### 15.3 Decisions this checkpoint made, and one it refused to make
+
+* **A recovery attempt is not a recovery.** The suspension is state about the projection, so it is lifted by evidence
+  that a projection exists, not by a request for one.
+* **Origin rather than a flag**, because the question a suspension has to answer is not "how did we get here" but "who may
+  leave", and the automatic path must not overrule a host that suspended editing deliberately.
+* **The intent rows changed support rather than ownership**, which is what keeps the editing and navigation handlers from
+  ever claiming a history gesture and keeps an orphan native history event refused.
+* **`disabled` is written by the browser layer and never bound in the Razor**, because a component re-render would restore
+  an attribute the session had taken away.
+* **`historyAvailable` and `authorized` stay separate** in the availability read, so "nothing to undo" cannot be confused
+  with "not permitted right now".
+* **It refused to keep a second undo/redo stack** in the toolbar or the Playground host, refused to report a refused
+  restoration as a restoration, and refused to intercept a history key this editor does not own.
+
+### 15.4 What this checkpoint did **not** do
+
+No history engine redesign and no file under `WebEditor/EditorEngine/src/`; no inverse or hybrid transaction history; no
+persistent history; no DJSON schema change; no IME implementation change; no unrelated toolbar redesign; no incremental
+projection optimization; no long-paragraph navigation correction; no deferred performance or retention work, which remains
+**WE-M1.5-D**; and no new architectural checkpoint.
+
+### 15.5 Governance of this section
+
+This section reconciles the plan with the delivered checkpoint. **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted
+closure** remain **formally accepted**; **WE-M1.5-B** remains **delivered with its closure delivered**; and **WE-M1.5-B-R1
+with its final consistency closure and this delivery's WP0 recovery closure is submitted for architectural review**.
+**WE-M1.5-C is submitted for architectural review and does not self-declare acceptance**, and **WE-M1.5-D** remains
+unauthorized. **TD-72, TD-73 and TD-74 remain open and unchanged.**

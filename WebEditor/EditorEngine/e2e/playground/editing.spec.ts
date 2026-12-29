@@ -1901,8 +1901,15 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
     // explicit while preserving the safety guarantees the refusal carried. They are preserved below as positive
     // assertions rather than dropped: an event this layer cannot serve is still cancelled and its projection recovered
     // rather than trusted, nothing composed reaches the document except through one canonical transaction, and the
-    // projection is never read back as an authority. Native history is untouched by this milestone and stays refused.
-    test('a composition this layer cannot serve is refused, and native history stays refused', async ({ page }) => {
+    // projection is never read back as an authority.
+    //
+    // WE-M1.5-C supersedes the last sentence of that comment - "native history is untouched by this milestone and stays
+    // refused" - for the editor's own gesture only, and the half that survives is kept as a positive assertion below
+    // rather than dropped: a native history event with no editor-owned intent behind it at this generation is still
+    // cancelled and still counted as a history refusal, and a history key aimed outside this projection is still not
+    // intercepted at all. What WE-M1.5-C actually does with a Ctrl+Z inside the editor is the subject of
+    // `history.spec.ts`.
+    test('a composition this layer cannot serve is refused, and a native history event stays refused', async ({ page }) => {
         await openDocument(page, singleParagraph('abc'));
         await enableEditing(page);
         const before = JSON.stringify(await exportedDocument(page));
@@ -1954,17 +1961,29 @@ test.describe('WE-M1.4-P.3 interactive editing, formatting and clipboard in the 
             compositionRefusals: 1, ownershipRefusals: 1, dispatched: 0, compositionStarts: 0, compositionCommits: 0,
         });
 
-        // Native undo through the beforeinput path, and through the keyboard shortcut.
+        // Native undo through the beforeinput path. WE-M1.5-C made the history `inputType` supported for the editor's own
+        // gesture, so this assertion is no longer about a refused inputType: it is about a native history event arriving
+        // with no editor-owned intent behind it at this generation. That is still refused, and still cancelled, so the
+        // browser's document history cannot mutate the projection.
         expect(await page.evaluate(() => {
             const target = document.querySelector('#we-playground-stage div.we-flow')!;
             return target.dispatchEvent(new InputEvent('beforeinput', {
                 inputType: 'historyUndo', bubbles: true, cancelable: true,
             }));
         })).toBe(false);
+
+        // A Ctrl+Z aimed at whatever the page happens to have focused, which is not this projection. WE-M1.5-C WP1 is
+        // explicit that unrelated keyboard events outside the owning editor are not intercepted, so the shortcut still
+        // works in the rest of the page: the event is not cancelled, no history operation runs, and the only thing this
+        // layer records is that the event was not its own.
         await page.keyboard.press('Control+z');
 
         editing = envelopeOf(await clickCommand(page, 'editing'), 'editing');
-        expect(editing.historyRefusals).toBeGreaterThanOrEqual(2);
+        expect(editing, JSON.stringify(editing)).toMatchObject({
+            historyRefusals: 1,
+            historyIntents: 0,
+        });
+        expect(editing.ownershipRefusals).toBeGreaterThanOrEqual(2);
         // Nothing composed and nothing undone reached the document, and the projection was recovered rather than read.
         expect(JSON.stringify(await exportedDocument(page))).toBe(before);
         expect(await page.locator(FLOW_ROOT).first().textContent()).toBe('abc');

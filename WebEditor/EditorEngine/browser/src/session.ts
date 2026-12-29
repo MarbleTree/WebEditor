@@ -446,8 +446,41 @@ export interface HistorySummary {
      * the history's own availability, decided before the session's editing authorization is consulted, and it is the
      * answer `undo` and `redo` give with `status: 'unavailable'`.
      */
-    available: boolean;
-}
+        available: boolean;
+    }
+
+    /**
+     * WE-M1.5-C WP3: whether this session would attempt an undo or a redo right now.
+     *
+     * Derived from the two authorities the session already holds - the history's own availability and branch shape, and the
+     * editing authorization ladder `restore` runs - rather than from a second undo/redo stack this layer keeps. Both halves
+     * are the same conditions in the same order, so a control reading this cannot disagree with what `undo` and `redo` would
+     * answer. The branch counts are published so a host can tell "there is no entry" from "this session would not restore
+     * one at all" instead of guessing which of the two a disabled control stands for.
+     */
+    export interface HistoryAvailability {
+        disposed: boolean;
+        /** The history's own availability: no recording fault, an activation in force, and the session alive. */
+        historyAvailable: boolean;
+        /** The session's authorization: a document in force, editing enabled, not suspended, no composition in flight. */
+        authorized: boolean;
+        undoGroups: number;
+        redoGroups: number;
+        undo: boolean;
+        redo: boolean;
+        /** The first rung of `restore`'s ladder that would decline, or the empty string when a restoration would run. */
+        reason: string;
+    }
+
+/**
+ * WE-M1.5-C WP0: which half of the session established an editing suspension.
+ *
+ * `'projection'` names a fault this layer entered on its own, which an automatic projection recovery may leave. `'host'`
+ * names a suspension someone outside this layer asked for, which no recovery inside this layer is allowed to undo. The
+ * type is exported for the editing host's own `suspendEditing` seam; it is a type-only import there, so no runtime cycle
+ * is introduced between the session and the editing host.
+ */
+export type SuspensionOrigin = 'projection' | 'host';
 
 export class EditorSession {
     private readonly engine: EngineModule;
@@ -536,6 +569,13 @@ export class EditorSession {
      * projection is off-page and every coordinate in it is refused as outside the projected root.
      */
     private painter: ((root: HTMLElement | null) => void) | null = null;
+
+    /**
+     * WE-M1.5-C WP3: the host's Undo/Redo availability observer. The session is the only thing that owns the history,
+     * so it is the only thing allowed to say whether a restoration is available; the host is told rather than asked to
+     * work it out, which is what keeps a Playground toolbar from becoming a second stack.
+     */
+    private historyObserver: ((availability: HistoryAvailability) => void) | null = null;
 
     private snapshot: Snapshot | null = null;
     private snapshotGeneration = 0;
@@ -652,12 +692,16 @@ export class EditorSession {
     private publishedRoot: HTMLElement | null = null;
 
     /**
-     * Whether the editing suspension this session currently reports was established by a projection failure.
+     * WE-M1.5-C WP0: which half of the session established the editing suspension currently in force, or `''` when none
+     * is.
      *
-     * A host that asked for editing off, and a composition in progress, also suspend editing; neither is a projection
-     * fault, and a successful recovery must not silently turn either of them back on.
+     * A suspension a projection fault established is liftable by a successful projection recovery; one a host asked for
+     * is not, because undoing it would be this layer making an editing decision that belongs to someone else. The origin
+     * is recorded once, by whoever establishes the suspension, and a later `suspendEditing` call arriving behind an
+     * existing one never rewrites it - so a projection fault arriving behind a host suspension cannot smuggle that
+     * suspension into being liftable.
      */
-    private projectionSuspension = false;
+    private suspensionOrigin: SuspensionOrigin | '' = '';
 
     /**
      * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
@@ -738,8 +782,12 @@ export class EditorSession {
             establishCaret: (event) => this.selection.establishCaret(event),
             currentSelection: () => this.selection.currentSelection(),
             transact: (request) => this.transact(request),
+            // WE-M1.5-C WP1: the keyboard's undo/redo intents run through the same two operations the toolbar and the
+            // session API use, with the whole authorization ladder in front of them. One route per direction, so a
+            // shortcut cannot become a second, weaker history than the one `undo`/`redo` publish.
+            historyRestore: (direction) => direction === 'redo' ? this.redo() : this.undo(),
             recoverProjection: () => this.recoverProjection(),
-            suspendEditing: (reason) => this.suspendEditing(reason),
+            suspendEditing: (reason) => this.suspendEditing(reason, 'projection'),
             authorNewId: () => this.authorNewId(),
             record: (code, detail) => this.diagnostics.record('editing', code, detail,
                 this.snapshotGeneration, this.renderer.projectionId()),
@@ -838,6 +886,9 @@ export class EditorSession {
             return this.openLocked(input);
         } finally {
             this.sessionUpdating = false;
+            // WE-M1.5-C WP3: a document replacement - and a refused one - is an occasion the directive lists, because
+            // establishing a new document empties both branches and a refusal leaves them exactly where they were.
+            this.notifyHistory();
         }
     }
 
@@ -1143,6 +1194,20 @@ export class EditorSession {
     }
 
     /**
+     * WE-M1.5-C WP3: register the host's Undo/Redo availability observer.
+     *
+     * Registered once, by the host that owns the controls, the way the projection painter is registered. The observer is
+     * called with the session's own availability after every occasion the directive lists - a transaction, a restoration,
+     * a document replacement, a truncation or recording fault, an authorization change, a projection failure or recovery,
+     * a composition lifecycle change, and disposal - so the control state follows the session rather than the other way
+     * round. Unlike the painter it is not part of an update's commit sequence: it reports a finished state, so replacing
+     * it mid-update cannot strand a half-committed one.
+     */
+    setHistoryObserver(observer: (availability: HistoryAvailability) => void): void {
+        this.historyObserver = observer;
+    }
+
+    /**
      * P.2c WP2: attach the `selectionchange` and `keydown` listeners to the projection's owner document.
      *
      * The document rather than the root: `selectionchange` is only delivered on the document, and a root-level key
@@ -1260,6 +1325,9 @@ export class EditorSession {
             return this.setEditingLocked(enabled);
         } finally {
             this.sessionUpdating = false;
+            // WE-M1.5-C WP3: an authorization change is an occasion the directive lists in both directions, and a failed
+            // switch is included because the host's own answer is what the control has to follow.
+            this.notifyHistory();
         }
     }
 
@@ -1268,16 +1336,25 @@ export class EditorSession {
         if (this.disposed) {
             return false;
         }
-        this.editing = enabled;
-        this.editingSuspended = false;
-        this.projectionSuspension = false;
-        // WE-M1.4-P.4.2b WP5: switching editing off terminates an active composition. The directive names "editing mode
-        // disabled" among the occasions needing deterministic termination, and the reason is concrete: without the
-        // contenteditable attribute the browser stops writing composing text into the projection, so a composition that
-        // stayed active would be retaining state for an input surface that has just been taken away.
         if (!enabled) {
+            // Turning the host off is not a recovery, so it is the one direction that may retire the suspension record
+            // outright: the read-only posture the host asked for subsumes it, and there is no fault left for a later
+            // automatic recovery to be careful about.
+            this.editing = false;
+            this.editingSuspended = false;
+            this.suspensionOrigin = '';
+            // WE-M1.4-P.4.2b WP5: switching editing off terminates an active composition. The directive names "editing mode
+            // disabled" among the occasions needing deterministic termination, and the reason is concrete: without the
+            // contenteditable attribute the browser stops writing composing text into the projection, so a composition that
+            // stayed active would be retaining state for an input surface that has just been taken away.
             this.editingHost.withdrawComposition('editing mode disabled');
             this.compositionRecord = null;
+        } else {
+            // WE-M1.5-C WP0: enabling the host is a recovery *attempt*, and an attempt that fails must leave the session
+            // exactly where it was. The suspension is therefore not cleared here - it is lifted below, once the replacement
+            // projection has actually been built - so a refused reconstruction cannot report an editable session sitting
+            // behind a surface this layer has already stopped presenting.
+            this.editing = true;
         }
         // F-P3-02 scopes unsupported-navigation cancellation to the editing context, so the navigation handler has to
         // learn about the same switch the editing host does.
@@ -1289,8 +1366,25 @@ export class EditorSession {
         if (outcome === null || !outcome.ok) {
             // The request is remembered for the next commit; the projection in force is left exactly as it was rather
             // than half-enabled.
-            this.applyEditingHost(this.projectedRoot());
+            // WE-M1.5-C WP0: when the session is suspended, the projection in force is one this layer has already stopped
+            // presenting, so the recovery that was just refused must not put the editing attribute back on it. The displayed
+            // surface is withdrawn from editing instead, which is the same verdict every other failed presentation gives.
+            if (this.editingSuspended) {
+                this.retireDisplayedEditing();
+            } else {
+                this.applyEditingHost(this.projectedRoot());
+            }
             return false;
+        }
+        // WE-M1.5-C WP0: the reconstruction has now succeeded, so this is the point at which a recovery may lift the
+        // suspension. It happens before the attribute is written because `applyEditingHost` has to write it while the root
+        // is still off-page - the projection observer watches the published root including its own attributes, so a write
+        // after `bridge.attach` would be recorded as an unexpected native change and would invalidate the very generation
+        // this session is about to dispatch against. `setEditing(true)` is the host's own authorization act, so unlike the
+        // automatic `recoverProjection` path it lifts a suspension of either origin.
+        if (enabled && this.editingSuspended) {
+            this.editingSuspended = false;
+            this.suspensionOrigin = '';
         }
         this.applyEditingHost(outcome.root);
         this.bridge.attach(this.snapshot, outcome);
@@ -1298,7 +1392,11 @@ export class EditorSession {
             // WE-M1.5-B-R1 C02/C03: the projection is in force but the host could not put it on the page, so this session
             // has no editing surface it can vouch for. The request is reported as not granted, and the state entered is
             // the one directive §3.3 names rather than a half-enabled host behind a projection nobody is showing.
-            this.suspendEditing('the projection painter failed');
+            // WE-M1.5-C WP0: the lift above has already cleared the suspension, so `suspendEditing` is not inert here and
+            // re-enters the safe state; the freshly painted surface is then retired directly as well, because `suspendEditing`
+            // builds its own replacement and may not be able to present that either.
+            this.suspendEditing('the projection painter failed', 'projection');
+            this.retireDisplayedEditing();
             return false;
         }
         this.selection.requalifyForProjection();
@@ -1332,12 +1430,12 @@ export class EditorSession {
      * rolled back to get there. The state clears on the next successful projection commit, which is what `open`,
      * `render`, `recoverProjection` and `setEditing` all do.
      */
-    suspendEditing(reason: string): void {
+    suspendEditing(reason: string, origin: SuspensionOrigin = 'host'): void {
         if (this.editingSuspended) {
             return;
         }
         this.editingSuspended = true;
-        this.projectionSuspension = true;
+        this.suspensionOrigin = origin;
         // WE-M1.4-P.4.2b WP5: the safe non-editable state admits no in-flight composition. A composition whose commit
         // would have to run against a projection this session no longer has is terminated here rather than left to fail
         // at its terminal event.
@@ -1365,6 +1463,9 @@ export class EditorSession {
             this.paintProjection(this.projectedRoot(), 'the suspended projection');
         }
         this.retireDisplayedEditing();
+        // WE-M1.5-C WP3: projection failure is an occasion the directive lists. The history is untouched by it, but a
+        // suspended session refuses a restoration, so both controls have to stop offering one.
+        this.notifyHistory();
     }
 
     /**
@@ -1480,6 +1581,9 @@ export class EditorSession {
             snapshotGeneration: this.snapshotGeneration,
             projectionGeneration: this.renderer.projectionId(),
         };
+        // WE-M1.5-C WP3: an in-flight composition refuses a restoration until it commits, so the controls follow the
+        // lifecycle rather than the document.
+        this.notifyHistory();
         return true;
     }
 
@@ -1491,6 +1595,8 @@ export class EditorSession {
      */
     endComposition(): void {
         this.compositionRecord = null;
+        // WE-M1.5-C WP3: the other half of the composition lifecycle occasion. Idempotent, and so is this push.
+        this.notifyHistory();
     }
 
     /** Whether this session started a composition it has not yet ended. */
@@ -1573,11 +1679,15 @@ export class EditorSession {
            // session performed - it is the session saying it no longer performs interactions. Without this gate, `dispose()`
            // clears the window and every later attempt repopulates it, so a session that has been taken off the page keeps
            // measurement data alive for as long as anything still holds a reference to it.
-           if (!this.disposed) {
-               this.performance.record(outcome.timing, request.gesture, outcome.status);
+               if (!this.disposed) {
+                   this.performance.record(outcome.timing, request.gesture, outcome.status);
+               }
+               // WE-M1.5-C WP3: every transaction outcome moves the history - an applied one opens or extends a group, a
+               // truncation or a recording fault retires it - so this is the occasion the directive names for a control
+               // refresh. A refusal that reached nothing moves no group, and the availability it pushes is unchanged.
+               this.notifyHistory();
+               return outcome;
            }
-           return outcome;
-       }
 
     /**
      * The dispatch body, separated from the sample recording so every return path is recorded exactly once.
@@ -1943,7 +2053,7 @@ export class EditorSession {
             // Directive §3.3: the accepted canonical result and the displayed state are explicitly distinguished. The
             // canonical result stands, the projection failure is published as a typed failure, and editing enters the
             // safe non-editable state rather than continuing against a projection this session no longer has.
-            this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code);
+            this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code, 'projection');
             this.diagnostics.record('transaction', 'projectionFailed',
                 'applied ' + gesture + ' but the result could not be projected',
                 this.snapshotGeneration, originProjection);
@@ -1983,7 +2093,7 @@ export class EditorSession {
             // activation that names it stand, the selection this transaction would have published is retired, editing
             // enters the safe non-editable state, and the history still follows the document.
             this.selection.clearSelection();
-            this.suspendEditing('the projection painter failed');
+            this.suspendEditing('the projection painter failed', 'projection');
             const history = this.recordHistory(result, pre, mapped.positions, gesture, commands[0].kind);
             this.diagnostics.record('transaction', 'projectionFailed',
                 'applied ' + gesture + ' but the result could not be presented',
@@ -2195,6 +2305,55 @@ export class EditorSession {
     }
 
     /**
+     * WE-M1.5-C WP3: whether this session would attempt an undo or a redo right now.
+     *
+     * The two halves are read separately because they answer different questions, and a control has to be able to tell
+     * them apart: `historyAvailable` is the branch's own trustworthiness (H-56…H-59 and the R1 WP4 fault), and `authorized`
+     * is the same ladder `restore` walks before it consults the engine (R1 WP2). A group count of zero with both halves
+     * true is "nothing to undo"; either half false is "undo is not available to this session right now", and the session
+     * would report the corresponding refusal rather than a restoration.
+     */
+    historyAvailability(): HistoryAvailability {
+        const retention = this.history.retention();
+        const historyAvailable = !this.disposed && this.historyFault === '' && this.historyActivation !== null;
+        const authorized = !this.disposed && this.snapshot !== null && this.editing && !this.editingSuspended
+            && this.compositionRecord === null;
+        const reason = this.disposed
+            ? 'the session has been disposed'
+            : this.historyFault !== ''
+                ? 'this session could not extend its history'
+                : this.historyActivation === null
+                    ? 'this session has no activation for a state to restore'
+                    : this.snapshot === null
+                        ? 'this session has no document in force'
+                        : !this.editing
+                            ? 'editing is disabled for this session'
+                            : this.editingSuspended
+                                ? 'editing is suspended until the projection is recovered'
+                                : this.compositionRecord !== null
+                                    ? 'a composition is in flight'
+                                    : '';
+        return {
+            disposed: this.disposed,
+            historyAvailable,
+            authorized,
+            undoGroups: retention.undoGroups,
+            redoGroups: retention.redoGroups,
+            undo: historyAvailable && authorized && retention.undoGroups > 0,
+            redo: historyAvailable && authorized && retention.redoGroups > 0,
+            reason,
+        };
+    }
+
+    /** WE-M1.5-C WP3: hand the current availability to the host that owns the Undo/Redo controls. */
+    private notifyHistory(): void {
+        if (this.historyObserver === null) {
+            return;
+        }
+        this.historyObserver(this.historyAvailability());
+    }
+
+    /**
      * WE-M1.5-B WP4/WP5: one history restoration, in either direction.
      *
      * The engine decides whether a restoration is available and performs the snapshot adoption; this method decides what
@@ -2257,6 +2416,9 @@ export class EditorSession {
             return this.restoreLocked(direction);
         } finally {
             this.sessionUpdating = false;
+            // WE-M1.5-C WP3: a restoration moves one group between the branches, so the opposite control may have just
+            // become available. A refusal moves nothing and pushes the same availability back.
+            this.notifyHistory();
         }
     }
 
@@ -2327,7 +2489,7 @@ export class EditorSession {
             // into a projection this session no longer has. Reporting `selectionStatus: 'unavailable'` while the
             // controller still published the previous selection would be a report the session could not honour.
             this.selection.clearSelection();
-            this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code);
+            this.suspendEditing(outcome === null ? 'the renderer produced no outcome' : outcome.faults[0].code, 'projection');
             this.diagnostics.record('history', 'projectionFailed',
                 direction + ' restored a state this session could not project',
                 this.snapshotGeneration, this.renderer.projectionId());
@@ -2374,7 +2536,7 @@ export class EditorSession {
             this.editingHost.withdrawComposition('document state restored');
             this.compositionRecord = null;
             this.selection.clearSelection();
-            this.suspendEditing('the projection painter failed');
+            this.suspendEditing('the projection painter failed', 'projection');
             this.diagnostics.record('history', 'projectionFailed',
                 direction + ' restored a state this session could not present',
                 this.snapshotGeneration, this.renderer.projectionId());
@@ -3083,6 +3245,7 @@ export class EditorSession {
         // status readout cannot keep reporting an editing surface that has been taken off the page.
         this.editing = false;
         this.editingSuspended = false;
+        this.suspensionOrigin = '';
         // P.2c WP2: the listeners and the retained selection go away with the session, so a disposed session cannot
         // keep a document alive through a selection closure any more than it can through a snapshot reference.
         this.selection.dispose();
@@ -3121,6 +3284,10 @@ export class EditorSession {
         this.performance.clear();
         this.snapshot = null;
         this.diagnostics.record('session-dispose', null, 'session disposed', this.snapshotGeneration, this.renderer.projectionId());
+        // WE-M1.5-C WP3: the last occasion the directive lists. The history is released, so the availability pushed here
+        // is the one that says so: a control still on the page stops offering a restoration rather than keeping the state
+        // it had when the session was taken off it.
+        this.notifyHistory();
         return true;
     }
 
@@ -3155,6 +3322,15 @@ export class EditorSession {
         }
         const outcome = this.renderer.render(this.snapshot);
         if (outcome === null || !outcome.ok) {
+            // WE-M1.5-C WP0: a recovery this layer could not complete must not leave the session reporting an editing
+            // surface it has stopped presenting. When a projection fault established the suspension, the surface still on
+            // the page is one this layer made editable and can no longer vouch for, so it is withdrawn from editing. A
+            // refused refresh while the session is *not* suspended leaves the previous projection intact and in force,
+            // exactly as it was, so nothing is retired in that case.
+            if (this.editingSuspended) {
+                this.retireDisplayedEditing();
+            }
+            this.notifyHistory();
             return false;
         }
         this.applyEditingHost(outcome.root);
@@ -3164,6 +3340,7 @@ export class EditorSession {
             // happen, so the caller re-establishes the projection rather than continuing over coordinates the host never
             // put on the page. The displayed surface stops accepting input for the same reason it does elsewhere.
             this.retireDisplayedEditing();
+            this.notifyHistory();
             return false;
         }
         // R1-03: the retained selection is revalidated here rather than inside `render`, and after the recovered root is
@@ -3180,10 +3357,14 @@ export class EditorSession {
         // rewinds the history - so the suspension the failure established is lifted here rather than leaving the session
         // permanently inert. A suspension the host asked for, or one an active composition established, is not a projection
         // suspension and is left alone.
-        if (this.projectionSuspension) {
+        if (this.editingSuspended && this.suspensionOrigin === 'projection') {
             this.editingSuspended = false;
-            this.projectionSuspension = false;
+            this.suspensionOrigin = '';
         }
+        // WE-M1.5-C WP3: projection recovery is the other half of the occasion above. A recovery this session could not
+        // complete is reported at its own return points above; this one re-synchronizes the authorization, so the controls
+        // are told what the session is now actually able to do.
+        this.notifyHistory();
         return true;
     }
 

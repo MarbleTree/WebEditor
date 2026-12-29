@@ -17,7 +17,11 @@
 // re-entry into a broken seam), V-CS-04 (replacement clears a fault), V-CS-05 (refused replacement preserves it),
 // V-CS-06 (nested replacement), V-CS-07 (nested disposal), V-CS-08 (painter throws during an edit), V-CS-09
 // (painter throws during a restoration), V-CS-10 (guard released after a fault), V-CS-11 (displayed surface not
-// editable while suspended), V-CS-12 (recovery without an obsolete history state).
+// editable while suspended), V-CS-12 (recovery without an obsolete history state), V-CS-13 (a recovery attempt that
+// fails leaves the session suspended and the displayed DOM non-editable, WE-M1.5-C WP0), V-CS-14 (a recovery that
+// succeeds after repeated failures synchronizes authorization, editability, coordinate authority and history
+// activation, and undo/redo still run, WE-M1.5-C WP0), V-CS-15 (a suspension the host established is not lifted by
+// this layer's own projection recovery, WE-M1.5-C WP0).
 
 import { afterEach, describe, test, expect } from 'vitest';
 import { loadDocument, createSnapshot, registerRoot, disposeRoot, resolvePosition, moveCursor,
@@ -740,5 +744,239 @@ describe('projection failure safety (C03)', () => {
         expect(session.undo().ok).toBe(true);
         expect(session.exportCanonical().text).toContain('first');
         expect(pageText(container)).toContain('first');
+    });
+
+    // WE-M1.5-C WP0: the recovery half of the closure. The directive asks for an attempt at recovery while the
+    // projection allowance is *still* insufficient - the exact condition the first C03 case above establishes - and for
+    // the session to be found suspended with the displayed DOM non-editable afterwards. Before the closure the
+    // editing-host switch cleared the suspension before it reconstructed anything, so a refused reconstruction both
+    // reported an editable session and wrote `contenteditable` back onto the stale root it was showing.
+    test('a recovery this session cannot project leaves it suspended and the displayed DOM non-editable', () => {
+        // The allowance is pinned to the node count the *unmarked* document projects to, and it is frozen for the
+        // session's lifetime (`limits.ts` resolves it once and the renderer rebuilds its budget from that one record),
+        // so the presentation boundary stays insufficient across every later attempt. That is what makes this the
+        // "allowance is still insufficient" case rather than a transient fault.
+        const probe = stagedSession();
+        const refresh = probe.session.render();
+        if (refresh === null || !refresh.ok) {
+            throw new Error('the probe session must be able to re-project its document');
+        }
+        const domNodes = refresh.domNodes;
+
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const session = new EditorSession(ENGINE, { maxProjectedNodes: domNodes }, null);
+        staged.push({ session, container });
+
+        session.initialize();
+        session.setProjectionPainter((root) => {
+            if (root !== null) {
+                container.replaceChildren(root);
+            }
+        });
+        expect(session.setEditing(true)).toBe(true);
+        const opened = session.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        container.replaceChildren(opened.render!.root!);
+        expect(session.attachSelection(document)).toBe(true);
+
+        const run = container.querySelector('span');
+        if (run === null || run.firstChild === null) {
+            throw new Error('the projection must contain a text run');
+        }
+        document.getSelection()!.setBaseAndExtent(run.firstChild, 1, run.firstChild, 4);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        const marked = session.toggleMark('bold');
+        expect(marked.ok).toBe(true);
+        expect(marked.transaction!.code).toBe('projectionFailed');
+        expect(session.isEditingSuspended()).toBe(true);
+
+        const activation = session.historySummary().activation;
+        const canonical = session.exportCanonical().text;
+        const retention = session.historySummary().retention;
+        const displayed = displayedRoot(container);
+        expect(displayed.hasAttribute('contenteditable')).toBe(false);
+
+        // Repeated failed recovery. Each attempt is an authorized editing-host request, and each one is refused at the
+        // presentation boundary; neither may lift the suspension, and neither may put the editing attribute back on the
+        // root the page is still showing.
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            expect(session.setEditing(true)).toBe(false);
+            expect(session.isEditingSuspended()).toBe(true);
+            expect(session.isEditing()).toBe(false);
+            expect(container.querySelectorAll('[contenteditable]').length).toBe(0);
+            expect(container.firstElementChild).toBe(displayed);
+            expect(displayed.isConnected).toBe(true);
+            expect(displayed.hasAttribute('contenteditable')).toBe(false);
+            // The accepted canonical document and the history branches are exactly as the fault left them: a refused
+            // recovery re-runs nothing and rewinds nothing.
+            expect(session.exportCanonical().text).toBe(canonical);
+            expect(session.historySummary().activation).toBe(activation);
+            expect(session.historySummary().retention).toEqual(retention);
+            expect(session.historySummary().fault).toBe('');
+            expect(groupKinds(session)).toEqual(['formatting']);
+            // The selection and the coordinate authority went with the projection this layer stopped presenting, and a
+            // refused recovery does not bring them back.
+            expect(session.currentSelection()).toBe(null);
+            expect(session.navigationGeometry().preferredEntry).toBe(false);
+        }
+
+        // A transaction dispatched in this state is still refused by the session's own suspension rung, so the page
+        // cannot be led on by an edit this layer will not project.
+        const refused = session.transact({
+            commands: insertAt(identityOf(session), BLOCK0, 0, 'x'),
+            gesture: 'type',
+            selection: session.currentSelection(),
+            origin: 'intent',
+        });
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('projectionFailed');
+        expect(container.querySelectorAll('[contenteditable]').length).toBe(0);
+    });
+
+    // WE-M1.5-C WP0: the other half of the directive's ask - repeated failed recovery, then a successful one, then
+    // undo/redo on top of the recovered session. The fault is at the painter rather than the allowance because the
+    // allowance is frozen per session, so a painter this layer can be shown repairing is the only recovery boundary
+    // this suite can open and close inside one session.
+    test('recovery after repeated failed attempts re-synchronizes the session and the history still restores', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const session = new EditorSession(ENGINE, null, null);
+        staged.push({ session, container });
+
+        const paint = (root: HTMLElement | null) => {
+            if (root !== null) {
+                container.replaceChildren(root);
+            }
+        };
+        session.initialize();
+        session.setProjectionPainter(paint);
+        expect(session.setEditing(true)).toBe(true);
+        const opened = session.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        container.replaceChildren(opened.render!.root!);
+        expect(session.attachSelection(document)).toBe(true);
+        const run = container.querySelector('span');
+        document.getSelection()!.setBaseAndExtent(run!.firstChild!, 0, run!.firstChild!, 0);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        session.setProjectionPainter(() => {
+            throw new Error('injected presentation failure at the presentation boundary');
+        });
+        expect(type(session, 'a').code).toBe('projectionFailed');
+        expect(session.isEditingSuspended()).toBe(true);
+        expect(container.querySelectorAll('[contenteditable]').length).toBe(0);
+
+        const activation = session.historySummary().activation;
+        const canonical = session.exportCanonical().text;
+        expect(activation).not.toBe(null);
+        expect(canonical).toContain('afirst');
+
+        // Repeated failed recovery at the presentation boundary. The reconstruction succeeds and is then refused by the
+        // host, so the session must re-enter the safe state rather than stay lifted behind a projection nobody is showing.
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+            expect(session.setEditing(true)).toBe(false);
+            expect(session.isEditingSuspended()).toBe(true);
+            expect(session.isEditing()).toBe(false);
+            expect(container.querySelectorAll('[contenteditable]').length).toBe(0);
+            expect(session.exportCanonical().text).toBe(canonical);
+            expect(session.historySummary().activation).toBe(activation);
+        }
+
+        // The way back is one authorized editing-host request against a presentation boundary that now works. Recovery
+        // re-projects the snapshot this session holds, so it restores neither an obsolete history state nor the edit the
+        // fault had already applied.
+        session.setProjectionPainter(paint);
+        expect(session.setEditing(true)).toBe(true);
+
+        // The four things the directive names are synchronized by that one request: the session's editing authorization,
+        // the actual editability of the displayed DOM, the coordinate authority, and the history activation, which still
+        // names the canonical state in force rather than one behind it.
+        expect(session.isEditingSuspended()).toBe(false);
+        expect(session.isEditing()).toBe(true);
+        expect(displayedRoot(container).getAttribute('contenteditable')).toBe('true');
+        expect(container.querySelectorAll('[contenteditable]').length).toBe(1);
+        expect(pageText(container)).toContain('afirst');
+        expect(session.exportCanonical().text).toBe(canonical);
+        expect(session.historySummary().activation).toBe(activation);
+        expect(session.historySummary().retention.entries).toBe(1);
+        expect(groupKinds(session)).toEqual(['typing']);
+
+        // Undo and redo both run on the recovered session, and each one leaves the displayed DOM and the canonical
+        // document agreeing again.
+        const undone = session.undo();
+        expect(undone.ok).toBe(true);
+        expect(undone.status).toBe('restored');
+        expect(session.exportCanonical().text).toContain('first');
+        expect(pageText(container)).toContain('first');
+        expect(displayedRoot(container).getAttribute('contenteditable')).toBe('true');
+
+        const redone = session.redo();
+        expect(redone.ok).toBe(true);
+        expect(redone.status).toBe('restored');
+        expect(session.exportCanonical().text).toBe(canonical);
+        expect(pageText(container)).toContain('afirst');
+        expect(session.isEditingSuspended()).toBe(false);
+        expect(displayedRoot(container).getAttribute('contenteditable')).toBe('true');
+    });
+
+    // WE-M1.5-C WP0: the other half of the closure. The suspension this layer reports has to say who established it, or
+    // a recovery this layer runs for its own purposes silently turns a host's decision back on. The route below is the
+    // one this layer owns: a stale capture is recovered by re-projecting the accepted snapshot, and that recovery is not
+    // an editing request from anyone.
+    test('a suspension the host established is not lifted by this layer\'s own projection recovery', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const session = new EditorSession(ENGINE, null, null);
+        staged.push({ session, container });
+
+        session.initialize();
+        session.setProjectionPainter((root) => {
+            if (root !== null) {
+                container.replaceChildren(root);
+            }
+        });
+        expect(session.setEditing(true)).toBe(true);
+        const opened = session.open(VALID_TWO_PARAGRAPHS);
+        expect(opened.ok).toBe(true);
+        container.replaceChildren(opened.render!.root!);
+        expect(session.attachSelection(document)).toBe(true);
+        const run = container.querySelector('span');
+        document.getSelection()!.setBaseAndExtent(run!.firstChild!, 0, run!.firstChild!, 0);
+        document.dispatchEvent(new Event('selectionchange'));
+        expect(session.currentSelection()).not.toBe(null);
+
+        // The host withdraws editing for its own reason. Nothing in this layer's projection is at fault, and the
+        // suspension it enters is therefore not one a recovery inside this layer is allowed to end.
+        session.suspendEditing('the host withdrew editing for its own reason');
+        expect(session.isEditingSuspended()).toBe(true);
+        expect(session.isEditing()).toBe(false);
+        expect(container.querySelectorAll('[contenteditable]').length).toBe(0);
+
+        // A mutation this layer did not dispatch makes the projection in force stale, so the next capture is refused and
+        // recovered by re-projecting the accepted snapshot. The recovery succeeds - that is the point of the case.
+        const displayed = displayedRoot(container);
+        const span = displayed.querySelector('span');
+        if (span === null || span.firstChild === null) {
+            throw new Error('the suspended projection must still contain a text run');
+        }
+        span.firstChild.textContent = 'mutated outside this layer';
+        document.getSelection()!.setBaseAndExtent(span.firstChild, 0, span.firstChild, 0);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        // The projection was rebuilt and the canonical document is untouched, but the host's suspension is still in force
+        // and the surface the page is showing is still not an editing host.
+        expect(session.isEditingSuspended()).toBe(true);
+        expect(session.isEditing()).toBe(false);
+        expect(container.querySelectorAll('[contenteditable]').length).toBe(0);
+        expect(displayedRoot(container).hasAttribute('contenteditable')).toBe(false);
+        expect(session.exportCanonical().text).toContain('first');
+        expect(pageText(container)).toContain('first');
+
+        // The host can still end its own suspension, by asking for the editing host itself.
+        expect(session.setEditing(true)).toBe(true);
+        expect(session.isEditingSuspended()).toBe(false);
+        expect(displayedRoot(container).getAttribute('contenteditable')).toBe('true');
     });
 });

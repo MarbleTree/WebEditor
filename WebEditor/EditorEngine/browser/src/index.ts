@@ -16,7 +16,7 @@
 // that is not a runtime value is declared as such, which is what lets the browser artifact build.
 export { EditorSession, playgroundCodeText } from './session';
 export type { OpenOutcome, SessionSummary, SessionRenderFault, HistorySettings, TransactionHistoryRecord,
-    HistoryOutcome, HistorySummary } from './session';
+    HistoryOutcome, HistorySummary, HistoryAvailability } from './session';
 
 export { isEngineModule, engineCapabilityFault, PLAYGROUND_ROOT } from './engine';
 export type { EngineModule } from './engine';

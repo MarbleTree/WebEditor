@@ -3,7 +3,8 @@
 **Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint; reconciled at 1.2 against
 the WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against
 the delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure; reconciled
-at 1.6 against the WE-M1.5-B-R1 final consistency closure.** §§0–16
+at 1.6 against the WE-M1.5-B-R1 final consistency closure; reconciled at
+1.7 against the delivered WE-M1.5-C keyboard and toolbar integration.** §§0–16
 are the contract WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which
 rules WE-M1.5-A satisfies as written, which it satisfies in a different form, and which it deliberately does not reach. §18
 records what WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction adds to the contract itself. §19 records
@@ -11,14 +12,17 @@ what the final targeted closure (C01–C04) closed inside the same checkpoint, a
 browser session integration adds (H-66…H-71) — the contract's engine-side rules were already accepted; these are the
 session-side obligations that make them observable to a user. §21 records the four rules the integration closure adds
 (H-72…H-75), reconciles H-71 with the approved post-adoption projection-failure posture, and at §21.4 records the four rules
-(H-76…H-79) the final consistency closure adds inside the same checkpoint.**
-**Date:** 2026-12-28
-**Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+(H-76…H-79) the final consistency closure adds inside the same checkpoint. **§22 records the seven rules the keyboard and
+toolbar integration adds (H-80…H-86) — the gestures, the controls and the state a control may show — and closes the recovery
+lifecycle at its final point.**
+**Date:** 2026-12-29
+**Revision:** 1.7 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
 the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61; 1.3
 appends §19, the reconciliation against the WE-M1.5-A-R1 final targeted closure, and adds H-62, H-63, H-64 and H-65; 1.4
 appends §20, the reconciliation against the WE-M1.5-B browser session integration, and adds H-66 through H-71; 1.5 appends
 §21, the reconciliation against WE-M1.5-B-R1, and adds H-72 through H-75; 1.6 extends §21 with the final consistency closure's
-rules H-76 through H-79)
+rules H-76 through H-79; 1.7 appends §22, the reconciliation against the WE-M1.5-C keyboard and toolbar integration, and
+adds H-80 through H-86)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -655,3 +659,75 @@ history state, re-runs no edit and moves no activation.
 **Governance of this amendment.** These rules are the closure's, not the review's acceptance of them: **WE-M1.5-B-R1** and
 its closure remain submitted for architectural review. No file under `src/` was modified, the published engine bundle is
 byte-identical to what the WE-M1.5-B head published, and **TD-72, TD-73 and TD-74 remain open and unchanged**.
+
+---
+
+## 22. What the keyboard and toolbar integration adds
+
+**Revision 1.7, 2026-12-29, on the WE-M1.5-C delivery, staged on the WE-M1.5-B-R1 final consistency closure head
+`a043dc8d7d8014180fb09cea5cb2207e50b1d892`.** §§0–21 stand and are not weakened. WE-M1.5-C adds no history *engine* rule:
+the engine-side obligations of §§0–16 and the session-side obligations of §§17–21 are the ones it consumes. What it adds
+are the rules that make those obligations **reachable by a person** — the gestures, the controls, and the state a control
+is allowed to show. The recovery lifecycle WE-M1.5-B-R1 left open at its final point is closed here (WP0) and recorded as
+H-84; the remaining rules are new obligations of the affordance layer.
+
+**H-80 (normative): undo and redo are intents of the owning editing host, and the browser's own document history is never
+allowed to mutate the projection.** Inside the controlled editing host, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z — and Command+Z and
+Command+Shift+Z on macOS — are recognized as history gestures and routed to the session's own `undo` and `redo`, the same
+two operations every other caller uses. The gesture is cancelled inside the editing context, so no native document-history
+mutation reaches the projection; a recognized history gesture with no accepted representation (an Alt combination, for
+instance) is still owned, still cancelled and still diagnosed, never silently allowed. Outside the owning editor — another
+control, another editor instance, the page itself — the same keys are left completely untouched: not cancelled, not counted,
+not claimed. Editing authorization and the active-composition protections are evaluated before the history branch, so a
+restoration cannot be smuggled in during a composition or while the host is off.
+
+**H-81 (normative): one user gesture is one dispatch, however many events the browser produces for it.** A keydown and the
+`beforeinput`/`input` pair a browser delivers for the same gesture are recognized as one intent through the session's bounded
+generation-qualified slot, keyed on the gesture, the snapshot generation and the projection generation; the follow-on pair is
+suppressed and the suppression is **reported**, not silent. A restoration that ran twice for one keystroke would move the
+document past the group the user asked to leave, and the second answer would be indistinguishable from a history with more
+groups than the session has.
+
+**H-82 (normative): a control's state comes from the session's own history-and-authorization read, and from nothing else.**
+The host may ask whether this session would attempt a restoration right now — the branch's trustworthiness and the
+authorization ladder as one answer, with the group counts beside them — and writes its control from that. The host keeps **no
+second undo/redo stack**, reads no stack length of its own, and re-publishes the state on every occasion the directive lists:
+a successful transaction, an undo or redo, a new document established, a document replaced, a truncation, a history-recording
+fault, an editing-authorization change in either direction, a projection failure and a recovery, a composition lifecycle
+change, and disposal. A no-entry, no-change or refused operation is never reported as a successful restoration: the answer
+names its status and code, and the control follows the answer rather than the group count.
+
+**H-83 (normative): a session that would refuse a restoration does not offer one.** The four states are distinguished in the
+answer the control reads — a branch this session cannot trust is **unavailable** naming the fault (H-77); no document in force
+or no entry in the branch is **unavailable** naming no-entry; editing off, projection suspension and an in-flight composition
+each **refuse** naming which. The control is disabled in all of them, and the refusal behind the disabled state is observable:
+the shortcut aimed at the same editor is answered by the session and declines, with the document unmoved.
+
+**H-84 (normative): the suspension lifecycle is closed at its final point — a recovery attempt that fails changes nothing,
+and one that succeeds changes every surface at once.** Enabling the editing host is a recovery *attempt*: the projection
+suspension is not cleared before the replacement projection has actually been built, so an attempt that fails leaves the
+session suspended, the displayed DOM non-editable, and the restoration still refused for the state the session is really in.
+An attempt that succeeds synchronizes the four things that must agree — session editing authorization, the actual editability
+of the displayed DOM, the coordinate authority, and the history activation — and lifts only a suspension this layer's own
+projection failure established: a host or composition that deliberately suspended editing is not overruled. The accepted
+canonical document and both history branches are preserved across the whole sequence; no edit is re-run, no obsolete state
+is adopted, and no activation is moved. Undo and redo after a successful recovery are verified to work in both directions.
+
+**H-85 (normative): the Playground's Undo and Redo controls are ordinary toolbar controls, not a second history surface.**
+They sit together near the beginning of the existing editing toolbar, carry icons and accessible names, and their tooltips
+name the keyboard shortcuts they share; no separate history panel is introduced for ordinary editing. Both controls drive
+the same two session operations the shortcuts do, and a real press of one preserves editor focus and the historical selection
+restoration that follows it — the control that has focus must not become the target of the next shortcut.
+
+**H-86 (normative): history is per session, and the ownership gate decides which session a gesture belongs to.** Two sessions
+staged in one page keep independent branches: a restoration in one moves nothing in the other, and each control reports only
+its own session's answer. A history event aimed at a node this editor does not own is a foreign event — counted as an
+ownership refusal and left to its owner — which is the same gate H-80's "outside the owning editor" clause enforces, seen
+from the other side.
+
+**Governance of this amendment.** These rules are WE-M1.5-C's own claim, not an acceptance of it: **WE-M1.5-C is submitted
+for architectural review** and does not declare itself accepted, and it does not re-open **WE-M1.5-B** or **WE-M1.5-B-R1**,
+whose review produced the recovery posture H-84 closes. The history engine, its limits, its grouping policy and the DJSON
+schema are untouched; there is no inverse history, no hybrid history and no persistent history. **TD-72, TD-73 and TD-74
+remain open and unchanged**, default-production isolation is preserved (the Playground and its controls remain development-only
+surface), and full performance and retention verification remains **WE-M1.5-D**.

@@ -26,7 +26,7 @@ import type { EditingContext } from '../src/index';
 import type { EngineModule } from '../src/engine';
 import type { PlaygroundCode } from '../src/codes';
 import type { CaretOwnership, CanonicalSelection } from '../src/selection';
-import type { TransactionOutcome, TransactionRequest } from '../src/session';
+import type { TransactionOutcome, TransactionRequest, HistoryOutcome } from '../src/session';
 import type { TransactionCommand } from '../../src/transactions/types';
 import type { Snapshot } from '../../src/snapshot/snapshot';
 
@@ -228,6 +228,35 @@ class Rig implements EditingContext {
             selectionStatus: 'restored',
             projectionFailed: false,
         } as unknown as TransactionOutcome;
+    }
+
+    /** WE-M1.5-C WP1: the history seam. A composition this layer holds is the reason this rig needs the seam at all -
+     * the host must never reach it while a composition is active, so the call count is the evidence. */
+    readonly historyDirections: string[] = [];
+
+    historyRestore(direction: 'undo' | 'redo'): HistoryOutcome {
+        this.historyDirections.push(direction);
+        this.snapshotGen += 1;
+        this.projectionGen += 1;
+        this.selection = selectionAt(this.snapshotGen, this.projectionGen,
+            this.selection.anchor.offset, this.selection.focus.offset);
+        return {
+            ok: true,
+            direction,
+            status: 'restored',
+            code: null,
+            engineCode: '',
+            detail: 'restored by the rig',
+            findings: [],
+            canonicalAdvanced: true,
+            snapshotGeneration: this.snapshotGen,
+            projectionGeneration: this.projectionGen,
+            selectionStatus: 'restored',
+            projectionFailed: false,
+            group: null,
+            entries: 1,
+            truncated: false,
+        } as unknown as HistoryOutcome;
     }
 
     recoverProjection(): boolean {

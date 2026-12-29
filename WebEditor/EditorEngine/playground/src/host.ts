@@ -33,6 +33,7 @@ import {
     DEFAULT_ALLOWANCES, PresentationAllowances, capText, escapeByteFor, serializedBytes, utf8Length,
     RENDERER_STYLESHEET, STYLESHEET_MARKER,
     PlaygroundCode, codeText, BridgeAffinity,
+    HistoryOutcome, HistoryAvailability,
     FormatOutcome, ToolbarSummary,
     COLOR_PALETTE, HIGHLIGHT_PALETTE,
 } from '../../browser/src/index';
@@ -108,6 +109,18 @@ export const HIGHLIGHT_INPUT_ID = 'we-playground-highlight';
 export const LINK_INPUT_ID = 'we-playground-link';
 
 /**
+ * WE-M1.5-C WP2: the page's Undo and Redo controls.
+ *
+ * Named here for the same reason as the toolbar group and the colour controls - one owner for the id, and the browser
+ * layer binds what it needs to them itself. What this layer owns over the two buttons is their enabled state and nothing
+ * else: the session pushes the availability, and the host writes the one attribute the browser reads. The page's markup
+ * deliberately carries no `disabled` binding for them, because a Blazor re-render after a command would otherwise put back
+ * the attribute the session has since taken away.
+ */
+export const UNDO_BUTTON_ID = 'we-playground-undo';
+export const REDO_BUTTON_ID = 'we-playground-redo';
+
+/**
  * P.2b: the longest child-index path a probe report may carry.
  *
  * A projected tree can be as deep as the node allowance, so the path is bounded on its own rather than being left to
@@ -148,6 +161,7 @@ export const FORMAT_WRAPPER_BYTES = wrapperBytes('format', 'format');
 export const TOOLBAR_WRAPPER_BYTES = wrapperBytes('toolbar', 'toolbar');
 export const EDITING_WRAPPER_BYTES = wrapperBytes('editing', 'editing');
 export const CLIPBOARD_WRAPPER_BYTES = wrapperBytes('clipboard', 'clipboard');
+export const HISTORY_WRAPPER_BYTES = wrapperBytes('history', 'history');
 
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
@@ -479,6 +493,8 @@ export interface EditingReport {
     ownershipRefusals: number;
     compositionRefusals: number;
     historyRefusals: number;
+    /** WE-M1.5-C WP1: history restorations this host dispatched through the session's own undo/redo operations. */
+    historyIntents: number;
     mutationsRecovered: number;
     idsAuthored: number;
     /**
@@ -590,6 +606,45 @@ export interface ClipboardReport {
     responseBytes: number;
 }
 
+/**
+ * WE-M1.5-C WP2/WP3: the result of one Undo or Redo control press.
+ *
+ * The report carries the session's own verdict rather than a boolean, because the directive is explicit that a no-entry,
+ * a no-change or a refusal must not be presented as a restoration: `status` and `code` name which of those it was, and
+ * `canonicalAdvanced` says whether the document actually moved. The availability fields are the session's read taken
+ * after the operation, which is what lets the page see what is left to restore without keeping a stack of its own.
+ */
+export interface HistoryReport {
+    ok: boolean;
+    /** `undo` / `redo`. */
+    direction: string;
+    /** The engine's verdict: `restored` / `no-entry` / `no-change` / `refused` / `unavailable`. */
+    status: string;
+    code: string | null;
+    detail: string;
+    detailTruncated: boolean;
+    engineCode: string;
+    /** True only when the session adopted a different canonical snapshot. */
+    canonicalAdvanced: boolean;
+    /** `restored` / `cleared` / `preserved` / `unavailable`. */
+    selectionStatus: string;
+    /** True when the state was adopted but this layer could not present it. */
+    projectionFailed: boolean;
+    /** The kind of editing group the operation adopted, as the engine's frozen summary. */
+    groupKind: string;
+    entries: number;
+    /** Whether retention retired groups as part of this operation. */
+    truncated: boolean;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    /** The session's availability read after the operation. */
+    undoGroups: number;
+    redoGroups: number;
+    undoAvailable: boolean;
+    redoAvailable: boolean;
+    responseBytes: number;
+}
+
 /** P.2c WP6: the closed shape of a parsed selection request. */
 type SelectionRequest =
     | { ok: false; code: PlaygroundCode; reason: string }
@@ -605,6 +660,10 @@ export class PlaygroundHost {
     // P.3 WP5: the page's toolbar group. The listener is a stable reference so detach can name the same function it
     // added, and the element is released with the host (F05).
     private toolbarControl: HTMLElement | null = null;
+    // WE-M1.5-C WP2/WP3: the page's two history controls. The host holds the elements so detach can release them (F05)
+    // and so the availability observer can name them; it holds no undo or redo state of its own.
+    private undoControl: HTMLButtonElement | null = null;
+    private redoControl: HTMLButtonElement | null = null;
     private readonly onToolbarPress = (): void => {
         // `mousedown` reaches this handler before the browser moves focus to the control, which is the only point at
         // which the selection the developer had can still be captured: a colour selector or a hyperlink field takes
@@ -682,6 +741,10 @@ export class PlaygroundHost {
         // P.3 WP5: the toolbar's command-target capture, bound to the page's toolbar group by id the way the probe and
         // selection controls are read by id, and released by detach (F05).
         this.bindToolbar();
+        // WE-M1.5-C WP2/WP3: the two history controls are bound the same way the toolbar group is - by id, on the page,
+        // released with the host. The observer is registered before the editing default is applied below, so the first
+        // availability push the session makes for `setEditing(true)` reaches controls that already exist.
+        this.bindHistoryControls();
         // WE-M1.4-P.4.1-R1 (WP2): the Playground opens in the editing state. This is the same authorization call the
         // developer tools' "Edit on" control makes - `session.setEditing` is the only route to the controlled editing
         // host, and it still decides for itself whether the projection carries the attribute - so the default is asked
@@ -1977,6 +2040,43 @@ export class PlaygroundHost {
     }
 
     /**
+     * WE-M1.5-C WP3: bind the page's Undo and Redo controls to the session's own availability.
+     *
+     * A page with no history controls is an ordinary state, the same way a container with no editing affordance is, so
+     * this returns false rather than refusing the attach. The observer is the only route by which these controls learn
+     * what they can do: the session pushes at every occasion its state moves, and this layer never inspects a history,
+     * counts a stack or infers an availability from a command having run.
+     */
+    bindHistoryControls(): boolean {
+        if (this.undoControl !== null || this.redoControl !== null) {
+            return true;
+        }
+        const undo = document.getElementById(UNDO_BUTTON_ID);
+        const redo = document.getElementById(REDO_BUTTON_ID);
+        this.undoControl = undo as HTMLButtonElement | null;
+        this.redoControl = redo as HTMLButtonElement | null;
+        if (this.undoControl === null && this.redoControl === null) {
+            return false;
+        }
+        this.session.setHistoryObserver((availability) => this.applyHistoryAvailability(availability));
+        this.applyHistoryAvailability(this.session.historyAvailability());
+        return true;
+    }
+
+    /** WE-M1.5-C WP3: write the session's availability onto the two controls. */
+    private applyHistoryAvailability(availability: HistoryAvailability): void {
+        // `disabled` is the only thing this layer writes on these controls, and it is written only from the session's
+        // read. A control the session would refuse behind is disabled rather than left to report a refusal after a press,
+        // which is what makes the button's state the same answer the keyboard shortcut would give.
+        if (this.undoControl !== null) {
+            this.undoControl.disabled = !availability.undo;
+        }
+        if (this.redoControl !== null) {
+            this.redoControl.disabled = !availability.redo;
+        }
+    }
+
+    /**
      * P.3 WP5: the colour the page's colour or highlight control currently holds.
      *
      * Read here rather than passed in, for the same reason the open, probe and selection controls are read here: a colour
@@ -2054,6 +2154,52 @@ export class PlaygroundHost {
     /** Whether the projection in force is currently a controlled editing host. */
     editingEnabled(): boolean {
         return this.session.isEditing();
+    }
+
+    /**
+     * WE-M1.5-C WP2: undo, through exactly the operation the Ctrl+Z shortcut reaches.
+     *
+     * The button and the keyboard are two affordances for one session operation, and neither is allowed a path of its
+     * own: both call `session.undo`, which walks its authorization ladder and asks the accepted history for the
+     * restoration. The focus and selection behaviour the directive asks of a toolbar press is the same one every other
+     * toolbar control already gets from the group's `mousedown` capture in `bindToolbar`.
+     */
+    undo(): HistoryReport {
+        return this.historyOutcome('undo', this.session.undo());
+    }
+
+    /** WE-M1.5-C WP2: redo, through exactly the operation the Ctrl+Y / Ctrl+Shift+Z shortcut reaches. */
+    redo(): HistoryReport {
+        return this.historyOutcome('redo', this.session.redo());
+    }
+
+    /** WE-M1.5-C WP3: project one history outcome into the bounded record the page reads. */
+    private historyOutcome(direction: 'undo' | 'redo', outcome: HistoryOutcome): HistoryReport {
+        const availability = this.session.historyAvailability();
+        const report: HistoryReport = {
+            ok: outcome.ok,
+            direction,
+            status: outcome.status,
+            code: outcome.code === null ? null : codeText(outcome.code),
+            detail: outcome.detail,
+            detailTruncated: false,
+            engineCode: outcome.engineCode,
+            canonicalAdvanced: outcome.canonicalAdvanced,
+            selectionStatus: outcome.selectionStatus,
+            projectionFailed: outcome.projectionFailed,
+            groupKind: outcome.group === null ? '' : outcome.group.kind,
+            entries: outcome.entries,
+            truncated: outcome.truncated,
+            snapshotGeneration: outcome.snapshotGeneration,
+            projectionGeneration: outcome.projectionGeneration,
+            undoGroups: availability.undoGroups,
+            redoGroups: availability.redoGroups,
+            undoAvailable: availability.undo,
+            redoAvailable: availability.redo,
+            responseBytes: 0,
+        };
+        fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), HISTORY_WRAPPER_BYTES);
+        return report;
     }
 
     /**
@@ -2177,6 +2323,7 @@ export class PlaygroundHost {
             ownershipRefusals: counters.ownershipRefusals,
             compositionRefusals: counters.compositionRefusals,
             historyRefusals: counters.historyRefusals,
+            historyIntents: counters.historyIntents,
             mutationsRecovered: counters.mutationsRecovered,
             idsAuthored: counters.idsAuthored,
             compositionActive: this.session.compositionActive(),
@@ -2287,11 +2434,17 @@ export class PlaygroundHost {
         while (this.container.firstChild !== null) {
             this.container.removeChild(this.container.firstChild);
         }
-        this.container = null;
-        this.engine.disposeRoot(PLAYGROUND_ROOT);
-        return this.session.dispose();
-    }
-}
+                 this.container = null;
+                 this.engine.disposeRoot(PLAYGROUND_ROOT);
+                 const disposed = this.session.dispose();
+                 // WE-M1.5-C WP3: disposal is the last occasion the session pushes availability, so the two history controls are
+                 // released after it rather than before: a page whose host has gone away shows both controls disabled rather than
+                 // holding whatever state they had when the session was taken off it.
+                 this.undoControl = null;
+                 this.redoControl = null;
+                 return disposed;
+             }
+        }
 
 /**
  * CP0 C03: the fixed cost the published response envelope adds on top of the record the fitters measure.

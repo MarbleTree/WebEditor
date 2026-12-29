@@ -208,12 +208,23 @@ export function keyIntentOf(event: KeyboardEvent): KeyIntent {
         return answer(INTENT_OWNER.none, '', INTENT_SUPPORT.supported, '');
     }
 
-    // Native undo/redo. Owned by `history` so neither the editing nor the navigation handler can claim it, and refused
-    // by name: undo/redo is WE-M1.5 scope and a native history operation must not bypass canonical transaction
-    // authority (contract §3.8, AD-P07).
-    if (modifier && (key === 'z' || key === 'Z' || key === 'y' || key === 'Y')) {
-        return answer(INTENT_OWNER.history, key === 'z' || key === 'Z' ? 'undo' : 'redo', INTENT_SUPPORT.refused,
-            'native browser history has no canonical transaction representation in this milestone');
+    // WE-M1.5-C WP1: undo and redo are now editor-owned intents. The row keeps its `history` owner - which is what kept
+    // the editing and navigation handlers from ever claiming a history gesture, and what still keeps a native history event
+    // out of their hands - but it is no longer refused: the editing handler routes it to the session's own `undo`/`redo`
+    // operations and cancels the event, so the browser's document history can never bypass canonical transaction authority
+    // (contract §3.8, AD-P07, as amended by WE-M1.5-C). The platform modifier is what opens the family, so Ctrl works on
+    // Windows and Linux and Command works on macOS with no platform branch here.
+    //
+    // Shift *does* change which gesture this key carries, which is the one place the table reads it: Ctrl+Z is undo and
+    // Ctrl+Shift+Z is redo, while Ctrl+Y is redo with or without Shift. An Alt combination stays composition-adjacent and
+    // outside the family, matching the navigation family's answer for the same modifier.
+    if ((key === 'z' || key === 'Z' || key === 'y' || key === 'Y') && modifier) {
+        const direction = key === 'y' || key === 'Y' || event.shiftKey ? 'redo' : 'undo';
+        if (event.altKey) {
+            return answer(INTENT_OWNER.history, direction, INTENT_SUPPORT.refused,
+                'an Alt combination is composition-adjacent and carries no history intent');
+        }
+        return answer(INTENT_OWNER.history, direction, INTENT_SUPPORT.supported, '');
     }
 
     // Navigation. Every key in this family is owned by the navigation handler, so it is cancelled inside the editing
@@ -477,19 +488,24 @@ const BEFORE_INPUT_TABLE: readonly {
         support: INTENT_SUPPORT.refused,
         reason: 'the caret-collapse convention this inputType depends on is not an accepted command concept',
     },
+    // WE-M1.5-C WP1: the same amendment as the keydown row above. `historyUndo`/`historyRedo` keep their `history` owner
+    // and are now supported, because the editing handler answers them with the session's own restoration rather than
+    // refusing them. They remain *secondary* for the gesture: `keydown` is the primary authority, and a history event with
+    // no editor-owned intent behind it at this generation is cancelled and counted as a native-history refusal rather than
+    // dispatched, which is what keeps the browser's document history from ever mutating the projection.
     {
         inputType: 'historyUndo',
         owner: INTENT_OWNER.history,
         gesture: 'undo',
-        support: INTENT_SUPPORT.refused,
-        reason: 'native browser history has no canonical transaction representation in this milestone',
+        support: INTENT_SUPPORT.supported,
+        reason: '',
     },
     {
         inputType: 'historyRedo',
         owner: INTENT_OWNER.history,
         gesture: 'redo',
-        support: INTENT_SUPPORT.refused,
-        reason: 'native browser history has no canonical transaction representation in this milestone',
+        support: INTENT_SUPPORT.supported,
+        reason: '',
     },
 ];
 
