@@ -538,6 +538,8 @@ describe('undo and redo are editor-owned intents dispatched through the session 
 // The two branches therefore disagreed about who they were allowed to act on, and a shortcut aimed at another control or
 // another editor instance could be cancelled and reported by an editor that does not own it. These cases pin the single
 // gate above both rungs, and they keep the owned behaviour - cancel and diagnose - exactly as WP1 established it.
+//
+// Verification items: V-CR1-07…V-CR1-10.
 // ---------------------------------------------------------------------------
 
 describe('history shortcut event ownership (WE-M1.5-C-R1 F-C02)', () => {
