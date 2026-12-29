@@ -3333,12 +3333,30 @@ export class EditorSession {
             this.notifyHistory();
             return false;
         }
+        // WE-M1.5-C-R1 F-C01: the suspension a projection fault established is lifted here, before the replacement root
+        // is made the editing host, for exactly the reason `setEditingLocked` gives: `applyEditingHost` writes the attribute
+        // only while the session is authorized and not suspended, so a lift after the write would attach and paint a root
+        // the session has just stopped presenting as non-editable, and the page would then be showing a surface that keeps
+        // refusing input while `isEditing()` reports the recovered authorization. The write therefore happens on the off-page
+        // root, which the projection observer does not watch, so the recovery introduces no unexpected projection mutation.
+        // Only a projection-origin suspension is lifted: a suspension the host or an active composition established is not
+        // this layer's to end, and an explicitly read-only session is not lifted at all, because `this.editing` is untouched
+        // here and is what `applyEditingHost` tests alongside the suspension.
+        if (this.editingSuspended && this.suspensionOrigin === 'projection') {
+            this.editingSuspended = false;
+            this.suspensionOrigin = '';
+        }
         this.applyEditingHost(outcome.root);
         this.bridge.attach(this.snapshot, outcome);
         if (!this.paintProjection(outcome.root, 'the recovered projection')) {
             // WE-M1.5-B-R1 C02: a recovery whose presentation boundary threw is reported as a recovery that did not
             // happen, so the caller re-establishes the projection rather than continuing over coordinates the host never
-            // put on the page. The displayed surface stops accepting input for the same reason it does elsewhere.
+            // put on the page. WE-M1.5-C-R1 F-C01: the lift above has already cleared the suspension, so `suspendEditing`
+            // is not inert here and re-enters the safe state; the freshly painted surface is then retired directly as well,
+            // because `suspendEditing` builds its own replacement and may not be able to present that either. The caller
+            // still sees a recovery that returned false, and the session is found suspended with the displayed DOM
+            // non-editable, which is the state every other failed presentation gives.
+            this.suspendEditing('the projection painter failed', 'projection');
             this.retireDisplayedEditing();
             this.notifyHistory();
             return false;
@@ -3352,15 +3370,10 @@ export class EditorSession {
         // move, so the record's snapshot qualification is unchanged and still true; a snapshot replacement retires it
         // outright (see `open`).
         this.requalifyCompositionRecord();
-        // WE-M1.5-B-R1 C03: a successful recovery is the way back from a projection failure. The canonical snapshot and
-        // the history activation still match each other - recovery re-renders the snapshot this session holds and never
-        // rewinds the history - so the suspension the failure established is lifted here rather than leaving the session
-        // permanently inert. A suspension the host asked for, or one an active composition established, is not a projection
-        // suspension and is left alone.
-        if (this.editingSuspended && this.suspensionOrigin === 'projection') {
-            this.editingSuspended = false;
-            this.suspensionOrigin = '';
-        }
+        // WE-M1.5-B-R1 C03: a successful recovery is the way back from a projection failure, and the suspension the failure
+        // established was lifted above, before the recovered root was presented. The canonical snapshot and the history
+        // activation still match each other - recovery re-renders the snapshot this session holds and never rewinds the
+        // history - so the session is left authorized, editable on the page, and addressed by the same activation.
         // WE-M1.5-C WP3: projection recovery is the other half of the occasion above. A recovery this session could not
         // complete is reported at its own return points above; this one re-synchronizes the authorization, so the controls
         // are told what the session is now actually able to do.

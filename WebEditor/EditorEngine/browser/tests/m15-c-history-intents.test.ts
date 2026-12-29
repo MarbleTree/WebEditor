@@ -15,7 +15,9 @@
 // * The browser's own document history never runs inside the controlled editing host: the event is cancelled whichever
 //   way the branch answers.
 // * A history gesture outside the owning editor is left completely untouched, which is what keeps the shortcut working
-//   in the rest of the page (WP1, and e2e case 12).
+//   in the rest of the page (WP1, and e2e case 12). WE-M1.5-C-R1 F-C02 adds the other half of that rule: the ownership
+//   gate is established before *either* history rung may act, so an unsupported shortcut aimed at a foreign control or at
+//   a second editor instance is neither cancelled nor diagnosed, and does not reach the wrong editor's history.
 // * The `beforeinput`/`input` events a browser fires behind one keydown recognize themselves as duplicates rather than
 //   executing the same intent twice (directive section 3, last requirement).
 // * A history event with no editor-owned intent behind it is still refused, so the P.3 guarantee is relaxed for the
@@ -73,6 +75,8 @@ class Rig implements EditingContext {
 
     /** What `nodeOwnership` reports for the event target. */
     target: 'owned' | 'foreign' = 'owned';
+    /** Set when a case wants ownership answered per node rather than as a constant (F-C02, two editors on one page). */
+    ownedRoot: Node | null = null;
     editing = true;
     snapshotGen = 3;
     projectionGen = 7;
@@ -108,7 +112,13 @@ class Rig implements EditingContext {
         return this.projectionGen;
     }
 
-    nodeOwnership(): 'owned' | 'foreign' {
+    nodeOwnership(node: EventTarget | null): 'owned' | 'foreign' {
+        if (this.ownedRoot !== null) {
+            if (node === this.ownedRoot) {
+                return 'owned';
+            }
+            return node !== null && this.ownedRoot.contains(node as Node) ? 'owned' : 'foreign';
+        }
         return this.target;
     }
 
@@ -274,19 +284,24 @@ function compositionStart(): CompositionEvent {
  * follows it. `afterEach` releases it.
  */
 let active: Rig | null = null;
+/** Every host attached during one test; a second editor instance must be released as surely as the first. */
+const attachedRigs: Rig[] = [];
 
-function attached(): Rig {
+function attached(ownedRoot: Node | null = null): Rig {
     const created = new Rig();
+    created.ownedRoot = ownedRoot;
     created.host.attach(document);
+    attachedRigs.push(created);
     active = created;
     return created;
 }
 
 afterEach(() => {
-    if (active !== null) {
-        active.host.dispose();
-        active = null;
+    for (const rig of attachedRigs) {
+        rig.host.dispose();
     }
+    attachedRigs.length = 0;
+    active = null;
 });
 
 describe('undo and redo are editor-owned intents dispatched through the session (WE-M1.5-C WP1)', () => {
@@ -512,5 +527,139 @@ describe('undo and redo are editor-owned intents dispatched through the session 
             dispatched: 0,
             refused: 0,
         }));
+    });
+});
+
+// ---------------------------------------------------------------------------
+// WE-M1.5-C-R1 F-C02: history shortcut event ownership
+//
+// Before the correction, the recognized-but-unsupported branch of the history family cancelled and diagnosed an event
+// without ever asking whether this editor owned its target, while the supported branch asked inside `runHistoryIntent`.
+// The two branches therefore disagreed about who they were allowed to act on, and a shortcut aimed at another control or
+// another editor instance could be cancelled and reported by an editor that does not own it. These cases pin the single
+// gate above both rungs, and they keep the owned behaviour - cancel and diagnose - exactly as WP1 established it.
+// ---------------------------------------------------------------------------
+
+describe('history shortcut event ownership (WE-M1.5-C-R1 F-C02)', () => {
+    /** A control on the page that no editor owns, as a real node rather than a flag. */
+    function foreignControl(): HTMLElement {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        return input;
+    }
+
+    test('an unsupported history shortcut aimed at a foreign control is left untouched', () => {
+        const root = document.createElement('div');
+        document.body.appendChild(root);
+        const rig = attached(root);
+        const foreign = foreignControl();
+
+        // Alt+Ctrl+Z is the recognized-but-unsupported member of the family, and its target belongs to no editor.
+        const event = keyDown('z', { ctrl: true, alt: true });
+        foreign.dispatchEvent(event);
+
+        // Neither rung may act: the event is not cancelled, no history-intent refusal is produced, and nothing reaches
+        // this editor's history or its diagnostics.
+        expect(event.defaultPrevented).toBe(false);
+        expect(rig.historyDirections).toEqual([]);
+        expect(rig.codes).not.toContain('historyUnsupported');
+        expect(rig.host.countersSummary()).toEqual(expect.objectContaining({
+            ownershipRefusals: 1,
+            historyRefusals: 0,
+            refused: 0,
+            dispatched: 0,
+            historyIntents: 0,
+        }));
+        expect(rig.host.outcome()).toBe(null);
+    });
+
+    test('an unsupported history shortcut inside the owning editor is still cancelled and diagnosed', () => {
+        const root = document.createElement('div');
+        document.body.appendChild(root);
+        const rig = attached(root);
+
+        const event = keyDown('z', { ctrl: true, alt: true });
+        root.dispatchEvent(event);
+
+        // The correction moved the gate, not the verdict: an owned shortcut with no accepted representation is still
+        // cancelled inside the editing context and still diagnosed, exactly as WP1 established.
+        expect(event.defaultPrevented).toBe(true);
+        expect(rig.historyDirections).toEqual([]);
+        expect(rig.codes).toContain('historyUnsupported');
+        expect(rig.host.countersSummary()).toEqual(expect.objectContaining({
+            ownershipRefusals: 0,
+            historyRefusals: 1,
+            refused: 1,
+            dispatched: 0,
+            historyIntents: 0,
+        }));
+        expect(rig.host.outcome()!.code).toBe('historyUnsupported');
+    });
+
+    test('a supported shortcut aimed at another editor instance reaches only the editor that owns it', () => {
+        const rootA = document.createElement('div');
+        const rootB = document.createElement('div');
+        document.body.appendChild(rootA);
+        document.body.appendChild(rootB);
+        const first = attached(rootA);
+        const second = attached(rootB);
+
+        // Both hosts listen on `document`, so both see this key; only the second one owns the node it was dispatched on.
+        const event = keyDown('z', { ctrl: true });
+        rootB.dispatchEvent(event);
+
+        // The owning editor restores and cancels, as WP1 requires.
+        expect(second.historyDirections).toEqual(['undo']);
+        expect(event.defaultPrevented).toBe(true);
+        expect(second.host.countersSummary()).toEqual(expect.objectContaining({
+            historyIntents: 1,
+            dispatched: 1,
+            ownershipRefusals: 0,
+        }));
+
+        // The other editor is not permitted to have touched anything: no restoration, no refusal, no intent slot.
+        expect(first.historyDirections).toEqual([]);
+        expect(first.codes).toEqual([]);
+        expect(first.host.countersSummary()).toEqual(expect.objectContaining({
+            ownershipRefusals: 1,
+            historyIntents: 0,
+            historyRefusals: 0,
+            dispatched: 0,
+            refused: 0,
+        }));
+        expect(first.host.outcome()).toBe(null);
+    });
+
+    test('an unsupported shortcut aimed at another editor instance is diagnosed only by the owning editor', () => {
+        const rootA = document.createElement('div');
+        const rootB = document.createElement('div');
+        document.body.appendChild(rootA);
+        document.body.appendChild(rootB);
+        const first = attached(rootA);
+        const second = attached(rootB);
+
+        const event = keyDown('z', { ctrl: true, alt: true });
+        rootB.dispatchEvent(event);
+
+        // The owning editor gives the WP1 answer: cancelled and diagnosed.
+        expect(event.defaultPrevented).toBe(true);
+        expect(second.host.countersSummary()).toEqual(expect.objectContaining({
+            historyRefusals: 1,
+            refused: 1,
+            ownershipRefusals: 0,
+        }));
+        expect(second.host.outcome()!.code).toBe('historyUnsupported');
+
+        // The non-owning editor produced no second diagnosis of the same keystroke and published no verdict of its own.
+        expect(first.host.countersSummary()).toEqual(expect.objectContaining({
+            ownershipRefusals: 1,
+            historyRefusals: 0,
+            refused: 0,
+            dispatched: 0,
+        }));
+        expect(first.codes).toEqual([]);
+        expect(first.host.outcome()).toBe(null);
+        expect(first.historyDirections).toEqual([]);
+        expect(second.historyDirections).toEqual([]);
     });
 });

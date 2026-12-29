@@ -415,6 +415,15 @@ export class EditingHost {
         }
 
         if (intent.owner === INTENT_OWNER.history) {
+            // WE-M1.5-C-R1 F-C02: ownership is established before either history rung may act, because both of them change
+            // the page - one cancels and diagnoses, the other restores - and neither is this editor's to do about an event
+            // targeted at another control or another editor instance. The gate therefore sits above the supported/unsupported
+            // split rather than inside the supported path alone, so a foreign shortcut is left completely untouched: no
+            // cancellation, no history-intent refusal, and no operation on this editor's history (WP1, and e2e case 12).
+            if (this.context.nodeOwnership(event.target) === 'foreign') {
+                this.counters.ownershipRefusals += 1;
+                return;
+            }
             // WE-M1.5-C WP1: undo and redo are editor-owned intents now, so the supported answer routes to the session's
             // own history rather than being refused. A recognized intent with no accepted representation - the Alt
             // combination the table refuses above - is still owned, still cancelled inside the editing context, and still
