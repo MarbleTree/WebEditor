@@ -517,7 +517,7 @@ throw is injected at the presentation boundary through the published `setProject
 | Chromium Playground suite | **233 cases — 232 pass**, the single failure being the inherited load-flaky case above; the three boundary cases pass. |
 | Default-production isolation | re-run end to end; the pinned engine identity is **unchanged** at **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **no re-pin**, because no file under `src/` was modified. |
 | Browser artifact | **250 624 bytes** `a24abfa3…` → **256 951 bytes** `1ac16389f173baae02f68946d5d081a398f49c4bdaa3b79b13a3d5824368c024` (**+6 327 bytes**), development-only. |
-| Linux CI | recorded at §12.8 of `WE-M1.5-B-R1-Completion.md` once the closure head is pushed. |
+| Linux CI | **run 193 (`52441606560`) green on the first attempt** at the closure head `c926fd85d0cb843d1df7b4cc436a3cae912365b5` on `ubuntu-24.04` with Node pinned to **26** — `engine` and `host` both success, the `engine` job green through the **Vitest unit suite including the 12 new consistency cases** and the `host` job green through the **.NET tests**, the **Playground browser integration tests** and **Default-production isolation**. |
 | Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred. |
 
 ### 16.4 Governance of this reconciliation

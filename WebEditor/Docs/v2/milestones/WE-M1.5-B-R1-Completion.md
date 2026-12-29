@@ -411,6 +411,17 @@ keyboard binding, no inverse or hybrid history, no DJSON schema change, no IME c
 
 ### 12.8 Linux CI at the delivered head
 
-_To be recorded once the closure head is pushed: the run identifier, the job breakdown and the confirmation that the delivered
-head is green on `ubuntu-24.04` with Node pinned to **26**._
+The closure head **`c926fd85d0cb843d1df7b4cc436a3cae912365b5`** is green on the `we-m1-toolchain` workflow, **run 193
+(`52441606560`)**, on `ubuntu-24.04` with Node pinned to **26**, on the **first attempt**:
+
+| Job | Steps | Window (UTC) |
+|---|---|---|
+| `engine` | **success** — `npm ci`, strict typecheck, engine build, upstream fixture provenance, **Vitest unit tests** (the 126 files / 3 153 cases including the 12 new consistency cases), Chromium install, Playwright browser smoke tests, live Blazor host interop. | 03:31:27 → 03:32:53 |
+| `host` | **success** — engine and development artifact publication, .NET restore/build/publish, **.NET tests**, **Playground browser integration tests** (the 233-case suite including the three boundary cases) and **Default-production isolation**, which therefore re-executes the pinned-engine gate on the runner rather than inheriting it. | 03:32:55 → 03:41:24 |
+
+No step failed and no step was retried; the engine job's failure-diagnostics upload step is **skipped** because there was
+nothing to upload. The documentation head's own run is confirmed green **out-of-band** per the established convention, and
+**no further CI transcription cycle is initiated**.
+
+**Delivery stops here for architectural review. WE-M1.5-C remains gated on acceptance of this closure.**
 
