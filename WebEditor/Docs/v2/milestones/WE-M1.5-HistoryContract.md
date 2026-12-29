@@ -14,15 +14,18 @@ session-side obligations that make them observable to a user. §21 records the f
 (H-72…H-75), reconciles H-71 with the approved post-adoption projection-failure posture, and at §21.4 records the four rules
 (H-76…H-79) the final consistency closure adds inside the same checkpoint. **§22 records the seven rules the keyboard and
 toolbar integration adds (H-80…H-86) — the gestures, the controls and the state a control may show — and closes the recovery
-lifecycle at its final point.**
+lifecycle at its final point. **§23 records the two rules the targeted architectural consistency correction adds (H-87, H-88)
+— a recovery must present the editing host it authorizes, and event ownership must precede every history rung — without
+re-opening the accepted architecture.**
 **Date:** 2026-12-29
-**Revision:** 1.7 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+**Revision:** 1.8 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
 the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61; 1.3
 appends §19, the reconciliation against the WE-M1.5-A-R1 final targeted closure, and adds H-62, H-63, H-64 and H-65; 1.4
 appends §20, the reconciliation against the WE-M1.5-B browser session integration, and adds H-66 through H-71; 1.5 appends
 §21, the reconciliation against WE-M1.5-B-R1, and adds H-72 through H-75; 1.6 extends §21 with the final consistency closure's
 rules H-76 through H-79; 1.7 appends §22, the reconciliation against the WE-M1.5-C keyboard and toolbar integration, and
-adds H-80 through H-86)
+adds H-80 through H-86; 1.8 appends §23, the reconciliation against the WE-M1.5-C-R1 targeted architectural consistency
+correction, and adds H-87 and H-88)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -731,3 +734,39 @@ whose review produced the recovery posture H-84 closes. The history engine, its 
 schema are untouched; there is no inverse history, no hybrid history and no persistent history. **TD-72, TD-73 and TD-74
 remain open and unchanged**, default-production isolation is preserved (the Playground and its controls remain development-only
 surface), and full performance and retention verification remains **WE-M1.5-D**.
+
+---
+
+## 23. What the targeted architectural consistency correction adds
+
+**Revision 1.8, 2026-12-29, on the WE-M1.5-C-R1 correction, staged on the conditionally accepted WE-M1.5-C delivery head
+`967fe9ebee29607d4b8f696d83e5cf04c13259b4`.** §§0–22 stand and are not weakened, and nothing in the accepted undo/redo
+architecture, toolbar integration, history authority or browser verification is re-opened. The review found two points where
+the affordance layer did not hold an invariant it had already established elsewhere. Both are ordering, and both are recorded
+here as contract rules because the invariant is the contract's, not the implementation's.
+
+**H-87 (normative): a recovery must present the editing host it authorizes.** Clearing a projection suspension and making
+the displayed DOM editable are one act, not two: the editing attribute is established on the replacement root **before** the
+projection observer is attached to it, so the root the page ends up showing is editable at the moment it is published, and the
+attribute transition is never itself recorded as an unexpected native mutation of the projection. A reconstruction or a
+presentation that fails re-enters the safe state — the session suspended, the displayed DOM non-editable, the restoration still
+refused for the state the session is really in — and the availability the control reads is published for the completed outcome
+either way. Automatic projection recovery never implicitly lifts a suspension the host or a composition established, and a
+session explicitly placed in the read-only state stays read-only through recovery. Canonical snapshot identity and history
+activation are unchanged by recovery, and the explicit enabling correction accepted at WE-M1.5-B-R1 (H-84) is preserved: this
+rule closes the same invariant on the **automatic** path, which H-84 had not reached.
+
+**H-88 (normative): event ownership precedes every history rung, without exception.** Before a history keydown is cancelled,
+diagnosed, refused or dispatched, the editing host establishes whether the event belongs to it. Owned supported shortcuts are
+dispatched through the session's own history authority; owned unsupported shortcuts are cancelled and diagnosed; and foreign
+events — aimed at another control or at a **different editor instance** — are left completely untouched: no history operation
+is dispatched, no history-intent refusal is produced, no other editor's history is modified, and the event is not cancelled.
+The composition and duplicate-event protections are unchanged, and the ownership gate inside the dispatch path is retained as
+defence in depth rather than relied on as the only gate.
+
+**Governance of this amendment.** These rules close two review findings — **F-C01** (P1) and **F-C02** (P2) — inside the
+already-accepted shape; they are not a redesign and they do not claim acceptance. **WE-M1.5-C-R1 is submitted for architectural
+review**, formal acceptance of WE-M1.5-C remains the reviewer's to record, and product-owner manual acceptance has to be re-run
+against this head. No file under `WebEditor/EditorEngine/src/` was modified and the published engine bundle is **byte-for-byte
+unchanged**; **TD-72, TD-73 and TD-74 remain open and unchanged**, default-production isolation is preserved, and full
+performance and retention verification remains **WE-M1.5-D**.

@@ -4,18 +4,24 @@
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
 and puts the hybrid path on a deferred track of its own; reconciled at 1.3 by the WE-M1.5-A-R1 final targeted closure;
 reconciled at 1.4 by the delivered WE-M1.5-B browser session integration; reconciled at 1.5 by the WE-M1.5-B-R1 integration
-closure; reconciled at 1.6 by the WE-M1.5-B-R1 final consistency closure; reconciled at 1.7 by the delivered WE-M1.5-C keyboard and toolbar integration, which also closes the final point of the R1 recovery lifecycle at WP0.** §§0–8 are the CP0 plan unchanged. §9 records the
+closure; reconciled at 1.7 by the delivered WE-M1.5-C keyboard and toolbar integration, which also closes the final point of
+the R1 recovery lifecycle at WP0; reconciled at 1.8 by the WE-M1.5-C-R1 targeted architectural consistency correction, which
+closes two ordering findings inside C's own review cycle.** §§0–8 are the CP0 plan unchanged. §9 records the
 sequence as WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands; §11
 records the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1; **§12 records
 WE-M1.5-B executing the browser integration scope §10 reassigned to it; §13 records WE-M1.5-B-R1, which adds no checkpoint either
 and closes four findings inside B's own review cycle; §14 records the final consistency closure, which adds no checkpoint a
-third time and closes three residual F04 items inside R1's; §15 records the delivered WE-M1.5-C keyboard and toolbar integration, which adds no checkpoint a fourth time and closes the recovery lifecycle's final point inside this delivery.**
+third time and closes three residual F04 items inside R1's; §15 records the delivered WE-M1.5-C keyboard and toolbar integration, which adds no checkpoint a fourth time and closes the
+recovery lifecycle's final point inside this delivery; §16 records the WE-M1.5-C-R1 targeted architectural consistency
+correction, which adds no checkpoint a fifth time and closes two findings inside C's review cycle.**
 **Date:** 2026-12-29
-**Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+**Revision:** 1.8 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
 §11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
 integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6;
-1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03; 1.7 appends §15, the WE-M1.5-C keyboard and toolbar integration, and adds AC-C-01…AC-C-06)
+1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03; 1.7 appends §15, the WE-M1.5-C keyboard and
+toolbar integration, and adds AC-C-01…AC-C-06; 1.8 appends §16, the WE-M1.5-C-R1 targeted architectural consistency correction,
+and adds AC-CR1-01 and AC-CR1-02)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -595,3 +601,59 @@ closure** remain **formally accepted**; **WE-M1.5-B** remains **delivered with i
 with its final consistency closure and this delivery's WP0 recovery closure is submitted for architectural review**.
 **WE-M1.5-C is submitted for architectural review and does not self-declare acceptance**, and **WE-M1.5-D** remains
 unauthorized. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+---
+
+## §16. WE-M1.5-C-R1 — the targeted architectural consistency correction
+
+**Delivered 2026-12-29 against the conditionally accepted WE-M1.5-C delivery head `967fe9ebee29607d4b8f696d83e5cf04c13259b4`,
+and submitted for architectural review with acceptance not claimed.** The review accepted the undo/redo architecture, the
+toolbar integration, the history authority and the browser verification, and found two localised points where the affordance
+layer did not hold an invariant it had already established elsewhere. This checkpoint adds **no checkpoint of its own** — a
+fifth time the sequence has closed findings inside an existing review cycle — and it changes no mechanism.
+
+### 16.1 Criteria this correction claims
+
+| Criterion | What it requires | Where it is met |
+|---|---|---|
+| **AC-CR1-01** (F-C01, P1) | Automatic projection recovery presents the editing host it authorizes: the editing attribute is established on the replacement root before the projection observer is attached, a failed reconstruction or presentation re-enters the suspended non-editable state, host-origin suspension and an explicitly read-only session are preserved, snapshot identity and history activation are unchanged, and the availability the control reads reflects the completed outcome. | `session.recoverProjection` — the `'projection'`-origin lift moved ahead of `applyEditingHost`/`bridge.attach`/`paintProjection`, mirroring `setEditingLocked`; `suspendEditing('the projection painter failed', 'projection')` plus `retireDisplayedEditing()` and `notifyHistory()` on the paint-failure path; `browser/tests/m15-c-r1-recovery.test.ts` (6 cases, V-CR1-01…V-CR1-06). |
+| **AC-CR1-02** (F-C02, P2) | Event ownership is established before either history rung may cancel, refuse or dispatch, so foreign supported and unsupported shortcuts are untouched and no other editor's history is modified, with the composition and duplicate-event protections unchanged. | `editing.onKeyDown` — the `nodeOwnership(event.target) === 'foreign'` gate hoisted to the top of the `history` branch, ahead of the supported/unsupported split, with the gate inside `runHistoryIntent` retained as defence in depth; four cases in `browser/tests/m15-c-history-intents.test.ts` (V-CR1-07…V-CR1-10). |
+
+### 16.2 What changed
+
+| Area | Change |
+|---|---|
+| Automatic recovery ordering | `recoverProjection()` lifts a `'projection'`-origin suspension **before** the replacement root is made an editing host, attached and painted, so the attribute is written on the off-page root and the observer never records it as a native mutation. |
+| Paint-failure path | The painter failure now re-enters the safe state through `suspendEditing(…, 'projection')` — which is only effective because the lift has already happened — retires the displayed editing attribute, and publishes the availability. |
+| History keydown | The ownership gate moves from inside `runHistoryIntent` to the head of the history branch in `onKeyDown`, so it precedes the unsupported rung as well as the supported one. |
+| Test rig | `m15-c-history-intents.test.ts` answers `nodeOwnership` per node so a second `EditingHost` can coexist in one document, and disposes every attached host after each case. |
+| Nothing else | No change to `setEditingLocked`, the intent table, the availability read, the Playground host, the Razor page, or any file under `WebEditor/EditorEngine/src/`. |
+
+### 16.3 Decisions this correction made
+
+* **The lift precedes presentation, not the other way round**, because the projection observer watches the published root
+  including its own attributes: an attribute written after `bridge.attach` would be recorded as an unexpected native mutation
+  and would invalidate the generation the recovery had just established.
+* **The failure path re-enters rather than merely reporting**, because `retireDisplayedEditing()` is conditional on not being
+  suspended; lifting first is what makes the re-entry real instead of inert.
+* **`this.editing` is not part of the lift**, which is what keeps an explicitly read-only session read-only through recovery
+  while still letting recovery lift a suspension this layer's own projection failure established.
+* **One gate above both rungs rather than a gate in each**, because the finding was that the two rungs disagreed; the gate
+  inside `runHistoryIntent` is kept as defence in depth rather than duplicated into a third place.
+* **The counter relocation is recorded, not hidden**: a foreign unsupported shortcut now produces `ownershipRefusals + 1`
+  instead of `historyRefusals + 1` and an observer publication, and the inherited foreign-supported expectation is unchanged.
+
+### 16.4 What this correction did **not** do
+
+No new history architecture; no canonical-engine modification (the published bundle is byte-for-byte unchanged); no history
+persistence or serialization; no additional editing feature; no projection optimization; no IME correction; no WE-M1.5-D
+implementation; no change to the accepted toolbar layout or availability read; and no new architectural checkpoint.
+
+### 16.5 Governance of this section
+
+This section reconciles the plan with the delivered correction. **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted
+closure** remain **formally accepted**; **WE-M1.5-B** remains **delivered with its closure delivered**; **WE-M1.5-B-R1** with
+its final consistency closure and the **WE-M1.5-C** WP0 recovery closure remains **submitted for architectural review**; and
+**WE-M1.5-C-R1 is submitted for architectural review, with formal acceptance of WE-M1.5-C explicitly not recorded here** and
+product-owner manual acceptance still to be re-run against this head. **WE-M1.5-D** remains unauthorized. **TD-72, TD-73 and
+TD-74 remain open and unchanged.**

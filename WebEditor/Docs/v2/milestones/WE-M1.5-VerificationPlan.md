@@ -14,15 +14,18 @@ layer directly — and the two prohibitions §2 inherited that it changes. §15 
 method.** §16 records the evidence the WE-M1.5-B-R1 final consistency closure adds. §17 records the evidence the delivered
 WE-M1.5-C keyboard and toolbar integration adds — the first evidence in this milestone that drives history through actual
 keyboard and toolbar gestures in Chromium — and the deviation from §10's case numbering that the sixteen named workflows
-introduce.
-**Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+introduce. §18 records the evidence the WE-M1.5-C-R1 targeted architectural consistency correction adds: the first evidence
+in this milestone that drives projection recovery through the **automatic** recovery path rather than an explicit enabling
+call, and the first that puts two editing hosts in one document to test which one a keystroke belongs to.
+**Revision:** 1.8 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
 1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
 1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
 1.5 appends §15, the WE-M1.5-B-R1 integration closure, and records the real-Chromium native-event evidence; 1.6 appends §16,
 the WE-M1.5-B-R1 final consistency closure, and records the evidence that re-executes §15's at the closure head; 1.7 appends
 §17, the WE-M1.5-C keyboard and toolbar integration, and records the sixteen real-Chromium workflows it adds and the intent-level
-and recovery-level unit cases behind them)
+and recovery-level unit cases behind them; 1.8 appends §18, the WE-M1.5-C-R1 targeted architectural consistency correction,
+and records the ten regression cases behind the two findings it closes)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -596,3 +599,72 @@ which this checkpoint deliberately removes.
 
 This section records evidence; it does not accept **WE-M1.5-C**, which is submitted for architectural review, and it does not
 re-open **WE-M1.5-B**, the R1 closure, or their approved work packages. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+---
+
+## §18. WE-M1.5-C-R1 — the targeted architectural consistency correction's evidence
+
+**Revision 1.8, 2026-12-29, on the WE-M1.5-C-R1 directive received against the conditionally accepted WE-M1.5-C delivery
+head `967fe9ebee29607d4b8f696d83e5cf04c13259b4`.** §17 stands and is not weakened: its 16 real-Chromium workflows and its
+11 intent cases pass unmodified, and the only inherited expectation touched anywhere in this checkpoint is the counter
+relocation recorded at §18.2. The correction adds no new gate and no new performance threshold.
+
+### 18.1 The ten regression cases
+
+| Item | Case | Finding it closes | Where |
+|---|---|---|---|
+| **V-CR1-01** | automatic recovery from a projection-origin suspension presents a root that is actually editable | F-C01 — the attribute must be established before the observer is attached. | `browser/tests/m15-c-r1-recovery.test.ts` |
+| **V-CR1-02** | `isEditing()`, `isEditingSuspended()`, the displayed `contenteditable` and the availability read agree | F-C01 — at the suspension, at the failed attempt and after recovery, with the observer's publications recorded at each step. | `m15-c-r1-recovery.test.ts` |
+| **V-CR1-03** | ordinary editing and a history restoration both work after an automatic recovery | F-C01 — the recovered host is usable, not merely reported usable. | `m15-c-r1-recovery.test.ts` |
+| **V-CR1-04** | repeated failed automatic recovery, then a successful one | F-C01 — a refused attempt leaves the session suspended and the displayed DOM non-editable; the next attempt can still succeed. | `m15-c-r1-recovery.test.ts` |
+| **V-CR1-05** | host-origin suspension and an explicitly disabled session are preserved | F-C01 — automatic recovery never over-rules the host or re-authorizes a read-only session. | `m15-c-r1-recovery.test.ts` |
+| **V-CR1-06** | projection observer integrity after recovery | F-C01 — the editing-attribute transition introduces no unexpected projection mutation. | `m15-c-r1-recovery.test.ts` |
+| **V-CR1-07** | an unsupported history shortcut aimed at a foreign control | F-C02 — ownership refusal only: no history refusal, no observer publication, no cancellation. | `m15-c-history-intents.test.ts` |
+| **V-CR1-08** | an unsupported history shortcut aimed at **another editor instance** | F-C02 — no dispatch, no diagnosis, no modification of the other editor's history. | `m15-c-history-intents.test.ts` |
+| **V-CR1-09** | a foreign **supported** shortcut remains untouched | F-C02 — the inherited expectation is preserved rather than re-stated. | `m15-c-history-intents.test.ts` |
+| **V-CR1-10** | owned shortcuts on both rungs still run and still refuse | F-C02 — the correction does not soften the owned path. | `m15-c-history-intents.test.ts` |
+
+**Six cases in the new file, four in the existing one** — the numbering above is the directive's finding order, and the
+intent file's describe block is titled for **F-C02** so the coverage is traceable to the finding it answers.
+
+### 18.2 What the evidence had to be in order to be evidence
+
+* **The automatic path only.** `recoverProjection()` is private and the directive forbids substituting an explicit
+  `setEditing(true)` call, which is the path WE-M1.5-B-R1 already fixed. The cases drive recovery the way the product does:
+  a native mutation of the **displayed** root plus a `selectionchange` event, so `selection.capture()` refuses with
+  `projectionStale` and that refusal is the caller of recovery.
+* **A painter that places the root and then throws.** A painter that throws without placing leaves the caret's node stamped
+  by a superseded projection, the next capture is refused as `staleNode`, and recovery never runs — the case would then
+  prove nothing about the recovery lifecycle. Placing-then-throwing keeps the in-force projection displayed.
+* **Two hosts in one document.** The ownership cases need a second `EditingHost` whose root the first does not own, so the
+  rig answers ownership per node and disposes **every** attached host afterwards; otherwise a second editor leaks into later
+  cases and the ownership gate is tested against a fixture the product cannot produce.
+* **The counter relocation, recorded rather than hidden.** A foreign unsupported shortcut used to produce
+  `historyRefusals + 1` and an observer publication; it now produces `ownershipRefusals + 1` alone. The inherited foreign
+  **supported** case already expected `ownershipRefusals: 1, historyRefusals: 0`, so the bump relocates — no inherited
+  assertion, admission policy or expectation was weakened to obtain a green run.
+* **The new cases fail against the pre-correction code.** Reverting `browser/src/session.ts` alone fails **4 of the 6**
+  recovery cases on the displayed root's `contenteditable`; reverting `browser/src/editing.ts` alone fails **2 of the 15**
+  intent cases. The foreign **supported** case passes pre-correction, as it should: it is a preservation case.
+
+### 18.3 Gates at the delivered head
+
+| Gate | Result |
+|---|---|
+| TypeScript unit suite | **128 files / 3 177 cases pass** — §17's **127 / 3 167** plus the 6 recovery cases in one new file and the 4 ownership cases in the existing intent file. Every inherited WE-M1.4, WE-M1.4-P, WE-M1.5-B, WE-M1.5-B-R1 and WE-M1.5-C assertion passes **unmodified**. |
+| Typecheck | exit **0**. |
+| Chromium Playground suite | **249 cases pass** (2.9 m) — §17's count unchanged, all 16 `history.spec.ts` workflows `ok`. |
+| .NET host suite | **130 cases pass** with `-p:WebEditorDevTooling=true`. |
+| Default-production isolation | exit **0**, every exclusion `ok`, the engine asset reported identical to the build. |
+| Engine artifact | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **byte-for-byte unchanged**, **no re-pin**, because no file under `WebEditor/EditorEngine/src/` was modified. |
+| Browser artifact | **260 213 bytes** `6726fc2b7785c71daf4bf87c20437e3400df9b9c933bc04b384f0bd17d54475d` — **+192 bytes** over §17's **260 021 bytes** `bec3770a…`, which is the two ordering corrections; development-only. |
+| Playground artifact | **57 332 bytes** `ca4637a153ab973202b108847879b6eabaf7189d40e41cf4e43bb2398999d065` — **unchanged**; the page references the browser artifact rather than bundling it. |
+| Linux CI | recorded at §8 of `WE-M1.5-C-R1-Completion.md` once observed at the delivered head. |
+| Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred and full performance and retention verification remains **WE-M1.5-D**. |
+
+### 18.4 Governance of this reconciliation
+
+This section records evidence; it does not accept **WE-M1.5-C** or **WE-M1.5-C-R1**, both of which remain submitted for
+architectural review, and it does not re-open the accepted undo/redo architecture, the toolbar integration, the history
+authority or §17's browser verification. **TD-72, TD-73 and TD-74 remain open and unchanged**, default-production isolation is
+preserved, and no WE-M1.5-D work is started here.
