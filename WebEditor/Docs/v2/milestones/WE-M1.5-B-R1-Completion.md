@@ -1,12 +1,16 @@
 # WE-M1.5-B-R1 — Browser session integration closure: completion record
 
 **Directive:** WE-M1.5-B-R1 — Browser Session Integration Closure, five work packages **WP1–WP5**, closing the four findings
-the **WE-M1.5-B** architectural review raised.
+the **WE-M1.5-B** architectural review raised, together with the **Final Consistency Closure** authorized against this
+delivery, which closes the three residual **F04** items **C01–C03** inside the same checkpoint at §12.
 **Baseline:** `1a804b37b5bed11607c2c42a109c8cd7e0c05f2e` — the **WE-M1.5-B delivery head**. The directive is explicit that
 this is a focused browser integration correction: the accepted history engine is not redesigned, and no engine file moves.
+The consistency closure is baselined at **`2f0df724ffa2b396eb919eb102d3369488540cd9`**, the head this record's own CI evidence
+was written at, and is explicit that **F01, F02 and F03 are architecturally approved and were not reopened**.
 **Date:** 2026-12-28
-**Status:** implemented and verified locally, including real-Chromium verification of the native event boundaries; the delivered head's
-Linux CI evidence is recorded at §11 below; **submitted for architectural review, with acceptance not claimed by this record.**
+**Status:** implemented and verified locally, including real-Chromium verification of the native event boundaries; the
+delivered head's Linux CI evidence is recorded at §11 below and the closure's at §12; **submitted for architectural
+review, with acceptance not claimed by this record.**
 
 ---
 
@@ -34,6 +38,10 @@ observed, not by adding a mechanism beside it.
 **The four findings had no identifiers in the repository.** The review's findings exist only as the directive's work packages,
 so this record numbers them **F-B-01…F-B-04** in WP order and says so here rather than implying the review published that
 numbering.
+
+**F-B-04 was itself found to have three residual parts.** The architectural review of this delivery reported that the fault
+guard, the reentrancy policy and the safe suspended state each existed as a mechanism but not yet as a lifecycle, and named
+them **C01–C03**. They are closed inside this checkpoint rather than in a new one, at **§12**.
 
 ## 2. WP1 — the native event boundary
 
@@ -240,6 +248,9 @@ pinned engine identity did not move.
 | `migration-log-v2.md` | **1.83 → 1.84** — the WE-M1.5-B-R1 entry appended and the status chain extended; the header had lagged at **1.82** while the chain already reached **1.83** with the WE-M1.5-B entry, and this delivery restores the header to the chain's current figure. No earlier entry is edited. |
 | `WE-TECHNICAL-DEBT.md` | **not edited.** TD-72, TD-73 and TD-74 remain open and unchanged. |
 
+**The figures in that table are this record's own at the R1 delivery.** The consistency closure authorized against it
+reconciles the same documents again, and its dispositions are recorded at **§12.7** rather than by rewriting the table above.
+
 **Checkpoint sequence after this delivery:** CP0 Complete, **A Delivered and formally accepted**, **A-R1 Authorized including
 its final closure, and formally accepted**, **B Delivered with its closure delivered, both submitted for architectural
 review**, **C keyboard and toolbar integration Pending**, **D final verification and performance Pending**, **hybrid history
@@ -260,4 +271,146 @@ documentation head's own run is confirmed green **out-of-band** per the establis
 cycle is initiated**.
 
 **Delivery stops here for architectural review.**
+
+---
+
+## 12. The F04 consistency closure (C01–C03)
+
+**Directive:** WE-M1.5-B-R1 — Final Consistency Closure. **Baseline:** `2f0df724ffa2b396eb919eb102d3369488540cd9`. **No new
+architectural checkpoint** — this section is the closure, and it stays inside WE-M1.5-B-R1.
+
+R1 made the fault guard, the reentrancy flag and the safe suspended state exist. The review found that each of the three was
+still a *mechanism* rather than a *lifecycle*: a chain this layer could not extend still offered its branches; the reentrancy
+policy stopped at the two update sequences it happened to wrap; and the session reported a safe state on a surface the user
+could still type into. The only implementation file this closure changed is **`browser/src/session.ts`**.
+
+### 12.1 C01 — the history fault becomes a lifecycle
+
+| Obligation | How it is held |
+|---|---|
+| A typed recording refusal after an applied transaction is a consistency fault, not only a thrown exception | `recordHistory` classifies the *answer*. The accepted engine's ordinary non-recording answers (`no-change`, `not-applied`) and its approved unretainable entry (`history.entryOversized`) are ordinary; any other refusal of a transaction this layer already applied sets `historyFault`. A throw out of the seam remains a fault too, as R1 left it. |
+| The invalid activation is withdrawn | The fault clears `historyActivation` along with the caret and group continuity that would otherwise keep coalescing onto a chain that no longer describes the canonical state. |
+| Undo and redo against an outdated chain are prevented | The authorization ladder reports them **unavailable** — `historyUnavailable`, naming the fault — rather than `refused`: the operation is not disallowed, it is impossible. `HistorySummary.available` is now a published field that reports the actual fault state. |
+| The already accepted canonical edit is preserved | The fault is raised *after* the state was adopted, and no inverse is fabricated. The case pins the text and the snapshot generation across the refused undo and redo. |
+| The broken seam is not asked again | While a fault stands, `recordHistory` short-circuits before `closeGroup` or `recordTransaction`. The case counts seam invocations rather than trusting the report. |
+| The fault clears when a new document is established and its activation verified | `openLocked` clears `historyFault` only on the branch that activated the new document and proved the guard. A replacement this session cannot establish preserves the existing fault. |
+| Oversized-entry and retention-pressure behaviour preserved | Unchanged: an oversized entry is an approved unretainable entry, not a fault, and retention pressure keeps the newest state and leaves the chain fault-free. |
+
+### 12.2 C02 — the update boundary covers the operations that can invalidate an update
+
+| Public operation | Guard |
+|---|---|
+| `open` (and `newEmpty` through it) | Refused with `reentrant` mid-update; otherwise **owns** the guard around the whole document handover. |
+| `render` | Refused mid-update; otherwise owns the guard around the re-projection. |
+| `setEditing` | Refused mid-update; otherwise owns the guard around the editing-host handover. |
+| `dispose` | Declined mid-update — releasing state the update is in the middle of replacing is the worst case, not an edge case; otherwise owns the guard. |
+| `setProjectionPainter` | Refused mid-update, **check-only**: changing the painter is not itself an update, so it must not take the guard. |
+| `transact`, `undo`, `redo` | Unchanged from R1. |
+
+Authorized internal work — `openLocked`, `renderLocked`, `recoverProjection`, the session's own re-projections — runs through
+the unguarded implementations, so recovery is not blocked by a flag the session legitimately holds for itself.
+
+A throwing painter is now contained at one place, **`paintProjection`**, which wraps every hand-off of a root to the host,
+records a `projectionFailed` diagnostic and returns a verdict instead of unwinding through the caller. Two consequences the
+closure asked for follow from it: the caller can take the safe state instead of the update half-finishing, and the guard is
+released by the `finally` **despite** the throw, so the next request is refused because editing is suspended
+(`projectionFailed`) rather than because the session still believes it is mid-update (`reentrant`).
+
+`restoreLocked` publishes the activation **before** it attaches and paints, so the canonical state and the guard that names it
+cannot disagree even when the paint is the part that fails. No inverse transaction and no rollback mapping appears anywhere
+in the closure.
+
+### 12.3 C03 — the safe state is enforced on the surface, not only reported by the session
+
+`suspendEditing` now does what the state it announces requires: it terminates any in-flight composition, **clears the published
+selection explicitly**, releases the caret hint, the preferred coordinate and the retained line geometry (they were measured
+against a surface this layer is stopping presenting), re-projects, and retires the editing attribute from the root the page is
+still showing.
+
+**`retireDisplayedEditing`** is the single place that does the last of those, and it knows about two roots because the renderer
+and the host can disagree about which one is on the page: the projection currently in force, and the root this session last
+published (`publishedRoot`, set only where a root is actually handed over — on open and on a successful paint).
+
+Recovery is the authorized way back: `setEditing(true)` re-projects the canonical snapshot and paints it. A suspension
+established by a projection failure is **liftable** by that recovery; one established by the host or by composition is not,
+which is why the session distinguishes them (`projectionSuspension`) instead of clearing `editingSuspended` on any successful
+paint. The case pins the activation identity across the fault and the recovery, shows the page editable again afterwards, and
+shows the undo that was on offer before the fault still taking the edit back — recovery restores no obsolete history state and
+re-runs no edit.
+
+### 12.4 Regression coverage
+
+`browser/tests/m15-b-r1-consistency.test.ts` — **12 deterministic cases in three groups**, jsdom-backed, same harness shape as
+the two suites before it: no engine module import, a test-local `ENGINE` literal, and every assertion through the session's
+published records.
+
+| Group | Cases | Covers |
+|---|---|---|
+| History fault lifecycle (C01) | 5 | An applied edit followed by a typed history refusal; previously available undo becoming unavailable; continued canonical editing without extending a broken chain; a successful document replacement restoring normal history operation; a failed document replacement preserving the existing fault. |
+| Session update and lifecycle protection (C02) | 5 | A painter callback attempting document replacement; a painter callback attempting session disposal; a painter callback throwing during an applied edit; a painter callback throwing during a restoration; successful recovery without leaving the reentrancy guard permanently active. |
+| Projection failure safety (C03) | 2 | The displayed DOM surface cannot remain editable while the session reports editing suspended, with session state **and** actual DOM editability verified; recovery that does not require restoring an obsolete history state. |
+
+The directive's named cases map onto these without gaps: C01's five are the first group's five, C02's five are the second
+group's five, and C03's requirements are the third group's two. The inherited suites are untouched and still green: **126 files
+/ 3 153 cases** locally, of which the WE-M1.4 and WE-M1.5 browser suites account for the previously delivered **3 141**.
+
+**Faults are injected at the boundary that produces them.** The history refusal is a delegating history object that answers **one
+numbered** `recordTransaction` call with a refusal the accepted engine itself produces (`history.groupInvalid`) — every other
+method delegates, so the chain is shown intact before the poisoning and intact again after it. The projection failure the C03
+group verifies on the page is a **renderer refusal**: the allowance is set to exactly what the document projects to, and the
+mark the user applies splits a run, which is a projection this session has no room to build. Nothing in the engine is replaced,
+and the history result behind the failure is the genuine one for that mark — which is what the closure asked this case to stop
+faking at the history seam.
+
+### 12.5 Artifact identities and isolation
+
+| Artifact | Identity |
+|---|---|
+| Canonical engine bundle | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **byte-identical**, re-verified by the isolation gate at this head. No file under `src/` was modified and `tools/verify-production-isolation.mjs` was **not re-pinned**. |
+| Shared browser artifact | **256 951 bytes** `1ac16389f173baae02f68946d5d081a398f49c4bdaa3b79b13a3d5824368c024`, measured from a fresh `npm run build:browser` at this head — **+6 327 bytes** over the identity recorded at the R1 delivery head (**250 624 bytes** `a24abfa3…`). Development-only; never published in a default production publication. |
+| Playground artifact | unchanged — no file under `playground/src/` was modified. |
+| Default-production isolation | re-run end to end at this head: the Playground route, the browser artifact, the Playground artifact and the verification harness are neither published nor served (HTTP **404** on each), and the served engine asset is byte-identical to the pinned build. |
+
+### 12.6 Recorded deviations and decisions, not smoothed over
+
+* **The renderer takes the superseded root off the page as part of committing a projection** (`releasePreviousRoot`, at commit).
+  So when a host painter throws, the container is left showing **no** root rather than a stale editable one. The C02 cases
+  therefore assert what is actually true and what actually matters: nothing on the page carries an editing attribute, the
+  projection in force is not connected, and the session reports the safe state. The "displayed root stays editable" shape is a
+  **renderer refusal**, which is what C03 verifies.
+* **A projection-established suspension is liftable by recovery; a host- or composition-established one is not.** Clearing
+  `editingSuspended` on any successful paint would let the session's own recovery overrule a host that deliberately suspended
+  editing.
+* **Stripping the editing attribute from an observed root produces a mutation record**, which makes the superseded generation's
+  integrity check fail. That is accepted rather than papered over: the suspension rung refuses before integrity is consulted,
+  and recovery replaces the generation and its observer.
+* **`history.recordingFault` remains a browser-layer reason string**, with no `codes.ts` entry added — every status and code
+  this layer reports was already published.
+* **The fault classification enumerates the accepted engine's ordinary non-recording answers** rather than treating any unrecorded
+  transaction as a fault, so oversized entries and retention pressure keep their approved behaviour.
+* **The caret is not invented after a fault.** The fault retires the selection, and the recovery case re-places it from the page
+  before typing: a session that stopped presenting a surface has no business claiming a caret inside it.
+* **The browser artifact measured on disk before this closure was 250 614 bytes** `921557a4…`, ten bytes below the identity
+  recorded at the R1 delivery head. The difference is the build's own output at the moment each was measured, not a source
+  difference; nothing pins the browser artifact, and the figure above is a fresh build at this head.
+
+### 12.7 Governance and reconciliation
+
+| Document | Disposition |
+|---|---|
+| `milestones/WE-M1.5-B-R1-Completion.md` | **extended** — this §12, inside the existing checkpoint as the directive requires. |
+| `milestones/WE-M1.5-HistoryContract.md` | **1.5 → 1.6** — §21 adds the session-side rules **H-76…H-79**: fault classification and withdrawal, availability reporting, restoration against a faulted chain, and the presentation rule for a projection this layer cannot build. |
+| `milestones/WE-M1.5-VerificationPlan.md` | **1.5 → 1.6** — §16 records the 12 consistency cases, the injection seams and the gate table. |
+| `milestones/WE-M1.5-ImplementationPlan.md` | **1.5 → 1.6** — §14 records the closure's criteria, what changed and the decisions it made and refused. |
+| `ROADMAP.md` | **1.70 → 1.71** — the closure recorded as delivered and submitted for review. |
+| `migration-log-v2.md` | **1.84 → 1.85** — the closure entry appended; no earlier entry edited. |
+| `WE-TECHNICAL-DEBT.md` | **not edited.** TD-72, TD-73 and TD-74 remain open and unchanged. |
+
+**Exclusions honoured by the closure:** no history engine redesign, no new architectural checkpoint, no Undo/Redo toolbar or
+keyboard binding, no inverse or hybrid history, no DJSON schema change, no IME change, and no deferred technical debt resolved.
+
+### 12.8 Linux CI at the delivered head
+
+_To be recorded once the closure head is pushed: the run identifier, the job breakdown and the confirmation that the delivered
+head is green on `ubuntu-24.04` with Node pinned to **26**._
 

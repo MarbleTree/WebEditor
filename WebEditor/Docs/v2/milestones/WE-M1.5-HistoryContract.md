@@ -2,20 +2,23 @@
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the delivered WE-M1.5-A checkpoint; reconciled at 1.2 against
 the WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against
-the delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure.** §§0–16
+the delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure; reconciled
+at 1.6 against the WE-M1.5-B-R1 final consistency closure.** §§0–16
 are the contract WE-M1.5-CP0 proposed, unchanged, and remain the rules WE-M1.5 is required to satisfy. §17 records which
 rules WE-M1.5-A satisfies as written, which it satisfies in a different form, and which it deliberately does not reach. §18
 records what WE-M1.5-A-R1 closed, and the two new rules (H-60, H-61) the correction adds to the contract itself. §19 records
 what the final targeted closure (C01–C04) closed inside the same checkpoint, and adds H-62…H-65. **§20 records the rules the
 browser session integration adds (H-66…H-71) — the contract's engine-side rules were already accepted; these are the
 session-side obligations that make them observable to a user. §21 records the four rules the integration closure adds
-(H-72…H-75) and reconciles H-71 with the approved post-adoption projection-failure posture.**
+(H-72…H-75), reconciles H-71 with the approved post-adoption projection-failure posture, and at §21.4 records the four rules
+(H-76…H-79) the final consistency closure adds inside the same checkpoint.**
 **Date:** 2026-12-28
-**Revision:** 1.5 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
+**Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §17, the reconciliation against WE-M1.5-A, and marks
 the disposition at §2.1 and §13; 1.2 appends §18, the reconciliation against WE-M1.5-A-R1, and adds H-60 and H-61; 1.3
 appends §19, the reconciliation against the WE-M1.5-A-R1 final targeted closure, and adds H-62, H-63, H-64 and H-65; 1.4
 appends §20, the reconciliation against the WE-M1.5-B browser session integration, and adds H-66 through H-71; 1.5 appends
-§21, the reconciliation against WE-M1.5-B-R1, and adds H-72 through H-75)
+§21, the reconciliation against WE-M1.5-B-R1, and adds H-72 through H-75; 1.6 extends §21 with the final consistency closure's
+rules H-76 through H-79)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`. Governing decisions:
 `adr/ADR-011` **AD-11** (the boundary this contract fills), `adr/ADR-012` **AD-P01** and **AD-P07**, `adr/ADR-009`
 snapshot ownership, `adr/ADR-010` positions and selections, `milestones/WE-M1.4-P-Architecture.md` §3 and §11, and
@@ -610,3 +613,45 @@ This section reconciles; it does not accept **WE-M1.5-B-R1**, which is submitted
 re-open **WE-M1.5-B**, whose review produced this closure. No file under `src/` was modified by R1 and the published engine
 artifact is byte-for-byte what the WE-M1.5-B head published, so no engine-side rule in §§0–20 moved. **TD-72, TD-73 and
 TD-74 remain open and unchanged.**
+
+### 21.4 What the final consistency closure adds
+
+**Revision 1.6, 2026-12-28, on the WE-M1.5-B-R1 Final Consistency Closure received against the R1 delivery head
+`2f0df724ffa2b396eb919eb102d3369488540cd9`.** §§21.1–21.3 stand and are not weakened. The review that produced this closure
+approved **H-72, H-73 and H-74** as delivered and found **H-75** true of the mechanism but not yet of its lifecycle: the fault
+was reported, but the chain behind it still behaved as though it were trustworthy. The four rules below close that, and they
+stay inside WE-M1.5-B-R1 — no new checkpoint is opened.
+
+**H-76 (normative): a history-recording refusal this layer cannot account for is a fault with a lifecycle, not only an
+exception.** Where the recording seam answers a transaction this layer already applied with anything other than the accepted
+engine's ordinary non-recording answers (`no-change`, `not-applied`) or its approved unretainable entry
+(`history.entryOversized`), the chain is broken at a point this layer cannot name. The activation guard is withdrawn, the caret
+and group continuity go with it, and the broken seam is **not asked again** while the fault stands — a session keeps editing
+without extending a chain it cannot describe. The canonical edit already adopted is preserved, and no inverse is fabricated.
+The fault is cleared only by a document this session successfully establishes **and** whose activation it verifies; a replacement
+it cannot establish preserves the existing fault.
+
+**H-77 (normative): history availability reporting states the actual fault state, and a faulted chain offers no branch.** The
+history summary publishes availability and fault together, so a host cannot read an activation as usable while the chain behind
+it is broken. Undo and redo against a faulted chain are **unavailable** naming the fault — the operation is not disallowed, it
+is impossible — which keeps the distinction **H-73** established between a refusal and an unavailability.
+
+**H-78 (normative): the session update boundary covers every public operation that could invalidate an in-progress update.**
+Document replacement, re-projection, the editing host, disposal and the painter's own replacement are refused while an update
+is incomplete, and the operations that establish an update **own** the guard, so a host callback cannot replace the document or
+release the session underneath the handover it is still performing. Authorized internal projection and recovery run **under**
+the flag rather than through the guarded entry points, so recovery is not blocked by a flag the session holds for itself. A
+failure inside the sequence must not leave the guard permanently active: the next request is refused for the state the session
+is actually in, not for a reentrancy that has already ended.
+
+**H-79 (normative): the safe suspended state is enforced on the displayed surface, not only reported by the session.** Where
+this layer cannot present the projection that matches the canonical state, the editing attribute is taken off the root the page
+is still showing, the published selection is **cleared explicitly**, the coordinate authority measured against the superseded
+surface is released, and the activation for the canonical state is preserved so the chain still describes what is in force.
+Recovery re-projects the canonical state and lifts only a suspension this layer's own projection failure established — a host
+or composition that deliberately suspended editing is not overruled by the session's recovery — and it restores no obsolete
+history state, re-runs no edit and moves no activation.
+
+**Governance of this amendment.** These rules are the closure's, not the review's acceptance of them: **WE-M1.5-B-R1** and
+its closure remain submitted for architectural review. No file under `src/` was modified, the published engine bundle is
+byte-identical to what the WE-M1.5-B head published, and **TD-72, TD-73 and TD-74 remain open and unchanged**.

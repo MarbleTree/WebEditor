@@ -438,6 +438,15 @@ export interface HistorySummary {
      * lives.
      */
     fault: string;
+    /**
+     * WE-M1.5-B-R1 C01: whether this session would attempt a restoration at all.
+     *
+     * A chain this session could not extend still holds the groups it retained before the break, so `retention` and
+     * `groups` alone would tell a host an undo is available when the session has already decided to refuse one. This is
+     * the history's own availability, decided before the session's editing authorization is consulted, and it is the
+     * answer `undo` and `redo` give with `status: 'unavailable'`.
+     */
+    available: boolean;
 }
 
 export class EditorSession {
@@ -632,6 +641,23 @@ export class EditorSession {
      * owner of the same update.
      */
     private sessionUpdating = false;
+    /**
+     * WE-M1.5-B-R1 C03: the projection root this session last published to its host.
+     *
+     * The session hands a root to the host through `open`'s outcome or through the painter, and the host decides where it
+     * goes on the page; this layer keeps no other reference to the displayed surface. When a presentation boundary fails
+     * and no replacement root can be put in its place, this is the only handle this layer has on the surface that has to
+     * stop accepting input.
+     */
+    private publishedRoot: HTMLElement | null = null;
+
+    /**
+     * Whether the editing suspension this session currently reports was established by a projection failure.
+     *
+     * A host that asked for editing off, and a composition in progress, also suspend editing; neither is a projection
+     * fault, and a successful recovery must not silently turn either of them back on.
+     */
+    private projectionSuspension = false;
 
     /**
      * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
@@ -793,6 +819,30 @@ export class EditorSession {
      * exactly as they were: the session is never left holding a half-loaded document.
      */
     open(input: string | Uint8Array): OpenOutcome {
+        // WE-M1.5-B-R1 C02: a replacement commits the snapshot, the projection, the selection, the composition and the
+        // history activation as one sequence. A host callback that runs partway through an update and opens a document
+        // would commit its own replacement and then be overwritten by the outer update's, so the replacement is refused
+        // with the code that names it rather than becoming a second owner of the same update.
+        if (this.sessionUpdating) {
+            this.diagnostics.record('open', 'reentrant',
+                'a document was opened while this session was still completing another update',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return this.refuse('reentrant',
+                'this session is still completing another update, so a document replacement is refused', null, null);
+        }
+        // WE-M1.5-B-R1 C02: the replacement owns the guard for its whole commit, so a host callback running inside it
+        // cannot start a second one. The `finally` is what stops a fault partway through a commit from leaving the session
+        // permanently unable to open a document.
+        this.sessionUpdating = true;
+        try {
+            return this.openLocked(input);
+        } finally {
+            this.sessionUpdating = false;
+        }
+    }
+
+    /** WE-M1.5-B-R1 C02: the replacement itself, once the session has established it may run one. */
+    private openLocked(input: string | Uint8Array): OpenOutcome {
         if (this.disposed) {
             return this.refuse('sessionDisposed', 'the session has been disposed', null, null);
         }
@@ -895,6 +945,9 @@ export class EditorSession {
         this.snapshotGeneration += 1;
         this.applyEditingHost(render.root);
         this.bridge.attach(created.snapshot, render);
+        // WE-M1.5-B-R1 C03: the outcome hands this root to the caller, which puts it on the page. From that moment it is
+        // the displayed surface, and this is the only handle this layer keeps on it.
+        this.publishedRoot = render.root;
         // WE-M1.5-B WP1: the history follows the document. `activate` is the document-loading seam the accepted contract
         // names, and it is the only guard-free seam because it is what establishes the first activation (H-51, H-62). A
         // snapshot whose identity differs from the one held clears both branches, so a replacement retires the history of
@@ -903,6 +956,11 @@ export class EditorSession {
         const activated = this.history.activate(created.snapshot, null);
         if (activated.status === 'restored' && activated.activation !== null) {
             this.historyActivation = activated.activation.identity;
+            // WE-M1.5-B-R1 C01: a document whose activation this session could establish starts a new chain, so the
+            // fault that broke the replaced document's chain is retired here rather than living on for the rest of the
+            // session's life. A replacement whose activation could not be established never reaches this branch, which
+            // is what preserves the existing fault instead of silently repairing a chain this layer cannot prove.
+            this.historyFault = '';
         } else {
             // The session refuses to hold a guard it cannot prove. Every later record then reports the history's own
             // origin-stale refusal rather than splicing a gap into a chain this layer cannot name.
@@ -956,6 +1014,27 @@ export class EditorSession {
      * and then re-reads the coordinate it needs.
      */
     render(): RenderOutcome | null {
+        // WE-M1.5-B-R1 C02: re-projection replaces the projection and its coordinate index as one commit, so a host
+        // callback that asked for one partway through another update would leave that update finishing over a root this
+        // session no longer has. The session's own authorized re-projections - `suspendEditing` and the controller's
+        // recovery - run inside a guarded region and call `renderLocked` directly, which is what keeps recovery
+        // authorized without opening a second public route into the document.
+        if (this.sessionUpdating) {
+            this.diagnostics.record('projection', 'reentrant',
+                'a projection was requested while this session was still completing another update',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return null;
+        }
+        this.sessionUpdating = true;
+        try {
+            return this.renderLocked();
+        } finally {
+            this.sessionUpdating = false;
+        }
+    }
+
+    /** WE-M1.5-B-R1 C02: the re-projection itself, for this layer's authorized callers as well as for hosts. */
+    private renderLocked(): RenderOutcome | null {
         if (this.disposed) {
             return null;
         }
@@ -1051,6 +1130,15 @@ export class EditorSession {
      * and the bridge's accepted on-page check then refuses every coordinate in it.
      */
     setProjectionPainter(painter: (root: HTMLElement | null) => void): void {
+        // WE-M1.5-B-R1 C02: the painter is the presentation half of an update. Replacing it while an update is in
+        // progress would let the outer update hand its root to a host that has already changed its mind about where roots
+        // go, so the request is declined until the update in progress has returned.
+        if (this.sessionUpdating) {
+            this.diagnostics.record('projection', 'reentrant',
+                'the projection painter was changed while this session was still completing another update',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return;
+        }
         this.painter = painter;
     }
 
@@ -1158,11 +1246,31 @@ export class EditorSession {
      * carries the attribute from the start, and is then attached, so the attribute change is never observed.
      */
     setEditing(enabled: boolean): boolean {
+        // WE-M1.5-B-R1 C02: turning the editing host on re-projects and re-attaches the bridge, which is part of an
+        // update's commit sequence. A host callback that switched it partway through another update would leave that
+        // update publishing into a surface whose authorization has already moved on.
+        if (this.sessionUpdating) {
+            this.diagnostics.record('editing', 'reentrant',
+                'the editing host was changed while this session was still completing another update',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return false;
+        }
+        this.sessionUpdating = true;
+        try {
+            return this.setEditingLocked(enabled);
+        } finally {
+            this.sessionUpdating = false;
+        }
+    }
+
+    /** WE-M1.5-B-R1 C02: the editing-host switch itself, once the session has established it may run one. */
+    private setEditingLocked(enabled: boolean): boolean {
         if (this.disposed) {
             return false;
         }
         this.editing = enabled;
         this.editingSuspended = false;
+        this.projectionSuspension = false;
         // WE-M1.4-P.4.2b WP5: switching editing off terminates an active composition. The directive names "editing mode
         // disabled" among the occasions needing deterministic termination, and the reason is concrete: without the
         // contenteditable attribute the browser stops writing composing text into the projection, so a composition that
@@ -1186,8 +1294,12 @@ export class EditorSession {
         }
         this.applyEditingHost(outcome.root);
         this.bridge.attach(this.snapshot, outcome);
-        if (this.painter !== null) {
-            this.painter(outcome.root);
+        if (!this.paintProjection(outcome.root, 'the editing host')) {
+            // WE-M1.5-B-R1 C02/C03: the projection is in force but the host could not put it on the page, so this session
+            // has no editing surface it can vouch for. The request is reported as not granted, and the state entered is
+            // the one directive §3.3 names rather than a half-enabled host behind a projection nobody is showing.
+            this.suspendEditing('the projection painter failed');
+            return false;
         }
         this.selection.requalifyForProjection();
         // WE-M1.4-P.4.2b WP5: enabling the editing host re-projects, which replaces the projection a composition in flight
@@ -1225,22 +1337,34 @@ export class EditorSession {
             return;
         }
         this.editingSuspended = true;
+        this.projectionSuspension = true;
         // WE-M1.4-P.4.2b WP5: the safe non-editable state admits no in-flight composition. A composition whose commit
         // would have to run against a projection this session no longer has is terminated here rather than left to fail
         // at its terminal event.
         this.editingHost.withdrawComposition('editing suspended');
         this.compositionRecord = null;
+        // WE-M1.5-B-R1 C03: the safe state also retires the selection and the coordinate authority that was measured
+        // against it. A caret the controller still publishes behind a projection this session has stopped presenting is
+        // state this layer has already reported unavailable, and `clearSelection` releases the navigator's preferred
+        // position and geometry with it.
+        this.selection.clearSelection();
+        this.navigator.releasePreferred();
+        this.navigator.releaseGeometry();
         this.diagnostics.record('editing', 'projectionFailed',
             'editing suspended: ' + reason, this.snapshotGeneration, this.renderer.projectionId());
-        // The attribute is taken off a *replacement* root rather than off the one on the page. Writing `contenteditable`
-        // away on the published root would be an attribute mutation the observer records, which would report the session's
-        // own withdrawal as an unexpected native change to the document.
+        // A *replacement* root is still preferred, for the accepted reason: the observer watches the published root
+        // including its own attributes, so an attribute write after attach is recorded as an unexpected native change.
+        // WE-M1.5-B-R1 C03 closes the case that rule could not reach: when no replacement can be built, or the host cannot
+        // put one on the page, the surface still showing is the one this session made editable, and it must not keep
+        // accepting input while `isEditingSuspended()` reports the safe state. The generation that surface belongs to is
+        // already refused for editing - the dispatcher's suspension and projection rungs come first - and recovery
+        // replaces both the projection and its observer, so the recorded attribute change cannot mislead a later
+        // operation into trusting it.
         if (this.snapshot !== null) {
-            this.render();
-            if (this.painter !== null) {
-                this.painter(this.projectedRoot());
-            }
+            this.renderLocked();
+            this.paintProjection(this.projectedRoot(), 'the suspended projection');
         }
+        this.retireDisplayedEditing();
     }
 
     /**
@@ -1848,13 +1972,42 @@ export class EditorSession {
 
         this.applyEditingHost(outcome.root);
         this.bridge.attach(applied, outcome);
-        if (this.painter !== null) {
-            this.painter(outcome.root);
-        }
+        const painted = this.paintProjection(outcome.root, 'the projection this transaction published');
         const projectionFinished = stageNow();
         stages.projectionMs = projectionFinished - projectionStarted;
         stages.projectionCalls = 1;
         stages.endedAt = projectionFinished;
+        if (!painted) {
+            // WE-M1.5-B-R1 C02/C03: the presentation boundary failed after the canonical result was adopted. A snapshot
+            // adoption inside the accepted layer has no inverse and none is invented: the canonical result and the
+            // activation that names it stand, the selection this transaction would have published is retired, editing
+            // enters the safe non-editable state, and the history still follows the document.
+            this.selection.clearSelection();
+            this.suspendEditing('the projection painter failed');
+            const history = this.recordHistory(result, pre, mapped.positions, gesture, commands[0].kind);
+            this.diagnostics.record('transaction', 'projectionFailed',
+                'applied ' + gesture + ' but the result could not be presented',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                ok: true,
+                status: result.status,
+                canonicalAdvanced: true,
+                code: 'projectionFailed',
+                engineCode: '',
+                detail: 'the projection this transaction published could not be presented',
+                findings: [],
+                commandsApplied: result.commandsApplied,
+                mappingSteps: mapped.steps,
+                snapshotGeneration: this.snapshotGeneration,
+                // The projection this transaction built is not the one in force after a presentation failure: the safe
+                // state re-projects the canonical snapshot, and the reported generation is the one actually in force.
+                projectionGeneration: this.renderer.projectionId(),
+                selectionStatus: 'unavailable',
+                projectionFailed: true,
+                timing: this.timing(started, stages),
+                history,
+            };
+        }
 
         const restorationStarted = stageNow();
         let selectionStatus = 'preserved';
@@ -2037,6 +2190,7 @@ export class EditorSession {
             retention: this.history.retention(),
             groups: this.history.groups(),
             fault: this.historyFault,
+            available: !this.disposed && this.historyFault === '' && this.historyActivation !== null,
         };
     }
 
@@ -2201,16 +2355,50 @@ export class EditorSession {
         this.snapshotGeneration += 1;
         this.navigator.releasePreferred();
         this.navigator.releaseGeometry();
-        this.applyEditingHost(outcome.root);
-        this.bridge.attach(restored, outcome);
-        if (this.painter !== null) {
-            this.painter(outcome.root);
-        }
-        // The activation the history published for the restored state replaces the one this session held. The identity the
-        // previous state carried is now correctly refused as stale, which is what stops a second restoration from being
-        // driven off the guard the session had before this one ran (H-62).
+        // WE-M1.5-B-R1 C02: the activation the history published for the restored state replaces the one this session
+        // held *before* the host is asked to present it. The previous ordering let a painter that threw leave the new
+        // snapshot in force behind the guard for the state it replaced, which is the desynchronisation C02 names; with
+        // the guard written first, every later restoration - including one driven from a host callback - is refused
+        // against the state actually in force rather than one that no longer is.
         this.historyActivation = result.activation === null ? null : result.activation.identity;
         this.historyLastTransactionAt = null;
+        this.applyEditingHost(outcome.root);
+        this.bridge.attach(restored, outcome);
+        if (!this.paintProjection(outcome.root, 'the restored projection')) {
+            // WE-M1.5-B-R1 C02/C03: the engine adopted the state and a snapshot adoption inside the accepted layer has
+            // no inverse, so the canonical result and the activation that names it stand. The presentation failure is
+            // reported as the projection failure it is, the selection is retired and the displayed surface stops
+            // accepting input; no inverse transaction and no rollback mapping is fabricated.
+            this.formatting.invalidateTarget();
+            this.commandTarget = null;
+            this.editingHost.withdrawComposition('document state restored');
+            this.compositionRecord = null;
+            this.selection.clearSelection();
+            this.suspendEditing('the projection painter failed');
+            this.diagnostics.record('history', 'projectionFailed',
+                direction + ' restored a state this session could not present',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                ok: true,
+                direction,
+                status: 'restored',
+                code: 'projectionFailed',
+                engineCode: '',
+                detail: 'the restored projection could not be presented',
+                findings: [],
+                canonicalAdvanced: true,
+                snapshotGeneration: this.snapshotGeneration,
+                // As for a dispatched transaction, the generation reported is the projection actually in force once the
+                // safe state has re-projected the canonical snapshot.
+                projectionGeneration: this.renderer.projectionId(),
+                selectionStatus: 'unavailable',
+                projectionFailed: true,
+                group: result.group,
+                entries: result.group === null ? 0 : result.group.entries.length,
+                retention: this.history.retention(),
+                truncated: result.truncated,
+            };
+        }
         // A restoration supersedes the snapshot, so a toolbar target or an in-flight composition captured against it names
         // state that no longer exists. Both are retired here for the same reason `open()` retires them across a document
         // replacement.
@@ -2337,6 +2525,12 @@ export class EditorSession {
      * the record is attempted. Continuing to append would present the user with an undo history that silently skips what
      * happened, so the activation guard is withdrawn instead: every later record then reports its own origin-stale refusal
      * rather than splicing a gap, and the fault is published on the outcome and in the summary.
+     *
+     * WE-M1.5-B-R1 C01 extends that to the typed answers that mean the same thing. A history that refuses to record a
+     * transaction this session already applied - anything other than the approved oversized-entry outcome, which adopts the
+     * result and severs the older branch by rule - is describing a chain this layer cannot name either, so it establishes
+     * the same fault. And once a fault is established the seam is not asked again: a broken recording seam that is called
+     * once per keystroke is a broken seam that keeps being called, and the fault this layer already holds is the answer.
      */
     private recordHistory(result: TransactionResult, pre: DocumentSelection | null,
         after: DocumentSelection | null, gesture: string, kind: string): TransactionHistoryRecord {
@@ -2344,6 +2538,20 @@ export class EditorSession {
             ? null
             : Math.max(0, Math.round(stageNow() - this.historyLastTransactionAt));
         const groupKind = this.groupKindFor(gesture, kind);
+        // WE-M1.5-B-R1 C01: a fault this session already established is the answer, and it is given without touching the
+        // seam that produced it. The caret backstop and the record below would both ask a broken history a second time.
+        if (this.historyFault !== '') {
+            return {
+                recorded: false,
+                reason: 'history.recordingFault',
+                groupKind: '',
+                beforeSelectionStatus: 'absent',
+                afterSelectionStatus: 'absent',
+                truncated: false,
+                retention: this.history.retention(),
+                findings: [],
+            };
+        }
         if (result.status === 'applied' && this.historyFault === '' && pre !== null
             && this.historyLastCaret !== null && groupKind === this.historyLastGroupKind
             && (groupKind === 'typing' || groupKind === 'deletion')
@@ -2377,6 +2585,33 @@ export class EditorSession {
                 truncated: false,
                 retention: this.history.retention(),
                 findings: [],
+            };
+        }
+        if (result.status === 'applied' && !record.recorded && record.reason !== 'history.entryOversized'
+            && record.reason !== 'no-change' && record.reason !== 'not-applied') {
+            // WE-M1.5-B-R1 C01: the document already moved, and the history has refused to describe the move. That is not
+            // an outcome this layer can carry on from, so it is the same fault a throw out of the seam is: the guard is
+            // withdrawn, the caret and interval continuity are dropped with it, and every later record and restoration
+            // reports the fault rather than a chain this layer cannot name. The approved oversized-entry outcome is
+            // excluded above, so retention pressure and a severed branch keep their existing behaviour.
+            this.historyFault = 'the history refused to record an applied transaction: ' + record.reason +
+                (record.diagnostics.length === 0 ? '' : ' (' + record.diagnostics[0].message + ')');
+            this.historyActivation = null;
+            this.historyLastCaret = null;
+            this.historyLastGroupKind = '';
+            this.historyLastTransactionAt = null;
+            this.diagnostics.record('history', 'historyRefused',
+                'the history could not be extended: ' + this.historyFault,
+                this.snapshotGeneration, this.renderer.projectionId());
+            return {
+                recorded: false,
+                reason: 'history.recordingFault',
+                groupKind: record.groupKind,
+                beforeSelectionStatus: record.beforeSelectionStatus,
+                afterSelectionStatus: record.afterSelectionStatus,
+                truncated: record.truncated,
+                retention: record.retention,
+                findings: this.bound(record.diagnostics),
             };
         }
         if (record.recorded || record.reason === 'history.entryOversized') {
@@ -2534,6 +2769,65 @@ export class EditorSession {
             }
         } else if (root.hasAttribute('contenteditable')) {
             root.removeAttribute('contenteditable');
+        }
+    }
+
+    /**
+     * WE-M1.5-B-R1 C02: hand a projection root to the host, and treat a failure at that boundary as a fault.
+     *
+     * The painter is the only place this layer hands control to the host inside an update, and a host that throws there
+     * has already been given a projection this session attached and indexed. Letting the throw escape would leave the
+     * canonical snapshot, the activation and the projection each holding a different state, with the reentrancy guard
+     * cleared by a `finally` and nothing published about why. The failure is therefore caught at the boundary, recorded,
+     * and reported to the caller as a presentation failure; the accepted canonical result is never rolled back for it, and
+     * no inverse transaction or rollback mapping is invented to undo it.
+     */
+    private paintProjection(root: HTMLElement | null, context: string): boolean {
+        if (this.painter === null) {
+            return true;
+        }
+        try {
+            this.painter(root);
+            this.publishedRoot = root;
+            return true;
+        } catch (fault) {
+            this.diagnostics.record('projection', 'projectionFailed',
+                context + ' could not be presented: ' +
+                (fault instanceof Error ? fault.message : String(fault)),
+                this.snapshotGeneration, this.renderer.projectionId());
+            return false;
+        }
+    }
+
+    /**
+     * WE-M1.5-B-R1 C03: take the editing surface off the page when this session cannot replace it with a non-editable one.
+     *
+     * The accepted posture is that the non-editing state is the *absence* of `contenteditable`, written on a root before
+     * it is published so the projection observer never sees the write. That covers every path that can build a replacement
+     * root. It cannot cover a presentation failure, where the root still on the page is one this session made editable and
+     * can no longer vouch for; a displayed surface that keeps accepting input while `isEditingSuspended()` reports the
+     * safe state is a second owner of the editing decision. So the attribute is taken off whatever root this layer knows
+     * is displayed. Where that root is the one under an observer, the record it produces is a verdict on a generation
+     * already refused by the dispatcher's own suspension and projection rungs, and recovery replaces the generation and
+     * its observer, so nothing is made to trust a projection this layer damaged.
+     */
+    private retireDisplayedEditing(): void {
+        const projected = this.projectedRoot();
+        const published = this.publishedRoot;
+        this.publishedRoot = null;
+        const retired = new Set<HTMLElement>();
+        for (const root of [projected, published]) {
+            // One root can be both the projection in force and the one the host put on the page; it is retired once.
+            if (root === null || retired.has(root) || !root.isConnected
+                || !root.hasAttribute('contenteditable')) {
+                continue;
+            }
+            retired.add(root);
+            root.removeAttribute('contenteditable');
+            this.diagnostics.record('editing', 'projectionFailed',
+                'the displayed projection was withdrawn from editing: ' +
+                (root === projected ? 'the projection in force' : 'the superseded projection still on the page'),
+                this.snapshotGeneration, this.renderer.projectionId());
         }
     }
 
@@ -2761,6 +3055,26 @@ export class EditorSession {
      * snapshot reference is dropped, so a disposed session cannot keep a document alive through a closure.
      */
     dispose(): boolean {
+        // WE-M1.5-B-R1 C02: disposal releases every piece of state an in-progress update is in the middle of replacing.
+        // A host callback that disposed the session partway through an update would have the outer update finish over
+        // released collaborators, so the disposal is declined while an update is incomplete; the caller disposes once the
+        // update it is running inside has returned.
+        if (this.sessionUpdating) {
+            this.diagnostics.record('session-dispose', 'reentrant',
+                'a disposal was attempted while this session was still completing another update',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return false;
+        }
+        this.sessionUpdating = true;
+        try {
+            return this.disposeLocked();
+        } finally {
+            this.sessionUpdating = false;
+        }
+    }
+
+    /** WE-M1.5-B-R1 C02: the disposal itself, once the session has established it may run one. */
+    private disposeLocked(): boolean {
         if (this.disposed) {
             return false;
         }
@@ -2845,8 +3159,12 @@ export class EditorSession {
         }
         this.applyEditingHost(outcome.root);
         this.bridge.attach(this.snapshot, outcome);
-        if (this.painter !== null) {
-            this.painter(outcome.root);
+        if (!this.paintProjection(outcome.root, 'the recovered projection')) {
+            // WE-M1.5-B-R1 C02: a recovery whose presentation boundary threw is reported as a recovery that did not
+            // happen, so the caller re-establishes the projection rather than continuing over coordinates the host never
+            // put on the page. The displayed surface stops accepting input for the same reason it does elsewhere.
+            this.retireDisplayedEditing();
+            return false;
         }
         // R1-03: the retained selection is revalidated here rather than inside `render`, and after the recovered root is
         // on the page. A revalidation that ran before the painter had placed the root could only ever be refused by the
@@ -2857,6 +3175,15 @@ export class EditorSession {
         // move, so the record's snapshot qualification is unchanged and still true; a snapshot replacement retires it
         // outright (see `open`).
         this.requalifyCompositionRecord();
+        // WE-M1.5-B-R1 C03: a successful recovery is the way back from a projection failure. The canonical snapshot and
+        // the history activation still match each other - recovery re-renders the snapshot this session holds and never
+        // rewinds the history - so the suspension the failure established is lifted here rather than leaving the session
+        // permanently inert. A suspension the host asked for, or one an active composition established, is not a projection
+        // suspension and is left alone.
+        if (this.projectionSuspension) {
+            this.editingSuspended = false;
+            this.projectionSuspension = false;
+        }
         return true;
     }
 

@@ -2,8 +2,9 @@
 
 **Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
 WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against the
-delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure.** §§1–10
-are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A actually produced, the deviations from this plan's case
+delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure; reconciled
+at 1.6 against the WE-M1.5-B-R1 final consistency closure.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
+actually produced, the deviations from this plan's case
 numbering and wording, and the measurement that §8 required to be committed. §12 records the additional regression evidence
 WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up. §13 records the evidence the WE-M1.5-A-R1 final
 targeted closure adds and the measurement re-run at the closure bundle. **§14 records the browser-layer evidence WE-M1.5-B
@@ -12,11 +13,12 @@ layer directly — and the two prohibitions §2 inherited that it changes. §15 
 first in this milestone that drives history through **actual native events** in Chromium rather than through a session
 method.**
 **Date:** 2026-12-28
-**Revision:** 1.5 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+**Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
 1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
 1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
-1.5 appends §15, the WE-M1.5-B-R1 integration closure, and records the real-Chromium native-event evidence)
+1.5 appends §15, the WE-M1.5-B-R1 integration closure, and records the real-Chromium native-event evidence; 1.6 appends §16,
+the WE-M1.5-B-R1 final consistency closure, and records the evidence that re-executes §15's at the closure head)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -461,3 +463,64 @@ boundary seam closes a group without also retiring a toolbar target.
 This section records evidence; it does not accept **WE-M1.5-B-R1**, which is submitted for architectural review, and it does
 not re-open **WE-M1.5-B**, whose review produced this closure. **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted
 closure** remain **formally accepted** at the head named in §14. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 16. WE-M1.5-B-R1 — the final consistency closure's evidence
+
+**Revision 1.6, 2026-12-28, on the Final Consistency Closure directive received against the R1 delivery head
+`2f0df724ffa2b396eb919eb102d3369488540cd9`.** §15 stands and is not weakened: the closure adds no Chromium case of its own,
+and instead re-executes §15's real-Chromium evidence at the closure head, because the closure changes only the session layer
+the boundary spec already drives.
+
+### 16.1 The new deterministic suite
+
+`browser/tests/m15-b-r1-consistency.test.ts` — **12 deterministic cases in three groups**, jsdom-backed, same harness shape as
+§14's and §15's suites: no engine module import, a test-local `ENGINE` literal, and every assertion through the session's
+published records.
+
+| Item | Case | Directive's named requirement |
+|---|---|---|
+| **V-CS-01** | An applied edit followed by a typed history refusal: the fault is named, the activation withdrawn, the entry count unchanged, and the canonical edit preserved. | C01 — applied edit followed by a typed history refusal. |
+| **V-CS-02** | Undo that was available becoming unavailable once the chain is broken, naming the fault, with the snapshot generation unmoved by the refused pair. | C01 — previously available undo becoming unavailable after a history fault. |
+| **V-CS-03** | Continued canonical editing without extending a broken chain, proved by counting the recording seam's invocations rather than trusting the report. | C01 — continued canonical editing without extending a broken chain. |
+| **V-CS-04** | A document this session can establish clearing the fault and restarting the chain, with the seam live again. | C01 — successful document replacement restoring normal history operation. |
+| **V-CS-05** | A replacement this session cannot establish preserving the existing fault, the canonical text, the generation and the branches. | C01 — failed document replacement preserving the existing fault state. |
+| **V-CS-06** | A painter callback that opens a document mid-update being refused with `reentrant`, with the nested disposal and dispatch declined for the same reason and the outer edit the only change. | C02 — a painter callback attempting document replacement. |
+| **V-CS-07** | A painter callback that disposes the session mid-update being declined, the session staying usable and disposing normally once the update returns. | C02 — a painter callback attempting session disposal. |
+| **V-CS-08** | A painter callback throwing during an applied edit: canonical state, activation and page agreeing, the guard released despite the throw, and the next request refused for suspension rather than reentrancy. | C02 — a painter callback throwing during an applied edit. |
+| **V-CS-09** | A painter callback throwing during a restoration: the restored state stands with the activation the history published for it, and a further restoration is refused. | C02 — a painter callback throwing during undo or redo. |
+| **V-CS-10** | Recovery after a presentation fault leaving the session able to edit, with the guard not permanently active. | C02 — successful recovery without leaving the reentrancy guard permanently active. |
+| **V-CS-11** | A projection this session cannot build taking the editing attribute off the page it is still showing, with session state **and** actual DOM editability verified, the selection and coordinate authority retired, and the activation for the canonical state preserved. | C03 — the displayed DOM surface cannot remain editable while the session reports editing suspended. |
+| **V-CS-12** | Recovery keeping the canonical state and the activation identity that names it, with the page editable again and the pre-fault undo still taking the edit back. | C03 — recovery does not require restoring an obsolete history state. |
+
+**Faults are injected at the boundary that produces them.** The history refusal is a delegating history object that poisons
+**one numbered** `recordTransaction` call with a refusal the accepted engine itself produces (`history.groupInvalid`), every
+other method delegating, so the chain is shown intact before and after. The projection failure §16 verifies on the page is a
+**renderer refusal** served by a tightened `maxProjectedNodes` against a mark that splits a run — the history result behind it
+is the genuine one for that mark, which is what the directive required this case to stop faking at the history seam. A painter
+throw is injected at the presentation boundary through the published `setProjectionPainter` seam, never through private state.
+
+### 16.2 The inherited evidence, re-executed at the closure head
+
+| Evidence | Result |
+|---|---|
+| §15's deterministic suites | `m15-b-r1-session-history.test.ts` (**19**) and `m15-b-session-history.test.ts` (**12**) pass unmodified, as do the WE-M1.4 and WE-M1.4-P browser suites. |
+| §15's real-Chromium boundary spec | **3 cases pass** against the artifact this head publishes, with the served browser asset's own sha256 reported identical to the artifact on disk. |
+| §15's Chromium Playground suite | **233 cases**, **232 pass** and the one failure is the same inherited load-flaky case §15.3 records (`playground.spec.ts` "navigating away and back leaves one host, one root and one projection (R1 F05)"), which exceeds its 30 s navigation timeout only under parallel workers against one host. |
+| Default-production isolation | re-run end to end at the closure head; the pinned engine identity is **unchanged** and **not re-pinned**. |
+
+### 16.3 Suite totals, artifacts and gates
+
+| Gate | Result |
+|---|---|
+| TypeScript unit suite | **126 files / 3 153 cases pass** — §15's **125 / 3 141** plus **12** in one new file. Every inherited WE-M1.4, WE-M1.4-P, WE-M1.5-B and WE-M1.5-B-R1 assertion passes **unmodified**. |
+| Typecheck | exit **0**. |
+| Chromium Playground suite | **233 cases — 232 pass**, the single failure being the inherited load-flaky case above; the three boundary cases pass. |
+| Default-production isolation | re-run end to end; the pinned engine identity is **unchanged** at **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **no re-pin**, because no file under `src/` was modified. |
+| Browser artifact | **250 624 bytes** `a24abfa3…` → **256 951 bytes** `1ac16389f173baae02f68946d5d081a398f49c4bdaa3b79b13a3d5824368c024` (**+6 327 bytes**), development-only. |
+| Linux CI | recorded at §12.8 of `WE-M1.5-B-R1-Completion.md` once the closure head is pushed. |
+| Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred. |
+
+### 16.4 Governance of this reconciliation
+
+This section records evidence; it does not accept the closure, which remains submitted for architectural review, and it does
+not re-open **WE-M1.5-B** or the R1 closure's approved work packages. **TD-72, TD-73 and TD-74 remain open and unchanged.**

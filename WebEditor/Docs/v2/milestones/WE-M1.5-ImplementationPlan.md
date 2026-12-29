@@ -4,16 +4,18 @@
 re-scoped WE-M1.5-B as the hybrid path; reconciled at 1.2 by the WE-M1.5-A-R1 correction, which re-sequences B, C and D
 and puts the hybrid path on a deferred track of its own; reconciled at 1.3 by the WE-M1.5-A-R1 final targeted closure;
 reconciled at 1.4 by the delivered WE-M1.5-B browser session integration; reconciled at 1.5 by the WE-M1.5-B-R1 integration
-closure.** §§0–8 are the CP0 plan unchanged. §9 records the sequence as WE-M1.5-A left it and what that checkpoint actually
-did against it; §10 records the sequence as it now stands; §11 records the WE-M1.5-A-R1 final targeted closure, which adds
-no checkpoint and closes four criteria inside R1; **§12 records WE-M1.5-B executing the browser integration scope §10
-reassigned to it; §13 records WE-M1.5-B-R1, which adds no checkpoint either and closes four findings inside B's own review
-cycle.**
+closure; reconciled at 1.6 by the WE-M1.5-B-R1 final consistency closure.** §§0–8 are the CP0 plan unchanged. §9 records the
+sequence as WE-M1.5-A left it and what that checkpoint actually did against it; §10 records the sequence as it now stands; §11
+records the WE-M1.5-A-R1 final targeted closure, which adds no checkpoint and closes four criteria inside R1; **§12 records
+WE-M1.5-B executing the browser integration scope §10 reassigned to it; §13 records WE-M1.5-B-R1, which adds no checkpoint either
+and closes four findings inside B's own review cycle; §14 records the final consistency closure, which adds no checkpoint a
+third time and closes three residual F04 items inside R1's.**
 **Date:** 2026-12-28
-**Revision:** 1.5 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+**Revision:** 1.6 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
 §11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
-integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6)
+integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6;
+1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -474,3 +476,60 @@ This section reconciles the plan with the delivered closure. It records **WE-M1.
 targeted closure** as **formally accepted** at head `0eeaf8b844d0a6fdeb74c9d981bac42f7b20b1b2`, and **WE-M1.5-B** as
 **delivered and under review** at head `1a804b37b5bed11607c2c42a109c8cd7e0c05f2e`. **WE-M1.5-B-R1 is submitted for
 architectural review and does not self-declare acceptance. TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## 14. WE-M1.5-B-R1 — the final consistency closure
+
+**Revision 1.6, 2026-12-28, on the Final Consistency Closure directive received against the R1 delivery head
+`2f0df724ffa2b396eb919eb102d3369488540cd9`.** §13 stands and is not reopened: the review that produced this closure **approved
+AC-B-R1-1, AC-B-R1-2 and AC-B-R1-3** as delivered, and found AC-B-R1-4 true of the mechanism it introduced but not yet of that
+mechanism's lifecycle. The closure adds **no checkpoint** — the third time in this milestone that a closure has stayed inside
+its own review cycle — and the only implementation file it touches is `browser/src/session.ts`.
+
+### 14.1 The criteria the closure was measured against
+
+| Criterion | Requirement | Where it is held |
+|---|---|---|
+| **AC-B-R1-C01** | An unexpected typed recording refusal following an applied transaction is a history consistency fault, not only a thrown exception; the invalid activation is withdrawn and no undo or redo runs against an outdated chain; the accepted canonical edit and the approved oversized-entry and retention-pressure behaviour are preserved; a broken seam is not asked again; the fault clears on a verified document establishment; availability reports the actual fault state. | `recordHistory`'s classification of the engine's answer and its fault short-circuit; `historyFault` withdrawing `historyActivation`; `HistorySummary.available`; `restore()`'s `unavailable` rung naming the fault; `openLocked`'s verified-activation branch. |
+| **AC-B-R1-C02** | The reentrancy policy extends to document replacement, disposal and the other public operations that could invalidate an in-progress update; authorized internal projection and recovery survive it; a throwing painter leaves canonical state and activation consistent; no later operation runs on an incomplete update; no inverse transaction or rollback mapping is fabricated. | The guard checked by `open`, `render`, `setEditing`, `dispose` and `setProjectionPainter`, and **owned** by the first four around their `*Locked` bodies; `paintProjection` containing every hand-off; `restoreLocked` publishing the activation before it paints. |
+| **AC-B-R1-C03** | The accepted canonical state survives a post-adoption projection failure; the displayed DOM surface cannot remain editable while the session reports editing suspended; unavailable selections and stale coordinate authority are explicitly retired; the activation for the canonical state is preserved; the projection-failure case injects the fault at the presentation boundary with a genuine coherent history result; recovery needs no obsolete history state. | `suspendEditing` clearing the selection and releasing the caret hint, preferred coordinate and line geometry; `retireDisplayedEditing` taking `contenteditable` off the root the page is showing; `projectionSuspension` distinguishing a liftable suspension; the C03 case's tightened `maxProjectedNodes` against a real mark. |
+
+### 14.2 What the closure actually changed
+
+| Change | Shape |
+|---|---|
+| Fault classification | `recordHistory` now distinguishes the accepted engine's ordinary non-recording answers (`no-change`, `not-applied`) and its approved unretainable entry (`history.entryOversized`) from a refusal of a transaction this layer already applied, and raises the fault for the latter as it already did for a throw. |
+| Fault short-circuit | While a fault stands, the recording seam is not called again: the outcome is produced from the fault state alone. |
+| Availability as a published field | `HistorySummary` gained `available`, so a host reads the fault state rather than inferring it from an activation that may be stale. |
+| Guard ownership | The public wrappers that *establish* an update (`open`, `render`, `setEditing`, `dispose`) now hold the guard themselves, so a host callback cannot replace the document or release the session mid-handover; `setProjectionPainter` only checks it. |
+| Painter containment | `paintProjection` replaced five bare painter calls; it records the failure, publishes the root only on success, and returns a verdict the caller can act on. |
+| Presentation-failure outcomes | `dispatchTransaction` and `restoreLocked` gained a branch for a projection this layer could not present: canonical stands, history is recorded, the selection is retired, editing enters the safe state, and the outcome reports `projectionFailed` with the live projection identity. |
+| Safe-state enforcement | `suspendEditing` now clears the published selection, releases the coordinate authority and re-projects, and `retireDisplayedEditing` strips the editing attribute from the root the page is still showing. |
+| Recovery | `recoverProjection` treats a painter throw as a failed recovery, and lifts `editingSuspended` only when the suspension was established by a projection failure. |
+
+### 14.3 Decisions the closure made, and one it refused to make
+
+* **The fault is classified from the engine's answer, not from the exception type.** The accepted engine already publishes
+  ordinary non-recording reasons; treating them as faults would have turned approved behaviour (oversized entries, retention
+  pressure) into a broken chain.
+* **The guard is owned by the operations that establish an update, and only checked by the ones that observe it.** A painter
+  change is not an update, and taking the guard there would have blocked the host's legitimate recovery sequence.
+* **A projection-established suspension is liftable; a host- or composition-established one is not.** Refusing to distinguish
+  them would have let the session's own recovery overrule a host that deliberately suspended editing.
+* **The C03 case was rewritten rather than extended.** The directive asked for fault injection at the presentation boundary with
+  a genuine coherent history result; the inherited case faked the result at the history seam, so the case now drives a real mark
+  through a real recording into a renderer refusal.
+* **It refused to fabricate an inverse transaction or a rollback mapping**, and refused to restore an obsolete history state as
+  the price of a projection failure — the accepted post-adoption posture, now enforced on the page rather than only reported.
+
+### 14.4 What the closure did **not** do
+
+No history engine redesign and no file under `src/`; no new architectural checkpoint; no Undo/Redo toolbar control or keyboard
+binding (**WE-M1.5-C** remains pending on this closure's acceptance); no inverse or hybrid history; no DJSON schema change; no
+IME change; **TD-72**, **TD-73** and **TD-74** unchanged; and no weakening of the approved **F01–F03** work packages.
+
+### 14.5 Governance of this section
+
+This section reconciles the plan with the delivered closure. **WE-M1.5-A** and **WE-M1.5-A-R1 including its final targeted
+closure** remain **formally accepted**; **WE-M1.5-B** remains **delivered with its closure delivered**; and **WE-M1.5-B-R1 with
+its final consistency closure is submitted for architectural review and does not self-declare acceptance.** **WE-M1.5-C** may
+not be started until that review accepts it. **TD-72, TD-73 and TD-74 remain open and unchanged.**
