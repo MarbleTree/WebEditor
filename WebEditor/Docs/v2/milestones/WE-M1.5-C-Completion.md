@@ -351,8 +351,16 @@ remains **WE-M1.5-D**.
 
 ## 11. Linux CI at the delivered head
 
-*Recorded below once the delivered head's run is confirmed; see §12 for the manual acceptance checklist that accompanies
-this delivery.*
+**Linux CI run 195 (`52594719665`) is green on the first attempt at the delivered head `8b11051b32c04baad2fa5d405d34b619356d1495`**
+on `ubuntu-24.04` with Node pinned to **26**: the `engine` job succeeds through strict typecheck, the engine build, fixture
+provenance, the **Vitest unit suite including the 11 new intent cases**, the Playwright smoke tests and the live Blazor
+interop test; the `host` job succeeds through the **.NET tests**, the **Playground browser integration tests including the
+sixteen new workflows** — with the inherited load-flaky case (R1 F05) passing inside its 30 s allowance under the parallel
+workers, which is what the local sequential run could not establish — and **Default-production isolation**, which re-executes
+the pinned-engine gate on the runner.
+
+No performance threshold and no machine-dependent figure was added to CI, and **no further CI transcription cycle is
+initiated by the reconciliation commit below.**
 
 ---
 

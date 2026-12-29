@@ -581,6 +581,7 @@ rather than through private state.
 | Engine artifact | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **unchanged**, **no re-pin**, because no file under `src/` was modified. |
 | Browser artifact | **260 021 bytes** `bec3770a66d7b921596d8305114c4e4d386e7d37746590ef454b0332a2594da7`, development-only. |
 | Playground artifact | **57 332 bytes** `ca4637a153ab973202b108847879b6eabaf7189d40e41cf4e43bb2398999d065`. |
+| Linux CI | **run 195 (`52594719665`) green on the first attempt** at the delivered head `8b11051b32c04baad2fa5d405d34b619356d1495` on `ubuntu-24.04` with Node pinned to **26** — the `engine` job green through strict typecheck, the engine build, fixture provenance, the Vitest unit suite including the 11 new intent cases, the Playwright smoke tests and the live Blazor interop test; the `host` job green through the .NET tests, the Playground browser integration tests including the 16 new workflows, and Default-production isolation, which re-executes the pinned-engine gate on the runner. The inherited load-flaky case passes inside its allowance under CI's parallel workers. |
 | Performance thresholds | **none added.** No duration assertion and no machine-dependent figure in CI; **TD-73** stays deferred and full performance and retention verification remains **WE-M1.5-D**. |
 
 ### 17.4 Deviations from §10's prediction
