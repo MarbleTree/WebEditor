@@ -197,23 +197,62 @@ Both fixes were proved by reverting the source file alone (`git stash push -- <f
 
 ---
 
-## 6. Verification gates at the delivered head
+## 6. The inherited browser case that failed while the Chromium gate was re-run
+
+Re-running `npm run test:playground` at the delivered head failed **`e2e/playground/history.spec.ts:633`** — WP4 case 12,
+"a history shortcut outside the owning editor is left alone" — three times in a row: twice inside the full suite (247/249
+and 248/249, alongside the known load-sensitive R1 case) and once in a quiet 21-test run (32 s) where every other case
+finished in 1–5 s. The finding is in the **wait**, not in the page.
+
+**Diagnosis.** The case presses the toolbar Undo control with a real pointer and then waits for the envelope that press
+publishes as `awaitKind(page, await reportText(page), 'history')` — the baseline is read **after** the click. `awaitKind`
+treats "the slot still holds the baseline" as no evidence, so when the press's own envelope lands in the same tick the click
+returns, the baseline *is* that envelope and the wait can never be satisfied: the poll returns `''` for the whole 20 s budget.
+An instrumented run of the same gestures showed the page behaving correctly throughout —
+
+| Observation | Value |
+|---|---|
+| Buttons immediately after the press | `undo: false, redo: true` — the restoration ran and the availability read followed it |
+| Report slot immediately after the press | still the previous `export` envelope, byte-identical to the baseline |
+| Report slot 2 s later | `{"kind":"history","history":{"ok":true,"direction":"undo","status":"restored",…"canonicalAdvanced":true,"selectionStatus":"restored"}}` |
+
+so the envelope is published and the document is restored; only the wait's baseline was taken too late. Case 12 was the **only**
+place in the whole browser suite that baselined a wait after the action: `pressHistory()` (line 108) and the two real
+formatting presses (lines 432 and 548) all read the slot before pressing.
+
+**Correction.** Case 12 now baselines before the press, matching the pattern the rest of the suite already uses. Nothing else
+changed: the awaited top-level `kind` is still `history`, the canonical assertion is still the exported document restored to
+`['plain']`, the foreign-keystroke assertions that follow are untouched, and the 20 s budget is untouched.
+
+**The corrected wait still bites.** Awaiting a different kind (`format`) at that same line fails with
+`Expected: "format" / Received: "history"` — the poll reads the press's own envelope, so the case is live rather than vacuous.
+
+| Run | Result |
+|---|---|
+| History group before the correction | 20 passed, **1 failed** — `history.spec.ts:633`, `Expected: "history" / Received: ""`, 21.0 s |
+| History group after the correction | **21 passed** (32 s), case 12 back to 1.9 s |
+| Full Chromium suite after the correction | **249 passed** (5.1 m), case 12 `ok` at 6.9 s under four-worker contention |
+
+---
+
+## 7. Verification gates at the delivered head
 
 | Gate | Command | Result |
 |---|---|---|
 | TypeScript | `npm run typecheck` | exit **0** |
 | Unit / layer suites | `npm run test:unit` | **128 files / 3 177 cases passed** (was 127 / 3 167: +1 file, +10 cases) |
-| Real-Chromium Playground | `npm run test:playground` | **249 passed** (2.9 m), all 16 `history.spec.ts` workflows `ok` |
+| Real-Chromium Playground | `npm run test:playground` | **249 passed** — all 16 `history.spec.ts` workflows `ok`, after the wait-ordering correction in §6 (the earlier run of this same suite reported 247/249 and 248/249 with case 12 failing on its own baseline) |
 | .NET host | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130 passed, 0 failed** |
 | Production isolation | `npm run test:production-isolation` | exit **0**, every exclusion `ok`, engine asset reported unchanged |
 | Linux CI | `WE-M1 toolchain verification` | see §8 |
 
 No inherited assertion, admission policy or expectation was weakened to obtain these results; the only inherited
-expectation touched is the counter relocation described in §3.2.
+expectation touched is the counter relocation described in §3.2, and the only inherited *test* touched is the wait ordering
+described in §6, which changes no expected value, no timeout and no admission policy.
 
 ---
 
-## 7. Canonical engine isolation
+## 8. Canonical engine isolation
 
 No file under `WebEditor/EditorEngine/src/` was modified. The isolation gate was **re-run, not re-pinned**:
 
@@ -225,7 +264,7 @@ No file under `WebEditor/EditorEngine/src/` was modified. The isolation gate was
 
 ---
 
-## 8. Delivery record
+## 9. Delivery record
 
 | Item | Value |
 |---|---|
@@ -233,15 +272,17 @@ No file under `WebEditor/EditorEngine/src/` was modified. The isolation gate was
 | Implementation commit | `0e3c1397339f788c670090d508675ff55f543c89` — `browser/src/session.ts`, `browser/src/editing.ts`, `browser/tests/m15-c-history-intents.test.ts`, `browser/tests/m15-c-r1-recovery.test.ts` |
 | Documentation commit | `e08b88836e712ef96e7f3915ada9e263a8303e6e` — this record plus the §23, §18, §16, ROADMAP and migration-log reconciliation. |
 | Traceability commit | `7b32cb28c6b06d2ddb5a4b9412719788521231c3` — comment-only, tags the four F-C02 cases with **V-CR1-07…V-CR1-10**. |
-| Delivered HEAD | `7b32cb28c6b06d2ddb5a4b9412719788521231c3` |
-| Linux CI | **run 198 (`52632026905`) green on the first attempt** at the delivered head, on `ubuntu-24.04` with Node pinned to **26** — the `engine` job green through strict typecheck, the engine build, fixture provenance, the Vitest unit suite including the 10 new cases, the Playwright smoke tests and the live Blazor interop test; the `host` job green through the .NET tests, the Playground browser integration tests, and Default-production isolation, which re-executes the pinned-engine gate on the runner. The documentation head's own run 197 (`52631952059`) is likewise green. |
+| Verification-harness commit | `0a0e314f71a411e8b31204f79b961b7eb8d2124f` — `e2e/playground/history.spec.ts`, the §6 wait-ordering correction; no expected value, timeout or admission policy is touched. |
+| Delivered HEAD | the documentation head that carries this record, which follows the verification-harness commit above; its Linux CI run is recorded below once observed. |
+| Linux CI at the F-C01/F-C02 head | **run 198 (`52632026905`) green on the first attempt** at `7b32cb28c6b06d2ddb5a4b9412719788521231c3`, on `ubuntu-24.04` with Node pinned to **26** — the `engine` job green through strict typecheck, the engine build, fixture provenance, the Vitest unit suite including the 10 new cases, the Playwright smoke tests and the live Blazor interop test; the `host` job green through the .NET tests, the Playground browser integration tests, and Default-production isolation, which re-executes the pinned-engine gate on the runner. The documentation head's own run 197 (`52631952059`) is likewise green. |
+| Linux CI at the delivered head | recorded below once observed. |
 
 No performance threshold and no machine-dependent figure was added to CI, and **no further CI transcription cycle is
 initiated by this record.**
 
 ---
 
-## 9. What this record does **not** claim
+## 10. What this record does **not** claim
 
 * **No architectural acceptance.** WE-M1.5-C-R1 is submitted for the architect's review of this head; the acceptance of
   WE-M1.5-C remains conditional on that review.

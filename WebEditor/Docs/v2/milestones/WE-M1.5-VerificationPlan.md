@@ -646,6 +646,14 @@ intent file's describe block is titled for **F-C02** so the coverage is traceabl
 * **The new cases fail against the pre-correction code.** Reverting `browser/src/session.ts` alone fails **4 of the 6**
   recovery cases on the displayed root's `contenteditable`; reverting `browser/src/editing.ts` alone fails **2 of the 15**
   intent cases. The foreign **supported** case passes pre-correction, as it should: it is a preservation case.
+* **A browser wait is baselined before the control is pressed.** The Playground publishes every envelope into one report
+  slot, so a case that reads the slot *after* pressing a control can capture that press's own envelope as its baseline and
+  then wait for a change that can never happen — which is how the inherited WP4 case 12 (`history.spec.ts:633`) failed three
+  times in a row when §17's Chromium gate was re-run, while an instrumented run showed the press restoring the document
+  (`undo: false, redo: true`) and publishing `{"kind":"history",…"status":"restored"}` two seconds later. The case now
+  baselines before the press, as `pressHistory()` and the two real formatting presses already do. The awaited `kind`, the
+  canonical exported-document assertion and the 20 s budget are unchanged, and awaiting a different `kind` at that line still
+  fails (`Expected: "format" / Received: "history"`) — the wait is live, not vacuous.
 
 ### 18.3 Gates at the delivered head
 
@@ -653,7 +661,7 @@ intent file's describe block is titled for **F-C02** so the coverage is traceabl
 |---|---|
 | TypeScript unit suite | **128 files / 3 177 cases pass** — §17's **127 / 3 167** plus the 6 recovery cases in one new file and the 4 ownership cases in the existing intent file. Every inherited WE-M1.4, WE-M1.4-P, WE-M1.5-B, WE-M1.5-B-R1 and WE-M1.5-C assertion passes **unmodified**. |
 | Typecheck | exit **0**. |
-| Chromium Playground suite | **249 cases pass** (2.9 m) — §17's count unchanged, all 16 `history.spec.ts` workflows `ok`. |
+| Chromium Playground suite | **249 cases pass** — §17's count unchanged, all 16 `history.spec.ts` workflows `ok`, after the wait-ordering correction above (the run before it reported **247/249** and **248/249** with case 12 failing on its own baseline). |
 | .NET host suite | **130 cases pass** with `-p:WebEditorDevTooling=true`. |
 | Default-production isolation | exit **0**, every exclusion `ok`, the engine asset reported identical to the build. |
 | Engine artifact | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **byte-for-byte unchanged**, **no re-pin**, because no file under `WebEditor/EditorEngine/src/` was modified. |
