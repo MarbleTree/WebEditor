@@ -642,8 +642,13 @@ test.describe('WE-M1.5-C Undo and Redo in Chromium', () => {
         // is explicit that the shortcut still belongs to the rest of the page: this layer does not cancel the event,
         // does not run a restoration, and records only that the event was not its own.
         await page.locator('[data-role="playground-state-chip"]').first().click().catch(() => undefined);
+        // The envelope the press must produce is waited for from the state *before* the press, exactly as `pressHistory`
+        // and the two real formatting presses above do it. Reading the slot after the click instead would let the press's
+        // own envelope be mistaken for the starting state, which is a race in the wait rather than a property of the
+        // page: the publication can land in the same tick the click returns.
+        const beforePress = await reportText(page);
         await page.locator(UNDO_BUTTON).first().click();
-        await awaitKind(page, await reportText(page), 'history');
+        await awaitKind(page, beforePress, 'history');
         expect(texts(await exportedDocument(page))).toEqual(['plain']);
 
         // Now with focus on a control that carries no command of its own, so the keystroke has nothing to do with
