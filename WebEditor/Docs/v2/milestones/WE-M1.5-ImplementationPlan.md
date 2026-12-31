@@ -15,16 +15,16 @@ third time and closes three residual F04 items inside R1's; §15 records the del
 recovery lifecycle's final point inside this delivery; §16 records the WE-M1.5-C-R1 targeted architectural consistency
 correction, which adds no checkpoint a fifth time and closes two findings inside C's review cycle; **§17 records the
 delivered WE-M1.5-D final performance, history retention and verification checkpoint, which adds no checkpoint a sixth time
-and closes the milestone's measurement and retention obligations inside D itself.**
+and closes the milestone's measurement and retention obligations inside D itself.** **§18 records the WE-M1.5-D-R1 targeted measurement and diagnostics correction, which adds no checkpoint a seventh time and closes three findings about the trustworthiness of D's evidence and the consistency of one diagnostic.**
 **Date:** 2026-12-31
-**Revision:** 1.8 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+**Revision:** 1.10 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
 §11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
 integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6;
 1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03; 1.7 appends §15, the WE-M1.5-C keyboard and
 toolbar integration, and adds AC-C-01…AC-C-06; 1.8 appends §16, the WE-M1.5-C-R1 targeted architectural consistency correction,
 and adds AC-CR1-01 and AC-CR1-02; 1.9 appends §17, the delivered WE-M1.5-D final performance, history retention and
-verification checkpoint, reconciles D-1…D-5 against the delivered implementation, and adds AC-D-01…AC-D-05 as delivered)
+verification checkpoint, reconciles D-1…D-5 against the delivered implementation, and adds AC-D-01…AC-D-05 as delivered; 1.10 appends §18, the WE-M1.5-D-R1 targeted measurement and diagnostics correction, and adds AC-DR1-01…AC-DR1-03)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -716,3 +716,47 @@ formatting-heavy documents; and the 4 000-run stress shape cannot be edited thro
 **recorded with a recommendation for a separately authorized correction**, not corrected inside D. **No claim of acceptable
 performance is made**: the figures describe what the architecture costs, and acceptability remains a separate architectural and
 product-owner judgement.
+
+---
+
+## §18. WE-M1.5-D-R1 — the targeted measurement and diagnostics correction
+
+**Revision 1.10, 2026-12-31, on the WE-M1.5-D-R1 directive received (*approved for implementation*) against the reviewed
+head `cdeb7a2b2f0aa63aae64078e768f50c3bae3aa02`, with D's implementation revision `f76f94e464016755234c28cf94e7087ed96f80df`
+conditionally accepted.** §§0–17 stand as written and are not edited retroactively. **R1 adds no checkpoint a seventh time**:
+it closes three localized findings inside D's own review cycle, and all three concern **evidence integrity and diagnostic
+consistency** rather than the accepted history architecture, its allowances or its lifecycle behaviour.
+
+### 18.1 The findings and where each was closed
+
+| # | Finding | Where closed | What changed |
+|---|---|---|---|
+| **F-D01** | Measurement outcome integrity: a distribution could be built from samples that refused, answered empty-history or changed nothing — the formatted 60 000-character workload's undo row mixed seven successes with eighteen empty-history answers and reported a zero-millisecond median | `tools/measure-m1-5-d-workloads.mjs`, `tools/measure-m1-5-d-browser.mjs` | Every stage prepares a valid operation **outside** the timed region, proves the operation performed what the stage names, and publishes attempted / confirmed / refused / no-entry / no-change counts beside the distribution. The engine tool now reports `attempted 25 \| restored 25 \| other outcomes none` for undo and redo in all five workloads; the browser tool proves each typed character, each closed group boundary, each canonical mark change, each before-and-after paragraph count, and each restoration generation advance, and excludes guard expiries from every latency figure |
+| **F-D02** | The browser retention walk stopped at 90 % of an allowance, so the post-boundary behaviour D claimed to verify was never actually reached | `tools/measure-m1-5-d-browser.mjs` | The premature completion condition is removed. Each editable workload walks from a **fresh history baseline** to the **first allowance that actually binds** and **20 groups past it** — 70 / 68 / 43 / 31 groups, binding at group 51 / 48 / 23 / 11 — checks all three allowances after every group (**0 outside**), distinguishes *allowance reached* from *history record declined* from *forward transaction refused*, and reads undo and redo after the boundary (both `restored`) |
+| **F-D03** | `historyState()` derived its trimmed state from the history instance's **lifetime** truncation flag, so a successfully replaced document could be reported as truncated although it had never been evicted | `browser/src/session.ts`, `playground/src/host.ts` | The session keeps a per-document baseline of the lifetime retirement counters, rebased only when a document actually replaces the current one, and publishes `documentTruncated` beside the cumulative `truncated` / `retiredGroups` / `oversizedEntries`; the Playground's `trimmed` rung reads the document flag. A refused replacement leaves the current document's diagnostic state untouched |
+
+### 18.2 Acceptance criteria as delivered
+
+| # | Criterion | How it is proved |
+|---|---|---|
+| **AC-DR1-01** | A published distribution describes only operations that were confirmed to have happened, and every other outcome is counted beside it | The regenerated rows in `verification/WE-M1.5-D/workloads.md` and `browser.md`: outcome counts beside every stage, `not measured` rather than zero where a stage was never reached, and `single successful sample, not a distribution` where a stage could only be driven once |
+| **AC-DR1-02** | Retention is verified **at** and **past** the first binding allowance in the live browser, not short of it | The four editable workloads' walk rows in `verification/WE-M1.5-D/browser.md`: binding group, charges at the binding, charges after the walk, groups accepted past the binding, per-group allowance checks, and post-boundary undo and redo |
+| **AC-DR1-03** | A newly opened or successfully replaced document reports its **own** empty history, and lifetime truncation stays distinguishable from it | `playground/tests/history-state.test.ts` (three new cases: replacement after truncation, refused replacement, truncation of the replacement) and `browser/tests/m15-d-lifecycle.test.ts` (the replacement's own bounded branch), with the browser evidence publishing `truncated true (lifetime)` beside `documentTruncated false` |
+
+### 18.3 What R1 did **not** do
+
+No hybrid or inverse-transaction history, no change to any retention allowance, no projection optimization or virtualization,
+no word-level undo, no IME correction, no long-paragraph navigation correction, no production editor integration, no
+WE-M1.6 functionality, and **no new checkpoint**. **No file under `WebEditor/EditorEngine/src/` was modified**, so the canonical
+engine bundle remains byte-for-byte unchanged at 424 678 bytes `fcf8b97c…`; the correction is confined to the browser session's
+own diagnostic state, the Playground's read of it, and the two committed measurement tools. **TD-72, TD-73 and TD-74 remain
+open**, and the stress shape's refusal is now reported with its actual reason (`playground.oversizeProjection`,
+`coordinate-index-unavailable:aggregateIndexBudgetExceeded`) rather than inferred from a single gesture. **No timing threshold
+was added to CI.**
+
+### 18.4 Governance of this section
+
+**WE-M1.5-D-R1 is implemented and submitted for architectural review.** This section does not accept R1, does not accept **WE-M1.5**
+as a milestone, and does not authorize **WE-M1.6**. The history architecture, the retention allowances, the lifecycle behaviour
+and the product owner's eight manual acceptance tests remain as accepted; what changed is the **trustworthiness of the evidence**
+D published and the **consistency of one diagnostic**.

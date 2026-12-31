@@ -3,7 +3,7 @@
 **Status:** **proposed at 1.0; reconciled at 1.1 against the WE-M1.5-A evidence; reconciled at 1.2 against the
 WE-M1.5-A-R1 correction; reconciled at 1.3 against the WE-M1.5-A-R1 final targeted closure; reconciled at 1.4 against the
 delivered WE-M1.5-B browser session integration; reconciled at 1.5 against the WE-M1.5-B-R1 integration closure; reconciled
-at 1.6 against the WE-M1.5-B-R1 final consistency closure; reconciled at 1.7 against the delivered WE-M1.5-C keyboard and toolbar integration.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
+at 1.6 against the WE-M1.5-B-R1 final consistency closure; reconciled at 1.7 against the delivered WE-M1.5-C keyboard and toolbar integration; reconciled at 1.8 against the WE-M1.5-C-R1 targeted architectural consistency correction; reconciled at 1.9 against the delivered WE-M1.5-D final performance, history retention and verification checkpoint; reconciled at 1.10 against the WE-M1.5-D-R1 targeted measurement and diagnostics correction.** §§1–10 are the CP0 plan unchanged. §11 records the evidence WE-M1.5-A
 actually produced, the deviations from this plan's case
 numbering and wording, and the measurement that §8 required to be committed. §12 records the additional regression evidence
 WE-M1.5-A-R1 adds and the committed artifact that §11 left as a follow-up. §13 records the evidence the WE-M1.5-A-R1 final
@@ -19,8 +19,9 @@ in this milestone that drives projection recovery through the **automatic** reco
 call, and the first that puts two editing hosts in one document to test which one a keystroke belongs to. **§19 records the
 evidence the delivered WE-M1.5-D final performance, history retention and verification checkpoint adds — the first evidence
 in this milestone that measures the history layer under load rather than only asserting its structure, and the first that
-publishes committed machine-readable measurement evidence.**
-**Revision:** 1.9 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+publishes committed machine-readable measurement evidence.** **§20 records the evidence the WE-M1.5-D-R1 correction adds and the
+figures in §19 it replaces.**
+**Revision:** 1.10 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
 1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
 1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
@@ -30,7 +31,9 @@ the WE-M1.5-B-R1 final consistency closure, and records the evidence that re-exe
 and recovery-level unit cases behind them; 1.8 appends §18, the WE-M1.5-C-R1 targeted architectural consistency correction,
 and records the ten regression cases behind the two findings it closes; 1.9 appends §19, the delivered WE-M1.5-D final
 performance, history retention and verification checkpoint, and records the retention and lifecycle items V-D-R-01…V-D-R-12,
-the five real-Chromium diagnostics cases, the two committed measurement tools and the evidence they publish)
+the five real-Chromium diagnostics cases, the two committed measurement tools and the evidence they publish; 1.10 appends §20, the WE-M1.5-D-R1 targeted measurement and
+diagnostics correction, and records the outcome-separated distributions, the past-the-binding retention walk and the
+current-document truncation vocabulary)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -789,3 +792,53 @@ This section records evidence; it does **not** accept **WE-M1.5-D** and does **n
 remain **deferred**; **TD-72, TD-73 and TD-74 remain open and unchanged**; default-production isolation is preserved; and
 **no claim of acceptable performance is made** — the figures describe what the architecture costs, and acceptability remains a
 separate architectural and product-owner judgement.
+
+---
+
+## §20. WE-M1.5-D-R1 — the targeted measurement and diagnostics correction's evidence
+
+**Revision 1.10, 2026-12-31, on the WE-M1.5-D-R1 directive received (*approved for implementation*) against the reviewed
+head `cdeb7a2b2f0aa63aae64078e768f50c3bae3aa02`.** §§1–19 stand as written. This section records what R1 **re-measured**, what
+it **added to the case set**, and what it **corrected in the published vocabulary** — it does not restate §19's evidence, which
+is superseded at the file level rather than in place.
+
+### 20.1 What R1's evidence proves that §19's did not
+
+| Property | §19's evidence | R1's evidence |
+|---|---|---|
+| A distribution contains only operations that happened | Not guaranteed: the engine tool aggregated every sample regardless of restoration status, so the formatted 60 000-character undo row (7 restorations, 18 empty-history answers) reported a **0.00 ms median** | Every stage prepares its operation outside the timed region and proves the outcome: the same row now reads `attempted 25 \| restored 25 \| other outcomes none`, and the reviewed row's counts are kept in `WE-M1.5-D-R1-Completion.md` §2 as the before-evidence |
+| A browser stage measured what its name says | Completion predicates could already be satisfied before the gesture (a character that already existed, a paragraph count that had not changed) | Each stage carries its own proof: the exact inserted text, `pendingGroup false` for a boundary, the projected italic-element count for a mark, before-and-after paragraph counts for split and merge, and snapshot/projection **generation spans** for a restoration |
+| Retention was verified **past** the first binding allowance | The walk stopped at 90 % of an allowance, so post-boundary behaviour was claimed rather than observed | The walk runs to the first allowance that actually binds and **20 groups past it**: 70 / 68 / 43 / 31 groups walked, binding at group 51 / 48 / 23 / 11, **0** groups outside the allowances after every step, undo and redo both `restored` after the boundary, and every typed character reaching the projection |
+| A replaced document's history state describes **that document** | The `trimmed` rung read the history instance's lifetime truncation flag, so a fresh document could be reported as trimmed | The rung reads `documentTruncated`; the envelope publishes `truncated` and `retiredGroups` as **lifetime** figures beside it, and the browser evidence shows `truncated true` with `documentTruncated false` after a replacement |
+| A refusal is reported with its actual reason | The stress shape's refusal was characterized from one probe keystroke | All three gestures are probed and the published reason is recorded — `playground.oversizeProjection` with `coordinate-index-unavailable:aggregateIndexBudgetExceeded` — beside the fact that the document **does** open and project 29 780 characters, and the restoration-cycle row reports `0 confirmed of 5 attempted \| stopped at cycle 1 undo status control-disabled` |
+
+### 20.2 Cases R1 adds
+
+Four new TypeScript cases, all on the F-D03 surface, taking the suite from **3 203** to **3 207**:
+
+* `playground/tests/history-state.test.ts` — a successfully replaced document reports its **own** empty branch even though the
+  session's lifetime chain reports `truncated true` and `retiredGroups 20`; a **refused** replacement leaves the current
+  document's diagnostic state unchanged; the replacement document can be **truncated in its own right**, which then flips
+  `documentTruncated`.
+* `browser/tests/m15-d-lifecycle.test.ts` — the replacement document is bounded in its own right and a refused open keeps the
+  current reading, with `documentTruncated === false` asserted inside the accepted **V-D-R-11** walk.
+
+No inherited case was changed, weakened or reinterpreted, and the Chromium Playground suite's case count is **unchanged at 254**
+— the F-D03 vocabulary is asserted at the session and Playground-host level, where the states can be driven deterministically,
+rather than by adding a browser case that would duplicate them.
+
+### 20.3 Gates at the R1 delivered head
+
+See `WE-M1.5-D-R1-Completion.md` §7. In summary: **131 files / 3 207 cases**, the **254**-case Chromium Playground suite, **130**
+.NET host cases, Playwright smoke and live Blazor interop at exit **0**, default-production isolation at exit **0** with
+`/playground` not served, and the canonical engine bundle **byte-for-byte unchanged** at 424 678 bytes `fcf8b97c…`. The shared
+browser artifact moves **260 213 → 260 723 bytes** and the Playground artifact **58 870 → 58 921 bytes**, both development-only
+surfaces; **no timing threshold is added to CI**.
+
+### 20.4 Governance of this reconciliation
+
+This section records evidence; it does **not** accept **WE-M1.5-D-R1**, does **not** accept **WE-M1.5** as a milestone, and does
+**not** authorize **WE-M1.6**. Nothing in the accepted history architecture, the retention allowances, the lifecycle behaviour or
+the product owner's eight manual acceptance tests is changed by R1: what changed is the **integrity of the evidence** §19 pointed
+at and the **consistency of one diagnostic**. **TD-72, TD-73 and TD-74 remain open and unchanged**, and the corrected stress-shape
+evidence is a reason to keep **TD-74** open with a precise symptom rather than a reason to resolve it here.

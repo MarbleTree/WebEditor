@@ -100,14 +100,14 @@ The published diagnostic distinguishes all six states the amended contract defin
 |---|---|
 | Available history | `state: available`, `historyAvailable: true`, `undoAvailable` / `redoAvailable` per cursor position |
 | Empty history at the original beginning | `state: at-beginning`, `historyAvailable: true`, `undoAvailable: false`, `reason: history.noUndo` |
-| Empty history after truncation | `state: at-beginning` with `reasonTruncated: true` and `truncated: true`, `retiredGroups` beside it |
+| Empty history after truncation | `state: at-beginning` with `reasonTruncated: true` and `truncated: true`, `retiredGroups` beside it — as of **WE-M1.5-D-R1** this rung is read from `documentTruncated`, so it means *this document* was evicted rather than *this session's chain* was (F-D03) |
 | Unavailable or severed history | `state: unavailable`, `historyAvailable: false`, `reason: this session has no activation for a state to restore` |
 | Temporarily unauthorized restoration | `authorized: false` while the history remains available — authorization and availability stay distinct fields |
 | Disposed session | `disposed: true`, no retention record published at all, and the control answers `playground.notAttached` |
 
 **The bounded retention summary** is one envelope of scalars: undo and redo group counts, entry count, unique retained
 snapshots, retained structural nodes, retained canonical payload bytes, retired groups, oversized entries, unmeasurable
-snapshots, zero-net groups removed, truncation state, the three effective allowances, `disposed`, `state`, `historyAvailable`,
+snapshots, zero-net groups removed, truncation state (`truncated` for the session's lifetime and, from **WE-M1.5-D-R1**, `documentTruncated` for the document being read), the three effective allowances, `disposed`, `state`, `historyAvailable`,
 `authorized`, `fault`/`reason` with their `…Truncated` flags, `undoAvailable`, `redoAvailable`, `pendingGroup`, and
 `responseBytes`.
 
@@ -146,18 +146,24 @@ Stages measured in each applicable workload: document loading and initial projec
 group-boundary creation; formatting; paragraph splitting and merging; undo and redo restoration; end-to-end projection
 presentation; and retention as the branch approaches its limits. Sampled rows carry **median, p95, min and max** with the
 sample count printed beside every distribution (accepted nearest-rank convention `ceil(p / 100 * n)`), warmup 3 / measured
-25.
+25. A stage the page can only be driven through once — formatting, paragraph split and merge, document replacement, disposal —
+is printed as **one successful sample, not a distribution** rather than dressed up as a distribution of one.
+
+**The figures below are the committed evidence's current run**, regenerated under **WE-M1.5-D-R1** so that every distribution
+is built only from operations confirmed by their own outcome proof (F-D01). The D run's own rows are in that checkpoint's
+delivery; where the two differ it is because the earlier row counted refusals and empty-history answers inside the distribution,
+or because the same fixture was measured on a differently loaded machine — which is exactly why no figure here carries a threshold.
 
 Representative figures, evidence only and with no threshold attached:
 
 | Stage | Engine (sparse ~30 000) | Browser (sparse ~30 000) |
 |---|---:|---:|
-| load + initial snapshot | median 4.11 ms, p95 4.93 ms | open through the page control: median 15.79 ms, p95 21.44 ms |
-| typing, history on | median 7.27 ms (transaction 5.17 ms, recording 1.14 ms) | median 18.52 ms, p95 27.74 ms |
-| group boundary | median 9.56 ms | median 47.29 ms, p95 62.74 ms |
-| formatting (`setMarks`) | median 10.17 ms | median 67.54 ms |
-| split / merge | median 10.94 ms / 10.92 ms | 19.25 ms / 19.60 ms |
-| undo / redo restoration | per-workload engine rows | toolbar Undo median 48.90 ms, Redo median 34.53 ms |
+| load + initial snapshot | median 16.06 ms, p95 20.10 ms | open through the page control: median 58.54 ms, p95 70.63 ms |
+| typing, history on | median 27.78 ms (transaction 22.32 ms, recording 4.59 ms) | median 68.72 ms, p95 79.97 ms |
+| group boundary | median 36.03 ms, p95 50.24 ms | median 119.93 ms, p95 137.28 ms |
+| formatting (`setMarks`) | median 39.37 ms, p95 59.43 ms | single successful sample 126.26 ms |
+| split / merge | median 49.72 ms / 43.01 ms | single successful samples 69.17 ms / 84.37 ms |
+| undo / redo restoration | undo median 26.15 ms, redo median 25.01 ms — **25 attempted, 25 restored, other outcomes none** | toolbar Undo median 140.81 ms, Redo median 142.96 ms, every confirmed restoration advancing the snapshot and projection generations |
 
 **Comparison with the accepted WE-M1.4-P.4.3 evidence is reported apart, not merged.** The methodology matches in convention
 — same percentile rule, same no-threshold discipline, same served-asset digest proof before measuring — but not in fixture or
@@ -177,8 +183,9 @@ document, and disposal of the edited session. Three independent sessions are hel
 | run/mark-heavy ~60 000 | edit 11 (32 768-node allowance, 7.3 %) | 10 | 11 | 30 349 | 1 515 261 B | 50 | yes |
 | formatted stress shape | edit 5 (32 768-node allowance, 8.4 %) | 4 | 5 | 30 015 | 930 000 B | 56 | yes |
 
-**Repeated restoration does not accumulate retained states.** In every workload the charge before and after 40 restoration
-operations is **identical** (`charge unchanged | true`); replacement leaves `0` groups, `0` entries, `0` snapshots and `0`
+**Repeated restoration does not accumulate retained states.** In every workload the charge before and after the restoration
+cycles — **500, 470, 220, 100 and 40** operations across the five shapes — is **identical** (`charge unchanged | true`); replacement
+leaves `0` groups, `0` entries, `0` snapshots and `0`
 bytes with the next undo reported `no-entry`; disposal takes the charge to zero (`retention zeroed | true`) with the post-disposal
 undo reported `disposed`; and releasing one of three sessions leaves the survivors' charges unchanged.
 
@@ -188,13 +195,13 @@ corroboration rows were taken with `node --expose-gc` (`heapMeasured: yes`), and
 
 | Workload | `heapUsed` delta over 60 published snapshots | Published accounting for the same session |
 |---|---:|---:|
-| sparse prose ~30 000 | 47 835 392 B | 2 140 011 payload bytes, 17 136 nodes |
-| sparse prose ~60 000 | 89 844 760 B | 4 026 216 payload bytes, 32 160 nodes |
-| run/mark-heavy ~30 000 | 55 082 264 B | 1 588 104 payload bytes, 31 786 nodes |
-| run/mark-heavy ~60 000 | 52 376 496 B | 1 515 261 payload bytes, 30 349 nodes |
-| formatted stress shape | 43 773 672 B | 930 000 payload bytes, 30 015 nodes |
+| sparse prose ~30 000 | 47 841 352 B | 2 140 011 payload bytes, 17 136 nodes |
+| sparse prose ~60 000 | 89 864 424 B | 4 026 216 payload bytes, 32 160 nodes |
+| run/mark-heavy ~30 000 | 55 078 376 B | 1 588 104 payload bytes, 31 786 nodes |
+| run/mark-heavy ~60 000 | 52 373 296 B | 1 515 261 payload bytes, 30 349 nodes |
+| formatted stress shape | 43 776 480 B | 930 000 payload bytes, 30 015 nodes |
 
-Chromium's `usedJSHeapSize` was recorded as an observation (`10 000 000` of `23 100 000` total, quantized) and is explicitly
+Chromium's `usedJSHeapSize` was recorded as an observation (`76 600 000` of `131 000 000` total, quantized) and is explicitly
 **not** a per-session figure. **No actual heap consumption is inferred from canonical payload size**, and where a figure could
 not be obtained it is reported `not measured` rather than zero.
 
@@ -215,13 +222,15 @@ refuse an occupied port rather than borrowing or terminating another host, **pro
 artifact on disk before measuring**, and stop only the process tree they started. The browser tool reuses the accepted fixture
 and verification infrastructure through `tools/m1-5-d-fixtures.mjs`.
 
-**Run stamps.** Engine run `2026-12-31T10:27:54.551Z`, 3 warmup / 25 measured samples, 60 editing groups, 65 scenarios,
-heap corroboration taken with `--expose-gc`. Browser run `2026-12-31T10:12:33.590Z`, 3 warmup / 25 measured samples, 55-group
-retention walk, 30 000 ms stage guard, host on port 5199.
+**Run stamps.** Engine run `2026-12-31T19:27:59.628Z`, 3 warmup / 25 measured samples, 60 editing groups, 65 scenarios,
+heap corroboration taken with `--expose-gc`. Browser run `2026-12-31T19:15:49.414Z`, 3 warmup / 25 measured samples, a
+70-group retention walk (the 50-group allowance plus 20 groups past the first binding), 30 000 ms stage guard, 10 000 ms
+probe guard, host on port 5199. Both stamps are the **WE-M1.5-D-R1** regeneration of this evidence; the D run's own stamps
+were `2026-12-31T10:27:54.551Z` and `2026-12-31T10:12:33.590Z`.
 
-**Served assets proved in the browser run:** engine 424 678 B `fcf8b97c…`; browser 260 213 B `6726fc2b…`; Playground 58 870 B
-`11d3d43dd7dbef445a7d51bd53056e8024d9462dc51ff00075564acbba42d28c`. **Effective allowances** are published in both reports,
-defaults and ceilings, with the note that the run changes none of them.
+**Served assets proved in the browser run:** engine 424 678 B `fcf8b97c…`; browser 260 723 B `3b329933…`; Playground 58 921 B
+`1b85c096…`. **Effective allowances** are published in both reports, defaults and ceilings, with the note that the run changes
+none of them.
 
 **Committed evidence, all outside `WebEditor/`** (the accepted placement rule, because `WebEditor/WebEditor.csproj` keeps
 default compile items enabled; `verification/**` is LF-pinned by `.gitattributes`, so the digests below are the committed
@@ -229,12 +238,12 @@ bytes):
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
-| `verification/WE-M1.5-D/workloads.json` | 504 366 | `61ff53c306d75f567ecfa01439d4fe1ed976cdfe22b872b90e30686dcb083a7d` |
-| `verification/WE-M1.5-D/workloads.md` | 32 145 | `f4be183daa983e13bb508e50a916b65470225795d8e89505aa2aa6738f253d48` |
-| `verification/WE-M1.5-D/workloads-manifest.json` | 589 | `45108ca9311a8fa127be205d8463534eecb4e966b0b1ee5507e32d54c96ec53a` |
-| `verification/WE-M1.5-D/browser.json` | 54 258 | `c55c43c8ead678edec32fbc98a4fba67e90030cce45ffe4fe183c6901a7f7d5e4` |
-| `verification/WE-M1.5-D/browser.md` | 41 088 | `7bc33adaebc3870b83d87673c5adcbce564bc4d3c8a52853686fd4728cfb8a2f` |
-| `verification/WE-M1.5-D/browser-manifest.json` | 526 | `df7750ee160ecfaf3575c3d46214dd87e18943f2a4530c0ffd8dc29a96457e55` |
+| `verification/WE-M1.5-D/workloads.json` | 506 864 | `e5b5974998a40a83939e6d253baf29e435fbfaf5d096cb86adfe716a7a35d13b` |
+| `verification/WE-M1.5-D/workloads.md` | 34 343 | `46e081244e21c3a377ca4ca509a3e4509340533feab49c12a2cbf1b19eeb9ec2` |
+| `verification/WE-M1.5-D/workloads-manifest.json` | 589 | `1d3ba19a4da99411641d4c89f7e44b026a64fa54845ba9f02c57fe3a94c2b395` |
+| `verification/WE-M1.5-D/browser.json` | 72 053 | `327ff3b8c42041bcc4706b62f2f1c9e42d6f6f54c4093ea9ec8fe40f9b8c8bac` |
+| `verification/WE-M1.5-D/browser.md` | 57 767 | `b0df185f7ae9d4340f4f6b52a5f4bbce97a03dede603e1523d4faafe0968481a` |
+| `verification/WE-M1.5-D/browser-manifest.json` | 526 | `09d40dcee2112d24962a2fbb8aa0a5422a7d3514789585d4c03de5d5648002cb` |
 
 Each report carries its own methodology, fixture identities, limitations and unavailable-measurement notes; the JSON files are
 the raw machine-readable results and the manifests record the evidence digests.
@@ -258,6 +267,9 @@ the raw machine-readable results and the manifests record the evidence digests.
 
 **No inherited assertion, admission policy or resource bound was weakened to obtain a green run.** The inherited WE-M1.4,
 WE-M1.4-P, WE-M1.5-A, WE-M1.5-A-R1, WE-M1.5-B, WE-M1.5-B-R1 and WE-M1.5-C suites pass unmodified.
+
+The artifact identities above are the ones at **WE-M1.5-D's** delivered head. **WE-M1.5-D-R1** changes the shared browser
+artifact and the Playground artifact (its F-D03 diagnostic correction) and records the new identities in its own gate table.
 
 ## 10. Acceptance-criteria traceability matrix
 
@@ -287,17 +299,23 @@ Three findings are material and are recorded as evidence with a recommendation, 
 2. **The node allowance binds well below the group allowance in formatting-heavy documents.** At the accepted defaults the
    first binding allowance is edit 51 (the 50-group allowance) for sparse prose at ~30 000 characters, but edit 48, 23, 11 and
    **5** for the other four shapes — so the practically reachable undo depth is **47, 22, 10 and 4 groups** respectively, not
-   50. The live Chromium walk agrees and is more conservative still: it stopped at 5 groups for run/mark-heavy ~60 000 and 16
-   for run/mark-heavy ~30 000, having reached 30 383 and 30 471 of the 32 768-node allowance. This is the shape **TD-73**
+   50. The live Chromium walk reaches the same conclusions and goes further: it now walks **70, 68, 43 and 31** groups in the
+   four editable shapes, the first allowance binding at group **51, 48, 23 and 11**, with **0** groups outside the allowances
+   after every step and undo and redo both `restored` after the boundary. (The earlier, shorter walk — 5 and 16 groups — was
+   cut short by a 90 %-of-allowance stopping condition that **WE-M1.5-D-R1** removed as finding **F-D02**.) This is the shape
+   **TD-73**
    describes, and it is the strongest argument in this record for a separately authorized retention correction — a snapshot-per-
    group charge scales with the document's node count, so a formatting-heavy document exhausts the node allowance in a handful
    of edits. **No allowance was changed and no retention policy was altered to compensate.**
-3. **The 4 000-run formatted stress shape cannot be edited through the browser layer at all.** The served page refuses the probe
-   keystroke (`events: 1, dispatched: 0, refused: 1, ownershipRefusals: 1`), so no undo group can be created in that shape and
-   every browser row for it is reported `not measured` rather than zero; separately, the engine refuses `splitBlock` in that
-   shape with `transaction.budgetExceeded`. This is the deferred **TD-74** area (long-paragraph navigation and the transaction
-   budget in a single very long paragraph) and stays open. The recommendation is a **separately authorized correction**, not a
-   change inside WE-M1.5-D.
+3. **The 4 000-run formatted stress shape cannot be edited through the browser layer at all.** The document **does** open and
+   project (1 paragraph element, 4 003 projected elements, 29 780 characters of presented text), but the browser layer refuses
+   every editing gesture in that shape — typing, Enter and Backspace each answer `playground.oversizeProjection` with the detail
+   `coordinate-index-unavailable:aggregateIndexBudgetExceeded` and `support: refused` — so no undo group can be created there and
+   every browser editing row for it is reported `not measured` rather than zero. Separately, the engine refuses `splitBlock` in
+   that shape with its own code, `transaction.budgetExceeded`. This is the deferred **TD-74** area (long-paragraph navigation and
+   the coordinate index / transaction budget in a single very long paragraph) and stays open; **WE-M1.5-D-R1** records the refusal
+   reason rather than inferring from one gesture that all editing is impossible. The recommendation is a **separately authorized
+   correction**, not a change inside WE-M1.5-D.
 
 ## 12. Recorded deviations from the CP0 plan
 
