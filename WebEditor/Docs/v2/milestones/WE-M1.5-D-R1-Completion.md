@@ -304,15 +304,41 @@ changed**, and Linux CI runs the same suite in a single invocation as the author
 | Item | Value |
 |---|---|
 | Reviewed HEAD | `cdeb7a2b2f0aa63aae64078e768f50c3bae3aa02` (Linux CI run 204, `52967015021`) |
-| Implementation commit | _recorded below_ |
-| Delivered HEAD | _recorded below_ |
-| Linux CI at the delivered head | _recorded below_ |
+| Implementation commit | `4d82f4718b8cec078c6d3b6d64de838c277b9cde` |
+| Delivered HEAD | `d7d6d978cce8e9366f513676a1fd16472a2dc251` (the documentation commit that follows the implementation commit; see §8.1) |
+| Linux CI at the delivered head | run **205** (`53036603340`), **success** (see §8.1) |
 
 **Changed:** `browser/src/session.ts`, `playground/src/host.ts`, `browser/tests/m15-d-lifecycle.test.ts`,
 `playground/tests/history-state.test.ts`, `tools/measure-m1-5-d-workloads.mjs`, `tools/measure-m1-5-d-browser.mjs` and the
 six files under `verification/WE-M1.5-D/`. **Reconciled:** `milestones/WE-M1.5-D-Completion.md` (§6, §7, §8, §11, §13
-updated to the regenerated evidence), `WE-M1.5-VerificationPlan.md`, `WE-M1.5-ImplementationPlan.md`, `ROADMAP.md` and
-`migration-log-v2.md`.
+updated to the regenerated evidence), `WE-M1.5-VerificationPlan.md` (**1.10**, new §20), `WE-M1.5-ImplementationPlan.md`
+(**1.10**, new §18 with **AC-DR1-01…AC-DR1-03**), `ROADMAP.md` (**1.76**) and `migration-log-v2.md` (**1.90**).
+
+### 8.1 The delivered head and the Linux CI run at it
+
+| Item | Value |
+|---|---|
+| Delivered head | `d7d6d978cce8e9366f513676a1fd16472a2dc251` |
+| Linux CI run | **205** — `53036603340` (`WE-M1 toolchain verification`, `master` push, attempt **1**) |
+| Result | **success**, `2026-12-31T20:53:04Z` → `2026-12-31T20:59:43Z` (6 m 39 s) |
+
+Both jobs passed on the **first** attempt at that head:
+
+* **engine** (`ubuntu-24.04`) — strict TypeScript type check, the editor engine build that publishes the Blazor asset,
+  upstream fixture provenance, the Vitest unit suite (**131 files / 3 207 cases**), the Playwright browser smoke tests and
+  the live Blazor host browser interop test all succeeded.
+* **host** (`ubuntu-24.04`) — the engine bundle published into the Blazor asset root, the development-only browser and
+  Playground artifacts published, the .NET host built with development tooling enabled, the publish output verified to
+  contain the generated engine asset, the **.NET tests (130)**, the **Playground browser integration tests**
+  (`20:55:37Z` → `20:59:37Z`, 4 m 0 s) and **Default-production isolation** all succeeded.
+
+The runner completed the whole **254**-case Playground suite in a **single** invocation in 4 m 0 s — the same suite that
+exceeded the 30 s per-test timeout on two heavy cases in a single local invocation on this Windows machine (§7 note). The
+local condition is machine load, not this correction, and no timeout or assertion was altered to accommodate it.
+
+No further CI transcription cycle is initiated by this revision. **WE-M1.5-D-R1** remains **implemented and submitted for
+architectural review**; formal acceptance of **WE-M1.5-D-R1**, **WE-M1.5-D** or **WE-M1.5** as a milestone is not recorded,
+and **WE-M1.6** is not authorized.
 
 ---
 
