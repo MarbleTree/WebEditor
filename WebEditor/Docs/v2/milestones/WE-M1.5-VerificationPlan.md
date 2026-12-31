@@ -16,8 +16,11 @@ WE-M1.5-C keyboard and toolbar integration adds — the first evidence in this m
 keyboard and toolbar gestures in Chromium — and the deviation from §10's case numbering that the sixteen named workflows
 introduce. §18 records the evidence the WE-M1.5-C-R1 targeted architectural consistency correction adds: the first evidence
 in this milestone that drives projection recovery through the **automatic** recovery path rather than an explicit enabling
-call, and the first that puts two editing hosts in one document to test which one a keystroke belongs to.
-**Revision:** 1.8 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+call, and the first that puts two editing hosts in one document to test which one a keystroke belongs to. **§19 records the
+evidence the delivered WE-M1.5-D final performance, history retention and verification checkpoint adds — the first evidence
+in this milestone that measures the history layer under load rather than only asserting its structure, and the first that
+publishes committed machine-readable measurement evidence.**
+**Revision:** 1.9 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
 1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
 1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
@@ -25,7 +28,9 @@ disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, a
 the WE-M1.5-B-R1 final consistency closure, and records the evidence that re-executes §15's at the closure head; 1.7 appends
 §17, the WE-M1.5-C keyboard and toolbar integration, and records the sixteen real-Chromium workflows it adds and the intent-level
 and recovery-level unit cases behind them; 1.8 appends §18, the WE-M1.5-C-R1 targeted architectural consistency correction,
-and records the ten regression cases behind the two findings it closes)
+and records the ten regression cases behind the two findings it closes; 1.9 appends §19, the delivered WE-M1.5-D final
+performance, history retention and verification checkpoint, and records the retention and lifecycle items V-D-R-01…V-D-R-12,
+the five real-Chromium diagnostics cases, the two committed measurement tools and the evidence they publish)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -676,3 +681,111 @@ This section records evidence; it does not accept **WE-M1.5-C** or **WE-M1.5-C-R
 architectural review, and it does not re-open the accepted undo/redo architecture, the toolbar integration, the history
 authority or §17's browser verification. **TD-72, TD-73 and TD-74 remain open and unchanged**, default-production isolation is
 preserved, and no WE-M1.5-D work is started here.
+
+---
+
+## §19. WE-M1.5-D — the final performance, history retention and verification checkpoint's evidence
+
+**Revision 1.9, 2026-12-31, on the WE-M1.5-D directive received (revision 1.0, *approved for implementation*) against the
+reviewed head `ef73c29fbfe32fd1efd3c0ca3676f8f968932063`, whose Linux CI run 201 (`52646755514`) the reviewing architect
+independently verified.** §7's CP0 case list stands as proposed; this section records what D actually produced against the
+amended architecture, and it is the first evidence in this milestone that **measures** the history layer under load rather
+than only asserting its structure.
+
+### 19.1 What D had to reconcile rather than build
+
+The affordance §7's **V-D-01** and **V-D-03** asked for already exists: WE-M1.5-C delivered the toolbar and keyboard controls,
+the availability read and the sixteen real-Chromium workflows, and those are **accepted** evidence. D therefore **cites and
+re-executes** them inside its own gate rather than re-authoring them, and adds only what the amended contract still lacks —
+a **bounded** history diagnostic, the retention and lifecycle suites, and the committed measurement evidence.
+
+### 19.2 The retention and lifecycle items
+
+| Item | Requirement it closes | Where |
+|---|---|---|
+| **V-D-R-01** | 60 separate editing groups at the **default** allowances evict oldest-first and **never refuse a forward edit** | `browser/tests/m15-d-retention.test.ts` |
+| **V-D-R-02** | a tightened group allowance still evicts oldest-first; the survivors are the newest groups | `m15-d-retention.test.ts` |
+| **V-D-R-03** | an allowance smaller than the document still never refuses a forward edit | `m15-d-retention.test.ts` |
+| **V-D-R-04** | continuous typing holds one open group; a caret boundary closes it and the next keystroke opens another | `m15-d-retention.test.ts` |
+| **V-D-R-05** | a coalesced group costs one retained snapshot where separate groups cost one per entry | `m15-d-retention.test.ts` |
+| **V-D-R-06** | an entry that cannot be retained is reported as an **oversized entry**, and the forward edit still stands | `m15-d-retention.test.ts` |
+| **V-D-R-07** | a truncated history still restores, and the truncation is visible in the same read | `m15-d-retention.test.ts` |
+| **V-D-R-08** | repeated undo and redo cycles leave the retained charges exactly where they were | `browser/tests/m15-d-lifecycle.test.ts` |
+| **V-D-R-09** | restoring past the retained branch is an **empty branch**, not a failure | `m15-d-lifecycle.test.ts` |
+| **V-D-R-10** | a new edit after an undo discards the redo branch and the states it held | `m15-d-lifecycle.test.ts` |
+| **V-D-R-11** | document replacement empties both branches and charges nothing; a replacement after a truncation **clears the fault** | `m15-d-lifecycle.test.ts` |
+| **V-D-R-12** | disposal, multiple independent sessions, and a retained charge never reading as an absence | `m15-d-lifecycle.test.ts` |
+
+**Every one of these asserts the invariants after each relevant operation**, not at the end of a scenario: the group count,
+entry count, unique snapshot count, retained node total and retained payload bytes are re-read after every accepted edit,
+eviction, restoration and disposal, and each read is checked against the allowance it approaches. Two rules the amended
+contract requires are proved rather than assumed: **a limit never refuses a valid forward edit** (`forward edits refused | 0
+of 60` in all five engine shapes; `all 55 typed character(s) landed; no allowance refused a valid forward edit` in the browser
+walk), and **an unmeasurable snapshot is not counted as zero cost** — it is published through `unmeasurableSnapshots` beside
+the byte total. The allowance values themselves are **not changed anywhere in this checkpoint**.
+
+### 19.3 The five real-Chromium diagnostics cases
+
+`e2e/playground/history-diagnostics.spec.ts` drives the served Playground and reads only the page's **own published state**:
+the six availability states distinctly (available, empty at the original beginning, empty after truncation, unavailable or
+severed, temporarily unauthorized, disposed); the toolbar and keyboard availability read at each of them; the button state
+against the published state; a 51-group walk that proves eviction and truncation through the published counts; and the
+fixed scalar key set of the diagnostic at an empty, a mid-sized and a truncated history. **The pre-existing stale-envelope
+hazard of the page's single report slot is handled by separating consecutive same-kind commands with an `inspect` envelope.**
+
+**The recorded correction inside D's own suite.** The first version asserted `pendingGroup === false` immediately after a
+caret gesture and failed intermittently. The cause is in the layer, not the test: `pendingGroup` is `#openGroup !== null`,
+the open group is finalised **lazily** at the next accepted transaction or by `closeGroup()` from
+`caretBoundary('capture'|'navigation')`, and `selection.ts` calls that only for a **browser-authored** `selectionchange`
+whose capture really moved the caret, or a keydown navigation that reported `moved` (**H-19** — a refused or no-change
+navigation closes nothing). Reading the flag right after a gesture therefore races with an event this layer did not author,
+and an arrow key can legitimately resolve to no-change; the original assertion had been passing **vacuously** on a stale
+envelope. The helper now moves the caret with a **real pointer click ahead of the caret** — the accepted capture path, the
+same idiom as the accepted `history.spec.ts` case "a caret movement separates undo groups" — and proves the boundary through
+the **published `undoGroups` count**, which would not grow if the boundary had failed to close. Green at `--repeat-each=5`
+(**25 passed**) and inside the full suite.
+
+### 19.4 The committed measurement evidence
+
+Two committed tools, one shared fixture module, and six evidence files **outside `WebEditor/`**:
+
+* `tools/measure-m1-5-d-workloads.mjs` — the canonical engine and the history layer only, with the transaction, recording
+  and restoration rows attributed separately, 3 warmup / 25 measured samples, 60 editing groups, 65 scenarios, and heap
+  corroboration rows taken under `node --expose-gc`.
+* `tools/measure-m1-5-d-browser.mjs` — end-to-end presentation in a live Chromium session against the served Playground,
+  with a 55-group retention walk and a 30 000 ms stage guard; **no projection cost is attributed to the history layer**.
+* `verification/WE-M1.5-D/workloads.{json,md,-manifest.json}` and `verification/WE-M1.5-D/browser.{json,md,-manifest.json}`,
+  each carrying reproduction commands, environment and toolchain, fixture identities with SHA-256, served-asset byte counts
+  and digests, effective allowances, sample counts and methodology, median and p95 distributions, retention accounting,
+  heap observations where available, raw machine-readable results, and limitations.
+
+**The three findings the measurements produced are recorded, not corrected here** (see `WE-M1.5-D-Completion.md` §11): the
+allowances bound the history layer's **accounting** and not the heap (the Node `heapUsed` delta over 60 published snapshots
+is 22–47× the published retained payload figure); the **node allowance binds well below the group allowance** in formatting-heavy
+documents, so practically reachable undo depth is 47, 22, 10 and 4 groups rather than 50 in four of the five shapes; and the
+4 000-run stress shape **cannot be edited through the browser layer at all** (`events: 1, dispatched: 0, refused: 1,
+ownershipRefusals: 1`), with the engine refusing `splitBlock` there as `transaction.budgetExceeded`. Each is evidence for a
+**separately authorized correction**; **TD-73** and **TD-74** stay open and the technical-debt register is not edited.
+
+### 19.5 Gates at the delivered head
+
+| Gate | Result |
+|---|---|
+| TypeScript unit suite | **131 files / 3 203 cases pass** — §18's **128 / 3 177** plus three new files and 26 new cases; every inherited assertion passes **unmodified** |
+| Typecheck | exit **0** |
+| Chromium Playground suite | **254 passed (3.1 m)** — §18's **249** plus the 5 new diagnostics cases, all inherited cases green |
+| .NET host suite | **130 passed, 0 failed** with `-p:WebEditorDevTooling=true` |
+| Playwright smoke and live Blazor interop | exit **0** for both |
+| Default-production isolation | exit **0**, every exclusion `ok`, `/playground` not served (**HTTP 404**) |
+| Engine artifact | **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **byte-for-byte unchanged**, **no re-pin**, no file under `WebEditor/EditorEngine/src/` modified |
+| Browser artifact | **260 213 bytes** `6726fc2b7785c71daf4bf87c20437e3400df9b9c933bc04b384f0bd17d54475d` — **unchanged**; the browser layer was not touched |
+| Playground artifact | **57 332 → 58 870 bytes** `11d3d43dd7dbef445a7d51bd53056e8024d9462dc51ff00075564acbba42d28c` — the `history-state` command and its handler; development-only |
+| Performance thresholds | **none added**; no duration assertion and no machine-dependent figure in CI (**PF-4**, **F08**) |
+
+### 19.6 Governance of this reconciliation
+
+This section records evidence; it does **not** accept **WE-M1.5-D** and does **not** accept **WE-M1.5** as a milestone, and
+**WE-M1.6 remains unauthorized**. Hybrid history, inverse transactions, certification, replay chains and checkpoint escalation
+remain **deferred**; **TD-72, TD-73 and TD-74 remain open and unchanged**; default-production isolation is preserved; and
+**no claim of acceptable performance is made** — the figures describe what the architecture costs, and acceptability remains a
+separate architectural and product-owner judgement.

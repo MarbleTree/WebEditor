@@ -13,15 +13,18 @@ WE-M1.5-B executing the browser integration scope §10 reassigned to it; §13 re
 and closes four findings inside B's own review cycle; §14 records the final consistency closure, which adds no checkpoint a
 third time and closes three residual F04 items inside R1's; §15 records the delivered WE-M1.5-C keyboard and toolbar integration, which adds no checkpoint a fourth time and closes the
 recovery lifecycle's final point inside this delivery; §16 records the WE-M1.5-C-R1 targeted architectural consistency
-correction, which adds no checkpoint a fifth time and closes two findings inside C's review cycle.**
-**Date:** 2026-12-29
+correction, which adds no checkpoint a fifth time and closes two findings inside C's review cycle; **§17 records the
+delivered WE-M1.5-D final performance, history retention and verification checkpoint, which adds no checkpoint a sixth time
+and closes the milestone's measurement and retention obligations inside D itself.**
+**Date:** 2026-12-31
 **Revision:** 1.8 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
 §11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
 integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6;
 1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03; 1.7 appends §15, the WE-M1.5-C keyboard and
 toolbar integration, and adds AC-C-01…AC-C-06; 1.8 appends §16, the WE-M1.5-C-R1 targeted architectural consistency correction,
-and adds AC-CR1-01 and AC-CR1-02)
+and adds AC-CR1-01 and AC-CR1-02; 1.9 appends §17, the delivered WE-M1.5-D final performance, history retention and
+verification checkpoint, reconciles D-1…D-5 against the delivered implementation, and adds AC-D-01…AC-D-05 as delivered)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -657,3 +660,59 @@ its final consistency closure and the **WE-M1.5-C** WP0 recovery closure remains
 **WE-M1.5-C-R1 is submitted for architectural review, with formal acceptance of WE-M1.5-C explicitly not recorded here** and
 product-owner manual acceptance still to be re-run against this head. **WE-M1.5-D** remains unauthorized. **TD-72, TD-73 and
 TD-74 remain open and unchanged.**
+
+---
+
+## §17. WE-M1.5-D — the final performance, history retention and verification checkpoint as delivered
+
+**Revision 1.9, 2026-12-31, on the WE-M1.5-D directive received (revision 1.0, *approved for implementation*) against the
+reviewed head `ef73c29fbfe32fd1efd3c0ca3676f8f968932063`.** §§0–16 stand as written; the WP0 acceptance entry records that
+**WE-M1.5-B/R1** and **WE-M1.5-C/R1** are now **formally accepted**, so the sentence above about D being unauthorized is the
+state at §16's revision and is not edited retroactively. **D is authorized by its own directive.**
+
+### 17.1 Scope as delivered
+
+D is a **verification and measurement** checkpoint. It exposes one new surface — a bounded `history-state` diagnostic on the
+Playground host and panel — and spends the rest of its work on evidence: retention and lifecycle suites, five real-Chromium
+diagnostics cases, two committed measurement tools and the reports they publish. **It optimises nothing and implements no
+feature.**
+
+### 17.2 D-1…D-5 reconciled against the delivered implementation
+
+| Item | §5.2 as proposed | As delivered |
+|---|---|---|
+| **D-1** | Undo/redo controls with the availability states the contract defines | **Already delivered and accepted at WE-M1.5-C** — the controls, the availability read and the sixteen real-Chromium workflows are inherited accepted evidence. D does not re-build them; it re-executes them inside its own gate (**254 passed**) and adds the availability **read** to the diagnostics envelope |
+| **D-2** | History state in the page's own diagnostics envelope: entry count, **checkpoint count**, retained node total, truncation state | Delivered as `historyState()` in `playground/src/host.ts` with a `history-state` command kind in `playground/src/index.ts` and a page control in `PlaygroundPanel.razor`. **The amended contract has no checkpoints** — checkpoint escalation is deferred — so the envelope publishes **unique retained snapshots** and **unmeasurable snapshots** in their place, plus undo/redo group counts, entries, retained nodes, retained payload bytes, retired groups, oversized entries, zero-net groups removed, the truncation flags, the three effective allowances and `responseBytes` |
+| **D-3** | The verification plan's browser cases | Delivered as `e2e/playground/history-diagnostics.spec.ts` (**five** cases) for the diagnostics and retention requirements, with the gesture, selection, atomicity and two-session cases **reused from the accepted WE-M1.5-C suite rather than duplicated** |
+| **D-4** | A performance and retention record from the committed tool, published outside `WebEditor/` | Delivered as `tools/m1-5-d-fixtures.mjs` (shared five-workload fixtures), `tools/measure-m1-5-d-workloads.mjs` (engine and history layer) and `tools/measure-m1-5-d-browser.mjs` (end-to-end presentation), with six evidence files under `verification/WE-M1.5-D/` |
+| **D-5** | Milestone completion record, roadmap and migration-log reconciliation | Delivered as `milestones/WE-M1.5-D-Completion.md`, this §17, `WE-M1.5-VerificationPlan.md` §19, `ROADMAP.md` **1.75** and `migration-log-v2.md` **1.89** |
+
+### 17.3 Acceptance criteria as delivered
+
+| # | Criterion | How it was proved |
+|---|---|---|
+| **AC-D-1** | The affordance reports the availability states distinctly and never claims success for a `no-change` or a refusal | Six states distinguished in `playground/tests/history-state.test.ts` and read from the page's own published state in the Chromium suite; refusals published as refusals |
+| **AC-D-2** | History diagnostics are bounded by the reviewed allowances and cannot become a history themselves | A fixed scalar key set with no arrays and no identifiers, asserted at an empty, a mid-sized and a truncated history; `responseBytes` 626–680 B regardless of history size (**AD-P07** applied to D's own surface) |
+| **AC-D-3** | The end-to-end user experience matches the contract | **Inherited accepted evidence** — WE-M1.5-C's sixteen workflows — re-run green inside D's 254-case gate, plus the browser tool's undo/redo cycles through the controls |
+| **AC-D-4** | The retention and cost record is reproducible from the committed tool, which proves served-asset digests before measuring; **no timing threshold is asserted anywhere** | Both tools prove each served asset's SHA-256 against disk before measuring, follow the accepted **TD-71** host lifecycle rules, and publish reproduction commands, environment, fixture identities, allowances, sample counts, distributions and limitations; **no duration is compared against anything** |
+| **AC-D-5** | The inherited Playground suite is not regressed | **254 passed** — every inherited case green; the count moves 249 → 254 by **addition**, with no inherited case changed, weakened or reinterpreted |
+
+### 17.4 What D did **not** do
+
+No hybrid or inverse-transaction history, no certification, no replay chains, no checkpoint escalation, no history persistence
+or serialization, no collaborative history, no word-level undo grouping, no DJSON schema change, no incremental projection, no
+document virtualization, no IME correction, no long-paragraph navigation correction, no production editor integration, no
+WE-M1.6 or M2 functionality, and **no new architectural checkpoint**. **No allowance value was changed** — 50 / 32 768 / 8 MiB
+defaults and 200 / 131 072 / 32 MiB ceilings are verified as they stand — and **no artificial document-size limit was introduced**.
+**No file under `WebEditor/EditorEngine/src/` was modified**, so the canonical engine bundle is byte-for-byte unchanged and the
+isolation gate was re-run rather than re-pinned. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+### 17.5 Governance of this section
+
+**WE-M1.5-D is implemented and submitted for architectural review.** This section does not accept D, does not accept **WE-M1.5**
+as a milestone, and does not authorize **WE-M1.6**. The measurements produced three material findings — the allowances bound
+the history layer's **accounting** rather than the heap; the **node allowance binds well below the group allowance** in
+formatting-heavy documents; and the 4 000-run stress shape cannot be edited through the browser layer at all — and each is
+**recorded with a recommendation for a separately authorized correction**, not corrected inside D. **No claim of acceptable
+performance is made**: the figures describe what the architecture costs, and acceptability remains a separate architectural and
+product-owner judgement.
