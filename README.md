@@ -2,6 +2,11 @@
 
 WebEditor is a .NET 10 Blazor Server app for writing rich content, generating **Document JSON** (`we-content` schema), and saving/retrieving articles through ArticleService.
 
+## Notice
+
+This project is very preliminary and on development progress. Still in milestone 1 of total 9 milstones.
+Please read https://github.com/MarbleTree/WebEditor/blob/master/WebEditor/Docs/v2/ROADMAP.md for the milestone of this project.
+
 ## Features
 
 - Rich text editor with:
