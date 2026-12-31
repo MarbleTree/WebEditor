@@ -1,0 +1,22 @@
+{
+  "runAt": "2026-12-31T10:27:54.551Z",
+  "measured": [
+    "workloads.json",
+    "workloads.md"
+  ],
+  "engineBundle": {
+    "path": "WebEditor/EditorEngine/dist/webeditor-engine.esm.js",
+    "bytes": 424678,
+    "sha256": "fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e"
+  },
+  "evidence": {
+    "workloads.json": {
+      "bytes": 504366,
+      "sha256": "61ff53c306d75f567ecfa01439d4fe1ed976cdfe22b872b90e30686dcb083a7d"
+    },
+    "workloads.md": {
+      "bytes": 32145,
+      "sha256": "f4be183daa983e13bb508e50a916b65470225795d8e89505aa2aa6738f253d48"
+    }
+  }
+}

@@ -699,6 +699,13 @@
                         <button type="button" class="toolbar-text" data-role="playground-editing-state" data-command="editing"
                                 title="Read the controlled editing host's own state" aria-label="Show editing state"
                                 disabled="@(_playground is null)" @onclick="EditingAsync">Editing state</button>
+                        @* WE-M1.5-D WP3: the history state is a read-only diagnostic on the same gated path, added to the
+                           existing diagnostics group rather than as a new panel or a change to the document toolbar. The
+                           command names only the button, and the report is scalars the session already publishes, so the
+                           retained groups themselves never cross the interop boundary (AC-D-2). *@
+                        <button type="button" class="toolbar-text" data-role="playground-history-state" data-command="history-state"
+                                title="Read the bounded history retention and availability report" aria-label="Show history state"
+                                disabled="@(_playground is null)" @onclick="HistoryStateAsync">History state</button>
                         @* R1 F04 (WP2): the Playground enables editing during attachment, so the on/off controls are
                            developer tools rather than document-toolbar affordances. They still run through the same
                            authorization gate, and the reusable production editor is expected to carry no such control
@@ -977,6 +984,10 @@
     // button was pressed: no target, no direction and no document content crosses the interop boundary.
     private async Task UndoAsync() => await RunAsync("undo", null);
     private async Task RedoAsync() => await RunAsync("redo", null);
+
+    // WE-M1.5-D WP3: the history state reads the session's own retention and availability records without performing an
+    // operation, on the same gated command path as every other diagnostic, so it cannot race a document replacement.
+    private async Task HistoryStateAsync() => await RunAsync("history-state", null);
 
     // P.3 Â§7.2: retain the current selection as a transient command target. A diagnostic, not part of the editing path:
     // a stale target can only be observed by capturing one and then replacing the document.

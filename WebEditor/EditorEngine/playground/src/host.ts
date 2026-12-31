@@ -162,6 +162,7 @@ export const TOOLBAR_WRAPPER_BYTES = wrapperBytes('toolbar', 'toolbar');
 export const EDITING_WRAPPER_BYTES = wrapperBytes('editing', 'editing');
 export const CLIPBOARD_WRAPPER_BYTES = wrapperBytes('clipboard', 'clipboard');
 export const HISTORY_WRAPPER_BYTES = wrapperBytes('history', 'history');
+export const HISTORY_STATE_WRAPPER_BYTES = wrapperBytes('history-state', 'historyState');
 
 /** A document control's result. Every field is JSON-safe, which is what lets Blazor deserialize it. */
 export interface HostOutcome {
@@ -642,6 +643,57 @@ export interface HistoryReport {
     redoGroups: number;
     undoAvailable: boolean;
     redoAvailable: boolean;
+    responseBytes: number;
+}
+
+/**
+ * WE-M1.5-D WP3: the session's history state as the page's diagnostics envelope reads it.
+ *
+ * This is a scalar record and nothing else. It carries the retention accounting the history layer publishes for itself
+ * and the availability the Undo/Redo controls already read, so the page can tell an empty branch from a trimmed one, from
+ * a severed one, from a temporarily unauthorized one and from a disposed session without keeping anything. The retained
+ * groups themselves are deliberately **not** published: a list of up to two hundred group summaries, each with its own
+ * entries, would be an unbounded history sitting in the diagnostics surface (AD-P07), which is exactly what this record
+ * exists to avoid.
+ */
+export interface HistoryStateReport {
+    disposed: boolean;
+    /**
+     * The one field that distinguishes the six states, in the order the session decides them: `disposed`, `unavailable`
+     * (a fault severed the chain or no activation is in force), `refused` (the branch is sound but this session would
+     * decline right now), `trimmed` (retention retired something and nothing is left to restore), `at-beginning` (nothing
+     * was ever recorded) and `available`.
+     */
+    state: string;
+    /** The branch's own trustworthiness, before editing authorization is consulted. */
+    historyAvailable: boolean;
+    /** The session's authorization ladder: a document in force, editing enabled, not suspended, no composition in flight. */
+    authorized: boolean;
+    /** The empty string while the chain is intact, and the fault that broke it otherwise (WE-M1.5-B-R1 WP4). */
+    fault: string;
+    faultTruncated: boolean;
+    /** The first rung of the authorization ladder that would decline, or the empty string when a restoration would run. */
+    reason: string;
+    reasonTruncated: boolean;
+    undoGroups: number;
+    redoGroups: number;
+    undoAvailable: boolean;
+    redoAvailable: boolean;
+    /** The retention summary, exactly as the history layer publishes it. */
+    pendingGroup: boolean;
+    entries: number;
+    uniqueSnapshots: number;
+    unmeasurableSnapshots: number;
+    retainedNodes: number;
+    retainedPayloadBytes: number;
+    retiredGroups: number;
+    oversizedEntries: number;
+    zeroNetGroupsRemoved: number;
+    truncated: boolean;
+    /** The effective allowances this session's history is bounded by. */
+    maxHistoryUndoGroups: number;
+    maxHistoryRetainedNodes: number;
+    maxHistoryRetainedPayloadBytes: number;
     responseBytes: number;
 }
 
@@ -2199,6 +2251,71 @@ export class PlaygroundHost {
             responseBytes: 0,
         };
         fitEditingReport(report, this.responseBudget(), this.diagnosticPayloadBound(), HISTORY_WRAPPER_BYTES);
+        return report;
+    }
+
+    /**
+     * WE-M1.5-D WP3: publish the history state without moving the document.
+     *
+     * Both authorities are read from the session rather than reconstructed here: `historySummary()` is the retention
+     * accounting and the chain's own fault, and `historyAvailability()` is the same pair of ladders the Undo/Redo controls
+     * are driven from, so a diagnostic reading this cannot disagree with what a press would do. The state is decided in the
+     * order the session decides it, which is what keeps "there is nothing to undo" apart from "retention retired it", from
+     * "this session would not restore anything right now", and from "this session is gone".
+     */
+    historyState(): HistoryStateReport {
+        const summary = this.session.historySummary();
+        const availability = this.session.historyAvailability();
+        const retention = summary.retention;
+        const state = summary.disposed
+            ? 'disposed'
+            : summary.fault !== '' || !availability.historyAvailable
+                ? 'unavailable'
+                : !availability.authorized
+                    ? 'refused'
+                    : retention.undoGroups === 0 && retention.truncated
+                        ? 'trimmed'
+                        : retention.undoGroups === 0
+                            ? 'at-beginning'
+                            : 'available';
+        // The two free-text fields are capped with the same allowance every other published diagnostic uses, so this
+        // record is bounded in its text as well as its numbers: a fault line an engine or an injected seam wrote at
+        // arbitrary length cannot make the diagnostics surface grow (AD-P07).
+        const cappedFault = capText(summary.fault, this.diagnosticPayloadBound());
+        const cappedReason = capText(availability.reason, this.diagnosticPayloadBound());
+        const report: HistoryStateReport = {
+            disposed: summary.disposed,
+            state,
+            historyAvailable: availability.historyAvailable,
+            authorized: availability.authorized,
+            fault: cappedFault.text,
+            faultTruncated: cappedFault.truncated,
+            reason: cappedReason.text,
+            reasonTruncated: cappedReason.truncated,
+            undoGroups: availability.undoGroups,
+            redoGroups: availability.redoGroups,
+            undoAvailable: availability.undo,
+            redoAvailable: availability.redo,
+            pendingGroup: retention.pendingGroup,
+            entries: retention.entries,
+            uniqueSnapshots: retention.uniqueSnapshots,
+            unmeasurableSnapshots: retention.unmeasurableSnapshots,
+            retainedNodes: retention.retainedNodes,
+            retainedPayloadBytes: retention.retainedPayloadBytes,
+            retiredGroups: retention.retiredGroups,
+            oversizedEntries: retention.oversizedEntries,
+            zeroNetGroupsRemoved: retention.zeroNetGroupsRemoved,
+            truncated: retention.truncated,
+            maxHistoryUndoGroups: summary.limits.maxHistoryUndoGroups,
+            maxHistoryRetainedNodes: summary.limits.maxHistoryRetainedNodes,
+            maxHistoryRetainedPayloadBytes: summary.limits.maxHistoryRetainedPayloadBytes,
+            responseBytes: 0,
+        };
+        // Every field is a scalar, so the record has a fixed size and the only thing the budget can report is that a
+        // configuration already published as unsupportable cannot hold it. Nothing is dropped, because dropping a
+        // retention scalar would leave a summary that reads as a zero rather than as an omission. The counter digits are
+        // reserved exactly as the other envelopes reserve them, so the figure bounds the response as published.
+        report.responseBytes = serializedBytes(report) + 2 * COUNTER_DIGITS + HISTORY_STATE_WRAPPER_BYTES;
         return report;
     }
 

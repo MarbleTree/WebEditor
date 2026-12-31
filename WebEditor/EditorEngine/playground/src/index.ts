@@ -20,7 +20,7 @@
 import { EngineModule, isEngineModule, utf8Length, DEFAULT_ALLOWANCES, capText, PlaygroundCode, codeText } from '../../browser/src/index';
 import {
     PlaygroundHost, HostOutcome, HostSummary, ProbeReport, SelectionReport,
-    FormatReport, ToolbarReport, EditingReport, ClipboardReport, HistoryReport,
+    FormatReport, ToolbarReport, EditingReport, ClipboardReport, HistoryReport, HistoryStateReport,
     fitFindingsList, fitTextResponse, wrapperBytes,
 } from './host';
 import type { PerformancePanel } from './perfPanel';
@@ -304,6 +304,7 @@ export async function wePlaygroundCommand(
     | { kind: 'editing'; editing: EditingReport }
     | { kind: 'clipboard'; clipboard: ClipboardReport }
     | { kind: 'history'; history: HistoryReport }
+    | { kind: 'history-state'; historyState: HistoryStateReport }
     | { kind: 'palette'; palette: { color: string[]; highlight: string[] } }
     | { kind: 'diagnostics'; diagnostics: DiagnosticShape[]; diagnosticsTotal: number; diagnosticsRetained: number; diagnosticsDropped: number; diagnosticsOmitted: number; diagnosticsBytes: number }
     | { kind: 'performance'; performance: PerformancePanel }
@@ -497,6 +498,11 @@ export async function wePlaygroundCommand(
             return { kind: 'history', history: host.undo() };
         case 'redo':
             return { kind: 'history', history: host.redo() };
+        case 'history-state':
+            // WE-M1.5-D WP3: the history state without an operation. Every field is a scalar the session already
+            // publishes, so the record has a fixed size whatever the history holds, and the retained groups themselves
+            // stay inside the session rather than crossing into the diagnostics envelope.
+            return { kind: 'history-state', historyState: host.historyState() };
         case 'format':
             if (argument === null || argument.length === 0) {
                 return refusal('commandUnknown', 'the formatting command needs a mark kind');
