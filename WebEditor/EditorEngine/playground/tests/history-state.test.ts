@@ -55,6 +55,19 @@ const ONE_PARAGRAPH = JSON.stringify({
     sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph', content: [{ text: 'plain paragraph text '.repeat(20) }] }] }],
 });
 
+// One paragraph, deliberately different from ONE_PARAGRAPH so opening it is a replacement rather than a re-assertion of
+// the document already in force, and long for the same reason ONE_PARAGRAPH is: the case below moves the caret twice per
+// group, and a caret parked at the end of a short paragraph would stop closing groups and start coalescing again.
+const REPLACEMENT_PARAGRAPH = JSON.stringify({
+    schema: 'djson',
+    version: 2,
+    minor: 0,
+    layoutMode: 'flow',
+    features: ['styles', 'sections'],
+    sections: [{ id: 's1', blocks: [{ id: 'p1', type: 'paragraph',
+        content: [{ text: 'replacement paragraph text '.repeat(20) }] }] }],
+});
+
 // ---------------------------------------------------------------------------
 // The attached host
 //
@@ -330,6 +343,114 @@ describe('the published history state distinguishes the six states (V-D-01, AC-D
 });
 
 // ---------------------------------------------------------------------------
+// WE-M1.5-D-R1 F-D03: truncation of the document in force, kept apart from lifetime truncation telemetry
+// ---------------------------------------------------------------------------
+
+describe('the history state reports the truncation of the document in force (WE-M1.5-D-R1 F-D03)', () => {
+
+    /**
+     * One more group than the accepted allowance, then a walk back through everything the branch still holds.
+     *
+     * The walk is what makes the branch empty, which is the condition the `trimmed` reading is about; the retirement
+     * itself has already happened by the time the 51st group is recorded, so the pressure does not depend on the walk.
+     */
+    function emptied(host: PlaygroundHost, container: HTMLElement): void {
+        for (let group = 0; group < 50; group += 1) {
+            typeGroup(container, 'x');
+        }
+        typeOne(container, 'x');
+        for (let step = 0; step < 50; step += 1) {
+            expect(stateOf(host).undoAvailable).toBe(true);
+            expect(host.undo().canonicalAdvanced).toBe(true);
+        }
+    }
+
+    test('a successfully replaced document reports its own empty branch, not the truncation of the document it replaced', () => {
+        const { host, container } = attached();
+        emptied(host, container);
+
+        const trimmed = stateOf(host);
+        expect(trimmed.state).toBe('trimmed');
+        expect(trimmed.documentTruncated).toBe(true);
+        expect(trimmed.truncated).toBe(true);
+        expect(trimmed.retiredGroups).toBe(1);
+
+        expect(host.openText(TWO_PARAGRAPHS).ok).toBe(true);
+        placeCaret(container, 0);
+
+        const fresh = stateOf(host);
+        // The finding this correction is about: a document that has never lost a group must not read as one that has.
+        expect(fresh.state).toBe('at-beginning');
+        expect(fresh.documentTruncated).toBe(false);
+        expect(fresh.undoGroups).toBe(0);
+        expect(fresh.entries).toBe(0);
+        expect(fresh.retainedNodes).toBe(0);
+        expect(fresh.retainedPayloadBytes).toBe(0);
+        expect(fresh.undoAvailable).toBe(false);
+        expect(fresh.redoAvailable).toBe(false);
+        // The lifetime telemetry stays cumulative and stays published, beside the current-document reading rather than
+        // in place of it: this history has been bounded, and this document never was.
+        expect(fresh.truncated).toBe(true);
+        expect(fresh.retiredGroups).toBe(1);
+    });
+
+    test('a refused replacement leaves the diagnostic state of the document in force exactly as it was', () => {
+        const { host, container } = attached();
+        emptied(host, container);
+
+        const refused = host.openText('this is not canonical DJSON');
+        expect(refused.ok).toBe(false);
+
+        const after = stateOf(host);
+        expect(after.state).toBe('trimmed');
+        expect(after.documentTruncated).toBe(true);
+        expect(after.truncated).toBe(true);
+        expect(after.retiredGroups).toBe(1);
+        expect(after.undoGroups).toBe(0);
+        expect(after.redoGroups).toBe(50);
+        // The document in force is still the truncated one, with its charge intact and its states still reachable.
+        expect(host.exportText().text).toContain('x');
+        expect(after.entries).toBeGreaterThan(0);
+        expect(after.retainedPayloadBytes).toBeGreaterThan(0);
+    });
+
+    test('the replacement document can be truncated in its own right, and only then does the flag return', () => {
+        const { host, container } = attached();
+        for (let group = 0; group < 50; group += 1) {
+            typeGroup(container, 'x');
+        }
+        typeOne(container, 'x');
+
+        expect(host.openText(REPLACEMENT_PARAGRAPH).ok).toBe(true);
+        placeCaret(container, 0);
+
+        const opened = stateOf(host);
+        expect(opened.state).toBe('at-beginning');
+        expect(opened.documentTruncated).toBe(false);
+        expect(opened.retiredGroups).toBe(1);
+
+        for (let group = 0; group < 50; group += 1) {
+            typeGroup(container, 'y');
+        }
+        typeOne(container, 'y');
+
+        const pressured = stateOf(host);
+        // The counters keep counting across documents; the current-document flag answers only about this one.
+        expect(pressured.undoGroups).toBe(50);
+        expect(pressured.retiredGroups).toBe(2);
+        expect(pressured.documentTruncated).toBe(true);
+
+        for (let step = 0; step < pressured.undoGroups; step += 1) {
+            expect(host.undo().status).toBe('restored');
+        }
+
+        const trimmed = stateOf(host);
+        expect(trimmed.state).toBe('trimmed');
+        expect(trimmed.documentTruncated).toBe(true);
+    });
+});
+
+// ---------------------------------------------------------------------------
 // V-D-02 / AC-D-2: the record is bounded, and it is the history layer's own summary
 // ---------------------------------------------------------------------------
 
@@ -383,7 +504,7 @@ describe('the history diagnostics cannot become a history (V-D-02, AC-D-2)', () 
 
         const state = stateOf(host);
         const keys = Object.keys(state);
-        expect(keys.length).toBe(26);
+        expect(keys.length).toBe(27);
         for (const key of keys) {
             const value = (state as unknown as Record<string, unknown>)[key];
             expect(typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean',

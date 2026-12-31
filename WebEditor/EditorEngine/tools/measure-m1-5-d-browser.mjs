@@ -18,9 +18,13 @@
 //     (PF-4, F08). No machine-dependent performance threshold is introduced, in this tool or in CI.
 //   * Percentiles use the accepted nearest-rank convention, `ceil(p / 100 * n)`; the sample count is printed beside
 //     every distribution so a reader can discount a thin one.
-//   * A stage whose predicate never reached its observable end within the guard is reported as such, and the duration
-//     it consumed is still recorded. A stage that was never attempted is `not measured`, never zero.
-//   * The predicate for a stage is an observable property of the served page — the projection's own text, the number of
+//   * A stage is timed only for the samples the served page confirmed. R1 F-D01: a predicate that could already be
+//     satisfied before the gesture, or that some unrelated change could satisfy, timed refusals, empty-history answers,
+//     no-change answers and guard expiries as if they were the operation. Each stage now proves its own outcome from
+//     the page's published evidence — the exact text change, the paragraph counts before and after, the operation's own
+//     envelope — and only confirmed samples enter the distribution. Attempted, confirmed, other outcomes and excluded
+//     guard expiries are counted beside it, and a stage that was never attempted is `not measured`, never zero.
+//   * The proof for a stage is an observable property of the served page — the projection's own text, the number of
 //     paragraph elements in the projection, or the envelope the page published — never a counter kept by the host.
 //   * Commands are dispatched programmatically for the same reason the accepted Playwright suite does it: a real pointer
 //     on a toolbar button moves Chromium's caret into that button, and the typing stages need the caret in the
@@ -29,9 +33,12 @@
 //   * Heap figures are reported only if Chromium exposes them (`performance.memory`). They are coarse and quantized
 //     where present, and where absent the row says `not measured`. The history layer's retained payload and node
 //     accounting is a separate figure and is never presented as process or browser heap.
-//   * The group walk stops just past the point where the first reviewed allowance must bind for that workload, derived
-//     from the workload's own node count and recorded beside the row. Walking further would measure a branch the reviewed
-//     budget has already retired, and for the 4 000-run shape that costs minutes per group for no evidence.
+//   * The group walk runs from a named fresh history baseline to the first allowance that actually binds for that
+//     workload and PAST_GROUPS groups beyond it, checking all three allowances after every group. R1 F-D02: the reviewed
+//     run stopped at 90 % of the node allowance, which cut the walk short for the shapes where a different allowance binds
+//     first, so the rows below describe the branch as the reviewed budget actually leaves it. Where a shape cannot be
+//     edited at all, the row names the gesture the page refused and the reason it published rather than claiming the
+//     walk succeeded.
 //   * The allowances are the reviewed ones and this run never changes them. They are read back into the evidence so the
 //     figures below are visibly bounded by the reviewed numbers.
 //
@@ -45,9 +52,10 @@
 //   PLAYGROUND_M15D_PORT      the port this run binds (default 5199; 5197 is the Playwright suite's, 5198 the P.4.3 bench's)
 //   PLAYGROUND_HOST_ASSEMBLY  an already-compiled assembly to run instead of `dotnet run` (TD-71 escape hatch)
 //   M15D_BROWSER_WARMUP / M15D_BROWSER_MEASURED  the sample counts
-//   M15D_BROWSER_GROUPS       the group-walk cap (default 55, past the 50-group allowance; each step closes its own
-//                             undo group with a caret navigation, and the walk stops earlier once the node allowance
-//                             is approached, as the retention scenario records)
+//   M15D_BROWSER_GROUPS       the group-walk cap (default: the 50-group allowance plus M15D_BROWSER_PAST; each step
+//                             closes its own undo group with a caret navigation, and the walk stops once the first
+//                             allowance has bound and PAST_GROUPS further groups have been accepted)
+//   M15D_BROWSER_PAST         how far past the first binding allowance the walk continues (default 20)
 //   M15D_BROWSER_D_OUT        redirects the JSON
 //
 // The evidence goes to verification/WE-M1.5-D/browser.json with the matching .md rendering beside it, outside WebEditor/
@@ -67,11 +75,15 @@ const BENCH_URL = 'http://127.0.0.1:' + BENCH_PORT;
 
 const WARMUP = Number(process.env.M15D_BROWSER_WARMUP ?? 3);
 const SAMPLES = Number(process.env.M15D_BROWSER_MEASURED ?? 25);
-const GROUPS = Number(process.env.M15D_BROWSER_GROUPS ?? 55);
 const ONLY = process.env.M15D_BROWSER_ONLY === undefined
     ? null
     : process.env.M15D_BROWSER_ONLY.split(',').map((value) => value.trim());
 const GUARD_MS = 30_000;
+// A probe is one gesture, and the point of a probe is to find out whether the page accepts that gesture at all. It
+// gets a shorter guard than a measured stage so a refused gesture in one of the heavier shapes costs seconds rather
+// than half a minute.
+const PROBE_GUARD_MS = 10_000;
+const PAST_GROUPS = Number(process.env.M15D_BROWSER_PAST ?? 20);
 
 const REPORT = '[data-role="playground-report"]';
 const STAGE = '#we-playground-stage div.we-flow';
@@ -82,6 +94,12 @@ const ALLOWANCES = {
     defaults: { maxHistoryUndoGroups: 50, maxHistoryRetainedNodes: 32_768, maxHistoryRetainedPayloadBytes: 8 * 1024 * 1024 },
     ceilings: { maxHistoryUndoGroups: 200, maxHistoryRetainedNodes: 131_072, maxHistoryRetainedPayloadBytes: 32 * 1024 * 1024 },
 };
+
+// The walk cap is derived from the reviewed allowance rather than a number that happens to sit near it: the walk has
+// to be able to pass the group allowance, and PAST_GROUPS further groups is what shows a reader what the branch looks
+// like past its boundary. Nothing here stops short of an allowance on purpose.
+const WALK_CAP = Number(process.env.M15D_BROWSER_GROUPS
+    ?? (ALLOWANCES.defaults.maxHistoryUndoGroups + PAST_GROUPS));
 
 const SERVED_ASSETS = ['js/engine/index.mjs', 'js/browser/index.mjs', 'js/playground/index.mjs'];
 
@@ -153,11 +171,27 @@ function describeTiming(value) {
         + ' ms (evidence only, no threshold)';
 }
 
+/** How a stage's cell reads: the distribution of the samples that were confirmed, and the counts of everything else. */
 function describeCell(cell) {
     let label = describeTiming(cell.value);
-    if (cell.missed > 0) {
-        label += ' | ' + cell.missed + ' sample(s) did not reach the observable end within '
-            + Math.round(GUARD_MS / 1000) + ' s';
+    if (cell.attempted !== cell.confirmed) {
+        label += ' | attempted ' + cell.attempted + ' | confirmed ' + cell.confirmed;
+    }
+    if (cell.outcomes.length > 0) {
+        label += ' | other outcomes ' + cell.outcomes.join(', ');
+    }
+    if (cell.expired > 0) {
+        label += ' | ' + cell.expired + ' sample(s) excluded from the distribution: no confirmation within '
+            + Math.round(cell.guardMs / 1000) + ' s';
+    }
+    if (cell.warmupUnconfirmed > 0) {
+        label += ' | warm-up ' + cell.warmupUnconfirmed + ' gesture(s) not confirmed';
+    }
+    if (cell.prepared > 0) {
+        label += ' | ' + cell.prepared + ' sample(s) needing preparation outside the timed region';
+    }
+    if (cell.confirmed === 1) {
+        label += ' | single successful sample, not a distribution';
     }
     return label;
 }
@@ -170,34 +204,87 @@ function withinAllowances(state) {
 }
 
 /**
- * Time a stage up to the point the served page shows the result.
+ * Time a stage by the operation it names, counting only the samples the served page confirmed.
  *
- * The span starts before the gesture and ends when the page's own observable state answers for it, which is what makes
- * the figure an end-to-end presentation cost rather than a stage cost inside one layer.
+ * R1 F-D01: the reviewed helper ended a sample as soon as *some* observable property of the page held, and several of
+ * those properties were already true before the gesture was made - a character the typing stage had typed into the
+ * same paragraph, a paragraph count a merge stage was comparing against itself, a Redo control the previous sample
+ * had enabled. Refusals, empty-history answers, no-change answers and guard expiries were therefore timed as the
+ * operation they name. The action now performs one gesture and `prove` says what the page's own published evidence
+ * shows about that gesture: `null` while the page has not finished, `'ok'` when the evidence confirms the named
+ * operation, or the settled reason it did not happen. Only confirmed durations enter the distribution; the other reasons
+ * are tallied beside it, and a sample that never confirmed is excluded from the distribution rather than timed as a
+ * guard. Warm-up gestures are held to the same proof, so a stage cannot start its measured samples from a state it
+ * never reached, and `prepare` runs outside the timed span for the stages whose samples need a state the previous
+ * sample consumed.
  */
-async function timedUntil(page, action, until, warmup, count) {
+async function timedStage(page, action, prove, warmup, count, guardMs = GUARD_MS, prepare = null) {
+    let prepared = 0;
+    let warmupUnconfirmed = 0;
     for (let index = 0; index < warmup; index += 1) {
-        await action();
-        await until();
-    }
-    const samples = [];
-    let missed = 0;
-    for (let index = 0; index < count; index += 1) {
+        if (prepare !== null && await prepare()) prepared += 1;
         const startedAt = performance.now();
         await action();
-        let reached = false;
-        for (;;) {
-            if (await until()) {
-                reached = true;
-                break;
-            }
-            if (performance.now() - startedAt > GUARD_MS) break;
-            await new Promise((done) => setTimeout(done, 20));
-        }
-        samples.push(performance.now() - startedAt);
-        if (!reached) missed += 1;
+        if (await proven(page, prove, startedAt, guardMs) !== 'ok') warmupUnconfirmed += 1;
     }
-    return { value: aggregate(samples), missed: missed };
+    const samples = [];
+    const outcomes = new Map();
+    let expired = 0;
+    for (let index = 0; index < count; index += 1) {
+        if (prepare !== null && await prepare()) prepared += 1;
+        const startedAt = performance.now();
+        await action();
+        const proof = await proven(page, prove, startedAt, guardMs);
+        if (proof === 'ok') {
+            samples.push(performance.now() - startedAt);
+        } else if (proof === 'guard-expired') {
+            expired += 1;
+        } else {
+            outcomes.set(proof, (outcomes.get(proof) ?? 0) + 1);
+        }
+    }
+    return {
+        value: aggregate(samples),
+        attempted: count,
+        confirmed: samples.length,
+        outcomes: [...outcomes].map(([reason, times]) => times + ' x ' + reason),
+        expired,
+        warmupUnconfirmed,
+        prepared,
+        guardMs,
+    };
+}
+
+/** Poll a stage's proof until it settles or the guard runs out. */
+async function proven(page, prove, startedAt, guardMs) {
+    for (;;) {
+        const proof = await prove();
+        if (proof !== null) return proof;
+        if (performance.now() - startedAt > guardMs) return 'guard-expired';
+        await new Promise((done) => setTimeout(done, 20));
+    }
+}
+
+/**
+ * The exact single-character change a typing gesture is meant to make.
+ *
+ * "the projection contains 'z'" is not evidence: the character may already have been there, and a projection that
+ * changed in some other way still answers yes. This proof requires the presented text to be the previous text with
+ * exactly one copy of the intended character inserted at one position.
+ */
+function insertionProof(before, after, character) {
+    if (after === before) {
+        // Nothing has landed yet; the stage keeps waiting rather than answering for the gesture.
+        return null;
+    }
+    if (after.length !== before.length + 1) {
+        return 'changed-elsewise';
+    }
+    let head = 0;
+    while (head < before.length && before[head] === after[head]) head += 1;
+    let tail = 0;
+    while (tail < before.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+    return after.slice(head, after.length - tail) === character ? 'ok' : 'changed-elsewise';
 }
 
 // --------------------------------------------------------------------- driving the page
@@ -300,6 +387,12 @@ async function stateInReport(page) {
     }
 }
 
+/**
+ * Open a document through the page's own control, without deciding for the caller what a refusal means.
+ *
+ * The reviewed tool threw on a refused open, which is right for the fixture a workload starts from and wrong for a
+ * measured stage: a stage that can be refused has to count the refusal beside its figures rather than end the run.
+ */
 async function openDocument(page, source) {
     await page.evaluate((value) => {
         const control = document.querySelector('#we-playground-open');
@@ -307,10 +400,16 @@ async function openDocument(page, source) {
         control.value = value;
     }, source);
     const envelope = await clickCommand(page, 'openSupplied', 'outcome');
-    if (envelope.outcome.ok !== true) {
-        throw new Error('the page refused the fixture: ' + JSON.stringify(envelope.outcome).slice(0, 400));
-    }
     return envelope.outcome;
+}
+
+/** A refused fixture is a failed run, so the workload says so plainly before it measures anything. */
+async function requireOpen(page, source) {
+    const outcome = await openDocument(page, source);
+    if (outcome.ok !== true) {
+        throw new Error('the page refused the fixture: ' + JSON.stringify(outcome).slice(0, 400));
+    }
+    return outcome;
 }
 
 /**
@@ -353,6 +452,35 @@ async function paragraphCount(page) {
         if (root === null) throw new Error('no projection root');
         return root.querySelectorAll('p.we-paragraph').length;
     }, STAGE);
+}
+
+/**
+ * How many projected elements currently carry the italic mark.
+ *
+ * The browser layer renders an italic run as an element carrying `we-italic`, so this count is the page's own visible
+ * answer that a formatting gesture changed what is presented. The canonical report alone is not enough here: a mark
+ * leaves the projection's text unchanged, so the text cannot prove it either.
+ */
+async function italicCount(page) {
+    return page.evaluate((selector) => {
+        const root = document.querySelector(selector);
+        return root === null ? 0 : root.querySelectorAll('.we-italic').length;
+    }, STAGE);
+}
+
+/**
+ * What the projection presents right now: its text, its paragraph count and its marked runs.
+ *
+ * The text alone cannot tell a split from its undo, because joining two paragraphs removes no character from a
+ * concatenation of paragraph texts. The shape adds what the text cannot see, so a cycle that returns the document to
+ * where it started can be recognised as doing so.
+ */
+async function projectionShape(page) {
+    return JSON.stringify([
+        await projectionText(page),
+        await paragraphCount(page),
+        await italicCount(page),
+    ]);
 }
 
 async function buttonState(page) {
@@ -422,6 +550,59 @@ async function pressHistoryIfAvailable(page, which) {
     return true;
 }
 
+/**
+ * Press a history control with a real pointer and read the envelope that press published.
+ *
+ * The envelope is awaited rather than inferred from the control's disabled state: R1 F-D01 asks that a restoration be
+ * confirmed by the outcome the page reports - its status, whether the canonical document advanced, and whether the
+ * projection was written - and `history` is that outcome. Where the page published nothing at all within the guard,
+ * the press is reported as such rather than counted as a restoration.
+ */
+async function pressHistoryAndWait(page, selector) {
+    // A disabled history control never receives the click: the page's command path is not reached at all, and Playwright's
+    // actionability check would spend its whole timeout on a control the page has deliberately switched off. The page's
+    // own disabled state is reported as the outcome of the press rather than counted as a restoration or thrown.
+    const disabled = await page.evaluate((target) => {
+        const button = document.querySelector(target);
+        return button === null ? 'no control' : button.disabled === true;
+    }, selector);
+    if (disabled !== false) {
+        return {
+            status: 'control-disabled',
+            detail: 'the page keeps this control disabled, so a press cannot reach the command path',
+            canonicalAdvanced: false,
+            projectionFailed: false,
+        };
+    }
+    const previous = await reportText(page);
+    await pressHistory(page, selector);
+    try {
+        return JSON.parse(await awaitKind(page, 'history', previous)).history;
+    } catch (failure) {
+        return { status: 'no-envelope', detail: String(failure).slice(0, 160) };
+    }
+}
+
+/** Whether the page's own history report says the press restored the document and presented it. */
+function restoredProof(report) {
+    if (report.status !== 'restored') return 'status ' + report.status;
+    if (report.canonicalAdvanced !== true) return 'canonical-not-advanced';
+    if (report.projectionFailed === true) return 'projection-not-written';
+    return 'ok';
+}
+
+/**
+ * The groups a session's branch has produced, as the published history state shows them.
+ *
+ * `undoGroups` is the branch's current depth and `retiredGroups` is the lifetime count of groups retention has
+ * removed, so their sum grows by one for every group the page accepted whether or not retention kept it. That is what
+ * separates "a group was created and retired" from "the history declined the record", and it is read from the state
+ * the page publishes rather than from a counter this tool keeps.
+ */
+function groupTally(state) {
+    return Number(state.undoGroups) + Number(state.retiredGroups);
+}
+
 /** Where the page's own focus sits, which is what decides where a keystroke goes. */
 async function focusInfo(page) {
     return page.evaluate(() => {
@@ -486,13 +667,24 @@ async function measureWorkload(page, fixture) {
         + identity.runs + ' runs | ' + identity.markedRuns + ' marked runs | '
         + Buffer.byteLength(source, 'utf8') + ' source bytes');
     row('fixture sha256', digest);
+    // The first open is not a measurement: a fixture the page refuses makes every row below meaningless, so it is
+    // required outright. The stage then re-opens the same fixture, and its proof is the page's own snapshot generation
+    // moving. A projection that is merely non-empty cannot be the proof, because it is already true before the gesture.
+    await requireOpen(page, source);
+    let openGeneration = 0;
     let openOutcome = null;
-    const opened = await timedUntil(
+    const opened = await timedStage(
         page,
         async () => {
             openOutcome = await openDocument(page, source);
         },
-        async () => (await projectionText(page)).length > 0,
+        async () => {
+            if (openOutcome.ok !== true) return 'refused: ' + openOutcome.code;
+            if (openOutcome.snapshotGeneration <= openGeneration) return 'same-generation';
+            if ((await projectionText(page)).length === 0) return 'projection-not-written';
+            openGeneration = openOutcome.snapshotGeneration;
+            return 'ok';
+        },
         WARMUP,
         SAMPLES,
     );
@@ -505,151 +697,311 @@ async function measureWorkload(page, fixture) {
     await scenario('workload ' + fixture.name + ' — editing and presentation');
     await clickCaret(page, 0);
     await settle(page);
-    // One keystroke before any sampling. In the 4 000-run stress shape the browser layer refuses keyboard editing — the
-    // page's own editing report counts the refusal — and a stage that sampled a gesture the page will never accept would
-    // spend the whole guard on every sample and publish a distribution of guard timeouts as if it were a timing
-    // distribution. The probe is a single sample; the keyboard stages below run only if the page accepted it, and each
-    // stage that is skipped says why rather than reporting a zero.
-    const probe = await timedUntil(
-        page,
+    // R1 F-D01: the reviewed run probed one keystroke and concluded from that single gesture that the whole shape
+    // could not be edited. Each keyboard family therefore gets its own probe, held to the same proof as the stages
+    // below, and the page's own editing report is published beside it so the reason a gesture did not reach the layer
+    // is in the evidence rather than inferred. A family whose probe was refused is reported as not measured rather
+    // than sampled into a distribution of refusals; a family whose probe was accepted is sampled normally.
+    const describeEditing = (editing) => 'gesture ' + editing.lastGesture + ' | command ' + editing.lastCommand
+        + ' | owner ' + editing.lastOwner + ' | support ' + editing.lastSupport + ' | code ' + editing.lastCode
+        + ' | status ' + editing.lastStatus + ' | detail ' + editing.detail
+        + ' | events ' + editing.events + ' | dispatched ' + editing.dispatched + ' | refused ' + editing.refused
+        + ' | ownershipRefusals ' + editing.ownershipRefusals + ' | historyRefusals ' + editing.historyRefusals;
+    const describeProbe = (probe) => (probe.proof === 'ok' ? 'accepted' : 'refused (' + probe.proof + ')')
+        + (probe.stale ? ' | the page published no editing envelope for this gesture, so the figures below are'
+            + ' the previous probe\'s' : '')
+        + ' | ' + describeEditing(probe.editing);
+    let previousEditing = { events: 0, dispatched: 0, refused: 0 };
+    const probeGesture = async (gesture, prove) => {
+        const startedAt = performance.now();
+        await gesture();
+        const proof = await proven(page, prove, startedAt, PROBE_GUARD_MS);
+        // The editing layer publishes its report envelope on its own round trip, which can lag the projection write
+        // the proof above waits for. The inspect round trip below gives that publication a point to land at; the editing
+        // control is then clicked, keyed to the bytes already in the report, so the answer read is the click's own
+        // rather than the previous probe's. Reading the envelope sitting in the report without a key is the reviewed
+        // tool's own version of F-D01: every probe row would otherwise carry the previous gesture's figures.
+        await settle(page);
+        const text = await reportText(page);
+        const editing = (await clickCommand(page, 'editing', 'editing', undefined, text)).editing;
+        const stale = editing.events === previousEditing.events
+            && editing.dispatched === previousEditing.dispatched
+            && editing.refused === previousEditing.refused;
+        previousEditing = { events: editing.events, dispatched: editing.dispatched, refused: editing.refused };
+        return { proof: proof, editing: editing, stale: stale };
+    };
+    let probeText = await projectionText(page);
+    const typingProbe = await probeGesture(
+        async () => { await page.keyboard.type('q'); },
         async () => {
-            await page.keyboard.type('q');
-        },
-        async () => (await projectionText(page)).includes('q'),
-        0,
-        1,
-    );
-    const editingReport = (await clickCommand(page, 'editing', 'editing')).editing;
-    const keyboardAccepted = probe.missed === 0;
-    row('page editing report after the probe keystroke', JSON.stringify(editingReport).slice(0, 420)
-        + ' | the probe keystroke ' + (keyboardAccepted ? 'reached the layer' : 'was refused by the layer'));
+            const after = await projectionText(page);
+            const proof = insertionProof(probeText, after, 'q');
+            if (proof === null) return null;
+            probeText = after;
+            return proof;
+        });
+    row('probe: typing a character', describeProbe(typingProbe));
+    let probeParagraphs = await paragraphCount(page);
+    const splitProbe = await probeGesture(
+        async () => { await page.keyboard.press('Enter'); },
+        async () => {
+            const after = await paragraphCount(page);
+            if (after === probeParagraphs) return null;
+            const proof = after === probeParagraphs + 1 ? 'ok' : 'paragraphs-' + after;
+            probeParagraphs = after;
+            return proof;
+        });
+    row('probe: paragraph split (Enter)', describeProbe(splitProbe));
+    const mergeProbe = await probeGesture(
+        async () => { await page.keyboard.press('Backspace'); },
+        async () => {
+            const after = await paragraphCount(page);
+            if (after === probeParagraphs) return null;
+            const proof = after === probeParagraphs - 1 ? 'ok' : 'paragraphs-' + after;
+            probeParagraphs = after;
+            return proof;
+        });
+    row('probe: paragraph merge (Backspace)', describeProbe(mergeProbe));
+    if (typingProbe.proof !== 'ok') {
+        // R1 F-D01: the reviewed run concluded from one unsuccessful gesture that the whole shape could not be edited.
+        // Each gesture's own published reason is therefore published beside the others, and what the refusal is about
+        // is named: this shape opens and projects, so the refusal is the layer's coordinate index for the shape rather
+        // than the document or the history layer. The engine tool measures the same fixture and reports the engine's
+        // own codes there; resolving the underlying constraint (TD-74) is not authorised in this checkpoint.
+        row('why this shape refuses the gestures', 'typing ' + typingProbe.editing.lastCode + ' ('
+            + typingProbe.editing.detail + ') | split ' + splitProbe.editing.lastCode + ' ('
+            + splitProbe.editing.detail + ') | merge ' + mergeProbe.editing.lastCode + ' ('
+            + mergeProbe.editing.detail + ') | support ' + typingProbe.editing.lastSupport
+            + ' | events ' + mergeProbe.editing.events + ', dispatched '
+            + mergeProbe.editing.dispatched + ', refused ' + mergeProbe.editing.refused
+            + ', ownershipRefusals ' + mergeProbe.editing.ownershipRefusals
+            + ' | the document opened and projected ' + (await projectionText(page)).length
+            + ' characters of presented text, so the refusal is the browser layer\'s coordinate index for this shape,'
+            + ' not the document and not the history layer | the engine tool measures the same fixture and reports the'
+            + ' engine\'s own refusal codes there | TD-74 remains open and is not resolved here');
+    }
+    const keyboardAccepted = typingProbe.proof === 'ok';
+    let typingBefore = await projectionText(page);
     const typed = keyboardAccepted
-        ? await timedUntil(
+        ? await timedStage(
             page,
+            async () => { await page.keyboard.type('z'); },
             async () => {
-                await page.keyboard.type('z');
+                const after = await projectionText(page);
+                const proof = insertionProof(typingBefore, after, 'z');
+                if (proof === null) return null;
+                typingBefore = after;
+                return proof;
             },
-            async () => (await projectionText(page)).includes('z'),
-            1,
+            WARMUP,
             SAMPLES,
         )
         : null;
     row('typing with history enabled', typed === null
-        ? 'not measured (the page refused keyboard editing in this shape; see the editing report row)'
+        ? 'not measured (the page refused the typing gesture in this shape; see the probe row above)'
         : describeCell(typed) + ' | focus ' + await focusInfo(page));
+    let boundaryState = null;
+    let boundaryProduced = groupTally(await historyState(page));
     const boundary = keyboardAccepted
-        ? await timedUntil(
+        ? await timedStage(
             page,
             async () => {
-                // The action carries its own wait for the published envelope, so the span below is the whole round trip:
-                // keystroke, group close, and the page writing its report. The changed report is part of that wait because
-                // the previous sample's history-state envelope is still on the page when this press is dispatched.
+                // The group is closed the way the accepted contract closes a typing group: a caret navigation. The
+                // history-state read that follows is the page's own publication of the branch, and it is inside the
+                // span because the round trip that writes it is part of what this stage names.
                 await page.keyboard.type('e');
-                await historyState(page, await reportText(page));
+                await page.keyboard.press('ArrowRight');
+                boundaryState = await historyState(page, await reportText(page));
             },
-            async () => true,
-            0,
+            async () => {
+                if (boundaryState === null) return null;
+                if (boundaryState.pendingGroup === true) return 'group-still-open';
+                const produced = groupTally(boundaryState);
+                if (produced <= boundaryProduced) return 'no-new-group';
+                boundaryProduced = produced;
+                return 'ok';
+            },
+            WARMUP,
             SAMPLES,
         )
         : null;
     row('group boundary (type + close + publish)', boundary === null
-        ? 'not measured (the page refused keyboard editing in this shape; see the editing report row)'
+        ? 'not measured (the page refused the typing gesture in this shape; see the probe row above)'
         : describeCell(boundary));
     let formatReport = null;
     let formatted = null;
+    const italicStart = await italicCount(page);
+    let italicBefore = italicStart;
     if (keyboardAccepted) {
-        // A mark needs a selection, and the page's own way of making one is a person's way: shift and arrow.
+        // A mark needs a selection, and the page's own way of making one is a person's way: shift and arrow. The
+        // proof is the canonical report's own action and observed state plus the projected italic element count,
+        // because a mark leaves the projection's text unchanged and so cannot be proved from the text at all.
         await clickCaret(page, 0);
         await settle(page);
         for (let step = 0; step < 5; step += 1) {
             await page.keyboard.press('Shift+ArrowRight');
         }
-        formatted = await timedUntil(
+        formatted = await timedStage(
             page,
             async () => {
                 formatReport = (await clickCommand(page, 'format', 'format', 'italic')).format;
             },
-            async () => true,
+            async () => {
+                if (formatReport === null) return null;
+                if (formatReport.ok !== true) return 'refused: ' + formatReport.code;
+                if (formatReport.action !== 'setMarks') return 'action ' + formatReport.action;
+                if (formatReport.state !== 'not-applied') return 'state ' + formatReport.state;
+                if (formatReport.canonicalAdvanced !== true) return 'canonical-not-advanced';
+                if (formatReport.projectionFailed === true) return 'projection-not-written';
+                const marks = await italicCount(page);
+                if (marks <= italicBefore) return 'no-mark-in-projection';
+                italicBefore = marks;
+                return 'ok';
+            },
+            0,
+            1,
+            PROBE_GUARD_MS,
+        );
+    }
+    row('formatting through the control', formatted === null
+        ? 'not measured (the page refused the typing gesture in this shape, so no owned selection could be made for the mark)'
+        : describeCell(formatted) + ' | the page reports '
+            + JSON.stringify(formatReport).slice(0, 220) + ' | a mark leaves the projection text unchanged, so the'
+            + ' projected italic element count is the proof: ' + italicStart + ' -> ' + await italicCount(page));
+    let split = null;
+    let merged = null;
+    let splitBefore = 0;
+    let splitAfter = 0;
+    let mergeBefore = 0;
+    let mergeAfter = 0;
+    if (splitProbe.proof === 'ok') {
+        // The formatting stage above leaves a noncollapsed selection. A keystroke that is meant to split a paragraph is
+        // given a caret to split it with, so the stage measures the split rather than the layer's answer to a selection.
+        // The before count is taken inside the action, per sample, rather than once for the stage: the reviewed stage
+        // compared against a count taken before the split stage ran, which the merge then satisfied by undoing its own
+        // split.
+        await page.keyboard.press('ArrowRight');
+        split = await timedStage(
+            page,
+            async () => {
+                splitBefore = await paragraphCount(page);
+                await page.keyboard.press('Enter');
+            },
+            async () => {
+                splitAfter = await paragraphCount(page);
+                if (splitAfter === splitBefore) return null;
+                return splitAfter === splitBefore + 1 ? 'ok' : 'paragraphs-' + splitAfter;
+            },
             0,
             1,
         );
     }
-    row('formatting through the control', formatted === null
-        ? 'not measured (the page refused keyboard editing in this shape, so no owned selection could be made for the mark)'
-        : describeCell(formatted) + ' | the page reports '
-            + JSON.stringify(formatReport).slice(0, 220) + ' | a mark leaves the projection text unchanged');
-    const paragraphsBefore = await paragraphCount(page);
-    let split = null;
-    let merged = null;
-    if (keyboardAccepted) {
-        // The formatting stage above leaves a noncollapsed selection. A keystroke that is meant to split a paragraph is
-        // given a caret to split it with, so the stage measures the split rather than the layer's answer to a selection.
-        await page.keyboard.press('ArrowRight');
-        split = await timedUntil(
+    if (mergeProbe.proof === 'ok') {
+        merged = await timedStage(
             page,
             async () => {
-                await page.keyboard.press('Enter');
-            },
-            async () => (await paragraphCount(page)) > paragraphsBefore,
-            0,
-            1,
-        );
-        merged = await timedUntil(
-            page,
-            async () => {
+                mergeBefore = await paragraphCount(page);
                 await page.keyboard.press('Backspace');
             },
-            async () => (await paragraphCount(page)) < paragraphsBefore + 1,
+            async () => {
+                mergeAfter = await paragraphCount(page);
+                if (mergeAfter === mergeBefore) return null;
+                return mergeAfter === mergeBefore - 1 ? 'ok' : 'paragraphs-' + mergeAfter;
+            },
             0,
             1,
         );
     }
     row('paragraph split (Enter)', split === null
-        ? 'not measured (the page refused keyboard editing in this shape; see the editing report row)'
-        : describeCell(split) + ' | ' + paragraphsBefore + ' -> '
-            + await paragraphCount(page) + ' paragraph element(s) | focus ' + await focusInfo(page));
+        ? 'not measured (the page refused the Enter gesture in this shape; see the probe rows above)'
+        : describeCell(split) + ' | ' + splitBefore + ' -> ' + splitAfter + ' paragraph element(s) | focus '
+            + await focusInfo(page));
     row('paragraph merge (Backspace)', merged === null
-        ? 'not measured (the page refused keyboard editing in this shape; see the editing report row)'
-        : describeCell(merged) + ' | ' + await paragraphCount(page) + ' paragraph element(s)');
-    let undoCell = null;
-    if ((await buttonState(page)).undo === true) {
-        undoCell = await timedUntil(
+        ? 'not measured (the page refused the Backspace gesture in this shape; see the probe rows above)'
+        : describeCell(merged) + ' | ' + mergeBefore + ' -> ' + mergeAfter + ' paragraph element(s)');
+    // Restoration is confirmed by the outcome the page reports for that press - status, whether the canonical document
+    // advanced, whether the projection was written - and by the presented text actually changing. The reviewed stage
+    // waited on the opposite control's enabled state, which the previous sample had already satisfied. Where the side
+    // this direction reads from has run out, a group is moved onto it outside the timed span so the press measures the
+    // restoration it names; that preparation is counted beside the figures rather than hidden.
+    let historyReport = null;
+    let restoreGenerations = [];
+    const restoreProof = async () => {
+        if (historyReport === null) return null;
+        const proof = restoredProof(historyReport);
+        if (proof !== 'ok') return proof;
+        // R1 F-D01: the presented text cannot prove a restoration. Splitting, merging and marking a paragraph all leave
+        // it unchanged, and the projection write can land a tick after the envelope is published, so a text comparison
+        // answered "no-change" for restorations the page had actually made. The generations the host publishes with the
+        // outcome are the readback: the canonical document advanced, and the projection was rewritten for that advance.
+        const snapshot = Number(historyReport.snapshotGeneration);
+        const projection = Number(historyReport.projectionGeneration);
+        const previous = restoreGenerations.length === 0 ? null : restoreGenerations[restoreGenerations.length - 1];
+        if (previous !== null && snapshot <= previous.snapshot) return 'same-snapshot-generation';
+        if (previous !== null && projection <= previous.projection) return 'same-projection-generation';
+        restoreGenerations.push({ snapshot: snapshot, projection: projection });
+        return 'ok';
+    };
+    const restoreSpan = () => restoreGenerations.length === 0
+        ? 'no confirmed restoration in this stage'
+        : 'generations advanced for every confirmed restoration: snapshot '
+            + restoreGenerations[0].snapshot + ' -> ' + restoreGenerations[restoreGenerations.length - 1].snapshot
+            + ' | projection ' + restoreGenerations[0].projection + ' -> '
+            + restoreGenerations[restoreGenerations.length - 1].projection;
+    const undoCell = keyboardAccepted
+        ? await timedStage(
             page,
             async () => {
-                await pressHistory(page, UNDO_BUTTON);
+                historyReport = await pressHistoryAndWait(page, UNDO_BUTTON);
             },
-            async () => (await buttonState(page)).redo === true,
-            0,
-            1,
-        );
-    }
+            restoreProof,
+            WARMUP,
+            SAMPLES,
+            GUARD_MS,
+            async () => {
+                if (Number((await historyState(page)).undoGroups) > 0) return false;
+                await page.keyboard.type('p');
+                await page.keyboard.press('ArrowRight');
+                return true;
+            },
+        )
+        : null;
     row('undo through the toolbar control', undoCell === null
-        ? 'not measured (the page disabled its own Undo control at this point)'
-        : describeCell(undoCell));
-    let redoCell = null;
-    if ((await buttonState(page)).redo === true) {
-        redoCell = await timedUntil(
+        ? 'not measured (the page refused the editing gestures in this shape, so the branch holds no entry to restore and'
+            + ' the page keeps the control disabled; see the probe rows above)'
+        : describeCell(undoCell) + ' | ' + restoreSpan());
+    restoreGenerations = [];
+    const redoCell = keyboardAccepted
+        ? await timedStage(
             page,
             async () => {
-                await pressHistory(page, REDO_BUTTON);
+                historyReport = await pressHistoryAndWait(page, REDO_BUTTON);
             },
-            async () => (await buttonState(page)).undo === true,
-            0,
-            1,
-        );
-    }
+            restoreProof,
+            WARMUP,
+            SAMPLES,
+            GUARD_MS,
+            async () => {
+                if (Number((await historyState(page)).redoGroups) > 0) return false;
+                // A redo entry is created the only way the page allows: by undoing a group. The press is awaited so
+                // the preparation cannot leave an envelope in the report that the next sample would read as its own
+                // answer.
+                await pressHistoryAndWait(page, UNDO_BUTTON);
+                return true;
+            },
+        )
+        : null;
     row('redo through the toolbar control', redoCell === null
-        ? 'not measured (the page disabled its own Redo control at this point)'
-        : describeCell(redoCell));
+        ? 'not measured (the page refused the editing gestures in this shape, so no group could be created to undo and'
+            + ' then redo; see the probe rows above)'
+        : describeCell(redoCell) + ' | ' + restoreSpan());
 
-    await scenario('workload ' + fixture.name + ' — retention as the branch approaches its limits');
-    // The toolbar presses above moved the focus into those buttons; keyboard input follows the focus.
-    await clickCaret(page, 0);
-    await settle(page);
-    let binding = 'not reached';
-    let atBinding = null;
-    const states = [];
-    let boundaries = 0;
+    await scenario('workload ' + fixture.name + ' — retention to the first binding allowance and beyond');
+    // R1 F-D02: the reviewed walk stopped at 90 % of the node allowance, which is not the boundary for the shapes where
+    // a different allowance binds first, and it started from whatever branch the editing stages above had left behind.
+    // This walk re-opens the fixture to get a named fresh baseline, walks to the first allowance that actually binds
+    // for this workload, and then PAST_GROUPS groups beyond it, checking all three allowances after every group.
+    // Nothing here stops short of an allowance on purpose.
     const maxGroups = ALLOWANCES.defaults.maxHistoryUndoGroups;
     const maxNodes = ALLOWANCES.defaults.maxHistoryRetainedNodes;
     const maxBytes = ALLOWANCES.defaults.maxHistoryRetainedPayloadBytes;
@@ -657,99 +1009,213 @@ async function measureWorkload(page, fixture) {
     // types measures one group's entries rather than the group allowance. Each step therefore closes its group with a
     // caret navigation — the accepted condition that ends a typing group (H-31, H-32) — and the walk counts the boundaries
     // the page itself confirmed instead of assuming the boundaries it intended.
-    const approach = maxNodes * 0.9;
-    let stopped = GROUPS + ' group(s) (the configured cap; the node allowance was not approached)';
-    const refusedWalk = 'not measured (the page refused keyboard editing in this shape; see the editing report row)';
-    if (keyboardAccepted) {
+    const refusedWalk = 'not measured (the page refused the typing gesture in this shape, so no undo group could be'
+        + ' created; see the probe rows above)';
+    if (!keyboardAccepted) {
+        row('groups walked', refusedWalk);
+        row('boundaries the page confirmed', refusedWalk);
+        row('fresh baseline', refusedWalk);
+        row('first binding', 'not reached (no undo group could be created in this shape)');
+        row('retention at the binding', 'not reached');
+        row('retention after the walk', 'not measured');
+        row('groups accepted beyond the binding', refusedWalk);
+        row('allowances after every group', refusedWalk);
+        row('forward edits accepted past the allowance', refusedWalk);
+        row('allowance reached vs record declined vs transaction refused', refusedWalk);
+        row('undo and redo after the boundary', refusedWalk);
+    } else {
+        const reopened = await requireOpen(page, source);
+        const baseline = await historyState(page);
+        row('fresh baseline', 'the same fixture re-opened (snapshot generation ' + reopened.snapshotGeneration
+            + ') | undoGroups ' + baseline.undoGroups + ' | redoGroups ' + baseline.redoGroups + ' | entries '
+            + baseline.entries + ' | retainedNodes ' + baseline.retainedNodes + ' | retiredGroups '
+            + baseline.retiredGroups + ' (lifetime) | truncated ' + baseline.truncated + ' (lifetime)'
+            + ' | documentTruncated ' + baseline.documentTruncated + ' (this document)');
+        row('baseline is an original empty history', baseline.undoGroups === 0 && baseline.entries === 0
+            && baseline.documentTruncated === false
+            ? 'yes | the replacement reports a history that has never been evicted, even though this session\'s lifetime'
+                + ' chain has retired ' + baseline.retiredGroups + ' group(s)'
+            : 'no | ' + JSON.stringify(baseline));
+        await clickCaret(page, 0);
+        await settle(page);
         const textBeforeWalk = await projectionText(page);
-        for (let group = 1; group <= GROUPS; group += 1) {
+        const states = [];
+        let boundaries = 0;
+        let checked = 0;
+        let outside = 0;
+        let declinedRecords = 0;
+        let produced = groupTally(baseline);
+        let binding = 'not reached';
+        let bindingGroup = 0;
+        let atBinding = null;
+        for (let group = 1; group <= WALK_CAP; group += 1) {
             await page.keyboard.type('w');
             await page.keyboard.press('ArrowRight');
             const state = await historyState(page, await reportText(page));
             states.push(state);
+            checked += 1;
             if (state.pendingGroup === false) boundaries += 1;
+            if (!withinAllowances(state)) outside += 1;
+            const nowProduced = groupTally(state);
+            if (nowProduced > produced) produced = nowProduced;
+            else if (state.pendingGroup === false) declinedRecords += 1;
+            // The binding is read against this document's own baseline. The lifetime counters keep counting across a
+            // replacement, so a walk that compared them against zero would call the first group of a replaced document
+            // a binding one.
             if (binding === 'not reached'
-                && (state.truncated === true || Number(state.retiredGroups) > 0 || !withinAllowances(state))) {
+                && (state.documentTruncated === true
+                    || Number(state.retiredGroups) > Number(baseline.retiredGroups)
+                    || Number(state.oversizedEntries) > Number(baseline.oversizedEntries)
+                    || !withinAllowances(state))) {
                 binding = 'group ' + group + ': undoGroups ' + state.undoGroups + ' of the ' + maxGroups
-                    + ' allowance | retiredGroups ' + state.retiredGroups + ' | truncated ' + state.truncated
-                    + ' | retainedNodes ' + state.retainedNodes + ' of ' + maxNodes
-                    + ' | retainedPayloadBytes ' + state.retainedPayloadBytes + ' of ' + maxBytes;
+                    + ' allowance | retainedNodes ' + state.retainedNodes + ' of ' + maxNodes
+                    + ' | retainedPayloadBytes ' + state.retainedPayloadBytes + ' of ' + maxBytes
+                    + ' | retiredGroups ' + state.retiredGroups + ' | oversizedEntries '
+                    + state.oversizedEntries + ' | truncated ' + state.truncated + ' (lifetime)'
+                    + ' | documentTruncated ' + state.documentTruncated + ' (this document)';
+                bindingGroup = group;
                 atBinding = state;
             }
-            if (Number(state.retainedNodes) >= approach) {
-                stopped = group + ' group(s) | the retained branch reached ' + state.retainedNodes + ' of the '
-                    + maxNodes + ' node allowance';
-                break;
-            }
+            if (binding !== 'not reached' && group >= bindingGroup + PAST_GROUPS) break;
         }
         const textAfterWalk = await projectionText(page);
-        row('groups walked', stopped);
+        const last = states[states.length - 1];
+        row('groups walked', states.length + ' group(s) | cap ' + WALK_CAP + ' (the ' + maxGroups
+            + '-group allowance plus ' + PAST_GROUPS + ' beyond the first binding) | '
+            + (binding === 'not reached' ? 'no allowance bound within the cap'
+                : 'the first allowance bound at group ' + bindingGroup));
         row('boundaries the page confirmed', boundaries + ' of ' + states.length
             + ' step(s) closed a typing group (pendingGroup false)');
         row('first binding', binding);
         row('retention at the binding', atBinding === null ? 'not reached' : JSON.stringify(atBinding));
-        row('retention after the walk', JSON.stringify(states[states.length - 1]));
-        row('editing beyond the boundary', binding === 'not reached'
-            ? 'not applicable (no allowance bound during this walk)'
-            : (states.length - states.indexOf(atBinding)) + ' further group(s) accepted after the binding');
+        row('retention after the walk', JSON.stringify(last));
+        row('groups accepted beyond the binding', binding === 'not reached'
+            ? 'not applicable (no allowance bound within the cap)'
+            : (states.length - bindingGroup) + ' further group(s) accepted after the binding');
+        row('allowances after every group', checked + ' group(s) checked | ' + (checked - outside)
+            + ' within the reviewed allowances | ' + outside + ' outside'
+            + ' | published limits ' + last.maxHistoryUndoGroups + ' groups / ' + last.maxHistoryRetainedNodes
+            + ' nodes / ' + last.maxHistoryRetainedPayloadBytes + ' payload bytes');
         row('forward edits accepted past the allowance', textAfterWalk.length === textBeforeWalk.length + states.length
             ? 'yes | all ' + states.length + ' typed character(s) landed; no allowance refused a valid forward edit'
             : 'no | the projection holds ' + textAfterWalk.length + ' characters against '
             + textBeforeWalk.length + ' + ' + states.length);
-        row('within the reviewed allowances', states.every(withinAllowances) ? 'yes' : 'no (see the first binding row)');
-    } else {
-        stopped = refusedWalk;
-        row('groups walked', refusedWalk);
-        row('boundaries the page confirmed', refusedWalk);
-        row('first binding', 'not reached (no undo group could be created in this shape)');
-        row('retention at the binding', 'not reached');
-        row('retention after the walk', 'not measured');
-        row('editing beyond the boundary', refusedWalk);
-        row('forward edits accepted past the allowance', refusedWalk);
-        row('within the reviewed allowances', refusedWalk);
+        row('allowance reached vs record declined vs transaction refused', 'reached | '
+            + (binding === 'not reached' ? 'no allowance bound within ' + states.length + ' group(s)' : binding)
+            + ' | history records declined | ' + (declinedRecords === 0
+                ? 'none: every confirmed group grew the branch or was retired by an allowance'
+                : declinedRecords + ' confirmed group(s) grew neither undoGroups nor retiredGroups')
+            + ' | forward transactions refused | ' + (textAfterWalk.length === textBeforeWalk.length + states.length
+                ? 'none: every typed character reached the projection'
+                : 'see the forward edits row above'));
+        // Undo and redo are pressed after the boundary rather than assumed: the reviewed budget is only useful if the
+        // branch retention left something reachable, and the page's own report says whether the press restored it.
+        const pastUndo = await pressHistoryAndWait(page, UNDO_BUTTON);
+        const pastRedo = await pressHistoryAndWait(page, REDO_BUTTON);
+        row('undo and redo after the boundary', 'undo ' + pastUndo.status + ' (canonical advanced '
+            + pastUndo.canonicalAdvanced + ', projection failed ' + pastUndo.projectionFailed + ') | redo '
+            + pastRedo.status + ' (canonical advanced ' + pastRedo.canonicalAdvanced + ', projection failed '
+            + pastRedo.projectionFailed + ') | undoGroups ' + pastRedo.undoGroups + ' | redoGroups '
+            + pastRedo.redoGroups);
     }
 
     await scenario('workload ' + fixture.name + ' — restoration cycles, replacement and disposal');
     const beforeCycles = await historyState(page);
+    // R1 F-D01: the reviewed loop counted a cycle for a pair of button presses, so a disabled control or an empty
+    // branch still produced a cycle. A cycle here counts only when both presses restored the document and the page
+    // wrote the projection, and the reason it stopped is published beside the count.
     let cycles = 0;
+    const cycleOutcomes = [];
+    let returnedToStart = 0;
+    let cycleGeneration = -1;
     for (let cycle = 0; cycle < 5; cycle += 1) {
-        const availability = await buttonState(page);
-        if (availability.undo !== true) break;
-        await pressHistory(page, UNDO_BUTTON);
-        await pressHistory(page, REDO_BUTTON);
+        const shapeAtStart = await projectionShape(page);
+        const undoReport = await pressHistoryAndWait(page, UNDO_BUTTON);
+        const undoProof = restoredProof(undoReport);
+        if (undoProof !== 'ok') {
+            cycleOutcomes.push('cycle ' + (cycle + 1) + ' undo ' + undoProof);
+            break;
+        }
+        const redoReport = await pressHistoryAndWait(page, REDO_BUTTON);
+        const redoProof = restoredProof(redoReport);
+        if (redoProof !== 'ok') {
+            cycleOutcomes.push('cycle ' + (cycle + 1) + ' redo ' + redoProof);
+            break;
+        }
+        // A cycle counts only when both presses advanced the document: the redo press has to write a snapshot after the
+        // undo press wrote one, and the next cycle has to start from a later generation than the last cycle ended on.
+        if (!(Number(undoReport.snapshotGeneration) < Number(redoReport.snapshotGeneration)
+            && cycleGeneration < Number(redoReport.snapshotGeneration))) {
+            cycleOutcomes.push('cycle ' + (cycle + 1) + ' presses reported restorations but did not advance the'
+                + ' document generations');
+            break;
+        }
+        cycleGeneration = Number(redoReport.snapshotGeneration);
         cycles += 1;
+        if (await projectionShape(page) === shapeAtStart) returnedToStart += 1;
     }
     const afterCycles = await historyState(page);
-    row('undo/redo cycles through the controls', cycles + ' cycle(s)');
+    row('undo/redo cycles through the controls', cycles + ' confirmed cycle(s) of 5 attempted'
+        + (cycleOutcomes.length === 0 ? '' : ' | stopped at ' + cycleOutcomes.join(', '))
+        + ' | ' + returnedToStart + ' cycle(s) returned the projection to the shape it started from (text,'
+        + ' paragraph count and marked runs)');
     row('retention before the cycles', JSON.stringify(beforeCycles));
     row('retention after the cycles', JSON.stringify(afterCycles));
     row('restoration accumulated nothing', cycles === 0
-        ? 'not measured (no restoration was available in this shape)'
+        ? 'not measured (no confirmed restoration was available in this shape)'
         : beforeCycles.entries === afterCycles.entries
             && beforeCycles.retainedNodes === afterCycles.retainedNodes
             && beforeCycles.retainedPayloadBytes === afterCycles.retainedPayloadBytes
-            ? 'yes'
-            : 'no');
-    const replacement = await timedUntil(
+            ? 'yes | ' + cycles + ' confirmed cycle(s) left entries, retained nodes and retained payload bytes'
+                + ' exactly where they started'
+            : 'no | entries ' + beforeCycles.entries + ' -> ' + afterCycles.entries + ' | retainedNodes '
+                + beforeCycles.retainedNodes + ' -> ' + afterCycles.retainedNodes + ' | retainedPayloadBytes '
+                + beforeCycles.retainedPayloadBytes + ' -> ' + afterCycles.retainedPayloadBytes);
+    // The replacement is proved by the page's own snapshot generation moving and the projection being written again,
+    // not by the projection merely being non-empty - it was already non-empty before the gesture.
+    let replacementOutcome = null;
+    let replacementGeneration = 0;
+    const replacement = await timedStage(
         page,
         async () => {
-            await openDocument(page, WORKLOADS[0].source);
+            replacementOutcome = await openDocument(page, WORKLOADS[0].source);
         },
-        async () => (await projectionText(page)).length > 0,
+        async () => {
+            if (replacementOutcome.ok !== true) return 'refused: ' + replacementOutcome.code;
+            if (replacementOutcome.snapshotGeneration <= replacementGeneration) return 'same-generation';
+            if ((await projectionText(page)).length === 0) return 'projection-not-written';
+            replacementGeneration = replacementOutcome.snapshotGeneration;
+            return 'ok';
+        },
         0,
         1,
     );
-    row('replacing the document of a session that ' + (keyboardAccepted ? 'accepted edits' : 'refused every edit'), describeCell(replacement));
-    row('retention after the replacement', JSON.stringify(await historyState(page)));
+    row('replacing the document of a session that ' + (keyboardAccepted ? 'accepted edits' : 'refused every edit'),
+        describeCell(replacement));
+    const afterReplacement = await historyState(page);
+    row('retention after the replacement', JSON.stringify(afterReplacement));
+    row('replacement reports an original empty history', afterReplacement.undoGroups === 0
+        && afterReplacement.entries === 0 && afterReplacement.documentTruncated === false
+        ? (afterReplacement.truncated === false && afterReplacement.retiredGroups === 0
+            ? 'yes | nothing has been evicted in this session at all, so there is no lifetime truncation to distinguish'
+                + ' the replacement from'
+            : 'yes | this document has never been evicted, even though the session\'s lifetime chain reports truncated '
+                + afterReplacement.truncated + ' and retiredGroups ' + afterReplacement.retiredGroups)
+        : 'no | ' + JSON.stringify(afterReplacement));
     // The detach control is the page's only way of ending a session, and this run has edited that session, so the
-    // disposal row is about an edited session rather than a pristine one.
+    // disposal row is about an edited session rather than a pristine one. The proof is the summary the page publishes
+    // for the disposal rather than `true`, which could not fail.
     let detachSummary = null;
-    const disposal = await timedUntil(
+    const disposal = await timedStage(
         page,
         async () => {
             detachSummary = (await clickCommand(page, 'detach', 'summary')).summary;
         },
-        async () => true,
+        async () => detachSummary === null
+            ? null
+            : (detachSummary.disposed === true && detachSummary.attached === false
+                ? 'ok'
+                : 'not-disposed'),
         0,
         1,
     );
@@ -763,10 +1229,13 @@ async function measureWorkload(page, fixture) {
     row('history control after the disposal', historyDisabled + ' | the page answers the history control with '
         + JSON.stringify(refusal).slice(0, 260) + ' | no retention record is published for a disposed session');
     const heap = await heapObservation(page);
-    row('heap observation', heap === null ? 'not measured (this Chromium exposes no heap figures)' : JSON.stringify(heap));
+    row('heap observation', heap === null
+        ? 'not measured (this Chromium exposes no heap figures); the retained payload and node accounting above is'
+            + ' the history layer\'s own bookkeeping and is not a browser heap measurement'
+        : JSON.stringify(heap) + ' | an observation of the browser process, distinct from the history layer\'s'
+            + ' retained payload and node accounting above');
 
-    return { name: fixture.name, identity: identity, digest: digest, walk: stopped,
-        binding: binding, keyboardAccepted: keyboardAccepted };
+    return { name: fixture.name, identity: identity, digest: digest, keyboardAccepted: keyboardAccepted };
 }
 
 async function main(pageUrl) {
@@ -783,8 +1252,10 @@ async function main(pageUrl) {
         row(asset.asset, asset.bytes + ' bytes | sha256 ' + asset.sha256);
     }
     row('allowances', JSON.stringify(ALLOWANCES));
-    row('samples', 'warmup ' + WARMUP + ' | measured ' + SAMPLES + ' | group walk ' + GROUPS
-        + ' | guard ' + GUARD_MS + ' ms');
+    row('samples', 'warmup ' + WARMUP + ' | measured ' + SAMPLES + ' | group walk cap ' + WALK_CAP
+        + ' (allowance ' + ALLOWANCES.defaults.maxHistoryUndoGroups + ' + ' + PAST_GROUPS
+        + ' past the first binding) | stage guard ' + GUARD_MS + ' ms | probe guard '
+        + PROBE_GUARD_MS + ' ms');
 
     const outcomes = [];
     const selected = ONLY === null
@@ -839,8 +1310,10 @@ function renderMarkdown() {
         'architectural and product-owner judgement.',
         '',
         'Percentiles use the accepted nearest-rank convention, `ceil(p / 100 * n)`. The sample count is printed beside',
-        'every distribution. A stage that was never attempted is `not measured`, never zero; a stage whose predicate never',
-        'reached its observable end within the guard is reported as such and its duration is still recorded.',
+        'every distribution. A distribution is built only from samples whose operation was confirmed by its own outcome',
+        'proof (R1 F-D01): attempted, confirmed, other-outcome and guard-expiry counts are reported separately, a stage',
+        'that was never attempted is `not measured`, never zero, and a stage whose proof never held within the guard is',
+        'reported as such with its durations excluded from the distribution.',
         '',
         'Reproduction:',
         '',
@@ -904,7 +1377,8 @@ async function deliver() {
         schema: 'we-m1-5-d-browser',
         generatedAt: new Date().toISOString(),
         allowances: ALLOWANCES,
-        samples: { warmup: WARMUP, measured: SAMPLES, groupWalkCap: GROUPS, guardMs: GUARD_MS },
+        samples: { warmup: WARMUP, measured: SAMPLES, groupWalkCap: WALK_CAP, pastBindingGroups: PAST_GROUPS,
+            guardMs: GUARD_MS, probeGuardMs: PROBE_GUARD_MS },
         percentiles: 'nearest-rank ceil(p / 100 * n)',
         thresholds: 'none — no duration in this file is compared against a limit',
         servedAssets: SERVED,

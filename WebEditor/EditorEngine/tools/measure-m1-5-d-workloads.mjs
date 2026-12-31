@@ -222,9 +222,11 @@ function timed(work, warmup, count) {
 }
 
 /**
- * Time a stage whose samples may legitimately stop being retained. The timing is the work that was done; the rows
- * beside it say how many samples the history declined to retain, with the reason it gave, so a workload that severs its
- * branch at the node allowance is visible as that rather than hidden inside a shorter timing.
+ * Time a stage whose samples may legitimately stop being retained. The distribution is built from the samples in which
+ * the forward edit the stage names actually applied: a sample the canonical engine refused never did that work, and
+ * averaging it in would report the cost of a refusal as the cost of the operation (R1 F-D01). What the history did with
+ * the transaction the engine produced is counted beside it rather than folded into the same figure, because a history
+ * that declines to retain an entry and an engine that refuses an edit are different answers (R1 F-D02).
  */
 function timedEdit(work, warmup, count) {
     for (let index = 0; index < warmup; index += 1) {
@@ -236,20 +238,26 @@ function timedEdit(work, warmup, count) {
     for (let index = 0; index < count; index += 1) {
         const startedAt = performance.now();
         const outcome = work();
-        samples.push(performance.now() - startedAt);
+        const elapsedMs = performance.now() - startedAt;
         if (outcome.refused) {
             refused.set(outcome.reason, (refused.get(outcome.reason) ?? 0) + 1);
-        } else if (!outcome.recorded) {
+            continue;
+        }
+        samples.push(elapsedMs);
+        if (!outcome.recorded) {
             notRetained.set(outcome.reason, (notRetained.get(outcome.reason) ?? 0) + 1);
         }
     }
-    return { timing: aggregate(samples), notRetained: notRetained, refused: refused };
+    return { timing: aggregate(samples), attempted: count, applied: samples.length,
+        notRetained: notRetained, refused: refused };
 }
 
 /**
  * Time only the history layer's acceptance of a transaction the engine already produced. The transaction is built
  * outside the timed region so the recording row cannot be read as an engine row; the branch advances between samples,
- * which is the condition a typing session is actually in.
+ * which is the condition a typing session is actually in. A record the history declined to keep is counted beside the
+ * distribution rather than averaged into it (R1 F-D01): the stage names the history's acceptance, and a declined
+ * acceptance is that stage answering "no" rather than doing the work.
  */
 function timedRecorded(prepare, record, warmup, count) {
     for (let index = 0; index < warmup; index += 1) {
@@ -261,12 +269,15 @@ function timedRecorded(prepare, record, warmup, count) {
         const transaction = prepare();
         const startedAt = performance.now();
         const outcome = record(transaction);
-        samples.push(performance.now() - startedAt);
+        const elapsedMs = performance.now() - startedAt;
         if (!outcome.recorded) {
             notRetained.set(outcome.reason, (notRetained.get(outcome.reason) ?? 0) + 1);
+            continue;
         }
+        samples.push(elapsedMs);
     }
-    return { timing: aggregate(samples), notRetained: notRetained, refused: new Map() };
+    return { timing: aggregate(samples), attempted: count, applied: samples.length,
+        notRetained: notRetained, refused: new Map() };
 }
 
 function tallyLabel(tally) {
@@ -275,42 +286,73 @@ function tallyLabel(tally) {
 
 function describeEdit(value) {
     let label = describeTiming(value.timing);
+    label += ' | attempted ' + value.attempted + ' | applied ' + value.applied;
     if (value.refused.size > 0) {
         label += ' | forward edit refused by the engine ' + tallyLabel(value.refused);
     }
     if (value.notRetained.size > 0) {
-        label += ' | entry not retained ' + tallyLabel(value.notRetained);
+        label += ' | history record declined ' + tallyLabel(value.notRetained);
     }
     return label;
 }
 
 /**
- * Time a restoration stage. A restoration that has nothing to restore is a refusal, and a refusal timed is not a
- * restoration timed, so the row reports the status the history gave instead of a duration when no sample restored.
+ * Time a restoration stage in which every sample has to start from a branch the direction can actually restore.
+ *
+ * A branch that has run out of groups answers `no-entry` in a fraction of a millisecond, and a distribution that mixes
+ * those answers with real restorations reports the cost of the refusal as the median of the restoration: the formatted
+ * 60 000-character workload published a zero-millisecond median from seven restorations and eighteen empty-history
+ * answers (R1 F-D01). The stage therefore prepares a valid operation for each sample - one separate group where the
+ * branch is empty, or one group moved back across the boundary - outside the timed region, and only the samples the
+ * history answered `restored` enter the distribution. Every other answer is counted beside it with the status the
+ * history gave, so a workload whose branch cannot hold anything is still reported as that rather than as a speed.
+ *
+ * A restoration adopts a state the history re-publishes, and the caller's own handle on the document has to follow it:
+ * a group seeded from the state held *before* the undos is refused by the history as `history.originStale`, which would
+ * make the preparation decline and the sample measure an empty-history answer again. `adopt` is how the stage hands the
+ * restored snapshot back.
  */
-function timedRestore(work, warmup, count) {
+function timedRestore(history, direction, prepare, adopt, warmup, count) {
+    const run = () => direction === 'undo'
+        ? history.undo({ expectedActivation: guardOf(history) })
+        : history.redo({ expectedActivation: guardOf(history) });
+    const settle = () => {
+        const outcome = run();
+        if (outcome.status === 'restored' && outcome.snapshot !== null) adopt(outcome.snapshot);
+        return outcome;
+    };
     for (let index = 0; index < warmup; index += 1) {
-        work();
+        prepare();
+        settle();
     }
     const samples = [];
     const statuses = new Map();
     for (let index = 0; index < count; index += 1) {
+        prepare();
         const startedAt = performance.now();
-        const status = work();
-        samples.push(performance.now() - startedAt);
-        statuses.set(status, (statuses.get(status) ?? 0) + 1);
+        const outcome = settle();
+        const elapsedMs = performance.now() - startedAt;
+        statuses.set(outcome.status, (statuses.get(outcome.status) ?? 0) + 1);
+        if (outcome.status === 'restored') {
+            samples.push(elapsedMs);
+        }
     }
-    const value = aggregate(samples);
     const restored = statuses.get('restored') ?? 0;
-    const label = [...statuses].map((entry) => entry[0] + ' x' + entry[1]).join(', ');
-    return { value: value, restored: restored, label: label };
+    return { value: aggregate(samples), attempted: count, restored: restored, statuses: statuses };
 }
 
 function describeRestore(value) {
+    const others = [...value.statuses].filter((entry) => entry[0] !== 'restored')
+        .map((entry) => entry[0] + ' x' + entry[1]).join(', ') || 'none';
     if (value.restored === 0) {
-        return 'not measured (' + value.label + ')';
+        return 'not measured (' + value.attempted + ' attempted, ' + others + ')';
     }
-    return describeTiming(value.value) + ' | ' + value.label;
+    let label = describeTiming(value.value) + ' | attempted ' + value.attempted + ' | restored '
+        + value.restored + ' | other outcomes ' + others;
+    if (value.restored === 1) {
+        label += ' | single successful sample, not a distribution';
+    }
+    return label;
 }
 
 /** Tally the statuses a stage's secondary operation returned, so a stage that stopped doing the intended work says so. */
@@ -567,17 +609,64 @@ for (const fixture of FIXTURES) {
     row('paragraphs after', describeFixture(canonicalText(current)).paragraphs);
     row('within allowances', withinAllowances(history.retention()));
 
-    // 6. Restoration. Undo and redo alternate, so every sample starts from the same side of one boundary. Where the
-    //    branch this workload can hold is empty - a branch severed by its own size is one way that happens - the row
-    //    says what the history answered instead of timing a refusal as though it were a restoration.
-    const undos = timedRestore(() => history.undo({ expectedActivation: guardOf(history) }).status, WARMUP, SAMPLES);
-
-    const redos = timedRestore(() => history.redo({ expectedActivation: guardOf(history) }).status, WARMUP, SAMPLES);
+    // 6. Restoration. Undo and redo alternate, and where the branch this workload can hold has run out on the side this
+    //    direction reads from, the stage moves a group back across the boundary or creates one first - outside the timed
+    //    region - so every sample measures the restoration it names rather than the history's answer that there is nothing
+    //    to restore (R1 F-D01). The preparation is counted beside the figures so a reader can see how much of the run was
+    //    setup rather than measured work, and a workload whose branch cannot hold anything at all still reports that.
+    let preparedGroups = 0;
+    let preparedCrossings = 0;
+    const preparedDeclines = new Map();
+    const adoptRestored = (snapshot) => {
+        current = snapshot;
+    };
+    const seedGroup = () => {
+        // The seed inserts at the head of the first paragraph rather than at the editing stage's running offset. A
+        // restoration has adopted an earlier state of the document, and an offset counted up through the editing stages
+        // can sit past the end of that state's paragraph - the engine would then refuse the preparation for its own
+        // reason and the sample would measure an empty-history answer again. The head of a paragraph is valid in every
+        // state this stage can be in.
+        const outcome = editOnce(history, current, typed(current, 0, 'p'), 'single', null);
+        current = outcome.snapshot;
+        history.closeGroup();
+        // A seed only counts when it actually put a group on the undo side. Where the branch is severed the history
+        // declines the record, and no amount of preparation can produce a restoration for that sample - the reason is
+        // reported beside the figures rather than hidden behind an empty-history answer being timed as a restoration.
+        if (outcome.refused) {
+            preparedDeclines.set('engine refused ' + outcome.reason, (preparedDeclines.get('engine refused ' + outcome.reason) ?? 0) + 1);
+            return;
+        }
+        if (!outcome.recorded) {
+            preparedDeclines.set('history declined ' + outcome.reason, (preparedDeclines.get('history declined ' + outcome.reason) ?? 0) + 1);
+            return;
+        }
+        preparedGroups += 1;
+    };
+    const undos = timedRestore(history, 'undo', () => {
+        // An undo sample needs a group on the undo side. Where the branch has none, one separate group is created for
+        // it; nothing is consumed here, because consuming the only group would leave the sample with nothing to undo.
+        if (history.retention().undoGroups > 0) return;
+        seedGroup();
+    }, adoptRestored, WARMUP, SAMPLES);
+    const redos = timedRestore(history, 'redo', () => {
+        // A redo sample needs a group on the redo side, which only an undo can put there. Where the branch has neither
+        // side, a group is created first so the crossing has something to cross.
+        if (history.retention().redoGroups > 0) return;
+        if (history.retention().undoGroups === 0) seedGroup();
+        const crossed = history.undo({ expectedActivation: guardOf(history) });
+        if (crossed.status === 'restored') {
+            preparedCrossings += 1;
+            if (crossed.snapshot !== null) adoptRestored(crossed.snapshot);
+        }
+    }, adoptRestored, WARMUP, SAMPLES);
 
     const restored = history.retention();
     scenario(name + ' — undo and redo restoration');
     row('undo', describeRestore(undos));
     row('redo', describeRestore(redos));
+    row('restoration preparation', preparedGroups + ' group(s) created and '
+        + preparedCrossings + ' group(s) moved across the boundary outside the timed regions'
+        + (preparedDeclines.size === 0 ? '' : '; declined ' + tallyLabel(preparedDeclines)));
     row('undo groups', restored.undoGroups);
     row('redo groups', restored.redoGroups);
     row('retained payload', restored.retainedPayloadBytes + ' bytes');
@@ -767,16 +856,25 @@ for (const fixture of FIXTURES) {
     const heapHistory = opened(null);
     const heapBase = snapshotOf(fixture.source);
     heapHistory.activate(heapBase, null);
-    const delta = heapDelta(() => {
+    const publishGroups = () => {
         let state = heapBase;
         for (let index = 0; index < GROUPS; index += 1) {
             state = editOnce(heapHistory, state, typed(state, index, 'h'), 'single', null).snapshot;
         }
-    });
+    };
+    // The publishing loop runs whether or not the environment gives a synchronous collection point. `heapDelta` returns
+    // null without invoking its closure when `globalThis.gc` is absent, and skipping the loop that way would leave the
+    // accounting row beside it describing an untouched history — a zero read for a session that was never edited.
+    let heapUsedDelta = null;
+    if (typeof globalThis.gc === 'function') {
+        heapUsedDelta = heapDelta(publishGroups);
+    } else {
+        publishGroups();
+    }
     scenario(name + ' — heap corroboration over ' + GROUPS + ' published snapshots');
-    row('heapUsed delta', delta === null
+    row('heapUsed delta', heapUsedDelta === null
         ? 'not measured (re-run with --expose-gc for a synchronous collection point)'
-        : delta + ' bytes over ' + GROUPS + ' published snapshots and their history records');
+        : heapUsedDelta + ' bytes over ' + GROUPS + ' published snapshots and their history records');
     row('accounting for the same session', heapHistory.retention().retainedPayloadBytes + ' retained payload bytes, '
         + heapHistory.retention().retainedNodes + ' retained nodes (accounting, not heap)');
     heapHistory.dispose();
@@ -813,6 +911,8 @@ const report = {
         'timings are wall-clock performance.now() deltas in the Node process running this tool',
         'percentiles use the accepted nearest-rank convention ceil(p / 100 * n); the sample count is printed beside every distribution',
         'a stage that was never reached is reported as not measured, never as zero',
+        'every stage counts attempted operations beside the operations that actually performed what the stage names, and a distribution is computed only from those; a refusal, a declined record, an empty-history answer, a no-change or a guard expiry is counted beside the figures and never inside them (R1 F-D01)',
+        'where a restoration stage needs a branch to restore from, that branch is created or moved outside the timed region and the preparation is reported beside the figures',
         'load rows are independent repetitions; editing rows are consecutive operations inside one live session, which is the condition being measured',
         'the transaction row is the engine\'s own work, the recording row is the history layer\'s work on that transaction, and the restoration rows are the history layer returning a state the engine then publishes',
         'retention figures are the history layer\'s own published accounting (history.retention()), not a measurement of the JavaScript heap',

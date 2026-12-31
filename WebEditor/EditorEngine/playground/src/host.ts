@@ -689,7 +689,19 @@ export interface HistoryStateReport {
     retiredGroups: number;
     oversizedEntries: number;
     zeroNetGroupsRemoved: number;
+    /**
+     * Lifetime truncation: set for as long as this history has ever retired a group or dropped an oversized entry, and
+     * deliberately not rewound by a document replacement (WE-M1.5-D-R1 F-D03). Read beside `documentTruncated`, not instead
+     * of it.
+     */
     truncated: boolean;
+    /**
+     * WE-M1.5-D-R1 F-D03: whether retention has emptied the branch of the document currently in force. A newly opened or
+     * successfully replaced document reports `false` even while the lifetime flag above still reports the document it
+     * replaced, which is what keeps "this document never had a group retired" apart from "some document in this session's
+     * life did".
+     */
+    documentTruncated: boolean;
     /** The effective allowances this session's history is bounded by. */
     maxHistoryUndoGroups: number;
     maxHistoryRetainedNodes: number;
@@ -2273,7 +2285,7 @@ export class PlaygroundHost {
                 ? 'unavailable'
                 : !availability.authorized
                     ? 'refused'
-                    : retention.undoGroups === 0 && retention.truncated
+                    : retention.undoGroups === 0 && summary.documentTruncated
                         ? 'trimmed'
                         : retention.undoGroups === 0
                             ? 'at-beginning'
@@ -2306,6 +2318,7 @@ export class PlaygroundHost {
             oversizedEntries: retention.oversizedEntries,
             zeroNetGroupsRemoved: retention.zeroNetGroupsRemoved,
             truncated: retention.truncated,
+            documentTruncated: summary.documentTruncated,
             maxHistoryUndoGroups: summary.limits.maxHistoryUndoGroups,
             maxHistoryRetainedNodes: summary.limits.maxHistoryRetainedNodes,
             maxHistoryRetainedPayloadBytes: summary.limits.maxHistoryRetainedPayloadBytes,

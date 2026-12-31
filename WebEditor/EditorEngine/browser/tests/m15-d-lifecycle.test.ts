@@ -357,7 +357,57 @@ describe('session lifecycle (V-D-R-09, V-D-R-10, V-D-R-11)', () => {
         expect(after.retainedPayloadBytes).toBe(0);
         expect(after.retiredGroups).toBe(3);
         expect(after.truncated).toBe(true);
+        // WE-M1.5-D-R1 F-D03: the two counters above are lifetime telemetry, and the diagnostics envelope needs a
+        // separate answer about the document now in force. This document has never lost a group, so the current-document
+        // reading is false even while the lifetime flag is true.
+        expect(s.historySummary().documentTruncated).toBe(false);
         expectRetentionInvariants(s, 1);
+    });
+
+    test('the replacement document is bounded in its own right, and a refused open keeps the current reading', () => {
+        const fixture = stagedSession({
+            limits: { maxHistoryUndoGroups: 2 },
+            grouping: { maxGroupLength: 1 },
+        });
+        const s = fixture.session;
+        for (let step = 0; step < 5; step += 1) {
+            expect(type(s, 'x').canonicalAdvanced).toBe(true);
+        }
+        // The first document has been bounded, and says so.
+        expect(s.historySummary().documentTruncated).toBe(true);
+
+        const opened = s.open(REPLACEMENT_DOCUMENT);
+        expect(opened.ok).toBe(true);
+        if (opened.render === null || opened.render.root === null) {
+            throw new Error('a replacement must publish a projection root');
+        }
+        fixture.container.replaceChildren(opened.render.root);
+        const run = fixture.container.querySelector('span');
+        if (run === null || run.firstChild === null) {
+            throw new Error('the replacement projection must contain a text run');
+        }
+        document.getSelection()!.setBaseAndExtent(run.firstChild, 0, run.firstChild, 0);
+        document.dispatchEvent(new Event('selectionchange'));
+
+        // The replacement starts with an empty branch of its own, while the lifetime counters keep describing the whole
+        // history.
+        expect(s.historySummary().documentTruncated).toBe(false);
+        expect(retentionOf(s).truncated).toBe(true);
+        expect(retentionOf(s).retiredGroups).toBe(3);
+
+        // A refused open never reaches the commit, so the document still in force keeps its reading.
+        expect(s.open('this is not canonical DJSON').ok).toBe(false);
+        expect(s.historySummary().documentTruncated).toBe(false);
+        expect(retentionOf(s).retiredGroups).toBe(3);
+
+        // The replacement is bounded by the same allowance, and when it binds, the current-document reading follows it
+        // rather than the lifetime one: three more groups against a two-group allowance retires one more group.
+        for (let step = 0; step < 3; step += 1) {
+            expect(type(s, 'q').canonicalAdvanced).toBe(true);
+            expectRetentionInvariants(s, step + 1);
+        }
+        expect(s.historySummary().documentTruncated).toBe(true);
+        expect(retentionOf(s).retiredGroups).toBe(4);
     });
 
     test('a disposed session reports its history as disposed and refuses a restoration without touching anything', () => {

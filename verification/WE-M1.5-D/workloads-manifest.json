@@ -1,5 +1,5 @@
 {
-  "runAt": "2026-12-31T10:27:54.551Z",
+  "runAt": "2026-12-31T19:27:59.628Z",
   "measured": [
     "workloads.json",
     "workloads.md"
@@ -11,12 +11,12 @@
   },
   "evidence": {
     "workloads.json": {
-      "bytes": 504366,
-      "sha256": "61ff53c306d75f567ecfa01439d4fe1ed976cdfe22b872b90e30686dcb083a7d"
+      "bytes": 506864,
+      "sha256": "e5b5974998a40a83939e6d253baf29e435fbfaf5d096cb86adfe716a7a35d13b"
     },
     "workloads.md": {
-      "bytes": 32145,
-      "sha256": "f4be183daa983e13bb508e50a916b65470225795d8e89505aa2aa6738f253d48"
+      "bytes": 34343,
+      "sha256": "46e081244e21c3a377ca4ca509a3e4509340533feab49c12a2cbf1b19eeb9ec2"
     }
   }
 }

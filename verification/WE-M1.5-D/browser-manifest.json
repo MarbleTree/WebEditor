@@ -1,18 +1,18 @@
 {
   "schema": "we-m1-5-d-browser-manifest",
-  "generatedAt": "2026-12-31T10:12:33.590Z",
+  "generatedAt": "2026-12-31T19:15:49.414Z",
   "measured": [
     "verification/WE-M1.5-D/browser.json",
     "verification/WE-M1.5-D/browser.md"
   ],
   "evidence": {
     "verification/WE-M1.5-D/browser.json": {
-      "bytes": 54258,
-      "sha256": "c55c43c8ead678edec32fbc98a4fba67e90030cce45fe4fe183c6901a7f7d5e4"
+      "bytes": 72053,
+      "sha256": "327ff3b8c42041bcc4706b62f2f1c9e42d6f6f54c4093ea9ec8fe40f9b8c8bac"
     },
     "verification/WE-M1.5-D/browser.md": {
-      "bytes": 41088,
-      "sha256": "7bc33adaebc3870b83d87673c5adcbce564bc4d3c8a52853686fd4728cfb8a2f"
+      "bytes": 57767,
+      "sha256": "b0df185f7ae9d4340f4f6b52a5f4bbce97a03dede603e1523d4faafe0968481a"
     }
   }
 }

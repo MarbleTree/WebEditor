@@ -447,6 +447,17 @@ export interface HistorySummary {
      * answer `undo` and `redo` give with `status: 'unavailable'`.
      */
         available: boolean;
+    /**
+     * WE-M1.5-D-R1 F-D03: whether history retention has emptied the branch of the document *currently in force*.
+     *
+     * `retention.truncated` and `retention.retiredGroups` are lifetime telemetry: they describe every document this
+     * history has ever held, and they are deliberately not rewound by a document replacement, because a reader who wants
+     * to know whether this session has ever been under retention pressure needs them. Neither of them can answer the
+     * question a host actually asks when it labels a branch, which is whether *this* document ever had a group retired.
+     * A freshly opened or successfully replaced document therefore has an original empty branch even while the lifetime
+     * flag still says `true` for the document it replaced.
+     */
+    documentTruncated: boolean;
     }
 
     /**
@@ -671,6 +682,18 @@ export class EditorSession {
      * so the accepted history refuses every later record as origin-stale instead, and the fault is published.
      */
     private historyFault = '';
+    /**
+     * WE-M1.5-D-R1 F-D03: the lifetime retirement counters as they stood when the current document's activation was
+     * established.
+     *
+     * The history's own counters are cumulative over the life of the history, and `activate` clears the branches without
+     * rewinding them, so the only way to say "this document was truncated" rather than "some document in this session's
+     * life was truncated" is to remember where the counters stood for the document now in force and compare. Two scalars
+     * are kept rather than a copy of the retention record, and nothing about the document's states is retained for the
+     * sake of the diagnostic.
+     */
+    private historyDocumentRetiredGroups = 0;
+    private historyDocumentOversizedEntries = 0;
     /**
      * WE-M1.5-B-R1 WP4: whether a session update is in progress.
      *
@@ -992,6 +1015,10 @@ export class EditorSession {
         // cancelled first, so its listeners cannot act on a composition event that arrives after the replacement.
         this.editingHost.withdrawComposition('document replaced');
         this.compositionRecord = null;
+        // WE-M1.5-D-R1 F-D03: whether this open supersedes a *different* document. The history clears both branches only
+        // when the snapshot identity differs, so this is the one condition under which the current-document counters
+        // taken below may be rebased; re-opening the document already in force keeps that document's own truncation state.
+        const replacedIdentity = this.snapshot === null ? null : this.snapshot.identity;
         this.snapshot = created.snapshot;
         this.snapshotGeneration += 1;
         this.applyEditingHost(render.root);
@@ -1012,6 +1039,16 @@ export class EditorSession {
             // session's life. A replacement whose activation could not be established never reaches this branch, which
             // is what preserves the existing fault instead of silently repairing a chain this layer cannot prove.
             this.historyFault = '';
+            // WE-M1.5-D-R1 F-D03: the new document starts with an empty branch of its own, so the lifetime counters are
+            // baselined where they stand. They are not reset - they still describe every group this history has ever
+            // retired - but nothing retired for the replaced document can count as truncation of this one. A replacement
+            // that could not be activated keeps the previous baseline, which is what keeps the existing document's
+            // diagnostic state intact through a failed open.
+            if (replacedIdentity === null || replacedIdentity !== created.snapshot.identity) {
+                const counters = this.history.retention();
+                this.historyDocumentRetiredGroups = counters.retiredGroups;
+                this.historyDocumentOversizedEntries = counters.oversizedEntries;
+            }
         } else {
             // The session refuses to hold a guard it cannot prove. Every later record then reports the history's own
             // origin-stale refusal rather than splicing a gap into a chain this layer cannot name.
@@ -2292,15 +2329,21 @@ export class EditorSession {
      * acquire a document state the session is not showing.
      */
     historySummary(): HistorySummary {
+        const retention = this.history.retention();
         return {
             disposed: this.disposed,
             identity: this.history.identity,
             activation: this.historyActivation,
             limits: this.history.limits,
-            retention: this.history.retention(),
+            retention,
             groups: this.history.groups(),
             fault: this.historyFault,
             available: !this.disposed && this.historyFault === '' && this.historyActivation !== null,
+            // WE-M1.5-D-R1 F-D03: truncation of the document in force, decided from the counters that stood when this
+            // document's activation was established. A disposed session's counters are zeroed, so this reads false there
+            // as well; `disposed` is what a host should read for that case.
+            documentTruncated: retention.retiredGroups > this.historyDocumentRetiredGroups
+                || retention.oversizedEntries > this.historyDocumentOversizedEntries,
         };
     }
 

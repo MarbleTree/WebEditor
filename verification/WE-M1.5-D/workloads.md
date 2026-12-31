@@ -6,7 +6,7 @@ Produced by `node tools/measure-m1-5-d-workloads.mjs` against the built engine b
 
 | Field | Value |
 | --- | --- |
-| Run (UTC) | 2026-12-31T10:27:54.551Z |
+| Run (UTC) | 2026-12-31T19:27:59.628Z |
 | Node | v26.14.0 |
 | Platform | win32 x64 |
 | Samples (warmup / measured) | 3 / 25 |
@@ -24,6 +24,8 @@ Allowances under which the run was taken: 50 groups / 32768 nodes / 8388608 payl
 - timings are wall-clock performance.now() deltas in the Node process running this tool
 - percentiles use the accepted nearest-rank convention ceil(p / 100 * n); the sample count is printed beside every distribution
 - a stage that was never reached is reported as not measured, never as zero
+- every stage counts attempted operations beside the operations that actually performed what the stage names, and a distribution is computed only from those; a refusal, a declined record, an empty-history answer, a no-change or a guard expiry is counted beside the figures and never inside them (R1 F-D01)
+- where a restoration stage needs a branch to restore from, that branch is created or moved outside the timed region and the preparation is reported beside the figures
 - load rows are independent repetitions; editing rows are consecutive operations inside one live session, which is the condition being measured
 - the transaction row is the engine's own work, the recording row is the history layer's work on that transaction, and the restoration rows are the history layer returning a state the engine then publishes
 - retention figures are the history layer's own published accounting (history.retention()), not a measurement of the JavaScript heap
@@ -47,7 +49,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| load + snapshot | 25 samples | median 4.11 ms | p95 4.93 ms | min 3.57 ms | max 4.99 ms (evidence only, no threshold) |
+| load + snapshot | 25 samples | median 16.06 ms | p95 20.10 ms | min 13.04 ms | max 22.56 ms (evidence only, no threshold) |
 | canonical bytes | 41926 |
 | structural nodes | 336 |
 | browser projection | not measured here (the browser tool measures presentation; no engine row is read as it) |
@@ -56,9 +58,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| typing, history on | 25 samples | median 7.27 ms | p95 8.76 ms | min 6.36 ms | max 12.16 ms (evidence only, no threshold) |
-| transaction only | 25 samples | median 5.17 ms | p95 6.01 ms | min 4.47 ms | max 6.03 ms (evidence only, no threshold) |
-| history recording only | 25 samples | median 1.14 ms | p95 1.28 ms | min 1.07 ms | max 1.41 ms (evidence only, no threshold) |
+| typing, history on | 25 samples | median 27.78 ms | p95 37.93 ms | min 18.33 ms | max 38.76 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| transaction only | 25 samples | median 22.32 ms | p95 30.22 ms | min 17.23 ms | max 35.30 ms (evidence only, no threshold) |
+| history recording only | 25 samples | median 4.59 ms | p95 5.66 ms | min 3.21 ms | max 5.78 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | undo groups | 1 |
 | pending group | true |
 | within allowances | true |
@@ -67,7 +69,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| record + closeGroup | 25 samples | median 9.56 ms | p95 10.78 ms | min 8.46 ms | max 14.98 ms (evidence only, no threshold) |
+| record + closeGroup | 25 samples | median 36.03 ms | p95 50.24 ms | min 31.45 ms | max 73.80 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | closeGroup status | closed x28 |
 | undo groups | 29 |
 | pending group | false |
@@ -77,15 +79,15 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| setMarks + record | 25 samples | median 10.17 ms | p95 11.26 ms | min 9.04 ms | max 11.31 ms (evidence only, no threshold) |
+| setMarks + record | 25 samples | median 39.37 ms | p95 59.43 ms | min 33.89 ms | max 60.03 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | within allowances | true |
 
 ### sparse prose ~30 000 characters — paragraph splitting and merging
 
 | Measure | Value |
 | --- | ---: |
-| splitBlock + record | 25 samples | median 10.94 ms | p95 21.86 ms | min 9.07 ms | max 26.00 ms (evidence only, no threshold) |
-| mergeBlocks + record | 25 samples | median 10.92 ms | p95 11.35 ms | min 9.91 ms | max 11.68 ms (evidence only, no threshold) |
+| splitBlock + record | 25 samples | median 49.72 ms | p95 66.06 ms | min 38.69 ms | max 103.75 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| mergeBlocks + record | 25 samples | median 43.01 ms | p95 50.46 ms | min 36.44 ms | max 70.97 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | paragraphs after | 167 |
 | within allowances | true |
 
@@ -93,8 +95,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| undo | 25 samples | median 6.97 ms | p95 7.70 ms | min 5.78 ms | max 7.87 ms (evidence only, no threshold) | restored x25 |
-| redo | 25 samples | median 6.94 ms | p95 7.69 ms | min 5.86 ms | max 7.73 ms (evidence only, no threshold) | restored x25 |
+| undo | 25 samples | median 26.15 ms | p95 31.24 ms | min 22.72 ms | max 31.72 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| redo | 25 samples | median 25.01 ms | p95 31.47 ms | min 20.65 ms | max 34.33 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| restoration preparation | 0 group(s) created and 0 group(s) moved across the boundary outside the timed regions |
 | undo groups | 50 |
 | redo groups | 0 |
 | retained payload | 2179490 bytes |
@@ -130,7 +133,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| load + snapshot | 25 samples | median 7.83 ms | p95 8.71 ms | min 6.87 ms | max 8.87 ms (evidence only, no threshold) |
+| load + snapshot | 25 samples | median 30.93 ms | p95 34.08 ms | min 17.12 ms | max 41.63 ms (evidence only, no threshold) |
 | canonical bytes | 83843 |
 | structural nodes | 670 |
 | browser projection | not measured here (the browser tool measures presentation; no engine row is read as it) |
@@ -139,9 +142,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| typing, history on | 25 samples | median 13.80 ms | p95 15.60 ms | min 12.96 ms | max 15.94 ms (evidence only, no threshold) |
-| transaction only | 25 samples | median 10.67 ms | p95 11.58 ms | min 9.08 ms | max 12.13 ms (evidence only, no threshold) |
-| history recording only | 25 samples | median 2.32 ms | p95 2.68 ms | min 2.10 ms | max 7.24 ms (evidence only, no threshold) |
+| typing, history on | 25 samples | median 60.52 ms | p95 139.74 ms | min 49.45 ms | max 144.46 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| transaction only | 25 samples | median 91.15 ms | p95 117.83 ms | min 78.19 ms | max 119.22 ms (evidence only, no threshold) |
+| history recording only | 25 samples | median 24.49 ms | p95 33.09 ms | min 15.66 ms | max 35.74 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | undo groups | 1 |
 | pending group | true |
 | within allowances | true |
@@ -150,7 +153,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| record + closeGroup | 25 samples | median 18.55 ms | p95 19.76 ms | min 16.87 ms | max 20.19 ms (evidence only, no threshold) |
+| record + closeGroup | 25 samples | median 174.40 ms | p95 206.14 ms | min 134.07 ms | max 220.64 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | closeGroup status | closed x28 |
 | undo groups | 29 |
 | pending group | false |
@@ -160,15 +163,15 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| setMarks + record | 25 samples | median 18.14 ms | p95 19.62 ms | min 17.26 ms | max 35.34 ms (evidence only, no threshold) |
+| setMarks + record | 25 samples | median 171.70 ms | p95 210.15 ms | min 143.94 ms | max 211.68 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | within allowances | true |
 
 ### sparse prose ~60 000 characters — paragraph splitting and merging
 
 | Measure | Value |
 | --- | ---: |
-| splitBlock + record | 25 samples | median 20.38 ms | p95 21.58 ms | min 18.10 ms | max 21.71 ms (evidence only, no threshold) |
-| mergeBlocks + record | 25 samples | median 21.18 ms | p95 22.52 ms | min 19.88 ms | max 22.71 ms (evidence only, no threshold) |
+| splitBlock + record | 25 samples | median 188.78 ms | p95 274.82 ms | min 142.71 ms | max 296.44 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| mergeBlocks + record | 25 samples | median 168.98 ms | p95 191.15 ms | min 142.11 ms | max 202.44 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | paragraphs after | 334 |
 | within allowances | true |
 
@@ -176,8 +179,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| undo | 25 samples | median 13.17 ms | p95 14.70 ms | min 12.07 ms | max 14.94 ms (evidence only, no threshold) | restored x25 |
-| redo | 25 samples | median 12.94 ms | p95 13.76 ms | min 11.69 ms | max 14.13 ms (evidence only, no threshold) | restored x25 |
+| undo | 25 samples | median 98.28 ms | p95 148.79 ms | min 88.36 ms | max 148.79 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| redo | 25 samples | median 91.38 ms | p95 118.80 ms | min 53.78 ms | max 125.68 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| restoration preparation | 0 group(s) created and 0 group(s) moved across the boundary outside the timed regions |
 | undo groups | 46 |
 | redo groups | 0 |
 | retained payload | 3979825 bytes |
@@ -213,7 +217,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| load + snapshot | 25 samples | median 8.84 ms | p95 9.39 ms | min 7.87 ms | max 9.54 ms (evidence only, no threshold) |
+| load + snapshot | 25 samples | median 28.38 ms | p95 32.05 ms | min 25.25 ms | max 32.99 ms (evidence only, no threshold) |
 | canonical bytes | 69155 |
 | structural nodes | 1388 |
 | browser projection | not measured here (the browser tool measures presentation; no engine row is read as it) |
@@ -222,9 +226,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| typing, history on | 25 samples | median 16.01 ms | p95 18.20 ms | min 15.14 ms | max 18.83 ms (evidence only, no threshold) |
-| transaction only | 25 samples | median 12.76 ms | p95 20.76 ms | min 11.49 ms | max 24.40 ms (evidence only, no threshold) |
-| history recording only | 25 samples | median 2.43 ms | p95 3.80 ms | min 2.01 ms | max 3.87 ms (evidence only, no threshold) |
+| typing, history on | 25 samples | median 59.84 ms | p95 106.73 ms | min 48.20 ms | max 111.03 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| transaction only | 25 samples | median 40.81 ms | p95 50.25 ms | min 31.14 ms | max 50.58 ms (evidence only, no threshold) |
+| history recording only | 25 samples | median 9.85 ms | p95 13.83 ms | min 6.72 ms | max 31.92 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | undo groups | 1 |
 | pending group | true |
 | within allowances | true |
@@ -233,7 +237,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| record + closeGroup | 25 samples | median 20.61 ms | p95 21.85 ms | min 18.31 ms | max 32.14 ms (evidence only, no threshold) |
+| record + closeGroup | 25 samples | median 87.71 ms | p95 123.25 ms | min 72.50 ms | max 130.42 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | closeGroup status | closed x28 |
 | undo groups | 22 |
 | pending group | false |
@@ -243,15 +247,15 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| setMarks + record | 25 samples | median 21.45 ms | p95 22.48 ms | min 19.30 ms | max 25.06 ms (evidence only, no threshold) |
+| setMarks + record | 25 samples | median 78.74 ms | p95 89.76 ms | min 69.17 ms | max 94.91 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | within allowances | true |
 
 ### run/mark-heavy prose ~30 000 characters — paragraph splitting and merging
 
 | Measure | Value |
 | --- | ---: |
-| splitBlock + record | 25 samples | median 21.93 ms | p95 22.96 ms | min 20.02 ms | max 23.27 ms (evidence only, no threshold) |
-| mergeBlocks + record | 25 samples | median 23.54 ms | p95 27.29 ms | min 22.21 ms | max 35.96 ms (evidence only, no threshold) |
+| splitBlock + record | 25 samples | median 84.94 ms | p95 94.72 ms | min 75.73 ms | max 95.21 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| mergeBlocks + record | 25 samples | median 87.95 ms | p95 94.99 ms | min 76.46 ms | max 97.35 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | paragraphs after | 154 |
 | within allowances | true |
 
@@ -259,11 +263,12 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| undo | 25 samples | median 13.57 ms | p95 15.57 ms | min 0.00 ms | max 15.65 ms (evidence only, no threshold) | restored x19, no-entry x6 |
-| redo | 25 samples | median 13.33 ms | p95 15.15 ms | min 0.00 ms | max 15.20 ms (evidence only, no threshold) | restored x19, no-entry x6 |
-| undo groups | 22 |
+| undo | 25 samples | median 52.26 ms | p95 58.25 ms | min 41.06 ms | max 62.00 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| redo | 25 samples | median 52.90 ms | p95 92.32 ms | min 32.72 ms | max 98.11 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| restoration preparation | 6 group(s) created and 27 group(s) moved across the boundary outside the timed regions |
+| undo groups | 1 |
 | redo groups | 0 |
-| retained payload | 1603281 bytes |
+| retained payload | 140271 bytes |
 | within allowances | true |
 
 ### run/mark-heavy prose ~30 000 characters — retention as the branch approaches its limits (60 separate groups)
@@ -296,7 +301,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| load + snapshot | 25 samples | median 18.11 ms | p95 19.39 ms | min 16.07 ms | max 20.10 ms (evidence only, no threshold) |
+| load + snapshot | 25 samples | median 68.44 ms | p95 79.80 ms | min 61.61 ms | max 81.00 ms (evidence only, no threshold) |
 | canonical bytes | 137852 |
 | structural nodes | 2765 |
 | browser projection | not measured here (the browser tool measures presentation; no engine row is read as it) |
@@ -305,9 +310,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| typing, history on | 25 samples | median 32.58 ms | p95 33.93 ms | min 31.06 ms | max 34.11 ms (evidence only, no threshold) |
-| transaction only | 25 samples | median 24.80 ms | p95 26.32 ms | min 23.03 ms | max 34.73 ms (evidence only, no threshold) |
-| history recording only | 25 samples | median 4.89 ms | p95 10.07 ms | min 3.83 ms | max 12.33 ms (evidence only, no threshold) |
+| typing, history on | 25 samples | median 127.88 ms | p95 157.57 ms | min 111.21 ms | max 179.83 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| transaction only | 25 samples | median 93.86 ms | p95 109.13 ms | min 79.89 ms | max 133.74 ms (evidence only, no threshold) |
+| history recording only | 25 samples | median 18.83 ms | p95 30.66 ms | min 10.43 ms | max 34.35 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | undo groups | 1 |
 | pending group | true |
 | within allowances | true |
@@ -316,7 +321,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| record + closeGroup | 25 samples | median 41.45 ms | p95 43.43 ms | min 38.70 ms | max 57.17 ms (evidence only, no threshold) |
+| record + closeGroup | 25 samples | median 154.27 ms | p95 196.53 ms | min 133.61 ms | max 202.18 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | closeGroup status | closed x28 |
 | undo groups | 10 |
 | pending group | false |
@@ -326,15 +331,15 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| setMarks + record | 25 samples | median 43.18 ms | p95 45.92 ms | min 40.58 ms | max 55.22 ms (evidence only, no threshold) |
+| setMarks + record | 25 samples | median 166.19 ms | p95 176.75 ms | min 150.45 ms | max 186.70 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | within allowances | true |
 
 ### run/mark-heavy prose ~60 000 characters — paragraph splitting and merging
 
 | Measure | Value |
 | --- | ---: |
-| splitBlock + record | 25 samples | median 44.06 ms | p95 45.64 ms | min 40.65 ms | max 45.65 ms (evidence only, no threshold) |
-| mergeBlocks + record | 25 samples | median 46.75 ms | p95 48.44 ms | min 43.73 ms | max 48.68 ms (evidence only, no threshold) |
+| splitBlock + record | 25 samples | median 173.89 ms | p95 196.38 ms | min 154.59 ms | max 268.58 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| mergeBlocks + record | 25 samples | median 179.13 ms | p95 271.76 ms | min 157.48 ms | max 297.32 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | paragraphs after | 307 |
 | within allowances | true |
 
@@ -342,11 +347,12 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| undo | 25 samples | median 0.00 ms | p95 28.97 ms | min 0.00 ms | max 30.68 ms (evidence only, no threshold) | restored x7, no-entry x18 |
-| redo | 25 samples | median 0.00 ms | p95 32.58 ms | min 0.00 ms | max 43.18 ms (evidence only, no threshold) | restored x7, no-entry x18 |
-| undo groups | 10 |
+| undo | 25 samples | median 103.93 ms | p95 122.92 ms | min 73.38 ms | max 124.42 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| redo | 25 samples | median 112.85 ms | p95 124.22 ms | min 98.64 ms | max 137.96 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| restoration preparation | 18 group(s) created and 27 group(s) moved across the boundary outside the timed regions |
+| undo groups | 1 |
 | redo groups | 0 |
-| retained payload | 1519902 bytes |
+| retained payload | 276729 bytes |
 | within allowances | true |
 
 ### run/mark-heavy prose ~60 000 characters — retention as the branch approaches its limits (60 separate groups)
@@ -379,7 +385,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| load + snapshot | 25 samples | median 27.91 ms | p95 29.40 ms | min 26.37 ms | max 29.74 ms (evidence only, no threshold) |
+| load + snapshot | 25 samples | median 108.87 ms | p95 136.59 ms | min 99.46 ms | max 143.97 ms (evidence only, no threshold) |
 | canonical bytes | 185942 |
 | structural nodes | 6003 |
 | browser projection | not measured here (the browser tool measures presentation; no engine row is read as it) |
@@ -388,9 +394,9 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| typing, history on | 25 samples | median 56.94 ms | p95 66.91 ms | min 52.72 ms | max 73.27 ms (evidence only, no threshold) |
-| transaction only | 25 samples | median 43.37 ms | p95 48.99 ms | min 40.66 ms | max 50.69 ms (evidence only, no threshold) |
-| history recording only | 25 samples | median 7.45 ms | p95 8.45 ms | min 6.57 ms | max 8.52 ms (evidence only, no threshold) |
+| typing, history on | 25 samples | median 227.93 ms | p95 253.32 ms | min 201.84 ms | max 261.85 ms (evidence only, no threshold) | attempted 25 | applied 25 |
+| transaction only | 25 samples | median 159.79 ms | p95 194.19 ms | min 137.48 ms | max 202.86 ms (evidence only, no threshold) |
+| history recording only | 25 samples | median 31.39 ms | p95 40.21 ms | min 26.53 ms | max 47.99 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | undo groups | 1 |
 | pending group | true |
 | within allowances | true |
@@ -399,7 +405,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| record + closeGroup | 25 samples | median 69.20 ms | p95 83.00 ms | min 66.11 ms | max 87.94 ms (evidence only, no threshold) |
+| record + closeGroup | 25 samples | median 278.12 ms | p95 328.45 ms | min 263.33 ms | max 368.06 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | closeGroup status | closed x28 |
 | undo groups | 4 |
 | pending group | false |
@@ -409,14 +415,14 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| setMarks + record | 25 samples | median 73.96 ms | p95 87.71 ms | min 68.28 ms | max 99.41 ms (evidence only, no threshold) |
+| setMarks + record | 25 samples | median 277.56 ms | p95 392.33 ms | min 254.95 ms | max 448.16 ms (evidence only, no threshold) | attempted 25 | applied 25 |
 | within allowances | true |
 
 ### formatted stress shape, 4 000 runs — paragraph splitting and merging
 
 | Measure | Value |
 | --- | ---: |
-| splitBlock + record | 25 samples | median 28.87 ms | p95 29.90 ms | min 27.66 ms | max 42.84 ms (evidence only, no threshold) | forward edit refused by the engine transaction.budgetExceeded x25 |
+| splitBlock + record | not measured | attempted 25 | applied 0 | forward edit refused by the engine transaction.budgetExceeded x25 |
 | mergeBlocks + record | not measured (no adjacent pair to merge after the split stage above) |
 | paragraphs after | 1 |
 | within allowances | true |
@@ -425,11 +431,12 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| undo | 25 samples | median 0.00 ms | p95 0.11 ms | min 0.00 ms | max 43.91 ms (evidence only, no threshold) | restored x1, no-entry x24 |
-| redo | 25 samples | median 0.00 ms | p95 0.01 ms | min 0.00 ms | max 43.76 ms (evidence only, no threshold) | restored x1, no-entry x24 |
-| undo groups | 4 |
+| undo | 25 samples | median 164.19 ms | p95 196.96 ms | min 153.45 ms | max 212.13 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| redo | 25 samples | median 169.08 ms | p95 193.68 ms | min 157.25 ms | max 214.56 ms (evidence only, no threshold) | attempted 25 | restored 25 | other outcomes none |
+| restoration preparation | 24 group(s) created and 27 group(s) moved across the boundary outside the timed regions |
+| undo groups | 1 |
 | redo groups | 0 |
-| retained payload | 930740 bytes |
+| retained payload | 372297 bytes |
 | within allowances | true |
 
 ### formatted stress shape, 4 000 runs — retention as the branch approaches its limits (60 separate groups)
@@ -524,7 +531,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 47835392 bytes over 60 published snapshots and their history records |
+| heapUsed delta | 47841352 bytes over 60 published snapshots and their history records |
 | accounting for the same session | 2140011 retained payload bytes, 17136 retained nodes (accounting, not heap) |
 
 ### sparse prose ~60 000 characters — 60 separate editing groups, invariants after every edit
@@ -593,7 +600,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 89844760 bytes over 60 published snapshots and their history records |
+| heapUsed delta | 89864424 bytes over 60 published snapshots and their history records |
 | accounting for the same session | 4026216 retained payload bytes, 32160 retained nodes (accounting, not heap) |
 
 ### run/mark-heavy prose ~30 000 characters — 60 separate editing groups, invariants after every edit
@@ -662,7 +669,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 55082264 bytes over 60 published snapshots and their history records |
+| heapUsed delta | 55078376 bytes over 60 published snapshots and their history records |
 | accounting for the same session | 1588104 retained payload bytes, 31786 retained nodes (accounting, not heap) |
 
 ### run/mark-heavy prose ~60 000 characters — 60 separate editing groups, invariants after every edit
@@ -731,7 +738,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 52376496 bytes over 60 published snapshots and their history records |
+| heapUsed delta | 52373296 bytes over 60 published snapshots and their history records |
 | accounting for the same session | 1515261 retained payload bytes, 30349 retained nodes (accounting, not heap) |
 
 ### formatted stress shape, 4 000 runs — 60 separate editing groups, invariants after every edit
@@ -800,7 +807,7 @@ The product-owner practical target is ten to twenty letter-size pages. These are
 
 | Measure | Value |
 | --- | ---: |
-| heapUsed delta | 43773672 bytes over 60 published snapshots and their history records |
+| heapUsed delta | 43776480 bytes over 60 published snapshots and their history records |
 | accounting for the same session | 930000 retained payload bytes, 30015 retained nodes (accounting, not heap) |
 
 ## Limitations these rows do not remove
