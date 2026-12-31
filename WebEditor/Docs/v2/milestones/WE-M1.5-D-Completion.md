@@ -335,8 +335,8 @@ Three findings are material and are recorded as evidence with a recommendation, 
 | Reviewed head | `ef73c29fbfe32fd1efd3c0ca3676f8f968932063` (Linux CI run 201, `52646755514`) |
 | WP0 acceptance commit | `bcff19cd1b664cf96fbac5687a678f3353756ee9` |
 | Implementation commit | `f76f94e464016755234c28cf94e7087ed96f80df` |
-| Delivered head | the documentation commit that follows it (see §13.1) |
-| Linux CI at the delivered head | see §13.1 |
+| Delivered head | `ae54f4172801244ad8f50604a3acdb82b88e392b` (the documentation commit that follows the implementation commit; see §13.1) |
+| Linux CI at the delivered head | run **203** (`52965384099`), **success** (see §13.1) |
 
 **Delivered:** `playground/src/host.ts`, `playground/src/index.ts`, `WebEditor/Components/PlaygroundPanel.razor`,
 `browser/tests/m15-d-retention.test.ts`, `browser/tests/m15-d-lifecycle.test.ts`, `playground/tests/history-state.test.ts`,
@@ -347,10 +347,31 @@ Three findings are material and are recorded as evidence with a recommendation, 
 **V-D-R-01…V-D-R-12** and the D gate table), `WE-M1.5-ImplementationPlan.md` (**1.9**, new §17 reconciling D-1…D-5 and
 **AC-D-1…AC-D-5**), `ROADMAP.md` (**1.75**) and `migration-log-v2.md` (**1.89**).
 
-### 13.1 To be completed at the delivery revision
+### 13.1 The delivered head and the Linux CI run at it
 
-The Linux CI run identifier at the delivered head, and the delivered head's own SHA, are recorded in the follow-up commit
-once CI reports, following the accepted C-R1 precedent.
+| Item | Value |
+|---|---|
+| Delivered head | `ae54f4172801244ad8f50604a3acdb82b88e392b` |
+| Linux CI run | **203** — `52965384099` (`WE-M1 toolchain verification`, `master` push, attempt **1**) |
+| Result | **success**, `2026-12-31T12:33:33Z` → `2026-12-31T12:39:42Z` (6 m 9 s) |
+
+Both jobs passed on the **first** attempt at that head:
+
+* **engine** (`ubuntu-24.04`) — strict TypeScript type check, the editor engine build that publishes the Blazor asset,
+  upstream fixture provenance, the Vitest unit suite, the Playwright browser smoke tests and the live Blazor host
+  browser interop test all succeeded.
+* **host** (`ubuntu-24.04`) — the engine bundle published into the Blazor asset root, the development-only browser and
+  Playground artifacts published, the .NET host built with development tooling enabled, the publish output verified to
+  contain the generated engine asset, the .NET tests (xUnit, bUnit, Blazor JS interop), the **Playground browser
+  integration tests** (`12:35:58Z` → `12:39:37Z`) and **Default-production isolation** all succeeded.
+
+The branch had moved while D was being prepared: `2e1ed6bf46d53914fd091b8fdc41f84deb52ee6a` (*"Add project status notice
+ to README"*, green at run **202**, `52891470788`) landed on `master` after the reviewed head `ef73c29f`. The three D
+ commits were therefore **rebased onto it before pushing**, which is why the SHAs recorded above are the rebased ones;
+ the rebases changed no content, and the CI run above is the one that covers the pushed head.
+
+No further CI transcription cycle is initiated by this revision. **WE-M1.5-D** remains **implemented, CI verified and
+ submitted for architectural review**; formal acceptance of **WE-M1.5** as a milestone is **not** recorded here.
 
 ## 14. What this record does **not** claim
 
