@@ -95,7 +95,8 @@ the **WE-M1.5-D-R1** implementation commit and, before it, the **WE-M1.5-D** imp
 | WE-M1.5-D CI record head | `cdeb7a2b2f0aa63aae64078e768f50c3bae3aa02` | run **204** (`52967015021`) — the D-R1 round's reviewed head |
 | **WE-M1.5-D-R1 implementation revision** | `4d82f4718b8cec078c6d3b6d64de838c277b9cde` | run **205** (`53036603340`) — the first run covering it, at the documentation head that follows it |
 | WE-M1.5-D-R1 documentation head | `d7d6d978cce8e9366f513676a1fd16472a2dc251` | run **205** (`53036603340`), green on the first attempt |
-| **Closure head** | `3733ee9638e06565f584684743811279240b93ca` | run **206** (`53038313026`) — engine `164231268787`, host `164231928145`, both `ubuntu-24.04` attempt **1** |
+| **Closure directive reviewed head** | `3733ee9638e06565f584684743811279240b93ca` | run **206** (`53038313026`) — engine `164231268787`, host `164231928145`, both `ubuntu-24.04` attempt **1** |
+| **Closure delivery head** | `6d25bd931ed199be61858dae41ce0fad7e230270` | run **207** (`53091292831`) — engine `164403200693`, host `164403483643`, both `ubuntu-24.04` attempt **1** (see §8) |
 
 **The CI sequence is recorded as it happened, not smoothed over.** At run **205** the runner completed the whole **254**-case
 Playground suite in a **single** invocation in **4 m 0 s** (`20:55:37Z` → `20:59:37Z`), and at run **206** in **3 m 50 s**
@@ -238,7 +239,7 @@ boundaries; the three committed measurement tools (`tools/measure-m1-5-snapshot-
 command, environment and toolchain, fixture identities, served-asset digests, effective allowances, sample counts and
 methodology, timing distributions, retention accounting, limitations, and its own byte count and digest.
 
-### 5.4 Gates at the closure head
+### 5.3 Gates at the closure head
 
 The gate results below are those recorded against this head by the **WE-M1.5-D-R1** delivery (§7 of that record) and by
 Linux CI runs **205** and **206**; this documentation-only closure re-verifies the **artifact and evidence identities**
@@ -290,3 +291,31 @@ Linux CI runs **205** and **206**; this documentation-only closure re-verifies t
 
 **WE-M1.5 is closed.** The next planned milestone is **WE-M1.6**, and it is **not authorized for implementation by this
 closure** — it requires its own authorization directive.
+
+---
+
+## 8. The closure delivery head and the Linux CI run at it
+
+| Item | Value |
+|---|---|
+| Closure directive reviewed head | `3733ee9638e06565f584684743811279240b93ca` — Linux CI run **206** (`53038313026`) |
+| Closure delivery head | `6d25bd931ed199be61858dae41ce0fad7e230270` |
+| Linux CI at the delivery head | run **207** (`53091292831`), **success**, `2027-01-01T04:56:19Z` → `2027-01-01T05:01:54Z` (5 m 35 s) |
+
+Both jobs passed on the **first** attempt at that head:
+
+* **engine** (`ubuntu-24.04`, job `164403200693`) — strict TypeScript type check, the editor engine build that publishes
+  the Blazor asset, upstream fixture provenance, the Vitest unit suite (**131 files / 3 207 cases**), the Playwright browser
+  smoke tests and the live Blazor host browser interop test all succeeded.
+* **host** (`ubuntu-24.04`, job `164403483643`) — the engine bundle published into the Blazor asset root, the development-only
+  browser and Playground artifacts published, the .NET host built with development tooling enabled, the publish output
+  verified to contain the generated engine asset, the **.NET tests (130)**, the **Playground browser integration tests**
+  (`04:58:27Z` → `05:01:47Z`, **3 m 20 s**, the full **254**-case suite in a single runner invocation) and
+  **Default-production isolation** all succeeded.
+
+The closure commit touched **only** the seven documentation files listed in §7, so run **207** is a regression check that the
+closure text did not disturb any gate: the counts are unchanged at **3 207 / 254 / 130**, and the canonical engine bundle is
+unchanged at **424 678 bytes** with SHA-256 `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`.
+
+No further CI transcription cycle is initiated by this revision. **WE-M1.5** is **formally accepted and closed**; **WE-M1.6**
+is the next planned milestone and remains **unauthorized**.
