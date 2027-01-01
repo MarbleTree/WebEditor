@@ -121,8 +121,10 @@ Executed on this machine:
 | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **Passed 130, Failed 0, Skipped 0** |
 | `dotnet build WebEditor/WebEditor.csproj` at default `WebEditorDevTooling=false` | Build succeeded, 0 warnings, 0 errors — the default-production application build is intact |
 | Documentation encoding integrity | every new file is UTF-8 without BOM, all line endings CRLF, zero bare LF, non-ASCII characters preserved |
-| Commit and push | `bbf5e97b1a1be0ec4600369d02c68ecfdfbb6a88` on `master`; `origin/master` confirmed at the same revision |
-| **Linux CI at the delivered head** | run **209** (`53123589149`), workflow `WE-M1 toolchain verification`, **completed / success** on the first attempt — `engine` job `164504146762` and `host` job `164504530772` both success |
+| Planning delivery commit | `bbf5e97b1a1be0ec4600369d02c68ecfdfbb6a88` on `master` — the six milestone documents, proposed ADR-014 and the five governance reconciliations |
+| CI transcription commit | `56b439e570c002674100b42c341e456c1fa58a96` on `master`; `origin/master` confirmed at the same revision |
+| Linux CI at the planning delivery head | run **209** (`53123589149`) **completed / success** on the first attempt — `engine` job `164504146762`, `host` job `164504530772` |
+| Linux CI at the transcription head | run **210** (`53124746351`) **completed / success** on the first attempt — `engine` job `164507767174`, `host` job `164508164938` |
 
 Not executed on this machine — **verification limitation**:
 
@@ -141,7 +143,9 @@ fixture provenance, the Vitest unit suite, the Playwright smoke tests and the li
 test; the `host` job through the .NET build and publish, the .NET tests, the Playground browser integration
 tests and Default-production isolation. **No result is claimed here for any gate that did not run here** —
 the counts quoted above for the TypeScript and Playground suites are the baseline figures recorded in the
-directive, not measurements taken during CP0.
+directive, not measurements taken during CP0. Both runs executed the full gate set on `ubuntu-24.04`, and
+because the workflow runs on every push, a further documentation-only transcription is itself covered by the
+run it triggers.
 
 The `NU1903` warning about `Microsoft.Extensions.Validation 10.0.13` during the .NET restore is
 pre-existing and unrelated to CP0.
