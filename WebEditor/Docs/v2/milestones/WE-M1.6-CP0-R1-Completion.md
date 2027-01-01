@@ -5,9 +5,9 @@ Document:     WE-M1.6-CP0-R1-Completion
 Checkpoint:   WE-M1.6-CP0-R1
 Milestone:    WE-M1.6 — Production Editor and Blazor Integration
 Directive:    WE-M1.6-CP0-R1, revision 1.0
-Revision:     1.0
+Revision:     1.1
 Date:         2026-12-31
-Status:       Delivered — awaiting Project Lead architectural review
+Status:       Delivered — targeted closure delivered; awaiting final Project Lead architectural review
 ```
 
 ---
@@ -17,6 +17,10 @@ Status:       Delivered — awaiting Project Lead architectural review
 WE-M1.6-CP0-R1 is **delivered**. It is a documentation-only corrective planning checkpoint. It corrects seven
 review findings against the conditionally accepted WE-M1.6-CP0 delivery and leaves the corrected contracts ready for
 Project Lead review.
+
+**A targeted closure of this same checkpoint has also been delivered** (§10). The corrective round's direction was approved
+and **F-C16-01 closed**; five further conditions — **C01**–**C05** — were resolved **within CP0-R1**, not as a separate
+CP0-R2 milestone. No broad architectural planning round was reopened to do it.
 
 **This record does not claim architectural acceptance.** CP0 remains **conditionally accepted**, not finally accepted.
 No ADR has been accepted. No implementation checkpoint is authorised, and **WE-M1.6-A remains not authorised**.
@@ -69,7 +73,10 @@ No unexpected baseline change was found, so nothing was silently adopted.
 
 Historical entries were not rewritten. Where CP0 text is superseded, the superseded position is preserved in a
 dedicated table (HostIntegrationContract §11, ArchitecturePlan §9.2, ADR-014 Amendments) so the review trail stays
-readable.
+readable. The **targeted closure** (§10) then revised the same five documents again — HostIntegrationContract to **1.2**
+with a new **§11.1**, ArchitecturePlan to **1.2** with a new **§9.3**, ImplementationPlan to **1.2**, VerificationPlan to
+**1.2** with a new **§11**, and ADR-014 to **1.2** with Amendments **8–12** — leaving the CP0-R1 positions traceable in
+those new tables rather than rewriting them.
 
 ---
 
@@ -126,6 +133,14 @@ by the run it triggers; no result is claimed here for a run that has not complet
 
 Recorded in HostIntegrationContract §10. They require Project Lead input before WE-M1.6-B:
 
+**Refined by the targeted closure.** Questions 3, 4 and 6 below state the CP0-R1 positions; the closure replaced them — the
+chunk and aggregate numbers became a **derivation method** with three distinct boundaries, and the save-recovery question
+became a **contract requirement** (the bounded recovery export path). Three further questions were added at the closure:
+whether an initial host-supplied document is already persisted (**proposed: no, it is an unsaved import**), whether a
+document stays dirty after a recovery-only export (**proposed: yes**), and whether `SyncStateAsync()` is the general
+reconciliation tool (**proposed: always available, required after `Outcome = Unknown` and after a failed final
+notification**). Those rows are in HostIntegrationContract §10 rows 11–13.
+
 | # | Question | Position taken |
 |---|---|---|
 | 1 | Should a "disabled" host state exist alongside read-only? | **No** — the accepted session's `Suspended` is an internal safety state surfaced through faults, not a host mode |
@@ -163,3 +178,67 @@ The Project Lead reviews the revision 1.1 contracts and ADR-014 and either accep
 AD-E01…AD-E15 and the proposed ADR-005 / ADR-012 / ADR-013 amendments, and resolves the open questions in §7 —
 question 5 (same-circuit reconnection) being the one that most changes the shipped behaviour. Only after that review,
 and a separate authorisation, may WE-M1.6-A begin.
+
+**As amended by the targeted closure:** the Project Lead reviews the **revision 1.2** contracts and ADR-014 revision **1.2**,
+in which the five closure conditions are resolved. Question 5 remains the sharpest, now refined by **C04** to "suspend while
+disconnected, then resume to the host's current authorization". **WE-M1.6-A remains not authorised** until that final review
+accepts the closure.
+
+---
+
+## 10. Targeted closure of WE-M1.6-CP0-R1
+
+```
+Delivered:    Targeted closure, within CP0-R1 (no separate CP0-R2 milestone)
+Conditions:   C01–C05
+Reviewed:     HEAD 62ca42471336419bcecc945625aac0e41bbd70bf, Linux CI run 213 (53181970578) — success
+Disposition:  The revised architecture direction is approved; F-C16-01 is closed; the Razor Class Library, staged
+              production integration, initialization-state and toolbar recommendations are accepted
+Scope:        Documentation only. No broad planning round; only the five conditions were resolved.
+```
+
+### 10.1 Entry baseline, as verified
+
+| Item | Expected | Verified |
+|---|---|---|
+| HEAD and origin | `62ca42471336419bcecc945625aac0e41bbd70bf` | matches, working tree clean |
+| Canonical engine artifact | 424 678 B / `fcf8b97c…` | unchanged |
+| Shared browser artifact | 260 723 B / `3b329933…` | unchanged |
+| Playground bundle | 58 921 B / `1b85c096…` | unchanged |
+| Blazor interop harness asset | 14 568 B / `d96ca5ed…` | unchanged |
+| Regression gates | 3 207 TypeScript / 254 Chromium / 130 .NET, production isolation, engine byte-identical | as reported by CI run 213 |
+
+### 10.2 Condition-by-condition resolution
+
+| # | Condition | Resolution | Recorded in |
+|---|---|---|---|
+| **C01** | Transport and saveability | **Three distinct boundaries replace one borrowed allowance.** Ordinary **import** stays the accepted `maxImportBytes` gate — encoded bytes, checked before decode (`browser/src/limits.ts:20`) — and is explicitly **not** a bound on the serialized size of an edited document. Ordinary **export** (`maxDocumentExportBytes`) is derived from the transport allowance in force: `maxInteropResponseBytes` default **64 KiB**, ceiling 128 KiB, supported minimum **4 KiB** (`MIN_INTEROP_RESPONSE_BYTES`, `browser/src/limits.ts:209`). **Recovery export** is bounded by the engine's own canonical serialization limit `WireLimits.maxEncodedBytes` = **67 108 864** bytes (`src/validation/limits.ts:24`), whose header already records that neither limit family stands in for a host transport limit. A fixed **48 KiB** chunk is rejected as unsafe: the accepted `serializedBytes` / `escapeBytes` model expands markup and non-ASCII text up to six times, so 48 KiB of payload can reach ~288 KiB on the wire. The chunk bound is **derived by measurement** against the allowance in force, with 8 KiB of canonical text as a conservative review default. Growth is covered by a named `documentExportLimitExceeded` refusal followed by a bounded **recovery export** reporting `RecoveryOnly` and `ReimportSupported`, dirty preserved, no false acknowledgement; at the serialization bound `documentNotSerializable` names the case with no partial bytes (`writer.ts` refuses `OUTPUT_OVERSIZED`, `api.ts serializeDocument` returns empty text). The exact remaining boundary is stated: canonical serialization above 67 108 864 bytes is not exportable under the accepted engine limits. No per-keystroke serialization pass. **SEC-08 stays Open.** | HostIntegrationContract §6.2, new §6.4, new §6.5, §3.3, §7.10, §11.1; ADR-014 **AD-E06** + Consequences + Amendment 8; ArchitecturePlan **AD-C16-06**, §9.1, §9.3; ImplementationPlan §2.5, A scope 3, A-10, A-11, B-4, §7; VerificationPlan matrix 16, 17, 17a, §6 rules, §8, M-8, §11 |
+| **C02** | Unsaved document protection | **Committed, exported and persisted are three states**, with `dirty = currentToken != persistedToken` and export success explicitly **not** persistence success. `NewDocumentAsync()` carries **identical** protection to `LoadAsync()`. The expected change token is validated at the **browser-local linearization point after the final chunk** of a multi-chunk transfer. An initial host-supplied document is an **unsaved imported** document — dirty from the start; persistence is declared only by a token-qualified `ConfirmSavedAsync(token)`. A failed saved-state acknowledgement neither invalidates a successful backend persistence nor clears a newer document's dirty state, and a recovery-only export leaves dirty set. | HostIntegrationContract §3.2, §3.3, §4.2 three-state table, §5.4, §7.3, §10 rows 11–12, §11.1; ADR-014 **AD-E12**, **AD-E13** + Amendment 9; ArchitecturePlan **AD-C16-10**, **AD-C16-11**, §9.3; ImplementationPlan B-7; VerificationPlan matrix 10a, 12, 13, §11 |
+| **C03** | Operation outcomes and notifications | **Four outcomes** replace the three: refused before commit, cancelled before commit, committed and acknowledged, and **commit outcome unknown** because communication was interrupted — reported as `Outcome = Unknown`, **never** `Committed = true`. Each issued operation retains a bounded per-instance **operation receipt** `{operationId, expectedToken, resultingToken, sequence, outcome}` so the outcome can be reconciled through `SyncStateAsync()` while the browser instance survives, and stays unknown once it does not. The interop commands carry `expectedChangeToken` and `discardUnexportedEdits`. Browser-minted tokens and latest-state coalescing are preserved; **document-change identity is separated** from mode, history-availability and saved-state notifications, which travel on `OnState` or the operation result. The delivery **schedule** is explicit and bounded — one delivery per animation-frame window, one callback in flight, at most three attempts, then `DeliveryFailed` with a single fault and `SyncStateAsync()` reconciliation — replacing any unconditional eventual-delivery claim and never producing one .NET call per keystroke. | HostIntegrationContract §3.2, §3.3, §3.5, §3.6, §4.2 four-outcome table and receipt, §4.7 schedule, §4.8, §5.1, §8; ADR-014 **AD-E12**, **AD-E13** + Amendment 10; ArchitecturePlan **AD-C16-11**, **AD-C16-12**, §9.3; ImplementationPlan B-2, B-6; VerificationPlan matrix 10, 12a, §11 |
+| **C04** | Reconnection and disposal | Editing is **suspended** while host communication is unavailable — the CP0-R1 "editing remains authorised" position is corrected — with committed document state, history and dirty state retained. Resume happens only after confirming the surviving instance **and** re-applying the host's current editing authorization, so a previously read-only instance stays read-only. The component carries **no dependency on the application's `ReconnectModal.razor.js`**: it observes an interactive host's reconnect-state signalling itself and accepts the explicit `noteHostConnectionState` **hosting lifecycle bridge**, and never replicates that script's unbounded visibility-triggered retry. Where the host reloads the page on definitive loss, unsaved canonical data is made visible and exportable **before** the reload; nothing is claimed after browser termination or page destruction. Disposal: `DisposeAsync()` is the `IAsyncDisposable` member returning a bare **`ValueTask`**, and **`CloseAsync()`** returns `Task<EditorDisposeResult>`; browser-side cleanup ownership stays valid when interop is unavailable, and a declined close is reported as pending, never as completed. Offline editing, automatic persistent drafts and full circuit reconstruction remain deferred. | HostIntegrationContract §7.1, §7.6 rows and bridge, §7.8, §8, §11.1; ADR-014 **AD-E08**, **AD-E11** + Amendment 11; ArchitecturePlan **AD-C16-07**, **AD-C16-13**, **AD-C16-14**, §9.3; ImplementationPlan B-10, B-12; VerificationPlan matrix 15, 16a, M-9, §11 |
+| **C05** | Final documentary consistency | ArchitecturePlan **§6.3** gains an explicit **A / B / C / D stage-ownership table**, and VerificationPlan gate **I-11** and matrix **17a** match it: A verifies the adapter and artifact identity, B the library in an independent consumer, C the production UI and reference route, D the whole integration. **Protocol-boundary measurement must be performed in a live Blazor host** — the existing `npm run test:blazor` harness (`tools/run-blazor-interop.mjs`, specs in `e2e/blazor/`, served `/engine-interop`) — and a browser-only test may not be cited as SignalR evidence. Reviewed browser-artifact identity may be **re-acquired at a later checkpoint** when its authorized browser-layer change requires it, with the engine pin unchanged. The verification matrix now requires **suspended editing during disconnection** (matrix 16a, M-9). The four document states are reconciled across architecture, host contract and UI plan; contradictory `Options.Mode` references are replaced by the actual public parameter **`Mode`**; and .NET 10 Blazor terminology is corrected — `@rendermode InteractiveServer`, `DotNetObjectReference` with `invokeMethodAsync` (the mechanism the v1 component already uses at `Components/WebEditor.razor:122` and `wwwroot/js/editor/serialization.js:31`) — replacing the invalid `DotNet.DotNetCallback` / `@ComponentReference` phrasing. | HostIntegrationContract §6.2, §8.1, §11.1; ArchitecturePlan §6.3 staging table, §9.3, **AD-C16-02**, **AD-C16-14**; ImplementationPlan §1 note, A-10, §7; VerificationPlan matrix 17a, gate I-11, §11; ADR-014 **AD-E02**, **AD-E06** + Amendment 12 |
+
+### 10.3 Verification performed for the closure
+
+| Gate | Command | Result |
+|---|---|---|
+| .NET tests | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **Passed! Failed: 0, Passed: 130, Skipped: 0, Total: 130** (net10.0) |
+| Default-production build | `dotnet build WebEditor/WebEditor.csproj` | **Build succeeded. 0 Warning(s) 0 Error(s)** |
+| Asset digests | SHA-256 of the four generated assets | All four **unchanged** from §10.1 above |
+| Document encoding | lone-LF count per revised file | **loneLF = 0**; CRLF preserved |
+| Diff scope | `git diff --name-only` | Documentation files only — no C#, TypeScript, Razor, JavaScript, test, project, build, CI or generated artifact touched |
+
+The same **verification limitation** applies as in §6: Node.js and npm are absent locally, so the TypeScript, Chromium,
+Blazor-interop and production-isolation suites are **not executed here** and are reported as such; Linux CI is authoritative
+at the delivered HEAD. No proposed WE-M1.6 verification was executed, and none is claimed.
+
+### 10.4 Governance position after the closure
+
+- **SEC-08 remains Open** at resolution milestone **WE-M5.3** in the security register, which is authoritative for that
+  record; the ADR-005 line-29 discrepancy is still recorded and unresolved.
+- **TD-72**, **TD-73** and **TD-74** are unchanged and outside this closure.
+- No ADR is **adopted**. ADR-014 is a proposed document at revision 1.2.
+- **WE-M1.6-A, -B, -C and -D remain not authorised.** The closure is submitted for final architectural review; CP0 is
+  **conditionally accepted**, not finally accepted.
+- No implementation, test-source, project, build, CI or generated artifact change was made, and no streaming, chunked-transfer,
+  notification, lifecycle or production component was implemented.

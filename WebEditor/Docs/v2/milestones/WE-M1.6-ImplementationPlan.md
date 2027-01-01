@@ -1,12 +1,13 @@
 
 # WE-M1.6 — Implementation Plan
 
-**Status:** **proposed, revision 1.1.** The checkpoints below are **planning boundaries**. Completing CP0 does not authorise
+**Status:** **proposed, revision 1.2.** The checkpoints below are **planning boundaries**. Completing CP0 does not authorise
 any of them, and nothing in this document has been implemented. Revised at **WE-M1.6-CP0-R1** under review findings
 **F-C16-01** (artifact identity is acquired, not inherited), **F-C16-02** (bounded chunked transfer replaces the raw-size
-ceiling) and **F-C16-06** (staged gates and library-owned assets).
+ceiling) and **F-C16-06** (staged gates and library-owned assets), and again at the **WE-M1.6-CP0-R1 targeted closure**
+under conditions **C01**–**C05**.
 
-**Date:** 2026-12-31 · **Revision:** 1.1 · **Milestone:** WE-M1.6-CP0-R1
+**Date:** 2026-12-31 · **Revision:** 1.2 · **Milestone:** WE-M1.6-CP0-R1
 
 **This document owns:** the WE-M1.6-A → D checkpoint breakdown, each checkpoint's scope, dependencies, exit criteria and
 sequencing risk, and the WP7 capability-boundary reconciliation. The architecture and decision register live in
@@ -30,9 +31,9 @@ WE-M1.6-C  production editing UI and reference article integration
 WE-M1.6-D  integration verification and milestone closure
 ```
 
-The ordering is a dependency ordering, not a preference. A cannot be verified without a component to publish into, but
-B cannot build against a production surface A has not made available; A is therefore scoped to the **asset and adapter**
-layer only, with no .NET component, so that A's exit criteria are checkable on their own.
+The ordering is a dependency ordering, not a preference. A **component** cannot be verified before the component exists, and
+the component cannot build against a production surface A has not made available; A is therefore scoped to the **asset and
+adapter** layer only, with no .NET component, so that A's exit criteria are checkable on their own (C05).
 
 | Checkpoint | One-line scope | Depends on |
 |---|---|---|
@@ -92,12 +93,17 @@ points to the register rather than restating it.
 The practical document target remains **10–20 pages**. The accepted **30 000**- and **60 000**-character workloads are
 useful engineering evidence; they are **not** page-count equivalents and are **not** hard document limits. No previous
 measurement establishes unrestricted production readiness, and this plan does not claim it: TD-73's whole-document
-cost per interaction and TD-74's viewport-crossing single-paragraph behaviour remain open. Under **F-C16-02** the
-transport boundary is no longer a raw document-size ceiling: documents are transferred in bounded chunks under an
-aggregate allowance equal to the accepted `maxImportBytes`, and the accepted 30 000- and 60 000-character workloads are
-**required to load, edit and export successfully** rather than treated as expected refusals. A document that exceeded the
-aggregate allowance would be reported as a named `documentTransferLimitExceeded` refusal with the save unacknowledged —
-see `WE-M1.6-HostIntegrationContract.md` §6.
+cost per interaction and TD-74's viewport-crossing single-paragraph behaviour remain open. Under **F-C16-02**, refined at
+the closure by **C01**, the transport boundary is not a raw document-size ceiling and is **not** one borrowed allowance either:
+documents are transferred in bounded chunks whose size is **derived from the measured wire encoding** against the response
+allowance in force, under **three distinct boundaries** — ordinary import (the accepted `maxImportBytes` gate, applied to
+encoded bytes before decode), ordinary export (`maxDocumentExportBytes`, derived from the transport) and **recovery export**
+(the engine's own canonical serialization bound, `WireLimits.maxEncodedBytes` = 67 108 864 bytes). The accepted 30 000-
+and 60 000-character sparse and formatted workloads are **required to load, edit and export successfully** in ordinary form
+rather than treated as expected refusals. A document that grows past the ordinary export boundary is refused by name
+(`documentExportLimitExceeded`), stays dirty, and is then served by the bounded recovery export path; a document past the
+engine's serialization boundary reports `documentNotSerializable` with no partial bytes, and no save is acknowledged in either
+case. See `WE-M1.6-HostIntegrationContract.md` §§6.2, 6.4 and 6.5.
 
 ---
 
@@ -112,7 +118,8 @@ see `WE-M1.6-HostIntegrationContract.md` §6.
    Playground and the production adapter share one implementation.
 3. The **bounded chunked document-transfer mechanism** itself — transfer identity, sequence, aggregate byte count, whole
    payload digest, atomic publication through the accepted prepare-then-commit path, cancellation and cleanup — per
-   **AD-C16-06**. The mechanism is browser-layer code and belongs to A; only its *component-facing use* waits for B.
+   **AD-C16-06**, with the chunk bound **derived from the measured encoding** (contract §6.4) and the **recovery export**
+   path (contract §6.5). The mechanism is browser-layer code and belongs to A; only its *component-facing use* waits for B.
 4. A **production publication path** for the shared browser module's output, leaving the Playground bundle and the
    verification-harness asset on their existing development-only paths.
 5. **Artifact identity acquisition.** Because items 1–3 change the shared browser module's bytes, A is the checkpoint at
@@ -140,6 +147,8 @@ Any Razor component, any host API, any toolbar, any article page, any change to 
 | A-7 | A headless check drives the production adapter to a document state without importing anything under `playground/` | new automated case |
 | A-8 | The chunked transfer mechanism loads, edits and exports the accepted 30 000-character sparse and 60 000-character formatted workloads, and the **measured** worst-case encoded chunk message stays inside the effective transport limit of the supported host configurations | new automated boundary cases |
 | A-9 | A truncated, out-of-order or digest-mismatched transfer never becomes the active document and is never acknowledged | new automated cases |
+| A-10 | The per-message bound is measured **in a live Blazor host** (`npm run test:blazor`, specs in `e2e/blazor/`) at the 64 KiB default response allowance **and** at the 4 KiB supported minimum; a browser-only measurement is not accepted as evidence of SignalR compliance (**C05**) | existing live interop harness, extended |
+| A-11 | A document grown past the ordinary export boundary is refused by name and then exports through the **recovery** path with `RecoveryOnly` reported, dirty state preserved and no false save acknowledgement (**C01**) | new automated boundary cases |
 
 ### Sequencing risk
 
@@ -175,15 +184,15 @@ accepted constant; the gate entry and the checkpoint record must state that it w
 | B-1 | A host with no editor-specific knowledge can drive the component from the published API alone | HostIntegrationContract §2–3 |
 | B-2 | A keystroke burst produces no .NET round trip and at most one coalesced notification carrying the latest token | §5, principle 6 |
 | B-3 | The 30 000- and 60 000-character workloads load, edit and **export successfully** through chunked transfer | §6, F-C16-02 |
-| B-4 | A document grown past an ordinary message limit still exports; a document past the aggregate allowance refuses with `documentTransferLimitExceeded`, stays dirty, and no save is acknowledged | §6.2 |
+| B-4 | A document grown past the ordinary export boundary refuses with `documentExportLimitExceeded`, stays dirty, and then exports through the **recovery** path with `RecoveryOnly` reported; a document past the engine's serialization boundary reports `documentNotSerializable` with no partial bytes, and no save is acknowledged in either case | §6.2, §6.5, C01 |
 | B-5 | A refused load or replacement leaves snapshot, projection, generations, selection and history untouched | accepted `open()` semantics, §4.2 |
-| B-6 | A committed operation whose acknowledgement was interrupted reports `Committed=true` with `acknowledgementLost`, distinguishable from a refusal | §4.3, F-C16-03 |
-| B-7 | Replacement requires a matching `expectedChangeToken` and explicit `discardUnexportedEdits`; unexported committed edits are protected | §4.4, §4.6 |
+| B-6 | The four operation outcomes are distinguishable — refused before commit, cancelled before commit, committed and acknowledged, and **unknown** because communication was interrupted — with the unknown case reported as `Outcome = Unknown` and reconciled through a retained operation receipt, never as `Committed = true` | §4.2, C03 |
+| B-7 | Replacement requires a matching `expectedChangeToken`, checked at the browser-local commit point after the final chunk, and explicit `discardUnexportedEdits`; committed, exported and persisted states are distinguished, and **`NewDocumentAsync()` carries identical protection** | §4.2, §4.4, C02 |
 | B-8 | A callback from a retired or disposed instance is dropped by instance token | §4.7, §7.4 |
 | B-9 | Two instances edit and dispose independently | §7.7, AD-C16-04 |
-| B-10 | `DisposeAsync()` is idempotent; a declined session dispose reports `DisposeFailed` and keeps ownership; each resource is released exactly once and the root claim is released only with an accepted dispose | §7.8, AD-C16-13 |
+| B-10 | `DisposeAsync()` (bare `ValueTask`) is idempotent and `CloseAsync()` returns `EditorDisposeResult`; a declined session dispose reports `DisposeFailed` and keeps ownership; each resource is released exactly once and the root claim is released only with an accepted dispose | §7.8, AD-C16-13, C04 |
 | B-11 | A Blazor rerender during active selection changes nothing about interaction state | §7.9 |
-| B-12 | A disconnected instance keeps its document, edits and history; reconnection to the same circuit re-synchronises **without a second attachment**, and browser-side cleanup still runs when interop is unavailable | §7.10, F-C16-05 |
+| B-12 | A disconnected instance keeps its document, edits and history and **suspends editing**; reconnection to the same circuit re-synchronises **without a second attachment** and resumes only to the host's current editing authorization; browser-side cleanup still runs when interop is unavailable, and the behaviour is exercised through the hosting lifecycle bridge rather than the application's reconnect script | §7.6, §7.10, C04 |
 | B-13 | Export emits pinned DJSON v2 (`schema: "djson"`, `version: 2`) and never the `we-content` envelope | §4.5 |
 | B-14 | An **independent consumer** project referencing only the library builds at default `WebEditorDevTooling`, serves both artifacts at the acquired digests, contains no development asset or control identity, and initialises the component | AD-C16-14, F-C16-06 |
 | B-15 | No publish output is nested inside the consuming application (the `BLAZOR106` condition) | AD-C16-14 |
@@ -268,6 +277,9 @@ break AD-C16-08 and both are caught by C-1 and by the gate's negative HTML asser
 | **The isolation gate revision belongs to A, not D.** A gate that asserts the wrong thing is not a gate, and D should verify a corrected gate rather than correct one | A-1…A-5 |
 | **The shared browser artifact's identity is acquired at A, not inherited from CP0.** Adding the adapter and relocating the budget helpers changes the module's bytes | **AD-C16-02**, **F-C16-01** |
 | **The bounded chunked transfer mechanism is decided at CP0 and implemented at A; only its component-facing use waits for B.** A raw-size ceiling cannot be implemented at B alone, because the browser layer owns transfer | **AD-C16-06**, **F-C16-02** |
+| **Three transport boundaries, not one.** The import allowance, the ordinary export allowance and the engine's serialization bound bound different operations; the chunk size is derived from measured encoding, and a bounded recovery export path covers documents past the ordinary export boundary | **C01**, contract §§6.2/6.4/6.5 |
+| **Protocol-boundary evidence is measured in a live Blazor host.** A browser-only case cannot exercise the SignalR envelope, so the existing interop harness is the measurement vehicle at A | **C05**, VerificationPlan 17a |
+| **A later checkpoint may re-acquire the shared browser artifact's identity** when its own authorized browser-layer change requires it, recording the previous identity as history; the engine pin never moves | **C05**, **AD-C16-02** |
 | **The component library owns its static web assets, and B verifies an independent consumer.** Reuse by RiverAtrium must be a project reference, not build orchestration | **AD-C16-14**, **F-C16-06** |
 | **The article-page integration is additive, not a replacement.** The directive asks for a reference integration; the parity matrix forbids removing v1 | **AD-C16-09** |
 | **A separate component project is introduced at B, not at A.** A adds no .NET project | **AD-C16-01** |

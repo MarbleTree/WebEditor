@@ -1,11 +1,12 @@
 # WE-M1.6 — Architecture Plan
 
-**Status:** **proposed, revision 1.1.** Every decision in §9 carries **Status: Proposed — awaiting Project Lead approval.**
+**Status:** **proposed, revision 1.2.** Every decision in §9 carries **Status: Proposed — awaiting Project Lead approval.**
 Nothing in this document is accepted, and nothing in it authorizes an implementation checkpoint. Revised at
-**WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**; the superseded CP0 positions are preserved
-in **§9.2** so the correction is traceable rather than silent.
+**WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, and again at the **WE-M1.6-CP0-R1 targeted
+closure** under conditions **C01**–**C05**; the superseded CP0 positions are preserved in **§9.2** and the superseded
+CP0-R1 positions in **§9.3**, so each correction is traceable rather than silent.
 **Date:** 2026-12-31
-**Revision:** 1.1
+**Revision:** 1.2
 **Owns (authoritative location):** the WE-M1.6 system architecture, the repository inventory and classification
 (**WP1**), the production component architecture and packaging comparison (**WP2**), the production asset and
 isolation architecture (**WP5**), the production UI and article-page integration architecture (**WP6**), and the
@@ -283,6 +284,19 @@ two rows change polarity and new rows are added.
 The gate's success message must be revised in the same change, because the current wording would otherwise assert
 something the publication no longer does.
 
+**Which stage owns which assertion (C05).** The rows above are not all satisfiable at one checkpoint, and an A-stage exit
+condition must not require a component that does not yet exist:
+
+| Stage | What is verified | What is **not** required |
+|---|---|---|
+| **A — shared browser adapter and asset identity** | The browser artifact present and digest-pinned at the identity **acquired in the same change**; the engine artifact unchanged at 424 678 bytes / `fcf8b97c…`; the Playground and interop-harness assets and routes still absent from a default publication; the revised gate's success message | The Razor component, its route, its CSS or any consumer application |
+| **B — reusable component library** | An **independent consumer** that references only `WebEditor.Component`: both artifacts served at their reviewed digests, exactly one copy of each, no nested publish output, no development asset or development control identity present, and the component initialising | The production article route or the repository's application project |
+| **C — production UI and reference route** | The component's own route and assets served at the application's default configuration, the development control identities and labels absent from the published HTML, and the console assertion that no development-only symbol is reachable | — |
+| **D — complete production integration** | The above together, on the reference article page, with the v1 editor still present and unchanged | Retirement of the v1 editor |
+
+The two **new (F-C16-06)** rows are therefore **B-stage** assertions, and the component-route and HTML-content rows are
+**C-stage**. A-stage proves only the adapter and the artifacts.
+
 ---
 
 ## 7. WP6 — Production editor UI
@@ -395,14 +409,17 @@ Every decision below is **Proposed — awaiting Project Lead approval**. Nothing
   a historical record of what CP0 verified, which no later checkpoint is required to reproduce; (2) the **canonical
   engine artifact** — 424 678 bytes / `fcf8b97c…` — which must remain **byte-identical** and is re-pinned unchanged;
   (3) the **future authorized shared browser artifact**, whose identity is **acquired** at **WE-M1.6-A** by measurement
-  in the same change that adds the adapter, and is then re-verified unchanged at B, C and D.
+  in the same change that adds the adapter, and is then re-verified unchanged at B, C and D **unless** a later checkpoint's
+  own authorized browser-layer change requires it to move again — in which case that checkpoint re-acquires it the same
+  way, records the previous identity as historical, and leaves the engine pin untouched (C05).
 - **Alternatives.** (i) publish the module at its acquired identity, pinned as present; (ii) build a stripped production
   variant so the published bytes stay close to today's; (iii) inline the browser layer into the Playground bundle and
   promote that bundle.
 - **Recommendation.** (i). The identity is **measured, recorded and pinned at A**, never carried forward as a stale
   expectation. (ii) is rejected — it creates a second artifact identity for one module at one time and risks the accepted
   shared-module rule (D-P01-02 / Q-P05). (iii) is rejected — promoting the Playground bundle would put diagnostics into
-  production.
+  production. A later checkpoint may re-acquire the identity when its own authorized browser-layer change requires it;
+  the engine artifact is not in that class.
 - **Benefits.** One browser module identity for development and production at every point in time; the production
   component cannot drift from the behaviour the accepted suites exercise; the engine pin proves the engine was not forked.
 - **Risks / trade-offs.** Production gains roughly a quarter of a megabyte of module it did not have. The isolation gate
@@ -488,40 +505,57 @@ AD-C16-02)*
   resolution milestone **WE-M5.3**, "no document-size limit enforced end-to-end". The v1 interop already has the
   pattern: `dotnet-sync.js` `getDotNetSyncMaxBytes`, `reportDotNetSyncLimitExceeded`, `handleDotNetSyncError` (silent
   when `this.disposed`). `browser/src/limits.ts` sets `maxImportBytes` at 2 MiB with an 8 MiB ceiling and
-  `maxInteropResponseBytes` at 64 KiB with a 128 KiB ceiling and a 32 KiB floor.
+  `maxInteropResponseBytes` at 64 KiB with a 128 KiB ceiling and a **supported minimum of 4 KiB** (`MIN_INTEROP_RESPONSE_BYTES`,
+  `browser/src/limits.ts:209`), below which the configuration is reported and the budget raised to that minimum.
 - **The correction.** A raw-document ceiling is **not** a message ceiling. A 512 KiB document cannot fit inside a 512 KiB
   message once the protocol envelope, JSON encoding and escaping are counted, and the serialized size is larger than the
   document's UTF-8 bytes. Any ceiling expressed only in raw document bytes is therefore unsound.
 - **Alternatives.** (i) raise the SignalR limit; (ii) widen `maxImportBytes`; (iii) one whole-document message under a
-  raw-size ceiling; (iv) **bounded chunked transfer** of one immutable document with an aggregate allowance equal to the
-  accepted import allowance.
-- **Recommendation.** (iv). `maxDocumentTransferBytes` default **2 MiB**, ceiling **8 MiB** — deliberately **equal to**
-  `maxImportBytes`, so the transport boundary is **reconciled with** the accepted import boundary rather than bypassing
-  or widening it; `maxTransferChunkBytes` default **48 KiB** of encoded payload per chunk. Chunk sizes are chosen so the
-  **measured** worst-case encoded message stays inside the effective limit of the supported transport. (i) is explicitly
-  rejected. (ii) is rejected. (iii) is rejected as unsound.
-- **Growth is handled, not deferred.** Because the message limit is no longer the document limit, a document that grows
-  through valid editing past an ordinary message limit still exports. The accepted 30 000-character sparse and 60 000-character
-  formatted workloads must load, edit and export successfully. A successful edit must never strand the user with an
-  unsavable document; if a document ever exceeded the aggregate allowance, the component reports a named
-  `documentTransferLimitExceeded` refusal, the document stays dirty in the browser, and the save is **not** acknowledged.
+  raw-size ceiling; (iv) **bounded chunked transfer** of one immutable document, with **three distinct boundaries** —
+  ordinary import, ordinary export and recovery export — rather than one allowance borrowed across all three.
+- **Recommendation.** (iv), as specified in `WE-M1.6-HostIntegrationContract.md` **§6.2**, **§6.4** and **§6.5**. In outline:
+  the **ordinary import** boundary stays the accepted `maxImportBytes` gate, applied to encoded bytes before decode, and is
+  **not** treated as a bound on the serialized size of an edited document; the **ordinary export** boundary (`maxDocumentExportBytes`)
+  is derived from the transport's effective per-message allowance in force; and the **recovery export** boundary is the engine's
+  own canonical serialization bound, `WireLimits.maxEncodedBytes` = 67 108 864 bytes (`src/validation/limits.ts:24`). (i) is
+  explicitly rejected. (ii) is rejected. (iii) is rejected as unsound.
+- **Chunk size is derived, never fixed.** A default of 48 KiB of encoded payload is **not** accepted as inherently safe: under
+  the accepted `serializedBytes` / `escapeBytes` model (`browser/src/limits.ts:372`) the host encoder can expand markup and
+  non-ASCII text six times, so 48 KiB of payload may reach roughly 288 KiB on the wire — over the 64 KiB default response
+  allowance. The chunker accumulates canonical text until the **measured** encoded cost, including the declared response
+  overhead (`publish()` / `responseOverheadBytes`, `browser/src/diagnostics.ts:162`), would exceed the allowance in force.
+  A conservative default for review is **8 KiB of canonical text**; at the 4 KiB supported minimum the derived bound falls to
+  roughly 600 bytes, which is small but valid — the reason the bound is computed rather than fixed.
+- **Growth is handled, not deferred.** Because the ordinary message limit is no longer the document limit, a document that
+  grows through valid editing past an ordinary message limit still exports: an ordinary `ExportAsync()` above the export
+  boundary is a named `documentExportLimitExceeded` refusal, and the bounded **recovery export** path serializes the current
+  committed state up to the engine's canonical bound, returning `RecoveryOnly = true` and whether the result can be re-imported.
+  The accepted 30 000-character sparse and 60 000-character formatted workloads must load, edit and export successfully in
+  **both** ordinary and recovery form. A successful edit must never strand the user with an unsavable document; if the
+  document exceeds even the engine's serialization bound, `documentNotSerializable` names that case, no partial JSON exists
+  (`src/serialization/writer.ts` refuses `OUTPUT_OVERSIZED` and `serializeDocument` returns empty text), and the save is **not**
+  acknowledged. The exact remaining boundary is stated in the contract rather than papered over by widening an allowance.
 - **Integrity and atomicity.** Each transfer carries an identity, a sequence and an aggregate byte count; the whole payload
   digest is verified before publication; publication goes through the accepted prepare-then-commit path so a partial
   transfer can never become the active document; an interrupted transfer is cancelled and cleaned up; at most one transfer
-  is in flight per instance.
+  is in flight per instance. The expected change token is re-checked at the browser-local commit point **after** the last
+  chunk (C02).
 - **No per-keystroke serialization check.** Transport bounding is enforced at the explicit transfer boundary. Adding a
   whole-document serialization check to every keystroke to police message size would reintroduce the cost principle 6
   forbids.
-- **Benefits.** Documents of realistic size round-trip regardless of message size; failure is a named refusal; the
-  accepted import allowance is the single document-size authority.
+- **Benefits.** Documents of realistic size round-trip regardless of message size; failure is a named refusal with a
+  bounded recovery path; the accepted import allowance keeps its accepted meaning and is neither widened nor borrowed.
 - **Risks / trade-offs.** A chunked transfer mechanism is new machinery, and its effective message ceiling is a
-  **measured** property of the supported transports rather than a constant I can assert from documentation. SEC-08 stays
+  **measured** property of the supported transports rather than a constant I can assert from documentation — and it must be
+  measured **in a live Blazor host**, since a browser-only test does not exercise the SignalR boundary (C05). SEC-08 stays
   **Open** at WE-M5.3; this decision narrows the component's exposure and must not be reported as closing it.
 - **Affected contracts.** ADR-005 (proposed amendment), SEC-08 row wording, `browser/src/limits.ts`, the component
   load/export API, WE-M1.6-A (mechanism) and WE-M1.6-B (component use).
-- **Required verification.** Load and export of the 30 000 and 60 000-character workloads; a document grown past an
-  ordinary message limit still exports; a truncated or digest-mismatched transfer refuses without publishing or
-  acknowledging; the accepted `oversizeImport` behaviour is unchanged.
+- **Required verification.** Load, edit and export of the 30 000 and 60 000-character workloads in ordinary form; a document
+  grown past the ordinary export boundary exports through the recovery path with `RecoveryOnly` reported and dirty state
+  preserved; a truncated or digest-mismatched transfer refuses without publishing or acknowledging; the accepted
+  `oversizeImport` behaviour is unchanged; the per-message bound is measured against the 64 KiB default **and** the 4 KiB
+  supported minimum in the live interop host.
 - **Status.** Proposed — awaiting Project Lead approval.
 
 ### AD-C16-07 — Lifecycle: rerender is inert; disconnection is browser-detected and instance-preserving
@@ -550,9 +584,14 @@ AD-C16-02)*
   States: `Attached` (no document) → `ReadyEmpty` / `ReadyLoaded` → `Disconnected` → `Detached` → `Disposing` →
   `Disposed` / `DisposeFailed`. Rerender is a **no-op** against the browser surface — the projection is placed only through
   `setProjectionPainter()`. Host document replacement is refused while `sessionUpdating` is true, and the session's own
-  `reentrant` refusal is surfaced rather than retried. Editing remains authorised while disconnected; committed edits are
-  retained and marked unsaved; retry is bounded and driven by the browser's update-completion event, never by a timer or
-  a document-visibility loop.
+  `reentrant` refusal is surfaced rather than retried. **Editing is suspended while host communication is unavailable**
+  (C04): committed document state, history and dirty state are retained, nothing is authored into a disconnected instance,
+  and editing resumes **only** to the host's current editing authorization — a previously read-only instance stays read-only
+  unless explicitly reauthorized. Retry is bounded and driven by the browser's update-completion event, never by a timer or
+  a document-visibility loop, and the component does not depend on the application's `ReconnectModal.razor.js`: it listens
+  for an interactive host's reconnect-state events itself and accepts the explicit `noteHostConnectionState` bridge
+  (`WE-M1.6-HostIntegrationContract.md` §7.6). Where the host reloads the page on definitive loss, the component makes unsaved
+  canonical data visible and exportable **before** that reload and claims nothing afterwards.
 - **Benefits.** No second session per page after a reconnect; no rerender can clobber active interaction state; disposal
   races resolve in the session's own terms; a declined disposal is reported as declined rather than as completed cleanup.
 - **Risks / trade-offs.** Browser-side detection depends on Blazor's reconnect-state events, whose behaviour is
@@ -635,22 +674,29 @@ AD-C16-02)*
   the session already distinguishes what happened from what was attempted.
 - **Policy.** Load, export, mode change and disposal form **one** sequence per instance, each operation with a named
   **linearization point**. The result of an operation that reached its linearization point is **always delivered**, even
-  if a later operation was issued and refused. Three outcomes are distinguishable: **refused** (`Committed=false`,
-  `DocumentPreserved=true`), **committed and acknowledged**, and **committed with acknowledgement lost**
-  (`Committed=true`, `acknowledgementLost=true`).
+  if a later operation was issued and refused. **Four** outcomes are distinguishable (C03): **refused before commit**,
+  **cancelled before commit**, **committed and acknowledged**, and **commit outcome unknown because communication was
+  interrupted** — reported as `Outcome = Unknown`, never as `Committed = true`, because the caller holds no evidence
+  establishing the commit.
+- **Operation receipts.** Each issued operation retains a bounded per-instance **receipt** — `{operationId, expectedToken,
+  resultingToken, sequence, outcome}` — so an unknown outcome can be reconciled by `SyncStateAsync()` while the browser
+  instance survives. If the instance is gone, the outcome stays **Unknown**; the contract does not manufacture an answer.
 - **Replacement authorization.** A replacement must carry the `expectedChangeToken` it is replacing (mismatch →
   `changeTokenMismatch`) and must explicitly declare `discardUnexportedEdits` (unset while edits are unexported →
-  `unexportedEditsExist`). A refused replacement leaves the prior document and its accepted session state untouched.
+  `unexportedEditsExist`). The token is validated at the **browser-local commit point**, after the final chunk of a
+  multi-chunk transfer, and the same protection applies to `NewDocumentAsync()` (C02). A refused replacement leaves the
+  prior document and its accepted session state untouched.
 - **Cancellation.** Cancellation **before** the linearization point cancels the operation; cancellation **after** it is
   refused as a rollback rather than silently reversing a committed change. Recovery from an unknown outcome is an
   idempotent re-export compared by token.
 - **Benefits.** The host can always answer "did my change take effect?" without a second document authority, and a
   badly-timed call cannot destroy a committed result.
-- **Risks / trade-offs.** Requires a per-instance operation queue in the adapter, and the host must handle the
-  acknowledgement-lost case rather than assume failure meant refusal.
+- **Risks / trade-offs.** Requires a per-instance operation queue and receipt store in the adapter, and the host must handle
+  the unknown-outcome case by reconciling against the retained receipt rather than assuming a refusal meant failure.
 - **Affected contracts.** the component API, ADR-014 **AD-E12**, WE-M1.6-A (browser side) and WE-M1.6-B (component side).
 - **Required verification.** A load issued during an in-flight export is ordered, not lost; a refused replacement preserves
-  document, selection and history; a committed operation whose acknowledgement is interrupted reports `Committed=true`.
+  document, selection and history; an interrupted acknowledgement leaves `Outcome = Unknown` and a receipt that reconciles
+  on the next state sync; a cancelled-before-commit operation leaves the prior document in force.
 - **Status.** Proposed — awaiting Project Lead approval.
 
 ### AD-C16-12 — A browser-local commit observer, distinct from history availability
@@ -665,11 +711,18 @@ AD-C16-02)*
   document changed" from it would fire on refusals and miss nothing about selection, projection or mode changes.
 - **Proposal.** A narrow additional browser-local observer with kinds `commit`, `restored`, `replaced`, `noChange`,
   `refused`, `selection`, `projection`, `mode` and `historyAvailability`, **derived from the existing outcome fields**
-  rather than by inventing an engine-level identity. Notification delivery is **coalesced to the latest state** in one
-  pending slot per instance, driven by the observer and **not** by undo-group closure or history-recording success.
-- **Dirty and saved.** Dirty is owned by the browser (`dirty = currentToken != savedToken`); saved is owned by the host
-  through a token-qualified `ConfirmSavedAsync(token)` that refuses `staleSavedToken`. A host callback that throws is
-  reported once as `hostCallbackFailed` and does **not** roll back the committed document.
+  rather than by inventing an engine-level identity. **Document change identity is separated from non-document state**
+  (C03): only `commit`, `restored` and `replaced` reach the host's document-change callback; `mode`, `historyAvailability`
+  and saved-state acknowledgements travel on a separate state callback or in the operation result. Notification delivery is
+  **coalesced to the latest state** in one pending slot per instance, driven by the observer and **not** by undo-group
+  closure or history-recording success.
+- **Bounded delivery schedule.** One delivery per animation-frame window, one callback in flight, at most three attempts,
+  then a `DeliveryFailed` classification with a single fault and reconciliation through `SyncStateAsync()` — an explicit
+  schedule, not an unconditional "eventual delivery" claim and not an unbounded retry loop (C03, contract §4.7).
+- **Dirty and saved.** Dirty is owned by the browser (`dirty = currentToken != persistedToken`); persisted is owned by the
+  host through a token-qualified `ConfirmSavedAsync(token)` that refuses `staleSavedToken`. A host callback that throws is
+  reported once as `hostCallbackFailed` and does **not** roll back the committed document; a failed acknowledgement neither
+  invalidates a successful backend persistence nor clears the dirty state of a newer document (C02).
 - **Benefits.** The host learns what actually happened to the document; the browser never waits on .NET to describe its
   own state; a slow host cannot build an unbounded queue of intermediate states.
 - **Risks / trade-offs.** A second observer is new surface in the browser layer, and the kind taxonomy must be tested
@@ -691,7 +744,9 @@ AD-C16-02)*
   state, root claim — is released **exactly once**, and the root claim is released in the same commit as an **accepted**
   `dispose()`. A declined disposal returns a typed result (`Disposing` → `DisposeFailed`) and keeps ownership explicit
   rather than reporting completed cleanup. When .NET interop is unavailable, browser-side cleanup still runs, because it
-  cannot depend on a call that is the very thing that failed.
+  cannot depend on a call that is the very thing that failed. The API shape is fixed at the closure (C04): `DisposeAsync()`
+  is the `IAsyncDisposable` member returning a bare `ValueTask`, and a separately named `CloseAsync()` returns
+  `Task<EditorDisposeResult>` so a declined close is reportable.
 - **Benefits.** No leaked root claim after a failed dispose; no double release; no false "cleaned up" report; the v1
   anti-pattern is not repeated in the new component.
 - **Risks / trade-offs.** Retry policy must be bounded: a deterministic single retry driven by the browser's update-completion
@@ -715,9 +770,12 @@ AD-C16-02)*
   consumes the component by project reference alone — no reference to `WebEditor.csproj`, no manual JavaScript copying —
   and resolves fingerprinted URLs from its own static web asset manifest. The one-engine-module identity rule is
   preserved: exactly one copy of each artifact reaches the consumer's asset set.
-- **Hosting requirements.** The component requires an **interactive** render mode (SSR or static web assembly alone is
-  insufficient), because callbacks and component references need a live circuit; `@page` component references and
-  `@JS` module resolution must be stated in the contract.
+- **Hosting requirements.** The component requires an **interactive** render mode (`@rendermode InteractiveServer`, or a
+  Blazor Web equivalent); static SSR alone is insufficient, because callbacks need a live circuit. Notifications are received
+  by invoking methods on the component's own .NET object through a `DotNetObjectReference` passed to the browser adapter —
+  the mechanism the v1 editor already uses — not through a page-level global. Disconnection is handled through a **hosting
+  lifecycle bridge** (`noteHostConnectionState`), so the library carries **no** dependency on the application's
+  `Components/Layout/ReconnectModal.razor.js` (C04, contract §7.6 and §8.1).
 - **Benefits.** Reuse by RiverAtrium and other hosts becomes a project reference rather than a build-orchestration
   arrangement; asset identity travels with the library that produced it.
 - **Risks / trade-offs.** The library must not become an alternative route for leaking development assets, so the
@@ -761,7 +819,7 @@ AD-C16-02)*
 
 | ADR | Amendment | Disposition |
 |---|---|---|
-| **ADR-005-BlazorInterop** | Replace the CP0 raw-size transport ceiling with **bounded chunked document transfer** reconciled with `maxImportBytes`, per **AD-C16-06** | **Proposed amendment**, recorded here and in ADR-014; the ADR-005 file is **not edited** at CP0-R1 |
+| **ADR-005-BlazorInterop** | Replace the CP0 raw-size transport ceiling with **bounded chunked document transfer** under three distinct boundaries — ordinary import (`maxImportBytes`), ordinary export (derived from the transport allowance) and recovery export (the engine's `maxEncodedBytes`) — per **AD-C16-06** | **Proposed amendment**, recorded here and in ADR-014; the ADR-005 file is **not edited** at CP0-R1 |
 | **ADR-012-BrowserEditorSessionAndDOMProjection** | **Q-P09**'s "development-only … not a production-facing editor API" is superseded for the shared browser module's *availability*; **AD-P08** isolation is strengthened rather than relaxed | **Proposed amendment**, recorded here and in ADR-014; the ADR-012 file is **not edited** at CP0-R1 |
 | **ADR-012** | The accepted history availability observer remains **unchanged**; a **narrow additional commit observer** is added alongside it, per **AD-C16-12** | **Proposed addition**, recorded here and in ADR-014; the accepted observer and the accepted history grouping architecture are **not** modified |
 | **ADR-013-EditorHistoryAndUndo** | Disposal terminality is expressed as **exactly-once release with a typed declined-disposal result**, per **AD-C16-13** | **Proposed clarification**, recorded here and in ADR-014; the ADR-013 file is **not edited** at CP0-R1 |
@@ -783,6 +841,19 @@ review trail remains readable; the corresponding CP0 text is not rewritten elsew
 | "Circuit loss is terminal for the instance"; states `Created → Attached → Ready(document \| empty) → Mode → Detached / Disposed` | **AD-C16-07** browser-detected disconnection that preserves the instance, plus **AD-C16-13** exactly-once release | **F-C16-05** |
 | Asset publication owned by the application project, with gate stages assuming a component exists at A | **AD-C16-14** library-owned static web assets and the corrected A/B/C/D staging | **F-C16-06** |
 | A single `Ready(document \| empty)` state, `InitialDocumentName` as component configuration, and one `HistoryAvailable` boolean for both Undo and Redo | **AD-C16-15** four document states, acknowledged mode transitions, independent Undo and Redo availability, name removed | **F-C16-07** |
+
+### 9.3 Superseded CP0-R1 positions
+
+CP0-R1 was **approved in direction**; the targeted closure refined five of its positions. The rows below record what the
+CP0-R1 text said and where the closure replaced it, so the second correction is also traceable.
+
+| CP0-R1 position | Superseded by | Condition |
+|---|---|---|
+| An aggregate transfer allowance "equal to the accepted import allowance", with a default 48 KiB chunk and a 32 KiB response floor | **AD-C16-06** three distinct boundaries; chunk size derived from the measured wire encoding against the response allowance in force (64 KiB default, 128 KiB ceiling, **4 KiB** supported minimum); recovery export up to `maxEncodedBytes` | **C01** |
+| Replacement protection stated for `LoadAsync()` with "unexported" as the protected condition | **AD-C16-10** / **AD-C16-11** committed / exported / persisted distinguished, dirty measured against the persisted token, identical protection for `NewDocumentAsync()`, token validated at the browser-local commit point | **C02** |
+| `Committed = true` with `acknowledgementLost = true`, and an "eventual delivery" claim for the latest state | **AD-C16-11** four outcomes with `Outcome = Unknown` and retained operation receipts; **AD-C16-12** separated document-change and state channels with an explicit bounded delivery schedule | **C03** |
+| "Editing remains authorised while disconnected", and `DisposeAsync()` returning `ValueTask<EditorDisposeResult>` | **AD-C16-07** editing suspended while host communication is unavailable, resumed to the host's current authorization, through a hosting lifecycle bridge; **AD-C16-13** `DisposeAsync(): ValueTask` plus `CloseAsync(): Task<EditorDisposeResult>` | **C04** |
+| A browser-only protocol-boundary measurement, `Options.Mode` naming, and gate rows that assumed a component existed at A | **§6.3** A/B/C/D stage ownership; measurement in a **live Blazor host**; `Mode` as the public parameter | **C05** |
 
 ---
 
