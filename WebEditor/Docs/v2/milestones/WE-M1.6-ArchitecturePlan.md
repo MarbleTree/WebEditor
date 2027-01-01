@@ -1,0 +1,576 @@
+# WE-M1.6-CP0 — Architecture Plan
+
+**Status:** **proposed.** Every decision in §9 carries **Status: Proposed — awaiting Project Lead approval.** Nothing
+in this document is accepted, and nothing in it authorizes an implementation checkpoint.
+**Date:** 2026-12-31
+**Revision:** 1.0
+**Owns (authoritative location):** the WE-M1.6 system architecture, the repository inventory and classification
+(**WP1**), the production component architecture and packaging comparison (**WP2**), the production asset and
+isolation architecture (**WP5**), the production UI and article-page integration architecture (**WP6**), and the
+proposed architectural decision register.
+**Does not own:** the typed host API, interop surface and lifecycle contract (`WE-M1.6-HostIntegrationContract.md`),
+the checkpoint sequence (`WE-M1.6-ImplementationPlan.md`), or the verification matrix
+(`WE-M1.6-VerificationPlan.md`).
+
+---
+
+## 1. WP1 — Repository inventory, as it actually is
+
+Every row below was read from the repository at the entry head `8353044338343894b96da670485291078444d636`. The
+inventory is the evidence base for §9; no row is inferred from a document's description of the code.
+
+**Classification legend:** *Reuse unchanged* · *Reuse through a production adapter* · *Narrow integration change
+required* · *Development-only* · *Out of scope* · *Superseded / legacy*.
+
+### 1.1 Canonical engine and its published artifact
+
+| Subsystem | Path | Classification | Evidence |
+|---|---|---|---|
+| Engine source | `WebEditor/EditorEngine/src/**` | **Reuse unchanged** | `ENGINE_API.md` (revision 1.21) freezes the public surface; the WE-M1.5 closure re-hashes the bundle to **424 678 B** `fcf8b97c…` and states it is byte-for-byte the accepted WE-M1.5-C-R1 artifact |
+| Engine bundle | `WebEditor/EditorEngine/dist/webeditor-engine.esm.js` → `WebEditor/wwwroot/js/engine/index.mjs` | **Reuse unchanged** | `tools/publish-to-blazor.mjs` copies `dist/` to `wwwroot/js/engine/index.mjs`; re-hashed at entry to **424 678 B** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`; already production-published today — `verify-production-isolation.mjs` asserts it as a required URL |
+| Engine build scripts | `WebEditor/EditorEngine/package.json` | **Reuse unchanged** | `.github/workflows/we-m1-toolchain.yml` invokes `build`, `typecheck`, `test:unit`, `test:e2e`, `test:blazor`, `test:playground`, `test:production-isolation`, `publish:playground`, `fixtures:verify` by name in both jobs |
+| Engine interop shim | `WebEditor/EditorEngine/src/interop` | **Out of scope for the component** | SEC-08's engine half is recorded as resolved and repeatedly strengthened through WE-M1.4.6 CP0; the component consumes the published module, not the shim |
+
+### 1.2 Shared browser editor session
+
+| Subsystem | Path | Classification | Evidence |
+|---|---|---|---|
+| Browser layer entry | `WebEditor/EditorEngine/browser/src/index.ts` | **Reuse through a production adapter** | Line 12 states verbatim: *"The layer is development-only for this milestone (Q-P09). It is not a production-facing editor API and nothing here is offered as one."* — the statement WE-M1.6 must supersede **by proposal** |
+| Session implementation | `WebEditor/EditorEngine/browser/src/session.ts` | **Reuse unchanged** | `EditorSession` already publishes the whole lifecycle the production component needs: `initialize`, `open`, `newEmpty`, `render`, `exportCanonical`, `setEditing`, `isEditing`, `isEditingSuspended`, `suspendEditing`, `attachSelection`, `attachEditing`, `detachEditing`, `attachClipboard`, `detachClipboard`, `setProjectionPainter`, `setHistoryObserver`, `toolbarState`, `captureCommandTarget`, `releaseCommandTarget`, `undo`, `redo`, `historySummary`, `historyAvailability`, `dispose`, `presentationAllowances`, `currentSelection`, `establishCaret`, `selectionCapture`, `selectionRestore`, `selectionNavigate`, `elementOf`, `nodeOwnershipOf` |
+| Browser bundle | `WebEditor/EditorEngine/dist-browser/webeditor-browser.esm.js` → `WebEditor/wwwroot/js/browser/index.mjs` | **Narrow integration change required** | **260 723 B** `3b32993357a309f8e441d34f8d2465e50f5dc230ab0a3b0c8c90a29a9e780ce1`; currently **excluded from production** by `WebEditor.csproj` (`Content Remove="…;wwwroot\js\browser\**"`) — the boundary §6 moves |
+| Engine injection | `WebEditor/EditorEngine/browser/src/engine.ts` | **Reuse unchanged, one narrow change** | The engine is **injected by URL**, never imported (`import type` only, erased at build); `missingEngineCapability` refuses a module that is not the engine this layer was written against, naming the entry point it lacks; `export const PLAYGROUND_ROOT = 'we-playground'` is a **single fixed root name** — the multi-instance problem **AD-C16-04** addresses |
+| Renderer, bridge, selection, editing host, formatting, clipboard, navigation, performance, diagnostics | `browser/src/{renderer,bridge,selection,editing,formatting,clipboard,navigation,performance,diagnostics,offsetMap,limits,intents}.ts` | **Reuse unchanged** | `vite.browser.config.ts` builds `browser/src/index.ts` as one ES-module bundle with **no `rollupOptions.external`** because the layer never imports the engine — "one engine instance" holds by construction, not by a build-time rewrite |
+| Presentation allowances | `browser/src/limits.ts` | **Reuse unchanged; one new reviewed allowance proposed** | `maxImportBytes` 2 MiB default / 8 MiB ceiling; `maxInteropResponseBytes` **64 KiB** default / **128 KiB** ceiling with `MIN_INTEROP_RESPONSE_BYTES` **4 KiB** floor; hosts may tighten, never loosen; out-of-range is refused, not clamped |
+
+### 1.3 Existing Blazor editor component and article-page integration
+
+| Subsystem | Path | Classification | Evidence |
+|---|---|---|---|
+| **v1 production editor component** | `WebEditor/Components/WebEditor.razor` (278 lines) | **Superseded / legacy — retained, not removed** | Its toolbar advertises `insertUnorderedList`, `insert-table`, `H1/H2/H3`, `insert-quote`, `PRE`, `justifyLeft/Center/Right/Full`, block-align and image controls — most of which `WE-FUNCTIONAL-PARITY.md` records as **M2** for v2 |
+| v1 host-facing pattern | same file, lines 117–278 | **Reuse as the precedent for shape, not for content** | `[Parameter]` configuration (`InitialHtml`, `Value`, `ValueChanged`, `OnDocumentChanged`, `DotNetSyncMaxBytes = 256 * 1024`); `GetCurrentDocumentAsync()`; `[JSInvokable] HandleDocumentChanged(string)`; `OnAfterRenderAsync(firstRender)` resolving `Assets[EditorModulePath]` to an absolute URL, importing it, then a **`if (_disposed)` race guard** that disposes the freshly imported module; `DisposeAsync()` swallowing `JSDisconnectedException` |
+| **Article-page workflow** | `WebEditor/Components/Pages/AddArticle.razor` (106 lines) | **Reuse through a production adapter (reference integration)** | `<WebEditor @ref="_editor" @bind-Value="_capturedDocumentJson" OnDocumentChanged="HandleDocumentChanged" EnableStorageUploads="true" />`, then a Save button calling `GetCurrentDocumentAsync()` and handing the JSON to `IArticleService`. This is the realistic context §8 plans against |
+| Application shell | `WebEditor/Components/{App,Routes,_Imports}.razor`, `Components/Layout/{MainLayout,NavMenu,ReconnectModal}.razor`, `Components/Pages/{Home,Error,NotFound}.razor` | **Reuse unchanged** | `Routes.razor` is the seam a new reference route uses; `ReconnectModal.razor` is the existing circuit-loss surface |
+| Host services | `WebEditor/Services/*` (`StorageServiceClient`, `ArticleServiceClient`, options) | **Out of scope** | Mandatory principle 10 — no runtime dependency on DocumentPlatform, ArticleService or StorageService from the component |
+| v1 JS and interop infrastructure | `WebEditor/wwwroot/js/editor/**` (21 files, incl. `dotnet-sync.js`) | **Superseded / legacy — retained** | `dotnet-sync.js` holds the v1 bounded-transport precedent: `getDotNetSyncMaxBytes` reads a host-configured limit from a `data-*` attribute, `reportDotNetSyncLimitExceeded` and `handleDotNetSyncError` refuse with a visible message and stay quiet when `this.disposed` |
+| v1 document model | `WebEditor/Models/DocumentModel.cs` (`Schema="we-content"`, `Version=1`) | **Superseded / legacy** | Production v2 output must use `schema: "djson"`, `version: 2`; the `we-content` envelope must not be emitted |
+
+### 1.4 Playground UI and development-only adapters
+
+| Subsystem | Path | Classification | Evidence |
+|---|---|---|---|
+| Playground route | `WebEditor/Components/Pages/Playground.razor` | **Development-only** | `@page "/playground"`, `<PageTitle>WebEditor v2 Playground (development only)</PageTitle>`; removed from compilation unless `WebEditorDevTooling=true` |
+| Playground panel | `WebEditor/Components/PlaygroundPanel.razor` (1 308 lines) | **Development-only** | `@implements IAsyncDisposable`, `@rendermode InteractiveServer`, and its own `<style>` block **inside** the component so it can never reach a default publication; controls enumerated at lines 397–725: `new`, `export`, Undo/Redo, mark buttons, colour, highlight, link, clear-format, **`playground-devtools-toggle`**, `openSupplied`, `inspect`, `probe`, `selection`, `captureTarget`, `diagnostics`, `performance`, `performance-clear`, `toolbar`, `editing`, `history-state`, **`editOn` / `editOff`**, `clipboard`, `refresh`, `detach`, `open-file`, `sample-select` |
+| Playground driver | `WebEditor/EditorEngine/playground/src/{index,host,samples,inspectorJson,perfPanel}.ts` | **Development-only** | `wePlaygroundAttach` / `wePlaygroundCommand`; fixed DOM ids (`we-playground-open`, `we-playground-file`, `we-playground-sample`, `we-playground-probe`, …); sample documents; inspector JSON projection; performance panel carrying `PERFORMANCE_DISCLAIMER` |
+| Playground transport fitting | `playground/src/host.ts` | **Development-only, but the machinery to reuse** | `wrapperBytes(kind, key)`, `fitFindingsList`, `fitTextResponse`, `fitProbeReport`, `fitSelectionReport`, `fitEditingReport`, `HOST_ALLOWANCES = DEFAULT_ALLOWANCES` — the existing bounded-response fitting, currently entangled with the Playground driver |
+| Playground bundle | `dist-playground/webeditor-playground.esm.js` → `wwwroot/js/playground/index.mjs` | **Development-only — must not be promoted** | **58 921 B** `1b85c096d860bfd97a55e4a6e48b47d4758cbb42bdd7cffa819c276320cbac60`; `publish-playground-to-blazor.mjs` publishes browser and Playground as two separate artifacts, both under development-only roots |
+
+### 1.5 Blazor interop verification harness
+
+| Subsystem | Path | Classification | Evidence |
+|---|---|---|---|
+| Harness component | `WebEditor/Components/EngineInterop.razor` (92 lines) + `Components/Pages/EngineInteropSmoke.razor` | **Development-only** | `VerificationCases = ["load","text","mark","structural","mixed","refusal","ownership"]`; the file's own comment states it is *"a verification asset, not an editor API"* and that no engine-owned object (snapshot, mapping) is round-tripped through interop as data |
+| Harness asset | `WebEditor/wwwroot/js/engine-interop/verification.mjs` | **Development-only** | **14 568 B** `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153`; in the `Content Remove` list and in the isolation gate's excluded URLs |
+| Live interop tests | `WebEditor/EditorEngine/e2e/blazor/interop.spec.ts`, `WebEditor.Tests/EngineInteropTests.cs` | **Reuse unchanged** | CI runs `npm run test:blazor` (engine job) and `dotnet test` (host job) |
+
+### 1.6 Build, publication and isolation pipeline
+
+| Subsystem | Path | Classification | Evidence |
+|---|---|---|---|
+| Dev-tooling switch | `WebEditor/WebEditor.csproj` | **Narrow integration change required** | `<WebEditorDevTooling Condition="'$(WebEditorDevTooling)' == ''">false</WebEditorDevTooling>`; when not `true`: `<Content Remove="Components\PlaygroundPanel.razor;Components\Pages\Playground.razor;Components\EngineInterop.razor;Components\Pages\EngineInteropSmoke.razor;wwwroot\js\browser\**;wwwroot\js\playground\**;wwwroot\js\engine-interop\**" />` |
+| Asset publication | `EditorEngine/tools/publish-to-blazor.mjs`, `tools/publish-playground-to-blazor.mjs` | **Reuse through a production adapter** | The first publishes the engine only (run by `npm run build`); the second publishes browser + Playground (run by `npm run publish:playground`). **There is no production path that publishes the browser artifact** — the gap §6 closes |
+| Isolation gate | `EditorEngine/tools/verify-production-isolation.mjs` | **Reuse through a revised gate** | Publishes to `dist-production-isolation` **at the repository root** (never inside `WebEditor/`, because a nested copy triggers `BLAZOR106` from a second `ReconnectModal.razor.js`); asserts the three excluded assets are absent, asserts the engine asset equals the pinned **424 678 B** `fcf8b97c…`, then starts the published app in Production and asserts `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs`, `/js/engine-interop/verification.mjs` are **not** served while `/js/engine/index.mjs` **is** |
+| CI | `.github/workflows/we-m1-toolchain.yml` | **Reuse unchanged at CP0; revised at WE-M1.6-A** | Two jobs (`engine`, `host`) on `ubuntu-24.04`, Node pinned to the `26` line; the host job builds with `-p:WebEditorDevTooling=true` for tests and publishes **without** the property for the isolation check; publish output goes to `dist-verification` at the checkout root |
+| Toolchain record | `Docs/v2/TOOLCHAIN.md` | **Reuse; reconcile at WE-M1.6-A** | Records the local Node/npm versions and the build/publish commands CI mirrors |
+
+### 1.7 Verification suites
+
+| Suite | Command | Baseline | Classification |
+|---|---|---|---|
+| Strict type check | `npm run typecheck` | clean | Reuse unchanged |
+| TypeScript unit | `npm run test:unit` (Vitest) | **3 207 tests / 131 files** | Reuse unchanged — regression gate |
+| Playwright engine smoke | `npm run test:e2e` | green | Reuse unchanged |
+| Live Blazor interop | `npm run test:blazor` | green | Reuse unchanged |
+| Chromium Playground | `npm run test:playground` | **254** | Reuse unchanged — must stay green when the browser artifact moves to production |
+| .NET host | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130** | Reuse unchanged |
+| Production isolation | `npm run test:production-isolation` | exit 0 | **Reuse through a revised gate** (§6, and `WE-M1.6-VerificationPlan.md` §7) |
+| Fixture provenance | `npm run fixtures:verify` | green | Reuse unchanged |
+
+### 1.8 What the inventory establishes
+
+Two editor stacks coexist in this repository today, and the inventory is explicit about which is which:
+
+* **Production** is the **v1** C#/JS article editor (`wwwroot/js/editor/**`, `WebEditor.razor`, `we-content` v1).
+* **v2** ships to production as a pinned asset — the canonical engine — but is today driven **only** through
+  development-only surfaces (`/playground`, `/engine-interop`).
+
+The WE-M1.6 task is therefore **not** "write a v2 editor". It is: **give the already-accepted v2 stack a production
+host**, without promoting the development driver into production and without writing a second editor. The existing
+editor does not need rewriting; the existing v2 stack needs a host and an asset boundary.
+
+---
+
+
+## 2. WP2 — Production component architecture
+
+### 2.1 Boundaries
+
+```text
+Host application (RiverAtrium, the WebEditor article page, any independent host)
+	| owns: which document is open, opening, saving, authorization, tenant, storage
+	| sees: typed component parameters, typed async methods, bounded change notifications
+	v
+WebEditor production component (Razor)                                  NEW
+	| owns: instance identity, lifecycle state, change token, disposal, parameter reconciliation
+	| never owns: document content, selection, history, DOM
+	v
+Production browser adapter (TypeScript, inside the shared browser layer)  NEW, one module
+	| owns: engine-module import by fingerprinted URL, per-instance engine root claim,
+	|       the projection painter seam, response-budget fitting, the supported control surface
+	| never owns: document authority, a dispatcher, a renderer, a navigation engine, a history
+	v
+EditorSession (accepted, unchanged)
+	| owns: interaction, selection, navigation, editing host, clipboard, formatting, history
+	v
+FlowRenderer + CoordinateBridge (accepted, unchanged)  ->  the DOM, a disposable projection
+	v
+Canonical engine (accepted, unchanged)  ->  the sole authoritative document state
+```
+
+Dependency direction is strictly downward. Nothing below the component reaches upward except through the component's
+own bounded notification, and nothing above the `EditorSession` may call the engine directly.
+
+### 2.2 What is new, and why each piece is necessary
+
+| New piece | Why it is necessary |
+|---|---|
+| **Production component (Razor)** | No production host for v2 exists today; `WebEditor.razor` is v1 and advertises capability v2 does not have |
+| **Production browser adapter** | The only existing driver is `playground/src/index.ts`, whose surface is Playground-specific (fixed DOM ids, samples, inspector, performance panel, devtools toggle, Edit On/Off). The engine-injection and response-budget machinery the component needs (`missingEngineCapability`, `wrapperBytes`, `fitTextResponse`) currently lives inside that development driver, so a production entry point is required in order to avoid either importing the Playground or duplicating that machinery |
+| **Revised asset boundary** | The shared browser artifact is excluded from production today; the component cannot work without it |
+| **Revised isolation gate** | The current gate asserts the browser artifact is *absent*; a gate that asserts the wrong thing is not a gate |
+
+Nothing else is new. There is **no** new dispatcher, renderer, navigation engine, history, selection model, coordinate
+bridge, transaction vocabulary or document model.
+
+### 2.3 Packaging comparison
+
+| Option | Shape | Cost measured against this repository |
+|---|---|---|
+| **(a) Component stays inside `WebEditor.csproj`** | One application project; component in `WebEditor/Components/` | Cheapest today. Reuse by RiverAtrium then requires a reference to an **application** project, and the isolation gate, `_Imports.razor`, `MainLayout` and the `WebEditorDevTooling` switch all stay entangled with the consuming host. The directive requires suitability for *independent* hosts |
+| **(b) Razor Class Library holding the component and its interop glue** | `WebEditor.Component` referenced by `WebEditor.csproj` and by future hosts; the `.razor` and glue live there; the engine and browser artifacts remain npm-published generated assets | One additional project and one additional static-web-assets root. The CI comment already records the hazard: a nested `wwwroot` copy triggers **`BLAZOR106`** from a second `ReconnectModal.razor.js`, so the publish-output rule (publish **outside** `WebEditor/`) must be respected by the new project too |
+| **(c) Ship only the browser artifacts as the reusable unit; each host writes its own thin component** | No new .NET project | Reuse is real at the browser layer but every host re-implements lifecycle, disposal races and notification bounding, which are the exact things that must be identical across hosts. Rejected: it multiplies the failure modes WE-M1.5 spent three corrective rounds closing |
+
+**Recommendation: (b)**, introduced at **WE-M1.6-B**, with `WebEditor.csproj` as its first consumer (the article-page
+reference integration), as recorded in **AD-C16-01**. The reason is reuse, not appearance: lifecycle, disposal and
+notification semantics must be identical for RiverAtrium and for this repository's own reference page, and (a) makes
+that identity a convention rather than a shared artifact. If the Project Lead prefers (a), no other decision in §9
+changes; only AD-C16-01 and the isolation gate's project list do.
+
+---
+
+## 3. Reconciliation with the accepted records
+
+| Accepted record | What WE-M1.6 must preserve | Where WE-M1.6 touches it |
+|---|---|---|
+| **ADR-005** (revision 1.0, approved baseline (a)) | Whole-document transport, batched, no transaction transport; the **256 KiB / 512 KiB** mismatch was deliberately **not** reconciled at WE-M1.0 and is recorded as **SEC-08** | Proposed amendment: one reviewed **production transport allowance** enforced in both directions with a typed refusal, see **AD-C16-06** |
+| **ADR-012** (revision 1.12, accepted) | AD-P01 canonical authority unchanged by the browser; AD-P02 one browser-local session is the single interaction authority; AD-P03 editing in TypeScript, Blazor is host only; AD-P04 controlled input with refusal first-class; AD-P05 bidirectional bridge, no silent snapping, no stale coordinates; AD-P06 limited flow rendering profile; AD-P07 bounded retention; **AD-P08 development isolation enforced at artifact, asset-set and route level** ("hiding a navigation link is not sufficient isolation", TD-67) | Proposed supersession of **Q-P09** ("development-only … not a production-facing editor API") for the shared browser module's *availability*, with AD-P08 **strengthened**, not relaxed, see **AD-C16-02** |
+| **ADR-013** (adopted at 1.3) | One owned `History` per session; document **replacement retires the history and starts a new one**; export records nothing; disposal is terminal and idempotent; sessions fully independent (AD-H12); allowances `maxHistoryUndoGroups` 50 / 200, `maxHistoryRetainedNodes` 32 768 / 131 072, `maxHistoryRetainedPayloadBytes` 8 MiB / 32 MiB, hosts may tighten, never loosen | The host contract exposes history **availability** only; it never configures, reads or replays history, see **AD-C16-10** |
+| **ENGINE_API.md** (revision 1.21) | Snapshots, mappings and histories are unforgeable (`WeakSet` plus a module-private construction token); `snapshotId` is opaque and never derived from revision or content | The component's **change token** is likewise opaque and component-owned; no engine-owned object crosses the interop boundary as data, see **AD-C16-05** |
+| **ARCHITECTURE.md** (revision 1.2) | Conceptual Host API `Load / GetSnapshot / Execute / SetReadOnly / Dispose`, events `changed(revision, dirty)`, `selectionChanged`, `diagnostics`, `resourceRequested`; "Do not expose raw DOM as public document API" | `Execute(command)` is **not** adopted, because editing is browser-owned (AD-P03, principle 8). `selectionChanged` and `resourceRequested` are **not** adopted at WE-M1.6. See `WE-M1.6-HostIntegrationContract.md` §3 |
+| **WE-FUNCTIONAL-PARITY.md** (revision 1.11) | "The working v1 editor is not removed by any milestone in this matrix. Parity is a precondition for retirement, not a licence to retire early." | The reference integration is **additive**, see **AD-C16-09** |
+
+---
+
+## 4. Proposed component hierarchy
+
+```text
+WebEditor.Component (proposed Razor Class Library)
++-- Editor.razor                 the public component; @rendermode InteractiveServer; @implements IAsyncDisposable
++-- EditorStates.razor           loading / empty / read-only / error presentation states
++-- EditorToolbar.razor          the supported control surface, driven by toolbarState()
++-- Editor.razor.css             component-owned presentation only; css/editor.css is not modified
++-- EditorOptions.cs             configuration record passed to the adapter
++-- EditorDocumentChange.cs      bounded change notification record
++-- EditorLoadResult.cs          typed load / validation outcome
++-- EditorExportResult.cs        typed export outcome, including transport refusal
++-- EditorFault.cs               recoverable versus terminal fault classification
++-- EditorLifecycleState.cs      the lifecycle states named by the contract
++-- _Imports.razor
+```
+
+The host supplies the identity of the container element it wants edited; the component supplies the identity of the
+projection container. **The component's markup never contains the document.**
+
+---
+
+## 5. Dependency rules, normative for WE-M1.6
+
+1. One `EditorSession` per component instance; one `History` per session (ADR-013, AD-H12).
+2. The component resolves the engine asset's fingerprinted URL through `Assets[...]` and passes that URL to the
+   adapter; the adapter imports it once. The browser module carries no engine import, so one module object serves host,
+   adapter and session (Q-P05, D-P01-02).
+3. The component places the projection root through the session's painter seam and nowhere else. A Blazor rerender
+   re-emits the component's own markup, never the document.
+4. The engine, the browser layer and the session are never subclassed, patched or wrapped by .NET code.
+5. No .NET type may hold a canonical document as its working state. The host may hold the bytes it loaded and the
+   bytes it exported, and must say which.
+6. Selection, keyboard handling, event listeners, observers and transient command targets stay instance-scoped. The
+   accepted session already satisfies this: `attachSelection`, `attachEditing` and `attachClipboard` take the owner
+   `Document`, and `dispose()` releases the selection controller, editing host, formatting controller, clipboard
+   controller, command target, composition record, navigator geometry, bridge, renderer, diagnostics, performance
+   samples and history.
+
+---
+
+## 6. WP5 — Production assets and development isolation
+
+### 6.1 The boundary as it stands
+
+| Mechanism | Evidence |
+|---|---|
+| `WebEditorDevTooling` defaults to `false` in `WebEditor/WebEditor.csproj`, and the `Content Remove` list excludes `Components/Playground.razor`, `Components/Pages/Playground.razor`, `Components/PlaygroundPanel.razor`, `Components/EngineInterop.razor`, `wwwroot\js\browser\**`, `wwwroot\js\playground\**` and `wwwroot\js\engine-interop\**` | `WebEditor/WebEditor.csproj` |
+| The engine is published to production unconditionally: `publish-to-blazor.mjs` writes `WebEditor/wwwroot/js/engine/index.mjs` | `WebEditor/EditorEngine/tools/publish-to-blazor.mjs` |
+| The browser layer, the Playground bundle and the interop harness are published only through `publish-playground-to-blazor.mjs`, whose outputs sit under the excluded prefixes | `WebEditor/EditorEngine/tools/publish-playground-to-blazor.mjs` |
+| The gate asserts absence: `EXCLUDED_ASSETS` contains `wwwroot/js/browser/index.mjs`, `wwwroot/js/playground/index.mjs`, `wwwroot/js/engine-interop/verification.mjs`; `EXCLUDED_URLS` contains `/playground`, `/engine-interop`, `/js/browser/index.mjs`, `/js/playground/index.mjs`, `/js/engine-interop/verification.mjs`; `REQUIRED_URLS` pins `['/js/engine/index.mjs', 200]`; the engine is pinned at `ENGINE_BYTES = 424_678` / `ENGINE_SHA256 = fcf8b97c…` | `WebEditor/EditorEngine/tools/verify-production-isolation.mjs` lines 39–60 |
+| The gate's own success message states the intent: *"the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the pinned engine asset byte for byte"* | same file, line 198 |
+
+So today the canonical engine **is** in production and **nothing that can drive it** is. The v2 stack is reachable only
+through development-only surfaces. WE-M1.6 must change exactly that one fact.
+
+### 6.2 Proposed production packaging architecture
+
+1. **The canonical engine artifact is untouched.** Same build, same bytes, same digest, same `REQUIRED_URLS` pin. Any
+   change to `424_678` / `fcf8b97c…` at WE-M1.6 is a regression signal, not a packaging detail.
+2. **The accepted shared browser artifact is published to production unchanged** — the same module the Playground
+   consumes, digest-pinned at `260_723` bytes / `3b329933…`. One browser module, one identity, consumed by both the
+   development driver and the production adapter. This is what keeps WE-M1.6 from becoming a second editor.
+3. **A production browser adapter is added inside the browser layer**, not as a new bundle family: it is an entry point
+   of the shared browser module (see **AD-C16-03**). Its output is the same `wwwroot/js/browser/index.mjs`.
+4. **The Playground bundle, the verification harness asset and the four development `.razor` files stay excluded**, and
+   `WebEditorDevTooling` must not be required for ordinary editor operation.
+5. **Deterministic generation and identity verification are preserved**: every published production asset is digest-pinned
+   in the gate, so "production contains the browser layer" cannot quietly mean "production contains *some* browser layer".
+
+**Deferred refinement (do not do it at WE-M1.6-A):** a variant that strips development-only exports from the browser
+bundle to produce a smaller production artifact. It is rejected for this milestone because it creates a **second
+artifact identity** for the same module and risks the accepted shared-module rule (D-P01-02 / Q-P05): host, adapter and
+Playground must resolve one engine module object. Size is not a WE-M1.6 objective.
+
+### 6.3 Proposed revised production isolation gate
+
+This is a **proposed amendment** to the gate, to be implemented at **WE-M1.6-A**. Every current assertion is kept;
+two rows change polarity and new rows are added.
+
+| Row | Today | Proposed |
+|---|---|---|
+| `wwwroot/js/browser/index.mjs` | asserted **absent** (`EXCLUDED_ASSETS`) | asserted **present and digest-pinned** at `260_723` bytes / `3b329933…` |
+| `/js/browser/index.mjs` | asserted **not served** (`EXCLUDED_URLS`) | asserted **served, HTTP 200** (`REQUIRED_URLS`) |
+| `wwwroot/js/playground/index.mjs`, `wwwroot/js/engine-interop/verification.mjs` | asserted absent | **unchanged** |
+| `/playground`, `/engine-interop`, `/js/playground/index.mjs`, `/js/engine-interop/verification.mjs` | asserted not served | **unchanged** |
+| `/js/engine/index.mjs` 200 and the engine byte pin | asserted | **unchanged** |
+| **new** | — | the production component's route and its own assets are **served**, and the component **initialises** with `WebEditorDevTooling` at its default |
+| **new** | — | the published production HTML contains **none** of the development control identities: `we-playground-toolbar`, `we-playground-history`, `we-playground-color`, `we-playground-highlight`, `we-playground-link`, `we-playground-probe`, `we-playground-selection`, `we-playground-open-file`, `we-playground-sample-select`, `we-playground-stage`, and none of the development control labels — "Toggle developer tools", "Enable editing", "Disable editing", "Inspect canonical JSON", "Probe a coordinate", "Inspect the selection", "Show diagnostics", "Show interaction performance", "Clear interaction performance samples", "Show toolbar state", "Show editing state", "Show history state", "Show clipboard state", "Re-project", "Detach playground", "Open pasted DJSON" |
+| **new** | — | a browser-console assertion that a default-publication page loads the browser module and reaches the Ready state without any development-only symbol being reachable from the published page |
+
+The gate's success message must be revised in the same change, because the current wording would otherwise assert
+something the publication no longer does.
+
+---
+
+## 7. WP6 — Production editor UI
+
+### 7.1 Controls exposed, and where their availability comes from
+
+| Control | Backing session call | Availability source |
+|---|---|---|
+| Undo | `undo()` | `historyAvailability()` / `toolbarState()` |
+| Redo | `redo()` | `historyAvailability()` / `toolbarState()` |
+| Bold, Italic, Underline, Strikethrough, Superscript, Subscript | `toggleMark(kind)` | `toolbarState()` |
+| Text colour | `setColor('color', hex)` | `toolbarState()` |
+| Highlight | `setColor('highlight', hex)` | `toolbarState()` |
+| Hyperlink | `setLink()` | `toolbarState()` |
+| Clear formatting | `clearFormatting()` | `toolbarState()` |
+| Selection affordance | `attachSelection()`, `currentSelection()`, `establishCaret()` | mode |
+
+`toolbarState()` is the single authority for enabled/disabled presentation; the component must not compute its own
+guess. Colour and highlight remain the accepted independent controls, so the combined foreground-plus-highlight case
+stays covered by the existing suite rather than being re-invented.
+
+### 7.2 Controls deliberately absent
+
+| Excluded | Why |
+|---|---|
+| "Toggle developer tools" | development-only diagnostic surface |
+| "Enable editing" / "Disable editing" (the Edit On/Off toggle) | mode is a **host** decision surfaced as a component parameter, never an in-page toggle |
+| "Inspect canonical JSON", "Open pasted DJSON", "Probe a coordinate", "Inspect the selection", "Capture command target" | transaction/geometry diagnostics and raw-JSON controls |
+| "Show diagnostics", "Show interaction performance", "Clear interaction performance samples", "Show toolbar state", "Show editing state", "Show history state", "Show clipboard state", "Re-project", "Detach playground" | projection, geometry, performance and lifecycle diagnostics |
+| Sample selector, "New empty document", file `<input type="file">` | opening, saving and choosing documents are host responsibilities |
+| Anything for paragraph alignment, images, tables, pagination, rich-text clipboard, word-level undo | not implemented; a button would advertise capability the engine does not have |
+
+The v1 toolbar is **not** reused: it advertises M2-era capability that the v2 engine does not provide.
+
+### 7.3 UI states
+
+| State | Presentation |
+|---|---|
+| Loading | the surface is present and inert; no control is enabled; no partial document is shown |
+| Empty document | explicit "empty" presentation distinct from "loading" and from "error"; the accepted `initialize()`-without-document semantics mean this state is real, not hypothetical |
+| Editable | controls enabled per `toolbarState()` |
+| Read-only | the surface renders, selection remains visible and navigable, every mutation control is disabled and refused at the session layer, and the mode is stated in the UI |
+| Error | the failure is named and bounded; recoverable faults keep the surface, terminal faults retire the instance |
+
+### 7.4 Keyboard and focus
+
+Focus stays on the editing surface; the toolbar is reachable by keyboard and its controls are labelled; shortcuts
+follow the accepted editing host (Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo, Command variants on macOS) rather than
+inventing new ones. Read-only must not trap focus or hide the caret. The accepted `suspendEditing()` state is the
+safe non-editable presentation entered on projection failure, so a projection problem never leaves a live
+`contenteditable` surface that the session is not observing.
+
+---
+
+## 8. Article-page reference integration
+
+The reference integration is **additive**. Evidence for the additive rule: `WE-FUNCTIONAL-PARITY.md` §6 states that
+the working v1 editor is not removed by any milestone in the matrix, and that parity is a precondition for retirement,
+not a licence to retire early.
+
+| Element | Approach |
+|---|---|
+| Route | a new reference route (proposed `/v2-editor`) hosting the production component against the existing article workflow |
+| Existing workflow | `/add-article` and the v1 `WebEditor.razor` are left running and unchanged |
+| Document source | the host page loads the article's canonical DJSON v2 bytes and passes them to the component; the component never fetches |
+| Save path | the host calls the component's export, then persists through the existing article service; the component has no persistence role |
+| Output contract | pinned canonical DJSON v2 — `schema: "djson"`, `version: 2`. The legacy `we-content` envelope must not be emitted |
+| v1 retirement | explicitly **out of scope** for WE-M1.6; recorded as a later decision, see **AD-C16-09** |
+
+---
+
+## 9. Proposed architectural decisions
+
+Every decision below is **Proposed — awaiting Project Lead approval**. Nothing here is adopted.
+
+### AD-C16-01 — The reusable component lives in a Razor Class Library
+
+- **Repository evidence.** `WebEditor/WebEditor.csproj` is an application project that owns the isolation switch,
+  `_Imports.razor`, `MainLayout` and the four development `.razor` exclusions. `WebEditor/Components/WebEditor.razor`
+  is v1 and is consumed by `WebEditor/Components/Pages/AddArticle.razor`. CI already documents the nested-`wwwroot`
+  hazard: `verify-production-isolation.mjs` lines 23–24 state that publish output goes at the repository root because
+  "a nested publish output is enumerated as a second copy of the static web assets and the host build fails with
+  `BLAZOR106`".
+- **Alternatives.** (a) keep the component inside `WebEditor.csproj`; (b) a Razor Class Library referenced by the app
+  and by future hosts; (c) ship only browser artifacts and let each host write its own component.
+- **Recommendation.** (b), introduced at **WE-M1.6-B**, with `WebEditor.csproj` as first consumer. The new project's
+  static assets must follow the same publish-outside-`WebEditor/` rule the gate already encodes.
+- **Benefits.** One lifecycle, one disposal contract, one notification bound for RiverAtrium and for this repository's
+  own reference page; the app cannot fork the component without the fork being visible.
+- **Risks / trade-offs.** One extra project, one extra static-web-assets root, and a real `BLAZOR106` hazard if the
+  asset roots are handled carelessly. This is the only decision that adds a project, and it is justified by reuse, not
+  appearance.
+- **Affected contracts.** `WebEditor.csproj` (reference only), the isolation gate's asset list, WE-M1.6-B exit criteria.
+- **Required verification.** A default-`WebEditorDevTooling` build of the app resolves the component from the library,
+  publishes once, and the gate's asset assertions still hold.
+- **Status.** Proposed — awaiting Project Lead approval. If the Project Lead prefers (a), no other decision changes.
+
+### AD-C16-02 — The accepted shared browser artifact becomes production-available
+
+- **Repository evidence.** `WebEditor.csproj` excludes `wwwroot\js\browser\**`; `verify-production-isolation.mjs`
+  lines 44 and 53 assert `wwwroot/js/browser/index.mjs` absent and `/js/browser/index.mjs` not served; the engine is
+  nevertheless published to production by `publish-to-blazor.mjs`. `browser/src/index.ts` records the Q-P09 position
+  that the browser layer is development-only and not a production-facing editor API.
+- **Alternatives.** (i) publish the accepted browser artifact unchanged; (ii) build a stripped production variant;
+  (iii) inline the browser layer into the Playground bundle and promote that bundle.
+- **Recommendation.** (i). Same module, same digest (`260_723` bytes / `3b329933…`), now digest-pinned as **present**.
+  (ii) is deferred; (iii) is rejected — promoting the Playground bundle would put diagnostics into production.
+- **Benefits.** One browser module identity for development and production; the production component cannot drift from
+  the behaviour the accepted suites exercise.
+- **Risks / trade-offs.** Production gains ~254 KiB of module it did not have; the isolation gate must be revised in
+  the same change or it will be asserting a falsehood. Development isolation is **strengthened** by the new negative
+  HTML assertions, not relaxed.
+- **Affected contracts.** ADR-012 **Q-P09** (proposed supersession for *availability* only), `verify-production-isolation.mjs`,
+  `publish-playground-to-blazor.mjs` or a new production publish step, WE-M1.6-A exit criteria.
+- **Required verification.** Digest-pinned presence in the published output; the component initialises with
+  `WebEditorDevTooling` at its default; Playground and harness assets and routes remain absent.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-03 — One production browser adapter inside the browser layer
+
+- **Repository evidence.** The only existing driver is `playground/src/index.ts`. The engine-injection refusal
+  (`missingEngineCapability`) and the response-budget fitting helpers (`wrapperBytes`, `fitTextResponse`,
+  `fitFindingsList`) live in `playground/src/host.ts`, i.e. inside the development driver.
+- **Alternatives.** (i) a production entry point in the shared browser module; (ii) .NET calling `EditorSession`
+  directly; (iii) reuse `playground/src/host.ts` from production.
+- **Recommendation.** (i). (ii) is rejected: it would duplicate the engine-injection and budget-fitting logic and put
+  interaction policy in .NET, against AD-P03 and principle 8. (iii) is rejected: it drags the Playground surface into
+  production.
+- **Benefits.** Engine wiring and response bounding exist once, in the layer that owns them; the Playground and the
+  production component share them without sharing UI.
+- **Risks / trade-offs.** The browser module gains a second entry point; the isolation gate must prove the *development*
+  entry point is still absent, which AD-C16-02's new rows do.
+- **Affected contracts.** `browser/src/index.ts` export surface, ADR-012 Q-P09, WE-M1.6-A.
+- **Required verification.** The production page reaches Ready without importing anything under `playground/`; the
+  accepted browser suites still pass unchanged.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-04 — Per-instance engine root claim
+
+- **Repository evidence.** `browser/src/engine.ts` defines `PLAYGROUND_ROOT = 'we-playground'`, a single fixed root
+  name, and the accepted single-engine-instance proof rests on that claim being taken once.
+- **Alternatives.** (i) keep one fixed root, so two production editors cannot coexist; (ii) derive a per-instance root
+  name from a host-supplied instance token and release it on dispose.
+- **Recommendation.** (ii). The token is minted by the component, passed to the adapter, and released in `dispose()`.
+- **Benefits.** Multiple simultaneous editor instances become a verifiable property rather than an aspiration, which
+  is what ADR-013 AD-H12 session independence requires of *sessions*.
+- **Risks / trade-offs.** Root-name lifecycle bugs (leaked claim after dispose, double release) are exactly the class
+  WE-M1.5 spent corrective rounds on; the verification plan must test acquire/release explicitly.
+- **Affected contracts.** `browser/src/engine.ts`, the adapter, WE-M1.6-B multiple-instance verification.
+- **Required verification.** Two instances initialise, edit independently and dispose independently; a disposed instance
+  releases its root; a third instance can then claim it.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-05 — Host API shape: whole-document transport, no `Execute`, bounded notifications
+
+- **Repository evidence.** `ARCHITECTURE.md` (revision 1.2) proposes the conceptual host API `Load / GetSnapshot /
+  Execute / SetReadOnly / Dispose` with events `changed(revision, dirty)`, `selectionChanged`, `diagnostics`,
+  `resourceRequested`. ADR-005 approved baseline (a) is whole-document batched transport. `ENGINE_API.md` (revision
+  1.21) makes snapshots, mappings and histories unforgeable and `snapshotId` opaque.
+- **Alternatives.** (i) adopt `Execute(command)` in .NET; (ii) keep editing browser-owned and transport only whole
+  documents on explicit Load/Export plus bounded scalar notifications.
+- **Recommendation.** (ii). `Execute` is **not** adopted — it would create a second dispatcher and a per-keystroke
+  round trip (principles 3, 6, 8; AD-P03). `selectionChanged` and `resourceRequested` are **not** adopted at WE-M1.6:
+  selection is browser-owned and no resource loading is in scope. The notification payload is bounded scalars only:
+  `{changeToken, revision, dirty, mode, historyAvailability}`.
+- **Benefits.** One dispatcher; no per-keystroke .NET or SignalR traffic; the document crosses the boundary only when
+  the host explicitly asks; no engine-owned object is serialised.
+- **Risks / trade-offs.** Hosts cannot drive individual commands from .NET — that is the point, but it must be stated
+  so a future host does not try. Hosts get no selection events, so any selection-aware UI must be built in the browser
+  layer.
+- **Affected contracts.** `ARCHITECTURE.md` Host API section (proposed amendment), ADR-005, the new component API.
+- **Required verification.** A keystroke burst produces no .NET round trip; notifications carry only the bounded fields;
+  a document crosses only on Load/Export.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-06 — One bounded production document-transport allowance
+
+- **Repository evidence.** ADR-005 records the **256 KiB `DotNetSyncMaxBytes` vs 512 KiB SignalR frame** mismatch as
+  deliberately unreconciled at WE-M1.0; `WE-SECURITY-REGISTER.md` line 42 carries **SEC-08** as 🔴 HIGH, Open,
+  resolution milestone **WE-M5.3**, "no document-size limit enforced end-to-end". The v1 interop already has the
+  pattern: `dotnet-sync.js` `getDotNetSyncMaxBytes`, `reportDotNetSyncLimitExceeded`, `handleDotNetSyncError` (silent
+  when `this.disposed`). `browser/src/limits.ts` sets `maxImportBytes` at 2 MiB with an 8 MiB ceiling.
+- **Alternatives.** (i) raise the SignalR limit; (ii) widen `maxImportBytes`; (iii) stream export through
+  `IJSStreamReference`; (iv) enforce one reviewed allowance in **both** directions before any interop call, with a typed
+  refusal.
+- **Recommendation.** (iv). Proposed `maxDocumentTransportBytes`: default **256 KiB**, ceiling **512 KiB**, strictly
+  below the SignalR frame, enforced before the call in both directions, refusing with `documentTransportLimitExceeded`
+  and **never** acknowledging a save. `maxImportBytes` stays the inner gate and is not widened. (i) is explicitly
+  rejected. (iii) is deferred beyond WE-M1.6.
+- **Benefits.** The failure becomes a named, host-visible refusal instead of a transport-level truncation that could look
+  like a successful save.
+- **Risks / trade-offs.** A formatted document above the allowance cannot round-trip at WE-M1.6. The practical 10–20
+  page target sits well inside 256 KiB, but this is a real boundary and must be reported as one. SEC-08 is **narrowed,
+  not closed** — its resolution milestone stays WE-M5.3.
+- **Affected contracts.** ADR-005 (proposed amendment), SEC-08 row wording, the component export/load API, WE-M1.6-B.
+- **Required verification.** An over-limit export refuses without acknowledging; an over-limit load refuses before
+  decode; the accepted `oversizeImport` behaviour is unchanged.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-07 — Lifecycle: rerender is inert, circuit loss is terminal for the instance
+
+- **Repository evidence.** `session.ts` `dispose()` **declines** (returns `false`) while an update is in flight and
+  otherwise releases selection, editing host, formatting, clipboard, command target, composition record, navigator
+  geometry, bridge, renderer, diagnostics, performance samples and history; `open()` refuses reentrantly while
+  `sessionUpdating`; `setEditing(true)` re-projects so `contenteditable` is never an unexpected native change;
+  `suspendEditing()` is the safe non-editable state entered on projection failure; `initialize()` deliberately creates
+  no document.
+- **Alternatives.** (i) re-attach the session on Blazor circuit reconnection; (ii) treat a disconnected circuit as
+  terminal for that component instance, with `ReconnectModal.razor` remaining the existing circuit-loss surface.
+- **Recommendation.** (ii). States: `Created → Attached → Ready(document | empty) → Mode(editable | read-only) →
+  Detached / Disposed`. Rerender is a **no-op** against the browser surface — the projection is placed only through
+  `setProjectionPainter()`. Host document replacement is refused while `sessionUpdating` is true, and the session's own
+  `reentrant` refusal is surfaced rather than retried.
+- **Benefits.** No second session per page after a reconnect; no rerender can clobber active interaction state; disposal
+  races resolve in the session's own terms.
+- **Risks / trade-offs.** After a circuit loss the user loses the editing surface and must reload the page — acceptable
+  for WE-M1.6, and it must be *stated* in the UI rather than silently swallowed.
+- **Affected contracts.** the component API, ADR-013 disposal terminality, WE-M1.6-B.
+- **Required verification.** Rerender during active selection preserves selection; dispose during an in-flight update
+  resolves without leaking; a disconnected circuit does not re-attach.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-08 — The production toolbar is component-owned and capability-exact
+
+- **Repository evidence.** `PlaygroundPanel.razor` lines 398–726 enumerate the development surface, including
+  "Toggle developer tools", "Enable editing", "Disable editing", "Inspect canonical JSON", "Probe a coordinate",
+  "Show interaction performance" and "Detach playground". The v1 toolbar in `WebEditor.razor` advertises M2-era
+  capability.
+- **Alternatives.** (i) reuse the v1 toolbar; (ii) reuse the Playground toolbar minus hidden controls; (iii) a new
+  component-owned toolbar driven by `toolbarState()`.
+- **Recommendation.** (iii), with the exact control set in §7.1 and the exclusions in §7.2.
+- **Benefits.** The UI cannot advertise capability the engine lacks; availability comes from the session, not from a
+  .NET guess.
+- **Risks / trade-offs.** A new toolbar to test; no shortcut to reuse.
+- **Affected contracts.** the component, WE-M1.6-C, the isolation gate's negative HTML assertions.
+- **Required verification.** Published production HTML contains none of the development control identities or labels.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-09 — Article integration is additive; v1 retirement is out of scope
+
+- **Repository evidence.** `WE-FUNCTIONAL-PARITY.md` §6: "The working v1 editor is not removed by any milestone in
+  this matrix. Parity is a precondition for retirement, not a licence to retire early." `/add-article` and
+  `WebEditor.razor` are the working v1 path.
+- **Alternatives.** (i) replace the v1 editor on `/add-article`; (ii) add a reference route hosting the production
+  component.
+- **Recommendation.** (ii), with v1 untouched and retirement deferred to a later milestone.
+- **Benefits.** The product owner can exercise the production component in a realistic context without a flag-day
+  risk; regression evidence for v1 is preserved.
+- **Risks / trade-offs.** Two editors coexist in the product for a period, which is a UX decision the Project Lead
+  must accept knowingly.
+- **Affected contracts.** `Components/Pages/`, ROADMAP, parity matrix.
+- **Required verification.** v1 `/add-article` behaviour is unchanged; the reference route initialises in a default
+  production publication.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-10 — Document ownership and the component-owned change token
+
+- **Repository evidence.** ADR-013: document **replacement retires the history and starts a new one**; export records
+  nothing; `snapshotId` is opaque and never derived from revision or content (`ENGINE_API.md` revision 1.21).
+- **Ownership split.** The **host** owns the bytes it loaded and the bytes it exported. The **session** owns the live
+  canonical state. The **component** owns an opaque **change token** that is never derived from content or from
+  `snapshotId`.
+- **Rules.** The host must call export before saving; a save is **never** acknowledged from a change notification;
+  stale asynchronous callbacks are rejected by instance token; unexported committed edits survive until export or
+  replacement.
+- **Alternatives.** (i) reuse the engine's `snapshotId` as the host's revision identity; (ii) a component-minted opaque
+  token.
+- **Recommendation.** (ii). (i) would leak an engine-internal identity into host persistence logic and invite
+  content-derived revision assumptions.
+- **Benefits.** Feedback loops are structurally impossible: notifications carry no document, and saves require an
+  explicit export.
+- **Risks / trade-offs.** Hosts must remember to export; the contract must make that impossible to miss, which is
+  why the export method is the only path to saved bytes.
+- **Affected contracts.** the component API, ADR-013, WE-M1.6-B.
+- **Required verification.** Committed edits made after a notification and before an export are present in the exported
+  document; a callback from a retired instance is rejected.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### 9.1 Proposed ADR amendments (not applied)
+
+| ADR | Amendment | Disposition |
+|---|---|---|
+| **ADR-005-BlazorInterop** | Add one reviewed production document-transport allowance with a typed refusal, per **AD-C16-06** | **Proposed amendment**, recorded here and in ADR-014; the ADR-005 file is **not edited** at CP0 |
+| **ADR-012-BrowserEditorSessionAndDOMProjection** | **Q-P09**'s "development-only … not a production-facing editor API" is superseded for the shared browser module's *availability*; **AD-P08** isolation is strengthened rather than relaxed | **Proposed amendment**, recorded here and in ADR-014; the ADR-012 file is **not edited** at CP0 |
+| **ADR-014-ProductionEditorComponentAndHostIntegration** | New ADR capturing the production component, host integration and asset boundary as one decision | **Delivered as a proposed ADR** at CP0, following the WE-M1.5-CP0 precedent of delivering ADR-013 as a proposed document |
+
+---
+
+## 10. What this plan does not do
+
+- It does not modify any C#, Razor, TypeScript, JavaScript, test, project, build, CI or generated artifact file.
+- It does not authorise WE-M1.6-A, -B, -C or -D, or any other implementation checkpoint.
+- It does not claim any proposed verification has executed.
+- It does not restart native IME investigation (TD-72), re-open WE-M1.5, or implement new formatting commands, rich-text
+  clipboard, paragraph alignment, image insertion, table editing, pagination, word-level undo or advanced history
+  architectures.
+- It does not weaken any accepted resource allowance, protection predicate or refusal behaviour, and it does not raise
+  a SignalR limit.
+- It does not remove the v1 editor or change `/add-article`.
+- It does not record architectural acceptance on the Project Lead's behalf.

@@ -7,7 +7,7 @@ removes that qualification. It accepts **WE-M1.5 as a milestone**: the **CP0** p
 **WE-M1.5-B**, **WE-M1.5-C** and **WE-M1.5-D** checkpoints together with their **R1** corrective deliveries, and it closes
 the three WE-M1.5-D findings **F-D01**, **F-D02** and **F-D03**.
 **Date:** 2026-12-31
-**Revision:** 1.0
+**Revision:** 1.1 (1.0 is the acceptance as reviewed and closed; **1.1 appends the TD-73 / TD-74 documentary erratum in §Erratum below and changes nothing in the body above, which stands as written**)
 **Authority:** the **WE-M1.5 closure directive**, *"Record final architectural acceptance and closure of WE-M1.5, including
 WE-M1.5-D and WE-M1.5-D-R1"*, **authorization: documentation-only milestone closure**, received against repository head
 `3733ee9638e06565f584684743811279240b93ca` — the **WE-M1.5-D-R1** CI-record head, whose Linux CI run **206**
@@ -319,3 +319,40 @@ unchanged at **424 678 bytes** with SHA-256 `fcf8b97ce9aa9e2cdb6dd65a81d8e613d17
 
 No further CI transcription cycle is initiated by this revision. **WE-M1.5** is **formally accepted and closed**; **WE-M1.6**
 is the next planned milestone and remains **unauthorized**.
+
+---
+
+## Erratum — TD-73 and TD-74 descriptions (appended at revision 1.1, 2026-12-31)
+
+**Scope.** Narrowly documentary. Identified during **WE-M1.6-CP0** planning. **WE-M1.5 is not reopened**, its acceptance
+is not amended, no gate is re-run, no artifact changes, and **the body of this record above stands exactly as written**
+— including the two sentences corrected below, which are left in place rather than rewritten so that the historical record
+of what the acceptance said remains inspectable.
+
+**What the record says.** §5 ("what this closure does not change") states:
+
+> | **Deferred items** | **TD-72** (IME correction), **TD-73** (long-paragraph navigation) and **TD-74**
+> (long-paragraph coordinate-index availability) remain **open deferred items** … |
+
+and §6 ("Deferred items and preserved limitations") lists:
+
+> | **TD-73** — long-paragraph navigation | **open deferred item.** |
+> | **TD-74** — long-paragraph coordinate-index availability | **open deferred item.** … |
+
+**Correction.** Both parenthetical labels are wrong. Per `WE-TECHNICAL-DEBT.md`, which is the authoritative register:
+
+| Item | Correct description |
+|---|---|
+| **TD-72** | Native IME reliability, deferred with unresolved native functional acceptance. **Described correctly in the record.** |
+| **TD-73** | **Whole-document interaction cost** — an interaction costs time proportional to the document rather than to the keystroke, with the engine transaction (P-3) and the projection rebuild, observer reattachment and host paint (P-5) dominating. **Not** "long-paragraph navigation". |
+| **TD-74** | **Long-paragraph vertical navigation** — vertical navigation inside a single paragraph spanning more than the viewport moves neither the layer's retained logical selection nor Chromium's own caret, verified at 20 006 and 100 002 characters at offsets 0 and 1 000, working at 5 000 characters and on every multi-block shape. **This is the long-paragraph navigation item.** |
+| Extreme coordinate-index availability | A separate accepted limitation, recorded as such; it is **not** TD-74. The §6 row's substance about the ~6 003-node stress shape and its `coordinate-index-unavailable:aggregateIndexBudgetExceeded` refusal is correct as evidence — only the **TD-74 label** attached to it is wrong. |
+
+**Why it matters.** The register states in TD-74's own wording that the item "is a navigation behaviour question, not a
+performance question, and it is not a TD-73 symptom". Carrying the labels forward in their transposed form would merge a
+performance-cost item and a navigation-behaviour item into one, and would point a future reader at the wrong subsystem when
+they went looking for either.
+
+**Disposition.** **TD-72, TD-73 and TD-74 all remain open deferred items**, unchanged in substance, severity and status.
+**WE-M1.6 inherits all three and resolves none of them.** The register records the corresponding note at
+`WE-TECHNICAL-DEBT.md` revision 1.73. No CI transcription cycle is initiated by this erratum.

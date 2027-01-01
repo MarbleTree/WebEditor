@@ -1,0 +1,183 @@
+# WE-M1.6-CP0 — Completion Record
+
+```
+Document:     WE-M1.6-CP0-Completion
+Checkpoint:   WE-M1.6-CP0
+Milestone:    WE-M1.6 — Production Editor and Blazor Integration
+Directive:    WE-M1.6-CP0-Directive, revision 1.0
+Revision:     1.0
+Date:         2026-12-31
+Status:       Delivered — awaiting Project Lead architectural review
+```
+
+---
+
+## 1. Disposition
+
+WE-M1.6-CP0 is **delivered**. It is a documentation-only architectural planning checkpoint. The
+architecture is specified to the point where it can be reviewed.
+
+**This record does not claim architectural acceptance.** The Project Lead has not yet reviewed the
+proposed decisions. No ADR has been accepted. No implementation checkpoint is authorised. WE-M1.6-A
+remains **not authorised**.
+
+---
+
+## 2. What CP0 establishes
+
+| Deliverable | Path | Owns |
+|---|---|---|
+| Directive | `Docs/v2/milestones/WE-M1.6-CP0-Directive.md` | The authorisation as received, and the verified entry baseline |
+| Architecture plan | `Docs/v2/milestones/WE-M1.6-ArchitecturePlan.md` | WP1 inventory, WP2 boundaries and packaging, WP5 assets and isolation, WP6 UI, article-page integration, the decision register AD-C16-01…AD-C16-10, proposed ADR amendments |
+| Host integration contract | `Docs/v2/milestones/WE-M1.6-HostIntegrationContract.md` | WP3 typed host API, document ownership, notification semantics, bounded transport, WP4 lifecycle state machine, interop surface, open questions |
+| Implementation plan | `Docs/v2/milestones/WE-M1.6-ImplementationPlan.md` | WP7 capability-boundary reconciliation, checkpoints A–D with scope, dependencies, exit criteria and identified boundary adjustments |
+| Verification plan | `Docs/v2/milestones/WE-M1.6-VerificationPlan.md` | The verification matrix, automated requirements, manual acceptance scenarios, regression gates, production isolation requirements I-1…I-8, deferred limitations |
+| Completion record | this document | Delivery summary, evidence, unresolved questions |
+| Proposed ADR | `Docs/v2/adr/ADR-014-ProductionEditorComponentAndHostIntegration.md` | Decisions AD-E01…AD-E10, **status: proposed** |
+
+Each contract has exactly one authoritative home; the other documents reference it rather than
+restating it.
+
+---
+
+## 3. Changed files
+
+**New (7):**
+
+```
+Docs/v2/milestones/WE-M1.6-CP0-Directive.md
+Docs/v2/milestones/WE-M1.6-ArchitecturePlan.md
+Docs/v2/milestones/WE-M1.6-HostIntegrationContract.md
+Docs/v2/milestones/WE-M1.6-ImplementationPlan.md
+Docs/v2/milestones/WE-M1.6-VerificationPlan.md
+Docs/v2/milestones/WE-M1.6-CP0-Completion.md
+Docs/v2/adr/ADR-014-ProductionEditorComponentAndHostIntegration.md
+```
+
+**Modified (5), all governance documents:**
+
+| File | Revision | Change |
+|---|---|---|
+| `Docs/v2/ROADMAP.md` | 1.77 → 1.78 | WE-M1.6 entry corrected from "not authorised" to "authorised at CP0 planning scope only", with A–D listed as not authorised and the proposed-decision record added; the status line at the head is extended accordingly |
+| `Docs/v2/WE-FUNCTIONAL-PARITY.md` | 1.11 → 1.12 | The Undo/redo row is reconciled: engine, browser and Playground UI are delivered and accepted under ADR-013; the remaining target is the production UI at WE-M1.6-C |
+| `Docs/v2/WE-TECHNICAL-DEBT.md` | 1.72 → 1.73 | A revision note recording the TD-73 / TD-74 erratum; no item opened, closed, reopened or re-scoped |
+| `Docs/v2/migration-log-v2.md` | 1.91 → 1.92 | A CP0 entry appended |
+| `Docs/v2/milestones/WE-M1.5-Acceptance.md` | 1.0 → 1.1 | An erratum section appended; the body is left exactly as written |
+
+**No other file of any kind was touched.** `git status --porcelain` at delivery shows exactly the
+twelve paths above and nothing else. No C#, TypeScript, Razor, JavaScript, test, project, build,
+CI, specification or generated asset file was modified.
+
+---
+
+## 4. Entry baseline re-verification
+
+| Item | Expected | Observed |
+|---|---|---|
+| Repository HEAD | `8353044338343894b96da670485291078444d636` | matches |
+| Working tree | clean | clean before delivery |
+| Accepted WE-M1.5 implementation revision | `4d82f4718b8cec078c6d3b6d64de838c277b9cde` | present in history |
+| Engine artifact | 424 678 bytes | matches |
+| Engine SHA-256 | `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` | matches |
+| Browser artifact | 260 723 bytes, `3b32993357a309f8e441d34f8d2465e50f5dc230ab0a3b0c8c90a29a9e780ce1` | matches |
+| Playground artifact | 58 921 bytes, `1b85c096d860bfd97a55e4a6e48b47d4758cbb42bdd7cffa819c276320cbac60` | matches |
+| Verification-harness artifact | 14 568 bytes, `d96ca5ed3b1f3d4f97fa26f5f2096cac396586041e2a7edcf9ab843024a4d153` | matches |
+
+No unexpected baseline change was found.
+
+---
+
+## 5. Proposed architectural decisions
+
+All are **Proposed — awaiting Project Lead approval**. None is asserted as accepted.
+
+| ID | Decision | Where |
+|---|---|---|
+| AD-C16-01 | One component, one browser session, one history owner; the component is a host-facing adapter over the accepted `EditorSession`, not a second editor | ArchitecturePlan §9 |
+| AD-C16-02 | Component packaging: the component lives in the existing `WebEditor` project and is published through the existing Razor build; no separate Razor Class Library is created at this stage | ArchitecturePlan §2.3, §9 |
+| AD-C16-03 | The shared browser module becomes production-available as its own published asset; the Playground bundle and the verification harness remain excluded | ArchitecturePlan §6 |
+| AD-C16-04 | The production isolation gate is **revised**, not weakened: explicit inclusion of the browser asset with pinned identity, explicit exclusion of the three development assets and their routes | ArchitecturePlan §6.3, VerificationPlan §7 |
+| AD-C16-05 | Document ownership: the host owns the document; the browser session owns the live model; the host obtains the committed document only by explicit export | HostIntegrationContract §4 |
+| AD-C16-06 | Bounded transport: the whole-document transport stays bounded by the accepted limits; the ADR-005 / SEC-08 limit discrepancy is resolved by documentation and a bounded strategy, not by raising limits | HostIntegrationContract §6 |
+| AD-C16-07 | Lifecycle: an explicit state machine with instance-scoped interaction state; Blazor rerendering never overwrites the browser-owned surface | HostIntegrationContract §7 |
+| AD-C16-08 | Production UI exposes only supported capabilities; opening, saving and document choice are host responsibilities | ArchitecturePlan §7 |
+| AD-C16-09 | The existing v1 editor is not removed and the existing article page is not unconditionally replaced; WE-M1.6-C adds a reference integration behind parity gates | ArchitecturePlan §8 |
+| AD-C16-10 | Checkpoint boundaries A–D are retained with the adjustments recorded in ImplementationPlan §7 | ImplementationPlan §7 |
+
+**Proposed ADR amendments** (ArchitecturePlan §9.1): ADR-005 (transport-limit disposition),
+ADR-012 (production availability of the shared browser module). Both are recorded as pending
+approval. **No accepted ADR file was edited.** ADR-014 is added as a new proposed record.
+
+---
+
+## 6. Verification evidence actually obtained
+
+Executed on this machine:
+
+| Gate | Result |
+|---|---|
+| `git status --porcelain` | exactly the twelve documentation paths; no implementation file changed |
+| Artifact identity re-hash | engine 424 678 B `fcf8b97c…`, browser 260 723 B `3b329933…`, Playground 58 921 B `1b85c096…`, verification harness 14 568 B `d96ca5ed…` — all match the pinned values in `tools/verify-production-isolation.mjs` |
+| `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **Passed 130, Failed 0, Skipped 0** |
+| `dotnet build WebEditor/WebEditor.csproj` at default `WebEditorDevTooling=false` | Build succeeded, 0 warnings, 0 errors — the default-production application build is intact |
+| Documentation encoding integrity | every new file is UTF-8 without BOM, all line endings CRLF, zero bare LF, non-ASCII characters preserved |
+
+Not executed on this machine — **verification limitation**:
+
+| Gate | Why |
+|---|---|
+| `npm run typecheck` | Node.js and npm are not installed on this machine |
+| `npm run test:unit` (3 207 tests) | same |
+| `npm run test:playground` (254 Chromium tests) | same |
+| `npm run test:blazor` (Playwright interop harness) | same |
+| `npm run test:production-isolation` | same |
+
+These gates are unchanged by CP0 — no source, test or configuration file was modified — and they
+are expected to be confirmed by Linux CI at the delivered HEAD. **No result is claimed for any gate
+that did not run here.** The counts quoted above for the TypeScript and Playground suites are the
+baseline figures recorded in the directive, not measurements taken during CP0.
+
+The `NU1903` warning about `Microsoft.Extensions.Validation 10.0.13` during the .NET restore is
+pre-existing and unrelated to CP0.
+
+---
+
+## 7. Unresolved questions
+
+Recorded in HostIntegrationContract §10. They require Project Lead input before WE-M1.6-B:
+
+1. **Q1 — Transport ceiling.** The accepted ADR-005 / SEC-08 discrepancy leaves the effective
+   whole-document transport ceiling ambiguous. CP0 proposes a bounded strategy and refuses to raise
+   limits, but the final ceiling and its enforcement point need approval.
+2. **Q2 — Change-notification granularity.** Whether the host receives one notification per committed
+   transaction or a coalesced notification per user action affects RiverAtrium's save batching.
+3. **Q3 — Revision identity ownership.** `snapshot.getRevision()` is session-local and the engine
+   states that identity is not revision. CP0 proposes a component-minted opaque change token; the
+   Project Lead must confirm the host's persistence identity.
+4. **Q4 — Read-only versus disabled.** Whether these are one state or two, and what each forbids.
+5. **Q5 — Circuit reconnection.** Whether a Blazor circuit loss may re-attach to a surviving browser
+   session or must always rebuild it.
+6. **Q6 — Reference integration presentation.** Whether the article-page reference integration is a
+   route, a query-parameter variant of the existing page, or a separate page.
+7. **Q7 — Packaging review.** Whether the Project Lead accepts keeping the component in the existing
+   project (AD-C16-02) or prefers a separate Razor Class Library now.
+
+---
+
+## 8. Governance boundary
+
+- WE-M1.5 remains closed and accepted. It was not reopened. The WE-M1.5 acceptance record was
+  amended only by the appended TD-73 / TD-74 erratum at revision 1.1.
+- TD-72, TD-73, TD-74, the extreme coordinate-index availability limitation and the formatting-heavy
+  history retention limitation are preserved unchanged.
+- No benchmarking, native IME investigation, or implementation work was initiated.
+- WE-M1.6-A, -B, -C and -D remain **not authorised**. They are planning boundaries only.
+- Architectural acceptance is the Project Lead's to record, not this checkpoint's.
+
+---
+
+## 9. Next action
+
+The Project Lead reviews this delivery and either accepts, amends or rejects AD-C16-01…AD-C16-10,
+AD-E01…AD-E10 and the proposed ADR-005 / ADR-012 amendments. Only after that review, and a
+separate authorisation, may WE-M1.6-A begin.
