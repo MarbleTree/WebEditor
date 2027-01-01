@@ -15,16 +15,20 @@ third time and closes three residual F04 items inside R1's; §15 records the del
 recovery lifecycle's final point inside this delivery; §16 records the WE-M1.5-C-R1 targeted architectural consistency
 correction, which adds no checkpoint a fifth time and closes two findings inside C's review cycle; **§17 records the
 delivered WE-M1.5-D final performance, history retention and verification checkpoint, which adds no checkpoint a sixth time
-and closes the milestone's measurement and retention obligations inside D itself.** **§18 records the WE-M1.5-D-R1 targeted measurement and diagnostics correction, which adds no checkpoint a seventh time and closes three findings about the trustworthiness of D's evidence and the consistency of one diagnostic.**
+and closes the milestone's measurement and retention obligations inside D itself.** **§18 records the WE-M1.5-D-R1 targeted measurement and diagnostics correction, which adds no checkpoint a seventh time and closes three findings about the trustworthiness of D's evidence and the consistency of one diagnostic.** **§19 records the
+formal architectural acceptance and milestone closure of WE-M1.5, which adds no checkpoint an eighth time, accepts every
+checkpoint above, and closes the milestone.**
 **Date:** 2026-12-31
-**Revision:** 1.10 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
+**Revision:** 1.11 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §9, the WE-M1.5-A amendment, and marks the amended
 sequence at §1; 1.2 appends §10, the WE-M1.5-A-R1 reconciliation, and renumbers B/C/D to the approved sequence; 1.3 appends
 §11, the WE-M1.5-A-R1 final targeted closure, and adds AC-R1-6…AC-R1-9; 1.4 appends §12, the WE-M1.5-B browser session
 integration, and adds AC-B-I1…AC-B-I7; 1.5 appends §13, the WE-M1.5-B-R1 integration closure, and adds AC-B-R1-1…AC-B-R1-6;
 1.6 appends §14, the WE-M1.5-B-R1 final consistency closure, and adds AC-B-R1-C01…AC-B-R1-C03; 1.7 appends §15, the WE-M1.5-C keyboard and
 toolbar integration, and adds AC-C-01…AC-C-06; 1.8 appends §16, the WE-M1.5-C-R1 targeted architectural consistency correction,
 and adds AC-CR1-01 and AC-CR1-02; 1.9 appends §17, the delivered WE-M1.5-D final performance, history retention and
-verification checkpoint, reconciles D-1…D-5 against the delivered implementation, and adds AC-D-01…AC-D-05 as delivered; 1.10 appends §18, the WE-M1.5-D-R1 targeted measurement and diagnostics correction, and adds AC-DR1-01…AC-DR1-03)
+verification checkpoint, reconciles D-1…D-5 against the delivered implementation, and adds AC-D-01…AC-D-05 as delivered; 1.10 appends §18, the WE-M1.5-D-R1 targeted measurement and diagnostics correction, and adds AC-DR1-01…AC-DR1-03;
+1.11 appends §19, the formal architectural acceptance and milestone closure of WE-M1.5, and marks this plan **complete and
+accepted**)
 **Authority:** the accepted WE-M1.4 foundation at head `d6778386ab5956fbfd9c1fea35b344be9984fa4c`, and the accepted
 Playground foundation through **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1**, which WE-M1.5-CP0 formally accepts
 (`milestones/WE-M1.4-P.4.3-Acceptance.md`).
@@ -759,4 +763,32 @@ was added to CI.**
 **WE-M1.5-D-R1 is implemented and submitted for architectural review.** This section does not accept R1, does not accept **WE-M1.5**
 as a milestone, and does not authorize **WE-M1.6**. The history architecture, the retention allowances, the lifecycle behaviour
 and the product owner's eight manual acceptance tests remain as accepted; what changed is the **trustworthiness of the evidence**
-D published and the **consistency of one diagnostic**.
+D published and the **consistency of one diagnostic**. *(§19 supersedes this paragraph.)*
+
+---
+
+## 19. Formal architectural acceptance and milestone closure (2026-12-31)
+
+**This plan is complete and accepted.** Every checkpoint it sequences — **WE-M1.5-A**, **A-R1** and its final targeted closure,
+**WE-M1.5-B**, **B-R1** and its final consistency closure, **WE-M1.5-C**, **C-R1**, **WE-M1.5-D** and **WE-M1.5-D-R1** — is
+formally accepted, and **WE-M1.5 is closed** by `milestones/WE-M1.5-Acceptance.md` (revision 1.0) at closure head
+`3733ee9638e06565f584684743811279240b93ca`, whose Linux CI run **206** (`53038313026`) is green on the first attempt. The
+accepted implementation revision of the milestone is **`4d82f4718b8cec078c6d3b6d64de838c277b9cde`**, the **WE-M1.5-D-R1**
+implementation commit.
+
+**What the accepted plan is.** The sequence as executed — snapshot history in the engine, history in the browser session,
+keyboard and toolbar restoration, then final verification and measurement, with each **R1** round closing its own findings
+inside its own review cycle and **no checkpoint added by any of them**. The **CP0** hybrid path in §§0–8 is retained as the
+historical proposal and is **superseded**, not executed: inverse transactions, certification, replay chains and checkpoint
+escalation remain deferred, and no open item depends on them.
+
+**What acceptance does not change.** The retention allowances stay at **50 / 32 768 / 8 MiB** with ceilings **200 / 131 072 /
+32 MiB**; the amended architecture, contract, lifecycle behaviour and the product owner's eight manual acceptance tests of
+2026-12-30 stand as previously accepted, with **no further manual cycle required**; **TD-72**, **TD-73** and **TD-74** remain
+**open and unchanged**; and no implementation work of any kind is opened by this closure — **no WE-M1.5-E, no WE-M1.5-D-R2,
+no further corrective or measurement cycle**.
+
+**Governance.** **WE-M1.5 is closed. WE-M1.6 is the next planned milestone and is not authorized for implementation by this
+closure**; it requires its own authorization directive. The canonical engine bundle is byte-for-byte unchanged at **424 678
+bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`, and this closure changes no source file, test,
+fixture or artifact.

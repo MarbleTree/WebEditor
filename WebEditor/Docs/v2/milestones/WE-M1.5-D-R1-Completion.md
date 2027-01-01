@@ -354,3 +354,36 @@ and **WE-M1.6** is not authorized.
 * It does **not** resolve **TD-72**, **TD-73** or **TD-74**, and it does not edit the technical-debt register.
 * It does **not** revive hybrid history, inverse transactions, certification, replay chains or checkpoint escalation, and
   it does not advance to **WE-M1.6**.
+
+---
+
+## 10. Formal architectural acceptance (2026-12-31)
+
+**This section supersedes the header's reservation sentence and §9's first bullet.** Both record the disposition *at the
+delivered head* — correction submitted for architectural review — and are retained as written because completion records are
+historical. As of 2026-12-31 the reservation no longer stands.
+
+**WE-M1.5-D-R1 is formally accepted and closed**, and with it **WE-M1.5-D** and **WE-M1.5** as a milestone, by
+`milestones/WE-M1.5-Acceptance.md` (revision 1.0) at closure head `3733ee9638e06565f584684743811279240b93ca`, whose Linux
+CI run **206** (`53038313026`) is green on the first attempt. **`4d82f4718b8cec078c6d3b6d64de838c277b9cde` is the accepted
+implementation revision of the milestone** — the tree the closure directive names, and the tree whose published evidence
+(§5) is accepted as it stands, having been re-hashed rather than regenerated.
+
+**What acceptance adopts as the accepted shape:** the outcome-separated measurement contract — every published distribution
+built only from confirmed operations, with attempted, confirmed, other-outcome and guard-expiry counts beside it, and with
+unavailable measurements reported as unavailable rather than as zero; the fresh-baseline retention walk that runs to the
+first allowance that actually binds and **20 groups past it**, re-checking all three allowances after every group, and that
+separates *allowance reached* from *history record declined* from *forward transaction refused*; and the current-document
+truncation reading `documentTruncated` beside the lifetime `truncated`, with the post-replacement browser reading
+`truncated: true` and `documentTruncated: false` as its visible proof.
+
+**What acceptance does not change here:** the allowances remain **50 / 32 768 / 8 MiB** with ceilings **200 / 131 072 / 32
+MiB**; the history architecture, lifecycle behaviour and the product-owner's eight manual acceptance tests of 2026-12-30
+stand as previously accepted, with **no further manual cycle required**; **TD-72**, **TD-73** and **TD-74** remain **open
+and unchanged**; and **no further WE-M1.5 corrective, measurement or benchmark cycle is authorized or initiated**. The
+corrected figures are accepted as **measurement evidence**, not as a production performance certification.
+
+**Governance.** **WE-M1.5 is closed** and **WE-M1.6 is not authorized for implementation by that closure.** The canonical
+engine bundle is byte-for-byte unchanged at **424 678 bytes** `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`,
+the shared browser and Playground layers carry the F-D03 change recorded in §5, and the acceptance itself changes no source,
+test, fixture or artifact.

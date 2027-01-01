@@ -407,3 +407,37 @@ No further CI transcription cycle is initiated by this revision. **WE-M1.5-D** r
   which remain deferred.
 * It does **not** re-run, re-interpret or restate any accepted WE-M1.4, WE-M1.4-P or WE-M1.5-A/B/C case; inherited coverage is
   cited and re-executed, never duplicated.
+
+---
+
+## 15. Formal architectural acceptance (2026-12-31)
+
+**This section supersedes the header's reservation sentence.** The header above and §14 record the disposition *at the
+delivered head* — implemented, CI verified and submitted for architectural review — and are retained as written because
+completion records are historical. As of 2026-12-31 the reservation no longer stands.
+
+**WE-M1.5-D is formally accepted and closed**, together with **WE-M1.5-D-R1** and with **WE-M1.5** as a milestone, by
+`milestones/WE-M1.5-Acceptance.md` (revision 1.0) at closure head `3733ee9638e06565f584684743811279240b93ca`, whose Linux
+CI run **206** (`53038313026`) is green on the first attempt. The three findings this checkpoint surfaced — **F-D01**
+measurement outcome integrity, **F-D02** browser retention boundary evidence and **F-D03** current-document truncation
+diagnostics — were resolved by the **R1** corrective at implementation revision `4d82f4718b8cec078c6d3b6d64de838c277b9cde`,
+and it is that corrected tree, not this document's original figures, that is accepted.
+
+**What acceptance adopts as the accepted shape:** the amended snapshot-based history contract's retention verification across
+all three allowances with deterministic invariants asserted after each relevant operation; the bounded published diagnostics
+envelope and the accepted outcome vocabulary, with no revived CP0 refusal code; the five-workload measurement matrix recorded
+by actual character, node, paragraph and formatting counts rather than page counts; the outcome-separated distributions and
+the fresh-baseline retention walk of the **R1** evidence; and the disclosure of the CI sequence and of the local-machine
+Playground timeouts rather than their smoothing over.
+
+**What acceptance does not change here:** the retention allowances stay at **50 / 32 768 / 8 MiB** by default with ceilings
+**200 / 131 072 / 32 MiB**; **TD-72**, **TD-73** and **TD-74** remain **open and unchanged**; hybrid history, inverse
+transactions, certification, replay chains, checkpoint escalation, persistent history, collaborative history and word-level
+undo remain **deferred**; and **no further WE-M1.5 corrective or benchmark cycle is authorized or initiated**. The corrected
+evidence is accepted as **measurement evidence**, not as a production performance certification, and no machine-dependent
+timing threshold enters CI (**PF-4**, **F08**).
+
+**Governance.** **WE-M1.5 is closed**; **WE-M1.6 is the next planned milestone and is not authorized for implementation by
+that closure.** The canonical engine bundle is byte-for-byte unchanged at **424 678 bytes**
+`fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`; the acceptance changes no source, test, fixture or
+artifact.

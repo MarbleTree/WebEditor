@@ -20,8 +20,9 @@ call, and the first that puts two editing hosts in one document to test which on
 evidence the delivered WE-M1.5-D final performance, history retention and verification checkpoint adds — the first evidence
 in this milestone that measures the history layer under load rather than only asserting its structure, and the first that
 publishes committed machine-readable measurement evidence.** **§20 records the evidence the WE-M1.5-D-R1 correction adds and the
-figures in §19 it replaces.**
-**Revision:** 1.10 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
+figures in §19 it replaces.** **§21 records the formal architectural acceptance and milestone closure of WE-M1.5, which adds
+no evidence of its own and closes the verification obligation of every checkpoint above.**
+**Revision:** 1.11 (1.0 was the WE-M1.5-CP0 proposal; 1.1 appends §11, the WE-M1.5-A reconciliation, and marks the
 disposition at §4 and §5; 1.2 appends §12, the WE-M1.5-A-R1 reconciliation, and closes §11's published-artifact follow-up;
 1.3 appends §13, the WE-M1.5-A-R1 final targeted closure, and re-records the committed measurement at the closure bundle;
 1.4 appends §14, the WE-M1.5-B browser session integration, and records the two inherited prohibitions it had to honour;
@@ -33,7 +34,8 @@ and records the ten regression cases behind the two findings it closes; 1.9 appe
 performance, history retention and verification checkpoint, and records the retention and lifecycle items V-D-R-01…V-D-R-12,
 the five real-Chromium diagnostics cases, the two committed measurement tools and the evidence they publish; 1.10 appends §20, the WE-M1.5-D-R1 targeted measurement and
 diagnostics correction, and records the outcome-separated distributions, the past-the-binding retention walk and the
-current-document truncation vocabulary)
+current-document truncation vocabulary; 1.11 appends §21, the formal architectural acceptance and milestone closure of
+WE-M1.5, and marks this plan **complete and accepted**)
 **Authority:** the accepted WE-M1.4 verification baseline and the accepted WE-M1.4-P verification record through
 **WE-M1.4-P.4.3** and **WE-M1.4-P.4.3-R1** (`milestones/WE-M1.4-P-VerificationPlan.md` revision 1.43, §25, §26, §27 and
 §28).
@@ -841,4 +843,39 @@ This section records evidence; it does **not** accept **WE-M1.5-D-R1**, does **n
 **not** authorize **WE-M1.6**. Nothing in the accepted history architecture, the retention allowances, the lifecycle behaviour or
 the product owner's eight manual acceptance tests is changed by R1: what changed is the **integrity of the evidence** §19 pointed
 at and the **consistency of one diagnostic**. **TD-72, TD-73 and TD-74 remain open and unchanged**, and the corrected stress-shape
-evidence is a reason to keep **TD-74** open with a precise symptom rather than a reason to resolve it here.
+evidence is a reason to keep **TD-74** open with a precise symptom rather than a reason to resolve it here. *(§21 supersedes
+this section's reservation.)*
+
+---
+
+## 21. Formal architectural acceptance and milestone closure (2026-12-31)
+
+**This plan is complete and accepted.** Every verification obligation it defines — the CP0 plan §§1–10 and the evidence
+§§11–20 record against it — is satisfied, and **WE-M1.5 is closed** by `milestones/WE-M1.5-Acceptance.md` (revision 1.0) at
+closure head `3733ee9638e06565f584684743811279240b93ca`, whose Linux CI run **206** (`53038313026`) is green on the first
+attempt. The accepted baseline is **3 207 TypeScript cases across 131 files**, the **254**-case Chromium Playground suite,
+**130** .NET host cases, Playwright smoke and live Blazor interop at exit **0**, default-production isolation at exit **0** with
+`/playground` not served, and the canonical engine bundle **byte-for-byte unchanged** at **424 678 bytes**
+`fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`.
+
+**What the accepted verification record is.** Structure asserted at unit and engine level; behaviour driven through real
+Chromium native events, keyboard and toolbar gestures; retention verified **at** and **past** the first binding allowance with
+deterministic invariants re-checked after every relevant operation; committed machine-readable and human-readable measurement
+evidence outside `WebEditor/`, with reproduction commands, environment, fixture identities, served-asset digests, effective
+allowances, sample counts, distributions, retention accounting, heap corroboration labelled as corroboration, and limitations
+named rather than omitted.
+
+**Standing rules this closure leaves in force, unchanged.** **PF-4**: no machine-dependent timing threshold enters CI, and no
+case asserts a duration. **F08**: a passing suite establishes correctness, never performance acceptability, which remains a
+separate architectural and product-owner judgement. **PF-1**: figures are re-read from the repository, not copied. An
+unmeasurable retained snapshot is never counted as zero, and an unavailable measurement is reported as **not measured** rather
+than as a zero or a success.
+
+**What acceptance does not change.** The retention allowances stay at **50 / 32 768 / 8 MiB** with ceilings **200 / 131 072 /
+32 MiB**; **TD-72**, **TD-73** and **TD-74** remain **open and unchanged**; the corrected evidence is accepted as **measurement
+evidence**, not as a production performance certification; and **no further verification, measurement or benchmark cycle is
+authorized or initiated** — no `WE-M1.5-E`, no `WE-M1.5-D-R2`, and no re-run of any accepted case.
+
+**Governance.** **WE-M1.5 is closed. WE-M1.6 is the next planned milestone and is not authorized for implementation by this
+closure.** This section adds no test, no tool and no artifact; it records the disposition of the evidence §§11–20 already
+published.
