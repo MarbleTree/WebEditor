@@ -5,7 +5,7 @@ Document:     WE-M1.6-CP0-R1-Completion
 Checkpoint:   WE-M1.6-CP0-R1
 Milestone:    WE-M1.6 — Production Editor and Blazor Integration
 Directive:    WE-M1.6-CP0-R1, revision 1.0
-Revision:     1.1
+Revision:     1.2
 Date:         2026-12-31
 Status:       Delivered — targeted closure delivered; awaiting final Project Lead architectural review
 ```
@@ -242,3 +242,17 @@ at the delivered HEAD. No proposed WE-M1.6 verification was executed, and none i
   **conditionally accepted**, not finally accepted.
 - No implementation, test-source, project, build, CI or generated artifact change was made, and no streaming, chunked-transfer,
   notification, lifecycle or production component was implemented.
+
+### 10.5 Delivered head and CI record
+
+| Identity | Value |
+|---|---|
+| Closure commit | `5d178d985b3e07e0f5bbade5698e38fc126e92f9` |
+| Linux CI run | **214** (`53210874473`) — **success**, first attempt, `ubuntu-24.04` |
+| `engine` job | `164779177162` — strict typecheck, the engine build publishing the Blazor asset, fixture provenance, the Vitest unit suite, the Playwright smoke tests and the live Blazor host interop test |
+| `host` job | `164779681432` — the .NET build and publish, the .NET tests, the Playground browser integration tests and Default-production isolation |
+
+Run 214 is the authoritative execution of the TypeScript, Chromium Playground, Blazor-interop and production-isolation
+suites, which did not run on the delivering machine, having no Node.js toolchain. The canonical engine artifact was
+re-verified byte-identical at that head. This identity is recorded by a following documentation-only commit, which is
+itself covered by the run it triggers.
