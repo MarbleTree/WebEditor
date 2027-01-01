@@ -1,9 +1,11 @@
-# WE-M1.6-CP0 — Architecture Plan
+# WE-M1.6 — Architecture Plan
 
-**Status:** **proposed.** Every decision in §9 carries **Status: Proposed — awaiting Project Lead approval.** Nothing
-in this document is accepted, and nothing in it authorizes an implementation checkpoint.
+**Status:** **proposed, revision 1.1.** Every decision in §9 carries **Status: Proposed — awaiting Project Lead approval.**
+Nothing in this document is accepted, and nothing in it authorizes an implementation checkpoint. Revised at
+**WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**; the superseded CP0 positions are preserved
+in **§9.2** so the correction is traceable rather than silent.
 **Date:** 2026-12-31
-**Revision:** 1.0
+**Revision:** 1.1
 **Owns (authoritative location):** the WE-M1.6 system architecture, the repository inventory and classification
 (**WP1**), the production component architecture and packaging comparison (**WP2**), the production asset and
 isolation architecture (**WP5**), the production UI and article-page integration architecture (**WP6**), and the
@@ -240,20 +242,25 @@ through development-only surfaces. WE-M1.6 must change exactly that one fact.
 
 1. **The canonical engine artifact is untouched.** Same build, same bytes, same digest, same `REQUIRED_URLS` pin. Any
    change to `424_678` / `fcf8b97c…` at WE-M1.6 is a regression signal, not a packaging detail.
-2. **The accepted shared browser artifact is published to production unchanged** — the same module the Playground
-   consumes, digest-pinned at `260_723` bytes / `3b329933…`. One browser module, one identity, consumed by both the
-   development driver and the production adapter. This is what keeps WE-M1.6 from becoming a second editor.
+2. **The shared browser module becomes production-available.** It is one module, consumed by both the development driver and
+   the production adapter, and it is digest-pinned as **present** — but at its **acquired** identity, not at the CP0 baseline
+   digest (**F-C16-01**, see **AD-C16-02**). Three identities are distinguished: the **CP0 baseline artifact** (260 723 bytes
+   `3b329933…`, a historical record of what CP0 verified), the **canonical engine artifact** (byte-identical, pinned), and the
+   **future authorized shared browser artifact**, whose identity is measured and recorded at **WE-M1.6-A** and then re-verified
+   at B, C and D.
 3. **A production browser adapter is added inside the browser layer**, not as a new bundle family: it is an entry point
-   of the shared browser module (see **AD-C16-03**). Its output is the same `wwwroot/js/browser/index.mjs`.
+   of the shared browser module (see **AD-C16-03**). Its output is the same `wwwroot/js/browser/index.mjs`, and adding it —
+   together with the relocated response-budget machinery — is what changes that file's digest.
 4. **The Playground bundle, the verification harness asset and the four development `.razor` files stay excluded**, and
    `WebEditorDevTooling` must not be required for ordinary editor operation.
 5. **Deterministic generation and identity verification are preserved**: every published production asset is digest-pinned
    in the gate, so "production contains the browser layer" cannot quietly mean "production contains *some* browser layer".
+   The pin is established by **measurement at the checkpoint that changes the artifact**, not by carrying a stale digest forward.
 
 **Deferred refinement (do not do it at WE-M1.6-A):** a variant that strips development-only exports from the browser
 bundle to produce a smaller production artifact. It is rejected for this milestone because it creates a **second
-artifact identity** for the same module and risks the accepted shared-module rule (D-P01-02 / Q-P05): host, adapter and
-Playground must resolve one engine module object. Size is not a WE-M1.6 objective.
+artifact identity** for the same module at one point in time and risks the accepted shared-module rule (D-P01-02 / Q-P05):
+host, adapter and Playground must resolve one engine module object. Size is not a WE-M1.6 objective.
 
 ### 6.3 Proposed revised production isolation gate
 
@@ -262,14 +269,16 @@ two rows change polarity and new rows are added.
 
 | Row | Today | Proposed |
 |---|---|---|
-| `wwwroot/js/browser/index.mjs` | asserted **absent** (`EXCLUDED_ASSETS`) | asserted **present and digest-pinned** at `260_723` bytes / `3b329933…` |
+| `wwwroot/js/browser/index.mjs` | asserted **absent** (`EXCLUDED_ASSETS`) | asserted **present and digest-pinned at the identity acquired at A** — the byte length and SHA-256 measured from the generated file in the same change, **not** the CP0 baseline digest |
 | `/js/browser/index.mjs` | asserted **not served** (`EXCLUDED_URLS`) | asserted **served, HTTP 200** (`REQUIRED_URLS`) |
 | `wwwroot/js/playground/index.mjs`, `wwwroot/js/engine-interop/verification.mjs` | asserted absent | **unchanged** |
 | `/playground`, `/engine-interop`, `/js/playground/index.mjs`, `/js/engine-interop/verification.mjs` | asserted not served | **unchanged** |
-| `/js/engine/index.mjs` 200 and the engine byte pin | asserted | **unchanged** |
+| `/js/engine/index.mjs` 200 and the engine byte pin at `424_678` / `fcf8b97c…` | asserted | **unchanged, and re-asserted unchanged** — this is the gate's proof that WE-M1.6 did not fork the engine |
 | **new** | — | the production component's route and its own assets are **served**, and the component **initialises** with `WebEditorDevTooling` at its default |
 | **new** | — | the published production HTML contains **none** of the development control identities: `we-playground-toolbar`, `we-playground-history`, `we-playground-color`, `we-playground-highlight`, `we-playground-link`, `we-playground-probe`, `we-playground-selection`, `we-playground-open-file`, `we-playground-sample-select`, `we-playground-stage`, and none of the development control labels — "Toggle developer tools", "Enable editing", "Disable editing", "Inspect canonical JSON", "Probe a coordinate", "Inspect the selection", "Show diagnostics", "Show interaction performance", "Clear interaction performance samples", "Show toolbar state", "Show editing state", "Show history state", "Show clipboard state", "Re-project", "Detach playground", "Open pasted DJSON" |
-| **new** | — | a browser-console assertion that a default-publication page loads the browser module and reaches the Ready state without any development-only symbol being reachable from the published page |
+| **new** | — | a browser-console assertion that a default-publication page loads the browser module and reaches a document state without any development-only symbol being reachable from the published page |
+| **new (F-C16-06)** | — | the same assertions run against an **independent consumer** that references only the component library: both artifacts served at the acquired digests, no development asset present, no development control identity present, and the component initialising — so the library cannot become an alternative route for leaking development assets |
+| **new (F-C16-06)** | — | the component library contributes **exactly one** copy of each artifact to the consumer's static web asset set, and no publish output is nested inside the consuming application (the `BLAZOR106` condition) |
 
 The gate's success message must be revised in the same change, because the current wording would otherwise assert
 something the publication no longer does.
@@ -371,28 +380,46 @@ Every decision below is **Proposed — awaiting Project Lead approval**. Nothing
   publishes once, and the gate's asset assertions still hold.
 - **Status.** Proposed — awaiting Project Lead approval. If the Project Lead prefers (a), no other decision changes.
 
-### AD-C16-02 — The accepted shared browser artifact becomes production-available
+### AD-C16-02 — The shared browser module becomes production-available at an acquired identity
+
+*(revised at CP0-R1 for **F-C16-01**; the superseded wording is preserved in **§9.2**)*
 
 - **Repository evidence.** `WebEditor.csproj` excludes `wwwroot\js\browser\**`; `verify-production-isolation.mjs`
   lines 44 and 53 assert `wwwroot/js/browser/index.mjs` absent and `/js/browser/index.mjs` not served; the engine is
   nevertheless published to production by `publish-to-blazor.mjs`. `browser/src/index.ts` records the Q-P09 position
   that the browser layer is development-only and not a production-facing editor API.
-- **Alternatives.** (i) publish the accepted browser artifact unchanged; (ii) build a stripped production variant;
-  (iii) inline the browser layer into the Playground bundle and promote that bundle.
-- **Recommendation.** (i). Same module, same digest (`260_723` bytes / `3b329933…`), now digest-pinned as **present**.
-  (ii) is deferred; (iii) is rejected — promoting the Playground bundle would put diagnostics into production.
-- **Benefits.** One browser module identity for development and production; the production component cannot drift from
-  the behaviour the accepted suites exercise.
-- **Risks / trade-offs.** Production gains ~254 KiB of module it did not have; the isolation gate must be revised in
-  the same change or it will be asserting a falsehood. Development isolation is **strengthened** by the new negative
-  HTML assertions, not relaxed.
+- **The correction.** The CP0 wording "published to production unchanged" at `260_723` bytes / `3b329933…` was
+  **self-contradictory**: AD-C16-03 adds an entry point to the same module and moves the response-budget machinery into
+  it, which necessarily changes its bytes. A module cannot gain an adapter and keep the digest of the module without one.
+- **Three identities, now distinguished.** (1) the **CP0 baseline browser artifact** — 260 723 bytes / `3b329933…` —
+  a historical record of what CP0 verified, which no later checkpoint is required to reproduce; (2) the **canonical
+  engine artifact** — 424 678 bytes / `fcf8b97c…` — which must remain **byte-identical** and is re-pinned unchanged;
+  (3) the **future authorized shared browser artifact**, whose identity is **acquired** at **WE-M1.6-A** by measurement
+  in the same change that adds the adapter, and is then re-verified unchanged at B, C and D.
+- **Alternatives.** (i) publish the module at its acquired identity, pinned as present; (ii) build a stripped production
+  variant so the published bytes stay close to today's; (iii) inline the browser layer into the Playground bundle and
+  promote that bundle.
+- **Recommendation.** (i). The identity is **measured, recorded and pinned at A**, never carried forward as a stale
+  expectation. (ii) is rejected — it creates a second artifact identity for one module at one time and risks the accepted
+  shared-module rule (D-P01-02 / Q-P05). (iii) is rejected — promoting the Playground bundle would put diagnostics into
+  production.
+- **Benefits.** One browser module identity for development and production at every point in time; the production
+  component cannot drift from the behaviour the accepted suites exercise; the engine pin proves the engine was not forked.
+- **Risks / trade-offs.** Production gains roughly a quarter of a megabyte of module it did not have. The isolation gate
+  must be revised **in the same change** that changes the artifact, or it asserts a falsehood; and an acquired digest must
+  be recorded honestly as measured rather than presented as a pre-existing accepted constant. Development isolation is
+  **strengthened** by the new negative HTML assertions, not relaxed.
 - **Affected contracts.** ADR-012 **Q-P09** (proposed supersession for *availability* only), `verify-production-isolation.mjs`,
   `publish-playground-to-blazor.mjs` or a new production publish step, WE-M1.6-A exit criteria.
-- **Required verification.** Digest-pinned presence in the published output; the component initialises with
-  `WebEditorDevTooling` at its default; Playground and harness assets and routes remain absent.
+- **Required verification.** Digest-pinned presence at the acquired identity in the published output; the component
+  initialises with `WebEditorDevTooling` at its default; the engine digest is unchanged; Playground and harness assets and
+  routes remain absent.
 - **Status.** Proposed — awaiting Project Lead approval.
 
 ### AD-C16-03 — One production browser adapter inside the browser layer
+
+*(revised at CP0-R1 for **F-C16-01**: the consequence for artifact identity is now stated here rather than hidden in
+AD-C16-02)*
 
 - **Repository evidence.** The only existing driver is `playground/src/index.ts`. The engine-injection refusal
   (`missingEngineCapability`) and the response-budget fitting helpers (`wrapperBytes`, `fitTextResponse`,
@@ -402,14 +429,17 @@ Every decision below is **Proposed — awaiting Project Lead approval**. Nothing
 - **Recommendation.** (i). (ii) is rejected: it would duplicate the engine-injection and budget-fitting logic and put
   interaction policy in .NET, against AD-P03 and principle 8. (iii) is rejected: it drags the Playground surface into
   production.
+- **Stated consequence.** Adding this entry point, and relocating the response-budget machinery out of the development
+  driver and into the browser layer, is precisely **what changes the shared browser artifact's digest**. AD-C16-02 and
+  AD-C16-03 are therefore one coupled change: the adapter lands, the module is rebuilt, the new digest is measured, and
+  the gate is updated in the same step. Neither decision can be made while claiming the other's artifact is unchanged.
 - **Benefits.** Engine wiring and response bounding exist once, in the layer that owns them; the Playground and the
   production component share them without sharing UI.
 - **Risks / trade-offs.** The browser module gains a second entry point; the isolation gate must prove the *development*
   entry point is still absent, which AD-C16-02's new rows do.
 - **Affected contracts.** `browser/src/index.ts` export surface, ADR-012 Q-P09, WE-M1.6-A.
-- **Required verification.** The production page reaches Ready without importing anything under `playground/`; the
-  accepted browser suites still pass unchanged.
-- **Status.** Proposed — awaiting Project Lead approval.
+- **Required verification.** The production page reaches a document state without importing anything under `playground/`;
+  the accepted browser suites still pass unchanged; the acquired digest is the one the gate pins.
 
 ### AD-C16-04 — Per-instance engine root claim
 
@@ -449,51 +479,89 @@ Every decision below is **Proposed — awaiting Project Lead approval**. Nothing
   a document crosses only on Load/Export.
 - **Status.** Proposed — awaiting Project Lead approval.
 
-### AD-C16-06 — One bounded production document-transport allowance
+### AD-C16-06 — Bounded chunked document transfer, reconciled with the accepted import allowance
+
+*(revised at CP0-R1 for **F-C16-02**; the superseded raw-size ceiling is preserved in **§9.2**)*
 
 - **Repository evidence.** ADR-005 records the **256 KiB `DotNetSyncMaxBytes` vs 512 KiB SignalR frame** mismatch as
   deliberately unreconciled at WE-M1.0; `WE-SECURITY-REGISTER.md` line 42 carries **SEC-08** as 🔴 HIGH, Open,
   resolution milestone **WE-M5.3**, "no document-size limit enforced end-to-end". The v1 interop already has the
   pattern: `dotnet-sync.js` `getDotNetSyncMaxBytes`, `reportDotNetSyncLimitExceeded`, `handleDotNetSyncError` (silent
-  when `this.disposed`). `browser/src/limits.ts` sets `maxImportBytes` at 2 MiB with an 8 MiB ceiling.
-- **Alternatives.** (i) raise the SignalR limit; (ii) widen `maxImportBytes`; (iii) stream export through
-  `IJSStreamReference`; (iv) enforce one reviewed allowance in **both** directions before any interop call, with a typed
-  refusal.
-- **Recommendation.** (iv). Proposed `maxDocumentTransportBytes`: default **256 KiB**, ceiling **512 KiB**, strictly
-  below the SignalR frame, enforced before the call in both directions, refusing with `documentTransportLimitExceeded`
-  and **never** acknowledging a save. `maxImportBytes` stays the inner gate and is not widened. (i) is explicitly
-  rejected. (iii) is deferred beyond WE-M1.6.
-- **Benefits.** The failure becomes a named, host-visible refusal instead of a transport-level truncation that could look
-  like a successful save.
-- **Risks / trade-offs.** A formatted document above the allowance cannot round-trip at WE-M1.6. The practical 10–20
-  page target sits well inside 256 KiB, but this is a real boundary and must be reported as one. SEC-08 is **narrowed,
-  not closed** — its resolution milestone stays WE-M5.3.
-- **Affected contracts.** ADR-005 (proposed amendment), SEC-08 row wording, the component export/load API, WE-M1.6-B.
-- **Required verification.** An over-limit export refuses without acknowledging; an over-limit load refuses before
-  decode; the accepted `oversizeImport` behaviour is unchanged.
+  when `this.disposed`). `browser/src/limits.ts` sets `maxImportBytes` at 2 MiB with an 8 MiB ceiling and
+  `maxInteropResponseBytes` at 64 KiB with a 128 KiB ceiling and a 32 KiB floor.
+- **The correction.** A raw-document ceiling is **not** a message ceiling. A 512 KiB document cannot fit inside a 512 KiB
+  message once the protocol envelope, JSON encoding and escaping are counted, and the serialized size is larger than the
+  document's UTF-8 bytes. Any ceiling expressed only in raw document bytes is therefore unsound.
+- **Alternatives.** (i) raise the SignalR limit; (ii) widen `maxImportBytes`; (iii) one whole-document message under a
+  raw-size ceiling; (iv) **bounded chunked transfer** of one immutable document with an aggregate allowance equal to the
+  accepted import allowance.
+- **Recommendation.** (iv). `maxDocumentTransferBytes` default **2 MiB**, ceiling **8 MiB** — deliberately **equal to**
+  `maxImportBytes`, so the transport boundary is **reconciled with** the accepted import boundary rather than bypassing
+  or widening it; `maxTransferChunkBytes` default **48 KiB** of encoded payload per chunk. Chunk sizes are chosen so the
+  **measured** worst-case encoded message stays inside the effective limit of the supported transport. (i) is explicitly
+  rejected. (ii) is rejected. (iii) is rejected as unsound.
+- **Growth is handled, not deferred.** Because the message limit is no longer the document limit, a document that grows
+  through valid editing past an ordinary message limit still exports. The accepted 30 000-character sparse and 60 000-character
+  formatted workloads must load, edit and export successfully. A successful edit must never strand the user with an
+  unsavable document; if a document ever exceeded the aggregate allowance, the component reports a named
+  `documentTransferLimitExceeded` refusal, the document stays dirty in the browser, and the save is **not** acknowledged.
+- **Integrity and atomicity.** Each transfer carries an identity, a sequence and an aggregate byte count; the whole payload
+  digest is verified before publication; publication goes through the accepted prepare-then-commit path so a partial
+  transfer can never become the active document; an interrupted transfer is cancelled and cleaned up; at most one transfer
+  is in flight per instance.
+- **No per-keystroke serialization check.** Transport bounding is enforced at the explicit transfer boundary. Adding a
+  whole-document serialization check to every keystroke to police message size would reintroduce the cost principle 6
+  forbids.
+- **Benefits.** Documents of realistic size round-trip regardless of message size; failure is a named refusal; the
+  accepted import allowance is the single document-size authority.
+- **Risks / trade-offs.** A chunked transfer mechanism is new machinery, and its effective message ceiling is a
+  **measured** property of the supported transports rather than a constant I can assert from documentation. SEC-08 stays
+  **Open** at WE-M5.3; this decision narrows the component's exposure and must not be reported as closing it.
+- **Affected contracts.** ADR-005 (proposed amendment), SEC-08 row wording, `browser/src/limits.ts`, the component
+  load/export API, WE-M1.6-A (mechanism) and WE-M1.6-B (component use).
+- **Required verification.** Load and export of the 30 000 and 60 000-character workloads; a document grown past an
+  ordinary message limit still exports; a truncated or digest-mismatched transfer refuses without publishing or
+  acknowledging; the accepted `oversizeImport` behaviour is unchanged.
 - **Status.** Proposed — awaiting Project Lead approval.
 
-### AD-C16-07 — Lifecycle: rerender is inert, circuit loss is terminal for the instance
+### AD-C16-07 — Lifecycle: rerender is inert; disconnection is browser-detected and instance-preserving
+
+*(revised at CP0-R1 for **F-C16-05**; the superseded wording is preserved in **§9.2**)*
 
 - **Repository evidence.** `session.ts` `dispose()` **declines** (returns `false`) while an update is in flight and
   otherwise releases selection, editing host, formatting, clipboard, command target, composition record, navigator
   geometry, bridge, renderer, diagnostics, performance samples and history; `open()` refuses reentrantly while
   `sessionUpdating`; `setEditing(true)` re-projects so `contenteditable` is never an unexpected native change;
   `suspendEditing()` is the safe non-editable state entered on projection failure; `initialize()` deliberately creates
-  no document.
-- **Alternatives.** (i) re-attach the session on Blazor circuit reconnection; (ii) treat a disconnected circuit as
-  terminal for that component instance, with `ReconnectModal.razor` remaining the existing circuit-loss surface.
-- **Recommendation.** (ii). States: `Created → Attached → Ready(document | empty) → Mode(editable | read-only) →
-  Detached / Disposed`. Rerender is a **no-op** against the browser surface — the projection is placed only through
+  no document. `Components/Layout/ReconnectModal.razor.js` detects state browser-side through
+  `components-reconnect-state-changed` (`show` / `hide` / `failed` / `rejected`), calls `Blazor.reconnect()` which
+  returns a boolean and can throw, can call `Blazor.resumeCircuit()`, and can `location.reload()`; its retry path
+  `retryWhenDocumentBecomesVisible()` is **unbounded**. `Components/WebEditor.razor` `DisposeAsync` swallows
+  `JSDisconnectedException` and proceeds to release the root claim anyway.
+- **The correction.** A `JSDisconnectedException` is not a lifecycle notification: it arrives only when a call is already
+  being attempted, and **a successful `Blazor.reconnect()` keeps the same component instances running** — it only closes
+  the modal. CP0's assumption that a reconnected circuit is a new component instance is therefore wrong, and a disposal
+  that releases the engine root claim after swallowing a disconnect reports cleanup that did not happen.
+- **Alternatives.** (i) re-attach the session on circuit reconnection; (ii) treat a disconnected circuit as terminal for
+  that component instance, with `ReconnectModal.razor` remaining the existing circuit-loss surface; (iii) detect
+  disconnection **browser-side** through the reconnect-state events, keep the instance and its session intact, and
+  re-synchronise on reconnection.
+- **Recommendation.** (iii) for detection and instance preservation, with (i)'s full session re-attachment **deferred**.
+  States: `Attached` (no document) → `ReadyEmpty` / `ReadyLoaded` → `Disconnected` → `Detached` → `Disposing` →
+  `Disposed` / `DisposeFailed`. Rerender is a **no-op** against the browser surface — the projection is placed only through
   `setProjectionPainter()`. Host document replacement is refused while `sessionUpdating` is true, and the session's own
-  `reentrant` refusal is surfaced rather than retried.
+  `reentrant` refusal is surfaced rather than retried. Editing remains authorised while disconnected; committed edits are
+  retained and marked unsaved; retry is bounded and driven by the browser's update-completion event, never by a timer or
+  a document-visibility loop.
 - **Benefits.** No second session per page after a reconnect; no rerender can clobber active interaction state; disposal
-  races resolve in the session's own terms.
-- **Risks / trade-offs.** After a circuit loss the user loses the editing surface and must reload the page — acceptable
-  for WE-M1.6, and it must be *stated* in the UI rather than silently swallowed.
-- **Affected contracts.** the component API, ADR-013 disposal terminality, WE-M1.6-B.
-- **Required verification.** Rerender during active selection preserves selection; dispose during an in-flight update
-  resolves without leaking; a disconnected circuit does not re-attach.
+  races resolve in the session's own terms; a declined disposal is reported as declined rather than as completed cleanup.
+- **Risks / trade-offs.** Browser-side detection depends on Blazor's reconnect-state events, whose behaviour is
+  host-configuration dependent; the exact definitive-circuit-loss signal must be verified at WE-M1.6-B rather than assumed.
+- **Affected contracts.** `Components/Layout/ReconnectModal.razor.js` (read-only reference), the component lifecycle,
+  ADR-013 disposal terminality, WE-M1.6-B.
+- **Required verification.** A disconnected instance keeps its document, edits and history and refuses to lose them;
+  reconnection to the same circuit re-synchronises without a second attachment; a declined disposal reports
+  `DisposeFailed` and keeps ownership; the root claim is released exactly once.
 - **Status.** Proposed — awaiting Project Lead approval.
 
 ### AD-C16-08 — The production toolbar is component-owned and capability-exact
@@ -531,34 +599,190 @@ Every decision below is **Proposed — awaiting Project Lead approval**. Nothing
 
 ### AD-C16-10 — Document ownership and the component-owned change token
 
+*(revised at CP0-R1 for **F-C16-04**)*
+
 - **Repository evidence.** ADR-013: document **replacement retires the history and starts a new one**; export records
   nothing; `snapshotId` is opaque and never derived from revision or content (`ENGINE_API.md` revision 1.21).
-- **Ownership split.** The **host** owns the bytes it loaded and the bytes it exported. The **session** owns the live
-  canonical state. The **component** owns an opaque **change token** that is never derived from content or from
-  `snapshotId`.
-- **Rules.** The host must call export before saving; a save is **never** acknowledged from a change notification;
-  stale asynchronous callbacks are rejected by instance token; unexported committed edits survive until export or
-  replacement.
+- **Ownership split.** The **host** owns the bytes it loaded and the bytes it exported, and is authoritative for
+  persistence **success**. The **session** owns the live canonical state and the **dirty** fact. The **component** owns an
+  opaque **change token** that is never derived from content or from `snapshotId`.
+- **Rules.** The token is minted **synchronously at the commit point in the browser**, not by an asynchronous .NET
+  callback (see **AD-C16-12**). The host must call export before saving; a save is **never** acknowledged from a change
+  notification, and acknowledging a save requires the token that was exported — saving an older export cannot mark a newer
+  state clean. Stale asynchronous callbacks are rejected by instance token; unexported committed edits survive until
+  export or an explicitly authorised replacement.
 - **Alternatives.** (i) reuse the engine's `snapshotId` as the host's revision identity; (ii) a component-minted opaque
-  token.
-- **Recommendation.** (ii). (i) would leak an engine-internal identity into host persistence logic and invite
-  content-derived revision assumptions.
+  token minted in .NET; (iii) a component-minted opaque token minted in the browser at the commit point.
+- **Recommendation.** (iii). (i) would leak an engine-internal identity into host persistence logic and invite
+  content-derived revision assumptions. (ii) would make the browser depend on a round trip to learn its own current
+  state, against principle 6.
 - **Benefits.** Feedback loops are structurally impossible: notifications carry no document, and saves require an
-  explicit export.
+  explicit export qualified by the token that produced the exported bytes.
 - **Risks / trade-offs.** Hosts must remember to export; the contract must make that impossible to miss, which is
   why the export method is the only path to saved bytes.
 - **Affected contracts.** the component API, ADR-013, WE-M1.6-B.
 - **Required verification.** Committed edits made after a notification and before an export are present in the exported
-  document; a callback from a retired instance is rejected.
+  document; a callback from a retired instance is rejected; exporting an older state and confirming it does not clear
+  dirty for a newer state.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-11 — One totally ordered operation sequence per instance
+
+*(new at CP0-R1 for **F-C16-03**)*
+
+- **Repository evidence.** `session.ts` `open()` refuses reentrantly while `sessionUpdating` is true, and `transact()`
+  returns a `TransactionOutcome` with `status`, `canonicalAdvanced`, `snapshotGeneration` and `projectionGeneration` —
+  the session already distinguishes what happened from what was attempted.
+- **Policy.** Load, export, mode change and disposal form **one** sequence per instance, each operation with a named
+  **linearization point**. The result of an operation that reached its linearization point is **always delivered**, even
+  if a later operation was issued and refused. Three outcomes are distinguishable: **refused** (`Committed=false`,
+  `DocumentPreserved=true`), **committed and acknowledged**, and **committed with acknowledgement lost**
+  (`Committed=true`, `acknowledgementLost=true`).
+- **Replacement authorization.** A replacement must carry the `expectedChangeToken` it is replacing (mismatch →
+  `changeTokenMismatch`) and must explicitly declare `discardUnexportedEdits` (unset while edits are unexported →
+  `unexportedEditsExist`). A refused replacement leaves the prior document and its accepted session state untouched.
+- **Cancellation.** Cancellation **before** the linearization point cancels the operation; cancellation **after** it is
+  refused as a rollback rather than silently reversing a committed change. Recovery from an unknown outcome is an
+  idempotent re-export compared by token.
+- **Benefits.** The host can always answer "did my change take effect?" without a second document authority, and a
+  badly-timed call cannot destroy a committed result.
+- **Risks / trade-offs.** Requires a per-instance operation queue in the adapter, and the host must handle the
+  acknowledgement-lost case rather than assume failure meant refusal.
+- **Affected contracts.** the component API, ADR-014 **AD-E12**, WE-M1.6-A (browser side) and WE-M1.6-B (component side).
+- **Required verification.** A load issued during an in-flight export is ordered, not lost; a refused replacement preserves
+  document, selection and history; a committed operation whose acknowledgement is interrupted reports `Committed=true`.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-12 — A browser-local commit observer, distinct from history availability
+
+*(new at CP0-R1 for **F-C16-04**)*
+
+- **Repository evidence.** `session.ts` `setHistoryObserver` delivers only a `HistoryAvailability` value, and
+  `notifyHistory()` has eleven call sites including `transact()`, which fires on **every** outcome — including no-change
+  refusals. `TransactionOutcome` already carries `status` (`applied` / `no-change` / `refused` / `invalid` /
+  `snapshot-mismatch`), `canonicalAdvanced`, `snapshotGeneration` and `projectionGeneration`.
+- **The correction.** The accepted history availability observer is **not** a document-commit observer. Deriving "the
+  document changed" from it would fire on refusals and miss nothing about selection, projection or mode changes.
+- **Proposal.** A narrow additional browser-local observer with kinds `commit`, `restored`, `replaced`, `noChange`,
+  `refused`, `selection`, `projection`, `mode` and `historyAvailability`, **derived from the existing outcome fields**
+  rather than by inventing an engine-level identity. Notification delivery is **coalesced to the latest state** in one
+  pending slot per instance, driven by the observer and **not** by undo-group closure or history-recording success.
+- **Dirty and saved.** Dirty is owned by the browser (`dirty = currentToken != savedToken`); saved is owned by the host
+  through a token-qualified `ConfirmSavedAsync(token)` that refuses `staleSavedToken`. A host callback that throws is
+  reported once as `hostCallbackFailed` and does **not** roll back the committed document.
+- **Benefits.** The host learns what actually happened to the document; the browser never waits on .NET to describe its
+  own state; a slow host cannot build an unbounded queue of intermediate states.
+- **Risks / trade-offs.** A second observer is new surface in the browser layer, and the kind taxonomy must be tested
+  against every existing `notifyHistory()` call site so classification cannot drift.
+- **Affected contracts.** `browser/src/session.ts` observer surface, the component API, ADR-014 **AD-E13**, WE-M1.6-A.
+- **Required verification.** A no-change keystroke produces `noChange` and not `commit`; undo and redo produce
+  `restored`; a replacement produces `replaced`; a refused operation produces `refused` and preserves state; a slow host
+  receives one coalesced notification carrying the latest token.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-13 — Exactly-once resource release, with declined disposal reported honestly
+
+*(new at CP0-R1 for **F-C16-05**)*
+
+- **Repository evidence.** `session.ts` `dispose()` returns `false` while an update is in flight; `Components/WebEditor.razor`
+  `DisposeAsync` (lines 244–277) swallows `JSDisconnectedException` and releases the root claim regardless; the engine
+  root claim is a single fixed name today (**AD-C16-04**).
+- **Proposal.** A browser-layer **release latch** per instance: each resource — session, listeners, observers, retained
+  state, root claim — is released **exactly once**, and the root claim is released in the same commit as an **accepted**
+  `dispose()`. A declined disposal returns a typed result (`Disposing` → `DisposeFailed`) and keeps ownership explicit
+  rather than reporting completed cleanup. When .NET interop is unavailable, browser-side cleanup still runs, because it
+  cannot depend on a call that is the very thing that failed.
+- **Benefits.** No leaked root claim after a failed dispose; no double release; no false "cleaned up" report; the v1
+  anti-pattern is not repeated in the new component.
+- **Risks / trade-offs.** Retry policy must be bounded: a deterministic single retry driven by the browser's update-completion
+  event, then a named failure state. An unbounded retry loop is prohibited.
+- **Affected contracts.** the component API, ADR-013 disposal terminality, ADR-014 **AD-E11**, WE-M1.6-B.
+- **Required verification.** Dispose during an in-flight update reports declined and keeps ownership; a later accepted
+  dispose releases each resource once; a dispose with interop unavailable still releases browser-side resources; a
+  second dispose is a no-op.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-14 — The component library owns its static web assets
+
+*(new at CP0-R1 for **F-C16-06**)*
+
+- **Repository evidence.** `publish-to-blazor.mjs` writes the engine to `../../wwwroot/js/engine/index.mjs`, i.e. the
+  **application** currently owns asset placement; `WebEditor.csproj` gates development assets with a `Content Remove` list;
+  `WebEditor.slnx` contains only two projects; the isolation gate already guards against nested publish output
+  (`BLAZOR106`, lines 23–24).
+- **Proposal.** `WebEditor.Component` distributes the canonical engine artifact, the shared browser artifact, the
+  component interop adapter surface and component CSS as **its own static web assets**. An independent Blazor host
+  consumes the component by project reference alone — no reference to `WebEditor.csproj`, no manual JavaScript copying —
+  and resolves fingerprinted URLs from its own static web asset manifest. The one-engine-module identity rule is
+  preserved: exactly one copy of each artifact reaches the consumer's asset set.
+- **Hosting requirements.** The component requires an **interactive** render mode (SSR or static web assembly alone is
+  insufficient), because callbacks and component references need a live circuit; `@page` component references and
+  `@JS` module resolution must be stated in the contract.
+- **Benefits.** Reuse by RiverAtrium and other hosts becomes a project reference rather than a build-orchestration
+  arrangement; asset identity travels with the library that produced it.
+- **Risks / trade-offs.** The library must not become an alternative route for leaking development assets, so the
+  isolation assertions are re-run against an **independent consumer**, and the `BLAZOR106` nesting hazard is asserted
+  rather than assumed away.
+- **Affected contracts.** `WebEditor.Component` project file, `WebEditor.csproj` (reference only), the isolation gate,
+  ADR-014 **AD-E14**, WE-M1.6-B.
+- **Required verification.** An independent consumer project builds at default `WebEditorDevTooling`, serves both artifacts
+  at the acquired digests, contains no development asset or control identity, and initialises the component.
+- **Status.** Proposed — awaiting Project Lead approval.
+
+### AD-C16-15 — Four document states, acknowledged mode transitions, independent Undo and Redo
+
+*(new at CP0-R1 for **F-C16-07**)*
+
+- **Repository evidence.** `session.ts` `initialize()` deliberately creates **no** document while `newEmpty()` is
+  `open(EMPTY_DOCUMENT_TEXT)` — one section containing one empty paragraph — so the accepted session already provides
+  the distinction CP0 blurred. `historyAvailability()` returns **separate `undo` and `redo` booleans** alongside
+  `historyAvailable`, `authorized`, `undoGroups`, `redoGroups`, `disposed` and `reason`.
+- **States.** `Attached` (session live, no document) → `ReadyEmpty` (valid empty canonical document) → `ReadyLoaded`
+  (loaded canonical document) → and a **refused initial load** that stays `Attached` with the failure reported. A failed
+  initial load must **never** be silently substituted with an empty document.
+- **Host start path.** `NewDocumentAsync()` maps to the accepted `newEmpty()`; supplying no initial document leaves the
+  component `Attached` and visibly not-ready-to-edit rather than inventing a document.
+- **Mode precedence.** Initial parameter mode is a **request**; the browser acknowledges application. A later parameter
+  change and an explicit transition are ordered by **AD-C16-11**. No claim is made that a host parameter applied synchronously
+  before browser acknowledgement.
+- **Toolbar.** Razor may render the toolbar, but selection-dependent command handling stays browser-local, preserving the
+  accepted transient command-target capture, authorization, stale-target refusal and release behaviour. Undo and Redo
+  availability are derived **independently** from `historyAvailability().undo` and `.redo`; a single `HistoryAvailable`
+  boolean is **not** sufficient for both controls.
+- **Configuration removed.** `InitialDocumentName` is dropped from the component: the host owns document names and
+  metadata presentation outside the canonical document contract.
+- **Affected contracts.** the component API, ADR-014 **AD-E15**, WE-M1.6-B and -C.
+- **Required verification.** Each of the four states is reachable and distinguishable; focus transfer into the editor
+  works; keyboard-only toolbar use produces the accepted commands; two instances edit independently; formatting targets
+  belong to the focused instance.
 - **Status.** Proposed — awaiting Project Lead approval.
 
 ### 9.1 Proposed ADR amendments (not applied)
 
 | ADR | Amendment | Disposition |
 |---|---|---|
-| **ADR-005-BlazorInterop** | Add one reviewed production document-transport allowance with a typed refusal, per **AD-C16-06** | **Proposed amendment**, recorded here and in ADR-014; the ADR-005 file is **not edited** at CP0 |
-| **ADR-012-BrowserEditorSessionAndDOMProjection** | **Q-P09**'s "development-only … not a production-facing editor API" is superseded for the shared browser module's *availability*; **AD-P08** isolation is strengthened rather than relaxed | **Proposed amendment**, recorded here and in ADR-014; the ADR-012 file is **not edited** at CP0 |
-| **ADR-014-ProductionEditorComponentAndHostIntegration** | New ADR capturing the production component, host integration and asset boundary as one decision | **Delivered as a proposed ADR** at CP0, following the WE-M1.5-CP0 precedent of delivering ADR-013 as a proposed document |
+| **ADR-005-BlazorInterop** | Replace the CP0 raw-size transport ceiling with **bounded chunked document transfer** reconciled with `maxImportBytes`, per **AD-C16-06** | **Proposed amendment**, recorded here and in ADR-014; the ADR-005 file is **not edited** at CP0-R1 |
+| **ADR-012-BrowserEditorSessionAndDOMProjection** | **Q-P09**'s "development-only … not a production-facing editor API" is superseded for the shared browser module's *availability*; **AD-P08** isolation is strengthened rather than relaxed | **Proposed amendment**, recorded here and in ADR-014; the ADR-012 file is **not edited** at CP0-R1 |
+| **ADR-012** | The accepted history availability observer remains **unchanged**; a **narrow additional commit observer** is added alongside it, per **AD-C16-12** | **Proposed addition**, recorded here and in ADR-014; the accepted observer and the accepted history grouping architecture are **not** modified |
+| **ADR-013-EditorHistoryAndUndo** | Disposal terminality is expressed as **exactly-once release with a typed declined-disposal result**, per **AD-C16-13** | **Proposed clarification**, recorded here and in ADR-014; the ADR-013 file is **not edited** at CP0-R1 |
+| **ADR-014-ProductionEditorComponentAndHostIntegration** | New ADR capturing the production component, host integration and asset boundary as one decision, revised to **1.1** at CP0-R1 | **Delivered as a proposed ADR** at CP0, **revised** at CP0-R1, following the WE-M1.5-CP0 precedent of delivering ADR-013 as a proposed document |
+| **ADR-005 / SEC-08 milestone discrepancy** | ADR-005 line 29 states SEC-08's resolution milestone is **WE-M1.2**; `WE-SECURITY-REGISTER.md` line 42 states **WE-M5.3** | **Recorded, not resolved.** This plan follows the register (WE-M5.3) and submits the discrepancy for Project Lead reconciliation |
+
+### 9.2 Superseded CP0 positions
+
+CP0 was **conditionally accepted**: its architecture direction is approved, and seven findings required correction. The
+positions below were CP0's (revision 1.0) and are **superseded** by the decisions above. They are preserved here so the
+review trail remains readable; the corresponding CP0 text is not rewritten elsewhere in the historical record.
+
+| CP0 position | Superseded by | Finding |
+|---|---|---|
+| "The accepted shared browser artifact is published to production **unchanged**" at `260_723` bytes / `3b329933…` | **AD-C16-02** three-identity model with an identity **acquired** at WE-M1.6-A | **F-C16-01** |
+| A single `maxDocumentTransportBytes` raw-size ceiling of 256 KiB default / 512 KiB ceiling, strictly below the SignalR frame | **AD-C16-06** bounded chunked transfer, aggregate allowance equal to `maxImportBytes` | **F-C16-02** |
+| "Host document replacement is refused while `sessionUpdating` is true" as the whole ordering policy | **AD-C16-11** one totally ordered operation sequence with named linearization points and three distinguishable outcomes | **F-C16-03** |
+| A notification payload of `{changeToken, revision, dirty, mode, historyAvailability}` driven by the accepted history observer | **AD-C16-12** browser-local commit observer with kind taxonomy, latest-state coalescing and token-qualified saved-state acknowledgement | **F-C16-04** |
+| "Circuit loss is terminal for the instance"; states `Created → Attached → Ready(document \| empty) → Mode → Detached / Disposed` | **AD-C16-07** browser-detected disconnection that preserves the instance, plus **AD-C16-13** exactly-once release | **F-C16-05** |
+| Asset publication owned by the application project, with gate stages assuming a component exists at A | **AD-C16-14** library-owned static web assets and the corrected A/B/C/D staging | **F-C16-06** |
+| A single `Ready(document \| empty)` state, `InitialDocumentName` as component configuration, and one `HistoryAvailable` boolean for both Undo and Redo | **AD-C16-15** four document states, acknowledged mode transitions, independent Undo and Redo availability, name removed | **F-C16-07** |
 
 ---
 

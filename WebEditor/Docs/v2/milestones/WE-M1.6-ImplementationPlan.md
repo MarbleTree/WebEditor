@@ -1,10 +1,12 @@
 
-# WE-M1.6-CP0 — Implementation Plan
+# WE-M1.6 — Implementation Plan
 
-**Status:** **proposed.** The checkpoints below are **planning boundaries**. Completing CP0 does not authorise any of
-them, and nothing in this document has been implemented.
+**Status:** **proposed, revision 1.1.** The checkpoints below are **planning boundaries**. Completing CP0 does not authorise
+any of them, and nothing in this document has been implemented. Revised at **WE-M1.6-CP0-R1** under review findings
+**F-C16-01** (artifact identity is acquired, not inherited), **F-C16-02** (bounded chunked transfer replaces the raw-size
+ceiling) and **F-C16-06** (staged gates and library-owned assets).
 
-**Date:** 2026-12-31 · **Revision:** 1.0 · **Milestone:** WE-M1.6-CP0
+**Date:** 2026-12-31 · **Revision:** 1.1 · **Milestone:** WE-M1.6-CP0-R1
 
 **This document owns:** the WE-M1.6-A → D checkpoint breakdown, each checkpoint's scope, dependencies, exit criteria and
 sequencing risk, and the WP7 capability-boundary reconciliation. The architecture and decision register live in
@@ -74,7 +76,7 @@ advertise capability the accepted engine does not have.
 | **TD-73** | An interaction costs time proportional to the **document** rather than to the keystroke; the dominating stages are whole-document work (P-3 engine transaction execution and P-5 projection rebuild / observer reattachment / host paint); 🟠 MEDIUM | **Preserved.** Its recorded resolution deferral — until the WE-M1.5 history architecture is established — is satisfied by WE-M1.5's acceptance; **no resolution is allocated by this plan**, and WE-M1.6 introduces no incremental or partial projection and no document virtualization |
 | **TD-74** | Vertical navigation inside a single paragraph longer than the viewport moves neither the layer's retained logical selection nor Chromium's own caret; works at 5 000 characters and on every multi-block shape; 🟠 MEDIUM | **Preserved.** This is the **long-paragraph vertical navigation** item, and the register itself states it "is not a TD-73 symptom" |
 | Extreme coordinate-index availability limitations | Accepted availability limitation | **Preserved unchanged** |
-| Formatting-heavy history retention limitations | Accepted under ADR-013 allowances `maxHistoryUndoGroups` 50 / 200, `maxHistoryRetainedNodes` 32 768 / 131 072, `maxHistoryRetainedPayloadBytes` 8 MiB / 32 MiB, hosts may tighten, never loosen | **Preserved unchanged.** The production component exposes `HistoryAvailable` only |
+| Formatting-heavy history retention limitations | Accepted under ADR-013 allowances `maxHistoryUndoGroups` 50 / 200, `maxHistoryRetainedNodes` 32 768 / 131 072, `maxHistoryRetainedPayloadBytes` 8 MiB / 32 MiB, hosts may tighten, never loosen | **Preserved unchanged.** The production component exposes **`CanUndo` and `CanRedo` separately**, derived from `historyAvailability().undo` and `.redo` (**F-C16-07**); a single `HistoryAvailable` boolean is not sufficient to drive both controls |
 
 ### 2.4 The TD-73 / TD-74 documentary erratum
 
@@ -90,8 +92,12 @@ points to the register rather than restating it.
 The practical document target remains **10–20 pages**. The accepted **30 000**- and **60 000**-character workloads are
 useful engineering evidence; they are **not** page-count equivalents and are **not** hard document limits. No previous
 measurement establishes unrestricted production readiness, and this plan does not claim it: TD-73's whole-document
-cost per interaction and TD-74's viewport-crossing single-paragraph behaviour remain open, and §6 of
-`WE-M1.6-HostIntegrationContract.md` treats an over-allowance document as an expected named refusal.
+cost per interaction and TD-74's viewport-crossing single-paragraph behaviour remain open. Under **F-C16-02** the
+transport boundary is no longer a raw document-size ceiling: documents are transferred in bounded chunks under an
+aggregate allowance equal to the accepted `maxImportBytes`, and the accepted 30 000- and 60 000-character workloads are
+**required to load, edit and export successfully** rather than treated as expected refusals. A document that exceeded the
+aggregate allowance would be reported as a named `documentTransferLimitExceeded` refusal with the save unacknowledged —
+see `WE-M1.6-HostIntegrationContract.md` §6.
 
 ---
 
@@ -104,34 +110,44 @@ cost per interaction and TD-74's viewport-crossing single-paragraph behaviour re
    the supported control surface. No .NET component in this checkpoint.
 2. Move the response-budget fitting helpers out of `playground/src/host.ts` into the shared browser layer so the
    Playground and the production adapter share one implementation.
-3. A **production publication path** for the accepted browser artifact, leaving the Playground bundle and the
+3. The **bounded chunked document-transfer mechanism** itself — transfer identity, sequence, aggregate byte count, whole
+   payload digest, atomic publication through the accepted prepare-then-commit path, cancellation and cleanup — per
+   **AD-C16-06**. The mechanism is browser-layer code and belongs to A; only its *component-facing use* waits for B.
+4. A **production publication path** for the shared browser module's output, leaving the Playground bundle and the
    verification-harness asset on their existing development-only paths.
-4. The **revised production isolation gate** exactly as specified in ArchitecturePlan §6.3, including the revised
+5. **Artifact identity acquisition.** Because items 1–3 change the shared browser module's bytes, A is the checkpoint at
+   which the module's new identity is **measured and recorded**: build, measure byte length and SHA-256, and pin them in
+   the revised gate **in the same change**. The CP0 baseline digest `3b329933…` / 260 723 B is retained only as a historical
+   record of what CP0 verified; it is **not** carried forward as an expectation (see ArchitecturePlan **AD-C16-02**).
+6. The **revised production isolation gate** exactly as specified in ArchitecturePlan §6.3, including the revised
    success message.
 
 ### Explicitly not in scope
 
 Any Razor component, any host API, any toolbar, any article page, any change to the engine artifact, any change to
-`maxImportBytes` or any other accepted allowance.
+`maxImportBytes` or any other accepted allowance, and any widening of a SignalR limit.
 
 ### Exit criteria
 
 | # | Criterion | Evidence |
 |---|---|---|
-| A-1 | A default-`WebEditorDevTooling` publication contains `wwwroot/js/browser/index.mjs` at the accepted digest `3b329933…` / 260 723 B | gate asset assertion |
+| A-1 | A default-`WebEditorDevTooling` publication contains `wwwroot/js/browser/index.mjs` at the **identity acquired in this checkpoint** — the byte length and SHA-256 measured from the generated file and pinned in the same change | gate asset assertion |
 | A-2 | `/js/browser/index.mjs` is served HTTP 200 in that publication | gate URL assertion |
 | A-3 | `/playground`, `/engine-interop`, `wwwroot/js/playground/index.mjs` and `wwwroot/js/engine-interop/verification.mjs` remain absent | unchanged gate rows |
-| A-4 | The engine artifact is byte-identical at 424 678 B / `fcf8b97c…` | unchanged gate pin |
+| A-4 | The engine artifact is byte-identical at 424 678 B / `fcf8b97c…` | unchanged gate pin — the proof that the engine was not forked |
 | A-5 | The published production HTML contains none of the development control identities or labels listed in ArchitecturePlan §6.3 | new gate negative assertions |
-| A-6 | The accepted browser and Playground suites pass with the browser module unchanged in behaviour | existing suites |
-| A-7 | A headless check drives the production adapter to `Ready` without importing anything under `playground/` | new automated case |
+| A-6 | The accepted browser and Playground suites pass with the browser module unchanged in **behaviour** (its bytes necessarily change) | existing suites |
+| A-7 | A headless check drives the production adapter to a document state without importing anything under `playground/` | new automated case |
+| A-8 | The chunked transfer mechanism loads, edits and exports the accepted 30 000-character sparse and 60 000-character formatted workloads, and the **measured** worst-case encoded chunk message stays inside the effective transport limit of the supported host configurations | new automated boundary cases |
+| A-9 | A truncated, out-of-order or digest-mismatched transfer never becomes the active document and is never acknowledged | new automated cases |
 
 ### Sequencing risk
 
 The isolation gate is the thing most likely to be left half-updated. If the gate still asserts the browser artifact
 absent while the publication contains it, the gate **fails** — which is the safe direction — but if someone flips the
-assertion without adding the digest pin, the gate passes while proving nothing. A-1 and A-5 are the two rows that must
-not be dropped.
+assertion without pinning the acquired digest, the gate passes while proving nothing. A-1 and A-5 are the two rows that must
+not be dropped. The second hazard specific to **F-C16-01** is recording an acquired digest as though it were a pre-existing
+accepted constant; the gate entry and the checkpoint record must state that it was **measured at A**.
 
 ---
 
@@ -140,35 +156,46 @@ not be dropped.
 ### Scope
 
 1. The component project and markup per ArchitecturePlan **AD-C16-01** and §4, implementing the full contract in
-   `WE-M1.6-HostIntegrationContract.md` §§1–9.
-2. Lifecycle state machine, instance token, operation sequence numbers, notification coalescing and bounded queue.
-3. Document loading, replacement and export with the bounded transport allowance per **AD-C16-06**.
+   `WE-M1.6-HostIntegrationContract.md` §§1–9, with the library owning its static web assets per **AD-C16-14**.
+2. Lifecycle state machine, instance token, operation sequence numbers, notification coalescing to one pending slot per
+   instance, and the browser-layer release latch per **AD-C16-13**.
+3. Document loading, replacement and export over the **bounded chunked transfer** mechanism per **AD-C16-06**, with the
+   operation-ordering policy per **AD-C16-11**.
 4. Read-only enforcement at the session layer, not by hiding controls.
 5. Multiple-instance isolation and disposal safety.
-6. `IAsyncDisposable` implementation and the per-instance engine root release.
+6. `IAsyncDisposable` implementation and the per-instance engine root release, with a **typed declined-disposal result**
+   rather than a swallowed disconnect.
+7. An **independent consumer** project that references only the component library, used as the verification vehicle for
+   **F-C16-06** — it must not reference `WebEditor.csproj` or copy JavaScript by hand.
 
 ### Exit criteria
 
 | # | Criterion | Contract reference |
 |---|---|---|
 | B-1 | A host with no editor-specific knowledge can drive the component from the published API alone | HostIntegrationContract §2–3 |
-| B-2 | A keystroke burst produces no .NET round trip and at most one notification | §5, principle 6 |
-| B-3 | A document over `maxDocumentTransportBytes` refuses in both directions with no bytes crossed and no save acknowledged | §6, §4.8 |
-| B-4 | A refused load leaves snapshot, projection, generations and selection untouched | accepted `open()` semantics, §4.2 |
-| B-5 | Replacement retires history when the snapshot identity differs, and reports it | §4.4, ADR-013 |
-| B-6 | A callback from a retired or disposed instance is dropped by token | §4.3, §7.9 |
-| B-7 | Two instances edit and dispose independently | §7.7, AD-C16-04 |
-| B-8 | `DisposeAsync()` is idempotent, handles a declined session dispose within a bounded retry, and releases the root claim exactly once | §7.8 |
-| B-9 | A Blazor rerender during active selection changes nothing about interaction state | §7.9 |
-| B-10 | `JSDisconnectedException` is terminal for the instance and does not re-attach | §7.6 |
-| B-11 | Export emits pinned DJSON v2 (`schema: "djson"`, `version: 2`) and never the `we-content` envelope | §4.5 |
+| B-2 | A keystroke burst produces no .NET round trip and at most one coalesced notification carrying the latest token | §5, principle 6 |
+| B-3 | The 30 000- and 60 000-character workloads load, edit and **export successfully** through chunked transfer | §6, F-C16-02 |
+| B-4 | A document grown past an ordinary message limit still exports; a document past the aggregate allowance refuses with `documentTransferLimitExceeded`, stays dirty, and no save is acknowledged | §6.2 |
+| B-5 | A refused load or replacement leaves snapshot, projection, generations, selection and history untouched | accepted `open()` semantics, §4.2 |
+| B-6 | A committed operation whose acknowledgement was interrupted reports `Committed=true` with `acknowledgementLost`, distinguishable from a refusal | §4.3, F-C16-03 |
+| B-7 | Replacement requires a matching `expectedChangeToken` and explicit `discardUnexportedEdits`; unexported committed edits are protected | §4.4, §4.6 |
+| B-8 | A callback from a retired or disposed instance is dropped by instance token | §4.7, §7.4 |
+| B-9 | Two instances edit and dispose independently | §7.7, AD-C16-04 |
+| B-10 | `DisposeAsync()` is idempotent; a declined session dispose reports `DisposeFailed` and keeps ownership; each resource is released exactly once and the root claim is released only with an accepted dispose | §7.8, AD-C16-13 |
+| B-11 | A Blazor rerender during active selection changes nothing about interaction state | §7.9 |
+| B-12 | A disconnected instance keeps its document, edits and history; reconnection to the same circuit re-synchronises **without a second attachment**, and browser-side cleanup still runs when interop is unavailable | §7.10, F-C16-05 |
+| B-13 | Export emits pinned DJSON v2 (`schema: "djson"`, `version: 2`) and never the `we-content` envelope | §4.5 |
+| B-14 | An **independent consumer** project referencing only the library builds at default `WebEditorDevTooling`, serves both artifacts at the acquired digests, contains no development asset or control identity, and initialises the component | AD-C16-14, F-C16-06 |
+| B-15 | No publish output is nested inside the consuming application (the `BLAZOR106` condition) | AD-C16-14 |
 
 ### Sequencing risk
 
-This checkpoint carries the whole failure-mode surface. The accepted session already declines `dispose()` while an
-update is in flight and already refuses reentrant opens; the component must **surface** those refusals rather than
-paper over them. A component that retries them silently would recreate exactly the class of defect WE-M1.5's corrective
-rounds closed.
+This checkpoint carries the whole failure-mode surface. The accepted session already declines `dispose()` while an update
+is in flight and already refuses reentrant opens; the component must **surface** those refusals rather than paper over them.
+A component that retries them silently would recreate exactly the class of defect WE-M1.5's corrective rounds closed. The
+second risk specific to **F-C16-05** is treating `JSDisconnectedException` as the lifecycle mechanism: it is only observable
+when a call is already attempted, so detection must come from the browser's reconnect-state events, and a successful
+reconnect keeps the **same** component instances running.
 
 ---
 
@@ -177,9 +204,11 @@ rounds closed.
 ### Scope
 
 1. The component-owned toolbar per ArchitecturePlan §7.1 and §7.2, with availability driven by `toolbarState()` and
-   `historyAvailability()`.
-2. The UI states in §7.3: loading, empty document, editable, read-only, error.
-3. Keyboard accessibility and focus behaviour per §7.4.
+   `historyAvailability()`, and **Undo and Redo derived independently** from its `undo` and `redo` fields (**F-C16-07**).
+2. The UI states in §7.3 plus the four document states of **AD-C16-15**: attached with no document, valid empty document,
+   loaded document, and a refused initial load that is never silently replaced by an empty document.
+3. Keyboard accessibility and focus behaviour per §7.4, including focus transfer into the editor and keyboard-only toolbar
+   use.
 4. The **additive** article-page reference integration per **AD-C16-09** — a new reference route, `/add-article` and
    v1 untouched.
 5. Product-owner usability verification against the reference page.
@@ -190,7 +219,7 @@ rounds closed.
 |---|---|---|
 | C-1 | The toolbar exposes exactly the §7.1 control set and nothing else | automated DOM assertion |
 | C-2 | Control enabled/disabled state matches `toolbarState()` under selection, read-only and history-unavailable conditions | automated |
-| C-3 | Undo/Redo availability reflects `historyAvailability()` | automated |
+| C-3 | Undo and Redo availability reflect `historyAvailability().undo` and `.redo` **independently**, including the undo-available-but-redo-unavailable and reverse cases | automated |
 | C-4 | Read-only presentation keeps selection visible and navigable while refusing every mutation at the session layer | automated |
 | C-5 | Combined foreground colour plus highlight behaves as accepted | existing accepted suites, re-run |
 | C-6 | The reference route initialises in a default production publication and round-trips a canonical document | automated + manual |
@@ -234,11 +263,14 @@ break AD-C16-08 and both are caught by C-1 and by the gate's negative HTML asser
 
 | Adjustment | Reason |
 |---|---|
-| **A must not include any .NET component.** The directive's A description ("production-facing browser adapter", "revised development isolation verification") is asset-and-adapter scope; a component would make A's exit criteria uncheckable without B | §1 dependency graph |
+| **A must not include any .NET component.** The directive's A description ("production-facing browser adapter", "revised development isolation verification") is asset-and-adapter scope; a component would make A's exit criteria uncheckable without B | §1 dependency graph, **F-C16-06** |
+| **No B- or C-stage artifact may be an A-stage exit criterion.** A verifies the browser adapter, the acquired asset identity and production asset isolation on their own | §1 dependency graph, **F-C16-06** |
 | **The isolation gate revision belongs to A, not D.** A gate that asserts the wrong thing is not a gate, and D should verify a corrected gate rather than correct one | A-1…A-5 |
-| **The bounded transport allowance is decided at CP0 and implemented at B.** It cannot be deferred to D, because B's export API shape depends on it | AD-C16-06, §6 |
-| **The article-page integration is additive, not a replacement.** The directive asks for a reference integration; the parity matrix forbids removing v1 | AD-C16-09 |
-| **A separate component project is introduced at B, not at A.** A adds no .NET project | AD-C16-01 |
+| **The shared browser artifact's identity is acquired at A, not inherited from CP0.** Adding the adapter and relocating the budget helpers changes the module's bytes | **AD-C16-02**, **F-C16-01** |
+| **The bounded chunked transfer mechanism is decided at CP0 and implemented at A; only its component-facing use waits for B.** A raw-size ceiling cannot be implemented at B alone, because the browser layer owns transfer | **AD-C16-06**, **F-C16-02** |
+| **The component library owns its static web assets, and B verifies an independent consumer.** Reuse by RiverAtrium must be a project reference, not build orchestration | **AD-C16-14**, **F-C16-06** |
+| **The article-page integration is additive, not a replacement.** The directive asks for a reference integration; the parity matrix forbids removing v1 | **AD-C16-09** |
+| **A separate component project is introduced at B, not at A.** A adds no .NET project | **AD-C16-01** |
 
 ---
 

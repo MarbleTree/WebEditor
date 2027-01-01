@@ -5,9 +5,9 @@ Document:     WE-M1.6-CP0-Completion
 Checkpoint:   WE-M1.6-CP0
 Milestone:    WE-M1.6 — Production Editor and Blazor Integration
 Directive:    WE-M1.6-CP0-Directive, revision 1.0
-Revision:     1.0
+Revision:     1.1
 Date:         2026-12-31
-Status:       Delivered — awaiting Project Lead architectural review
+Status:       Conditionally accepted — corrective delivery WE-M1.6-CP0-R1 in review
 ```
 
 ---
@@ -19,7 +19,8 @@ architecture is specified to the point where it can be reviewed.
 
 **This record does not claim architectural acceptance.** The Project Lead has not yet reviewed the
 proposed decisions. No ADR has been accepted. No implementation checkpoint is authorised. WE-M1.6-A
-remains **not authorised**.
+remains **not authorised**. The review that has since taken place is recorded in **§10** as **conditional**
+acceptance only.
 
 ---
 
@@ -191,3 +192,25 @@ Recorded in HostIntegrationContract §10. They require Project Lead input before
 The Project Lead reviews this delivery and either accepts, amends or rejects AD-C16-01…AD-C16-10,
 AD-E01…AD-E10 and the proposed ADR-005 / ADR-012 amendments. Only after that review, and a
 separate authorisation, may WE-M1.6-A begin.
+
+---
+
+## 10. Conditional acceptance recorded at CP0-R1
+
+*(appended at revision 1.1; §§1–9 above are unchanged)*
+
+The Project Lead reviewed this delivery at head `d4eba8b82b92e1cd883baa533ac8267480de8bfb`, with Linux CI run
+211 (`53125914957`) independently verified, and recorded WE-M1.6-CP0 as **conditionally accepted**: the architecture
+direction and the proposed ADR-014 are approved as appropriate CP0 deliverables, and seven corrections —
+**F-C16-01** through **F-C16-07** — were issued and are addressed in `WE-M1.6-CP0-R1-Completion.md`.
+
+CP0 is therefore **not finally accepted**. Where a corrective finding applies, the positions in §§2–9 above are
+superseded by the revision 1.1 planning documents, ADR-014 revision 1.1, and the superseded-position tables
+(HostIntegrationContract §11, ArchitecturePlan §9.2).
+
+The unresolved questions in §7 are narrowed by the corrective delivery: **Q1** by bounded chunked transfer
+(**F-C16-02**), **Q2** by latest-state coalescing (**F-C16-04**), **Q3** by a browser-minted token with token-qualified
+saved-state acknowledgement (**F-C16-04**), **Q4** by declining a distinct disabled state (**F-C16-07**), **Q5** by
+browser-detected disconnection that preserves the instance, with full reconnection reconstruction still deferred
+(**F-C16-05**), and **Q7** by the separate Razor Class Library (**F-C16-06**). **Q6** — the reference integration's
+presentation — remains open for review.
