@@ -91,18 +91,18 @@ No unexpected baseline change was found.
 
 All are **Proposed — awaiting Project Lead approval**. None is asserted as accepted.
 
-| ID | Decision | Where |
+| ID | Decision | Authoritative location |
 |---|---|---|
-| AD-C16-01 | One component, one browser session, one history owner; the component is a host-facing adapter over the accepted `EditorSession`, not a second editor | ArchitecturePlan §9 |
-| AD-C16-02 | Component packaging: the component lives in the existing `WebEditor` project and is published through the existing Razor build; no separate Razor Class Library is created at this stage | ArchitecturePlan §2.3, §9 |
-| AD-C16-03 | The shared browser module becomes production-available as its own published asset; the Playground bundle and the verification harness remain excluded | ArchitecturePlan §6 |
-| AD-C16-04 | The production isolation gate is **revised**, not weakened: explicit inclusion of the browser asset with pinned identity, explicit exclusion of the three development assets and their routes | ArchitecturePlan §6.3, VerificationPlan §7 |
-| AD-C16-05 | Document ownership: the host owns the document; the browser session owns the live model; the host obtains the committed document only by explicit export | HostIntegrationContract §4 |
-| AD-C16-06 | Bounded transport: the whole-document transport stays bounded by the accepted limits; the ADR-005 / SEC-08 limit discrepancy is resolved by documentation and a bounded strategy, not by raising limits | HostIntegrationContract §6 |
-| AD-C16-07 | Lifecycle: an explicit state machine with instance-scoped interaction state; Blazor rerendering never overwrites the browser-owned surface | HostIntegrationContract §7 |
-| AD-C16-08 | Production UI exposes only supported capabilities; opening, saving and document choice are host responsibilities | ArchitecturePlan §7 |
-| AD-C16-09 | The existing v1 editor is not removed and the existing article page is not unconditionally replaced; WE-M1.6-C adds a reference integration behind parity gates | ArchitecturePlan §8 |
-| AD-C16-10 | Checkpoint boundaries A–D are retained with the adjustments recorded in ImplementationPlan §7 | ImplementationPlan §7 |
+| **AD-C16-01** | The reusable component lives in a **Razor Class Library** consumed by `WebEditor.csproj` and by future hosts. Keeping it inside the application project and shipping only the browser artifacts are both compared and rejected | ArchitecturePlan §2.3, §9 |
+| **AD-C16-02** | The accepted shared browser artifact becomes **production-available unchanged** and digest-pinned; a stripped production variant is deferred. ADR-012's **Q-P09** is superseded for the module's *availability* while **AD-P08** isolation is strengthened | ArchitecturePlan §6, §9 |
+| **AD-C16-03** | **One production browser adapter inside the shared browser layer**, with the engine-capacity refusal and response-budget fitting moved out of the Playground host | ArchitecturePlan §6, §9 |
+| **AD-C16-04** | A **per-instance engine root claim**, released on dispose, replacing the single fixed Playground root name | ArchitecturePlan §9 |
+| **AD-C16-05** | Host API shape: **whole-document transport**; `Execute(command)`, `selectionChanged` and `resourceRequested` are **not** adopted, and notifications carry bounded scalars only | HostIntegrationContract §3, §5 |
+| **AD-C16-06** | One `maxDocumentTransportBytes` allowance — default **256 KiB**, ceiling **512 KiB** — enforced in both directions with a typed refusal; `maxImportBytes` is not widened and **no SignalR limit is raised** | HostIntegrationContract §6 |
+| **AD-C16-07** | Lifecycle: Blazor **rerendering is inert** against the browser-owned surface, and **circuit loss is terminal** for the instance | HostIntegrationContract §7 |
+| **AD-C16-08** | The production toolbar is **component-owned and capability-exact** | ArchitecturePlan §7 |
+| **AD-C16-09** | The article-page integration is **additive**; v1 retirement is out of scope for WE-M1.6 | ArchitecturePlan §8 |
+| **AD-C16-10** | **Split document ownership** with a component-minted opaque change token; explicit export is the only path to saved bytes, and the host sees history **availability** only | HostIntegrationContract §4, §5 |
 
 **Proposed ADR amendments** (ArchitecturePlan §9.1): ADR-005 (transport-limit disposition),
 ADR-012 (production availability of the shared browser module). Both are recorded as pending
@@ -121,6 +121,8 @@ Executed on this machine:
 | `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **Passed 130, Failed 0, Skipped 0** |
 | `dotnet build WebEditor/WebEditor.csproj` at default `WebEditorDevTooling=false` | Build succeeded, 0 warnings, 0 errors — the default-production application build is intact |
 | Documentation encoding integrity | every new file is UTF-8 without BOM, all line endings CRLF, zero bare LF, non-ASCII characters preserved |
+| Commit and push | `bbf5e97b1a1be0ec4600369d02c68ecfdfbb6a88` on `master`; `origin/master` confirmed at the same revision |
+| **Linux CI at the delivered head** | run **209** (`53123589149`), workflow `WE-M1 toolchain verification`, **completed / success** on the first attempt — `engine` job `164504146762` and `host` job `164504530772` both success |
 
 Not executed on this machine — **verification limitation**:
 
@@ -132,10 +134,14 @@ Not executed on this machine — **verification limitation**:
 | `npm run test:blazor` (Playwright interop harness) | same |
 | `npm run test:production-isolation` | same |
 
-These gates are unchanged by CP0 — no source, test or configuration file was modified — and they
-are expected to be confirmed by Linux CI at the delivered HEAD. **No result is claimed for any gate
-that did not run here.** The counts quoted above for the TypeScript and Playground suites are the
-baseline figures recorded in the directive, not measurements taken during CP0.
+These gates did not run on this machine. They are unchanged by CP0 — no source, test or configuration
+file was modified — and they ran on **Linux CI run 209** at the delivered head, where every step of both
+jobs succeeded: the `engine` job through strict typecheck, the engine build publishing the Blazor asset,
+fixture provenance, the Vitest unit suite, the Playwright smoke tests and the live Blazor host interop
+test; the `host` job through the .NET build and publish, the .NET tests, the Playground browser integration
+tests and Default-production isolation. **No result is claimed here for any gate that did not run here** —
+the counts quoted above for the TypeScript and Playground suites are the baseline figures recorded in the
+directive, not measurements taken during CP0.
 
 The `NU1903` warning about `Microsoft.Extensions.Validation 10.0.13` during the .NET restore is
 pre-existing and unrelated to CP0.
