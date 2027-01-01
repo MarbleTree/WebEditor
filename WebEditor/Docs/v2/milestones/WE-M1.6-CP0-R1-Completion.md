@@ -107,6 +107,19 @@ for those suites at the delivered HEAD, and the CP0 baseline values above are ci
 
 No proposed WE-M1.6 verification was executed, and none is claimed.
 
+### Delivered head and CI record
+
+| Identity | Value |
+|---|---|
+| Delivery commit | `1a304f4e7b18bbcae320b996ccab30e4192d3bc9` |
+| Linux CI run | **212** (`53180173898`) — **success**, first attempt, `ubuntu-24.04` |
+| `engine` job | `164681870068` — strict typecheck, the engine build publishing the Blazor asset, fixture provenance, the Vitest unit suite, the Playwright smoke tests and the live Blazor host interop test |
+| `host` job | `164682438637` — the .NET build and publish, the .NET tests, the Playground browser integration tests and Default-production isolation |
+
+Run 212 is the authoritative execution of the suites that could not run locally, and it executed the full gate set at
+the delivery commit above. This identity is recorded by a following documentation-only commit, which is itself covered
+by the run it triggers; no result is claimed here for a run that has not completed.
+
 ---
 
 ## 7. Unresolved questions submitted for Project Lead review
