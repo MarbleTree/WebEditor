@@ -36,6 +36,8 @@ import type { BridgeAffinity, BridgeCoordinate, BridgeRefusal, BridgeIndexSummar
 import { DiagnosticSummary, DiagnosticsCollector } from './diagnostics';
 import { PresentationAllowances, allowancesOf, capText, utf8Length } from './limits';
 import { PlaygroundCode, codeText } from './codes';
+import { ChangeToken, ChangeTokenMinter, DocumentSafetySnapshot, DocumentSafetyState, nextInstanceToken } from './identity';
+import { digestOf } from './digest';
 import { EngineModule, isEngineModule } from './engine';
 import { EditingHost } from './editing';
 import { FormattingController, inspectionOptions, FORMAT_ACTION } from './formatting';
@@ -493,6 +495,45 @@ export interface HistorySummary {
  */
 export type SuspensionOrigin = 'projection' | 'host';
 
+/**
+ * WE-M1.6-A (WP4): what a caller asserts about the document it is replacing.
+ *
+ * Both fields are opt-in, and that is deliberate: the accepted Playground opens documents without naming a prior state,
+ * and its behaviour is regression-covered as it stands. A production host supplies both, which is what turns "the host
+ * asked for a replacement" into "the host asked for a replacement of the document it saw" (HostIntegrationContract §4.1,
+ * ImplementationPlan A-4).
+ */
+export interface ReplacementAuthorization {
+    /**
+     * The change token the caller believes is in force, or null when it makes no expectation.
+     *
+     * Checked where the replacement commits rather than where it was requested, so a transfer that completed after the
+     * document moved underneath it is refused instead of overwriting work the caller never saw.
+     */
+    expectedChangeToken: string | null;
+    /** True when a payload identical to the document already in force must be refused rather than adopted. */
+    requireDistinctDocument: boolean;
+}
+
+/**
+ * WE-M1.6-A (WP4): the kinds of state change this session reports to its host.
+ *
+ * Deliberately *not* the same thing as a history-availability notification: `setHistoryObserver` reports what the Undo/Redo
+ * controls can do, which moves for reasons that have nothing to do with the document (authorization, suspension, a
+ * recording fault). A commit record says what happened to the document or its presentation, which is what a host needs
+ * in order to decide whether it has anything to persist (HostIntegrationContract §4.1).
+ */
+export type CommitKind = 'replaced' | 'commit' | 'restored' | 'projection';
+
+/** One state change, reported with the identity it produced. Every field is a scalar, so it can cross an interop boundary. */
+export interface CommitRecord {
+    kind: CommitKind;
+    /** The change token now in force, or the empty string when the document itself did not change. */
+    changeToken: string;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+}
+
 export class EditorSession {
     private readonly engine: EngineModule;
     private readonly allowances: PresentationAllowances;
@@ -727,6 +768,38 @@ export class EditorSession {
     private suspensionOrigin: SuspensionOrigin | '' = '';
 
     /**
+     * WE-M1.6-A WP4: the identity prefix for this session's change tokens.
+     *
+     * A token from one adapter instance can never validate against another's, so a stale token carried over from a
+     * replaced instance is refused on its face rather than being compared against a counter that happens to agree.
+     */
+    private instanceToken = '';
+    private changeTokens: ChangeTokenMinter = null as unknown as ChangeTokenMinter;
+    /**
+     * WE-M1.6-A WP4: what this session knows about its document's safety, as committed / exported / persisted.
+     *
+     * The three facts are kept apart because a host that has handed bytes out has not stored them, and a document whose
+     * bytes were stored is not dirty. Nothing in this layer can move the persisted fact: only a host acknowledgment can,
+     * which is what stops an export from clearing the dirty state (ImplementationPlan A-11).
+     */
+    private readonly safety = new DocumentSafetyState();
+    /**
+     * WE-M1.6-A WP4: the integrity digest of the payload that established the document currently in force.
+     *
+     * Held so an identical-replacement check can be answered without re-serializing the document, and taken over the
+     * payload rather than over a re-serialization of it, so a byte-for-byte identical payload and a text payload that
+     * decodes to the same document both compare equal to the state they established.
+     */
+    private documentDigest = '';
+    /**
+     * WE-M1.6-A WP4: the host's observer of this session's state changes.
+     *
+     * Registered the way the projection painter is, by the host that owns the editor, and called only where a change
+     * actually committed: a refusal moves nothing and therefore reports nothing.
+     */
+    private commitObserver: ((record: CommitRecord) => void) | null = null;
+
+    /**
      * The engine is injected rather than imported, so the host, the browser layer and the Playground all name the
      * same resolved module URL and therefore share one module instance (Q-P05).
      */
@@ -742,6 +815,11 @@ export class EditorSession {
         }
         this.engine = engine;
         this.allowances = resolved.allowances;
+        // WE-M1.6-A WP4: one token mint per session, prefixed so tokens from different instances cannot be confused. The
+        // prefix comes from the shared instance sequence in ./identity, which is also where an adapter derives its root
+        // claim, so the two identities for one editor are the same identity.
+        this.instanceToken = nextInstanceToken();
+        this.changeTokens = new ChangeTokenMinter(this.instanceToken);
         // WE-M1.5-B WP1: one history per editing session, opened from the host's tightened allowances and nothing else.
         // The engine's own settings validation decides what an approved allowance is, so this layer does not restate the
         // ceilings and cannot be talked into widening one; a refusal names the allowance the host got wrong.
@@ -869,6 +947,105 @@ export class EditorSession {
     }
 
     /**
+     * WE-M1.6-A WP4: the change token for the document state this session currently has in force.
+     *
+     * Published as a scalar string, never as the mint or the safety record: a host can echo a token back to authorize a
+     * replacement or an export, and it cannot read or move this layer's state through it. The empty string means no
+     * document state has been committed yet.
+     */
+    changeToken(): string {
+        return this.safety.snapshot().currentToken;
+    }
+
+    /**
+     * This instance's identity. An adapter derives its root claim from the same value, so the root a browser owns and the
+     * tokens it mints name the same editor.
+     */
+    instanceTokenOf(): string {
+        return this.instanceToken;
+    }
+
+    /**
+     * WE-M1.6-A WP4: the committed / exported / persisted distinction, as scalars.
+     *
+     * A host reading this can tell that it has bytes it has not stored apart from having no bytes at all, which is the
+     * difference between "save your work" and "you have nothing unsaved". The persisted token moves only when a host
+     * acknowledges storing the bytes, so this layer can never report a document clean on the strength of an export.
+     */
+    documentSafety(): DocumentSafetySnapshot {
+        return this.safety.snapshot();
+    }
+
+    /**
+     * WE-M1.6-A WP4: register the host's observer of this session's committed state changes.
+     *
+     * Called where a change actually committed - a document replacement, an applied transaction, a restoration, a
+     * re-projection - and never for a refusal, because a refusal left nothing to report. The record carries the change
+     * token the commit produced, which is what a later host notification can identify.
+     */
+    setCommitObserver(observer: (record: CommitRecord) => void): void {
+        this.commitObserver = observer;
+    }
+
+    /**
+     * WE-M1.6-A WP4: credit a host with having stored the canonical bytes of the state it names.
+     *
+     * Only a host acknowledgment reaches this method, which is what keeps an export from quietly clearing the dirty
+     * state. A token that does not parse against this session's mint, or that names a state other than the one in force,
+     * is declined: accepting it would report a document clean on the strength of bytes this layer cannot describe.
+     */
+    notePersisted(changeToken: string): boolean {
+        const parsed = this.changeTokens.parse(changeToken);
+        const current = this.safety.snapshot();
+        if (parsed === null || current.currentToken === '' || parsed.value !== current.currentToken) {
+            this.diagnostics.record('identity', 'staleExpectedToken',
+                'a persistence acknowledgment named ' + (changeToken === '' ? 'no state' : changeToken) +
+                ' while ' + (current.currentToken === '' ? 'no state' : current.currentToken) + ' is in force',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return false;
+        }
+        this.safety.notePersist(parsed);
+        return true;
+    }
+
+    /**
+     * WE-M1.6-A WP3: record that the canonical bytes of the state named by `changeToken` were handed to the host.
+     *
+     * The token is the one captured when the export began, not the one in force now: if the person kept editing while
+     * the export was in flight, the bytes describe the older state and the record says so rather than crediting the
+     * newest state with an export it never produced.
+     */
+    noteExported(changeToken: string): boolean {
+        const parsed = this.changeTokens.parse(changeToken);
+        if (parsed === null) {
+            return false;
+        }
+        this.safety.noteExport(parsed);
+        return true;
+    }
+
+    /**
+     * WE-M1.6-A WP4: publish one committed state change.
+     *
+     * The token is minted by the caller at the commit itself, so the record a host receives names the state that is now
+     * in force rather than a state the caller hoped for. A refusal never reaches here.
+     */
+    private noteCommit(kind: CommitKind, token: ChangeToken | null): void {
+        if (token !== null) {
+            this.safety.noteCommit(token);
+        }
+        if (this.commitObserver === null) {
+            return;
+        }
+        this.commitObserver({
+            kind,
+            changeToken: token === null ? '' : token.value,
+            snapshotGeneration: this.snapshotGeneration,
+            projectionGeneration: this.renderer.projectionId(),
+        });
+    }
+
+    /**
      * Put the session into its empty live state.
      *
      * Initialization deliberately does not create a document. A session with no snapshot is a distinct state from a
@@ -889,7 +1066,7 @@ export class EditorSession {
      * initialization. A refused open leaves the current snapshot, the current projection and both generations
      * exactly as they were: the session is never left holding a half-loaded document.
      */
-    open(input: string | Uint8Array): OpenOutcome {
+    open(input: string | Uint8Array, authorization?: ReplacementAuthorization | null): OpenOutcome {
         // WE-M1.5-B-R1 C02: a replacement commits the snapshot, the projection, the selection, the composition and the
         // history activation as one sequence. A host callback that runs partway through an update and opens a document
         // would commit its own replacement and then be overwritten by the outer update's, so the replacement is refused
@@ -906,7 +1083,7 @@ export class EditorSession {
         // permanently unable to open a document.
         this.sessionUpdating = true;
         try {
-            return this.openLocked(input);
+            return this.openLocked(input, authorization ?? null);
         } finally {
             this.sessionUpdating = false;
             // WE-M1.5-C WP3: a document replacement - and a refused one - is an occasion the directive lists, because
@@ -916,9 +1093,41 @@ export class EditorSession {
     }
 
     /** WE-M1.5-B-R1 C02: the replacement itself, once the session has established it may run one. */
-    private openLocked(input: string | Uint8Array): OpenOutcome {
+    private openLocked(input: string | Uint8Array, authorization: ReplacementAuthorization | null): OpenOutcome {
         if (this.disposed) {
             return this.refuse('sessionDisposed', 'the session has been disposed', null, null);
+        }
+
+        // WE-M1.6-A WP4: the replacement authorization is checked here, inside the session's own update guard, rather
+        // than at the point where the caller asked for the replacement. A document transfer can complete long after the
+        // request that started it, and the question "is this still the document the caller meant to replace?" has to be
+        // answered against the state in force when the replacement commits. Nothing can interleave between this check
+        // and the adoption below: the guard above refuses a nested replacement, and this layer runs on one thread, so
+        // the check and the commit are one indivisible sequence (HostIntegrationContract §4.1).
+        if (authorization !== null) {
+            const expected = authorization.expectedChangeToken;
+            if (expected !== null && expected !== '') {
+                if (!this.safety.isCurrentToken(expected)) {
+                    this.diagnostics.record('open', 'staleExpectedToken',
+                        'the replacement expected ' + expected + ' while ' +
+                        (this.safety.snapshot().currentToken === '' ? 'no state' : this.safety.snapshot().currentToken) +
+                        ' is in force',
+                        this.snapshotGeneration, this.renderer.projectionId());
+                    return this.refuse('staleExpectedToken',
+                        'the document this caller expected to replace is no longer the one in force', null, null);
+                }
+            }
+            if (authorization.requireDistinctDocument && this.documentDigest !== ''
+                && digestOf(input) === this.documentDigest) {
+                // Replacing the document with itself would discard the edits the person has made to it since it was
+                // loaded, which is exactly the loss the identical-replacement protection exists for. The refusal leaves
+                // the current document, selection and history untouched.
+                this.diagnostics.record('open', 'identicalReplacement',
+                    'the supplied payload is identical to the document in force',
+                    this.snapshotGeneration, this.renderer.projectionId());
+                return this.refuse('identicalReplacement',
+                    'the document supplied is the document already in force', null, null);
+            }
         }
 
         // Allowance F07.1: the size gate runs before any decode or parse, so an oversized import is refused without
@@ -1069,6 +1278,12 @@ export class EditorSession {
         this.diagnostics.record('open', null, 'opened ' + loaded.nodeCount + ' structural occurrences',
             this.snapshotGeneration, render.projectionId);
 
+        // WE-M1.6-A WP4: the payload that established this document, digested for the identical-replacement check, and
+        // the change token this commit mints. Both happen at the commit itself, so a refused open - at any rung above -
+        // leaves the previous document's digest and the previous token exactly as they were.
+        this.documentDigest = digestOf(input);
+        this.noteCommit('replaced', this.changeTokens.next());
+
         return {
             ok: true,
             classification: 'accepted',
@@ -1088,8 +1303,8 @@ export class EditorSession {
      * validity is the boundary's answer rather than an assumption made here. It carries one section with one empty
      * paragraph, which is a supported caret target; nothing invents a caret itself.
      */
-    newEmpty(): OpenOutcome {
-        return this.open(EMPTY_DOCUMENT_TEXT);
+    newEmpty(authorization?: ReplacementAuthorization | null): OpenOutcome {
+        return this.open(EMPTY_DOCUMENT_TEXT, authorization ?? null);
     }
 
     /**
@@ -1114,11 +1329,21 @@ export class EditorSession {
             return null;
         }
         this.sessionUpdating = true;
+        let outcome: RenderOutcome | null;
         try {
-            return this.renderLocked();
+            outcome = this.renderLocked();
         } finally {
             this.sessionUpdating = false;
         }
+        // WE-M1.6-A WP4: a host-driven re-projection moved the presentation without moving the document, so it is
+        // reported with no change token. This layer's own authorized recoveries (`recoverProjection`, `suspendEditing`)
+        // call `renderLocked` directly and report nothing: they change no document state a host would need notified
+        // about, and a notification per automatic recovery would be per-keystroke noise for the very faults the
+        // recovery exists to hide.
+        if (outcome !== null && outcome.ok) {
+            this.noteCommit('projection', null);
+        }
+        return outcome;
     }
 
     /** WE-M1.5-B-R1 C02: the re-projection itself, for this layer's authorized callers as well as for hosts. */
@@ -1706,6 +1931,12 @@ export class EditorSession {
                outcome = this.dispatchTransaction(request);
            } finally {
                this.sessionUpdating = false;
+           }
+           // WE-M1.6-A WP4: an applied transaction is a document commit, so this is where its change token is minted.
+           // A no-change or refused result advanced no canonical state and therefore mints nothing: a token that names
+           // no change would let a later authorization claim a replacement of a state that never happened.
+           if (outcome.canonicalAdvanced) {
+               this.noteCommit('commit', this.changeTokens.next());
            }
            // WE-M1.4-P.4.3 §6: one sample per dispatch, into the ring the session's allowance bounds. The collector reads the
            // stage call counts from the timing it is given, so a stage the path never reached is stored as not measured
@@ -2652,6 +2883,10 @@ export class EditorSession {
             direction + ' restored ' + (result.group === null ? 'one state' : result.group.entries.length + ' entr' +
                 (result.group.entries.length === 1 ? '' : 'ies')),
             this.snapshotGeneration, outcome.projectionId);
+        // WE-M1.6-A WP4: a restoration replaced the document, so the state the person is looking at has a new identity.
+        // A token minted here is what tells a host that an export it began against the pre-restoration token described
+        // a state that is no longer in force.
+        this.noteCommit('restored', this.changeTokens.next());
         return {
             ok: true,
             direction,

@@ -1,13 +1,18 @@
 
 # WE-M1.6 — Host Integration Contract
 
-**Status:** **proposed, revision 1.2.** Every contract in this document is a **proposal awaiting Project Lead approval**.
-Nothing here is implemented, and no code in this document exists in any production source file. Revised at **WE-M1.6-CP0-R1**
-under review findings **F-C16-02**, **F-C16-03**, **F-C16-04**, **F-C16-05**, **F-C16-06** and **F-C16-07**, and again at
-the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**; the superseded CP0 positions are preserved in
-§11 and the superseded CP0-R1 positions in **§11.1**, so each correction is traceable rather than silent.
+**Status:** **accepted — architecture only, revision 1.3.** The Project Lead formally accepted this contract with
+WE-M1.6-CP0, WE-M1.6-CP0-R1 and the targeted closure at the **WE-M1.6-A directive** review, subject to the **mandatory
+implementation clarifications of that directive's §7**, which are recorded in **§4.7**, **§6.4** and **§7.6** below. Acceptance
+is of the contract, **not** of an implementation: the **browser-side** obligations of checkpoints A (adapter, transfer,
+export/recovery and operation identity) are implemented at **WE-M1.6-A**, which is itself **submitted for review and not
+accepted**, while the typed host API, the Razor component and saved-state acknowledgement remain **checkpoint B** work.
+Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-02**, **F-C16-03**, **F-C16-04**, **F-C16-05**, **F-C16-06** and
+**F-C16-07**, again at the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**, and again at **WE-M1.6-A**
+for the §7 clarifications and the measured encoder finding; the superseded CP0 positions are preserved in §11 and the
+superseded CP0-R1 positions in **§11.1**, so each correction is traceable rather than silent.
 
-**Date:** 2026-12-31 · **Revision:** 1.2 · **Milestone:** WE-M1.6-CP0-R1
+**Date:** 2026-12-31 · **Revision:** 1.3 · **Milestone:** WE-M1.6-A
 
 **This document owns:** the proposed typed host-facing Blazor API (WP3), the browser interop surface, document
 ownership and revision identity, change-notification semantics, the bounded transport strategy, and the complete
@@ -474,6 +479,25 @@ policy; the following is:
 | Reconciliation without further editing | The host calls `SyncStateAsync()` — one bounded read of the browser's current-state record — rather than waiting for a commit that may never arrive |
 | No unconditional claim | The contract promises a **bounded schedule plus an explicit synchronization path**, not eventual delivery |
 
+**Recorded at WE-M1.6-A (directive §7) — mandatory before lifecycle integration.** These requirements bind the checkpoint
+B/C implementation; they are stated here so no later checkpoint can quietly weaken them:
+
+1. **Animation-frame coalescing alone is insufficient.** A frame boundary is a render cadence, not a delivery policy: at
+   ~16 ms it can fire several times inside one typing burst, and it never fires at all when the tab is backgrounded. The
+   coalescing window must therefore be a **practical debounce interval** (a deliberate, bounded delay, not the frame clock),
+   with the frame clock used only to place work on the render loop.
+2. **A maximum delivery delay while communication is healthy.** Debouncing must not become indefinite deferral: while the
+   host link is healthy, a dirty latest state is delivered no later than a stated maximum delay after the commit that made
+   it dirty. Suspension of delivery is permitted only when communication is *not* healthy (§7.6), never as a side effect of
+   the debounce.
+3. **At most one callback in flight, one bounded pending slot, bounded failure recovery, and explicit state synchronization**
+   — the four rows above; a failed delivery is retried a bounded number of times and then reported once, and the host can
+   always force reconciliation through `SyncStateAsync()`.
+4. **Notification identity is distinct from document commit identity.** A notification carries an identity of its *own*
+   (which delivery of which coalesced state it is), so a dropped, retried or superseded notification can be reconciled
+   without reinterpreting the `ChangeToken` of the document state it describes. The token identifies the committed state;
+   the notification identity identifies the delivery. They are never the same value and never substituted for one another.
+
 - A host callback that **throws** is reported once per instance as `EditorFault { Code = "hostCallbackFailed" }`, does not
   roll back the browser commit, and is not retried in a loop; the next commit re-arms the slot with the latest state.
 
@@ -643,6 +667,16 @@ for the same reason the CP0 raw-document ceiling was.
 | Derive, do not fix | The chunker accumulates canonical text until the measured cost would exceed that budget. A conservative default for review is **8 KiB of canonical text** (8 KiB × 6 = 48 KiB, leaving envelope margin inside the 64 KiB default); at the 4 KiB supported minimum the derived payload bound falls to roughly 600 bytes — small but valid, and the reason the bound is computed from the allowance in force rather than fixed |
 | Aggregate stays separate | The per-message bound never substitutes for the ordinary export or recovery aggregate bounds of §6.2 |
 
+**Measured at WE-M1.6-A — cost the encoder that carries the message.** The two directions of a transfer are encoded by
+*different* encoders, and they do not agree. `JSON.stringify` (browser → host) escapes a double quote as `\"` — **2 bytes**
+— while this SDK's `System.Text.Json` (host → browser arguments) escapes it as `\u0022` — **6 bytes** — and additionally
+escapes U+007F, U+2028 and U+2029. A chunk plan costed with the browser-side model under-charges a quote-heavy document by
+four bytes per quote, and the live Blazor host then publishes messages over the allowance in force: a 60 000-character
+formatted document measured **65 354 bytes** under the browser model and **76 789 bytes** as the host actually encoded it.
+The accepted `escapeByteFor` (`browser/src/limits.ts:439`) is **not** rewritten — the accepted R1 gates depend on it — and
+instead the transfer layer derives its chunk capacity from a separate measured host-encoder cost (`hostEscapeByteFor`,
+`hostSerializedBytes`). This is a **tightening**: allowances are unchanged, and the derived payload bound only ever gets smaller.
+
 ### 6.5 The growth case: ordinary export, recovery export, and the exact remaining boundary
 
 **Corrected at the targeted closure under C01.** CP0-R1 claimed that aligning the aggregate bound to `maxImportBytes` made
@@ -790,6 +824,14 @@ Adopted behaviour:
 selection, composition or history in .NET. On same-circuit reconnection there is nothing to reconstruct — the browser session
 was retained throughout — so the component only re-synchronises and lifts the suspension. That is a narrow, bounded behaviour,
 not the deferred feature. Offline editing, automatic persistent drafts and full circuit reconstruction remain deferred.
+
+**Recorded at WE-M1.6-A (directive §7) — recovery must not depend on the host.** The recovery path of §6.5 must be reachable
+**browser-locally, without an active Blazor connection**: when the circuit is gone but the browser session survives, the
+recoverable canonical bytes are produced by the browser layer itself (the accepted `serializeDocument` path plus the §6.3
+chunking), not by an interop call that would itself fail. Definitive connection loss must therefore leave an opportunity for
+browser-local recovery **before** any destructive reload, and the checkpoint A mechanism is browser-local by construction —
+its user-facing presentation belongs to a later authorized checkpoint. What remains deferred is *persistent* local draft
+storage and automatic reload-time restoration, not the ability to obtain the bytes while the host is absent.
 
 **Hosting lifecycle bridge (C04).** The component does **not** depend on `Components/Layout/ReconnectModal.razor.js`: that
 script belongs to this repository's application, ships no part of the Razor Class Library, and its retry and reload policy is

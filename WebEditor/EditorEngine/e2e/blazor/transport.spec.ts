@@ -1,0 +1,298 @@
+import { test, expect } from '@playwright/test';
+import process from 'node:process';
+
+// WE-M1.6-A (WP6, A-4 and A-6): the production browser adapter driven through the live Blazor host.
+//
+// The report each case publishes carries two halves. `browser` is what the served browser artifact observed about
+// its own transfers, including the byte length of every record it put on the wire under its own encoder; `transport`
+// is what the .NET host measured about the messages it actually sent, serialized with its own JSON encoder. A browser-only
+// simulation could not produce the second half, which is why this lane exists at all: the sizes below are the sizes a
+// real Blazor message carried. The two encoders escape differently, so each direction is counted by the encoder that
+// produced it rather than by a re-encoding of the other's bytes.
+
+const baseUrl = process.env.BLAZOR_INTEROP_URL ?? 'http://127.0.0.1:8123';
+
+const engineMarker = '@marbletree/webeditor-engine@2.0.0+WE-M1.3';
+
+// The accepted response allowance: 64 KiB by default, 4 KiB as the smallest supported value. Neither is widened
+// anywhere, and the measurements below are taken against them.
+const defaultAllowance = 65_536;
+const minimumAllowance = 4_096;
+
+type TransportReport = {
+    verificationCase: string;
+    browser: Record<string, unknown>;
+    transport: {
+        hostMessages: number;
+        hostMaxBytes: number;
+        allowanceBytes: number;
+        hostOverAllowance: number;
+        rootCount: number;
+    };
+};
+
+async function openPage(page: import('@playwright/test').Page): Promise<void> {
+    await page.goto(`${baseUrl}/engine-interop`, { waitUntil: 'domcontentloaded' });
+
+    const ping = page.locator('[data-role="engine-ping"]');
+    await expect(ping, 'the page must have imported the published engine module').toHaveText(engineMarker, { timeout: 30_000 });
+
+    const trigger = page.locator('button[data-role="engine-transport"]');
+    await expect(trigger.first(), 'the served browser artifact must be imported before a transport case can run')
+        .toBeEnabled({ timeout: 30_000 });
+}
+
+async function runTransport(page: import('@playwright/test').Page, caseName: string): Promise<TransportReport> {
+    await page.locator(`button[data-role="engine-transport"][data-case="${caseName}"]`).click();
+
+    const report = page.locator(`[data-role="engine-transport-report"][data-case="${caseName}"]`);
+    await expect(report, 'the host must publish a measured envelope for the case').not.toHaveText('', { timeout: 60_000 });
+
+    const parsed = JSON.parse((await report.textContent()) ?? '{}') as TransportReport;
+
+    // The measured envelope is the evidence A-6 asks for, so it is printed rather than only asserted against: the
+    // completion record quotes these figures, and a run that did not produce them cannot have passed this lane.
+    process.stdout.write(`[transport-envelope] ${JSON.stringify(parsed.transport)}\n`);
+    process.stdout.write(`[transport-browser] ${JSON.stringify(parsed.browser)}\n`);
+
+    return parsed;
+}
+
+function numberIn(record: Record<string, unknown>, key: string): number {
+    return Number(record[key]);
+}
+
+// --- A-1/A-2: one shared browser implementation, one engine module, independent per-instance state ---
+
+test('two adapter instances claim their own roots and hold independent documents under one engine module', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openPage(page);
+
+    const report = await runTransport(page, 'transport-identity');
+    const observed = report.browser;
+
+    expect(observed['instanceIdsDiffer'], 'each instance mints its own instance identity').toBe(true);
+    expect(observed['rootNamesDiffer'], 'each instance claims its own root').toBe(true);
+    expect(observed['tokensDiffer'], 'each instance owns its own change token').toBe(true);
+    expect(observed['attachedBoth'], 'both instances attach through the shared layer').toBe(true);
+    expect(observed['authorizedBoth'], 'the host authorizes the editing mode per instance').toBe(true);
+
+    // The documents are the two different ones this case loaded, and each export carries only its own instance's.
+    expect(observed['firstDocumentInFirstExport']).toBe(true);
+    expect(observed['secondDocumentInSecondExport']).toBe(true);
+    expect(observed['independentDocuments']).toBe(true);
+    expect(observed['exportDigestsDiffer']).toBe(true);
+
+    // The page reads the registered root count through its own engine module reference: the two roots the harness
+    // claimed are visible there only because page, harness and browser artifact resolved to one engine module.
+    expect(report.transport.rootCount, 'one engine module, two claimed roots').toBe(2);
+    expect(report.transport.hostMessages, 'the host drove the transfers').toBeGreaterThan(0);
+    expect(report.transport.hostOverAllowance).toBe(0);
+    expect(numberIn(observed, 'wireMessages'), 'the browser put records on the wire too').toBeGreaterThan(0);
+    expect(numberIn(observed, 'wireOverAllowance'), 'and none of them crossed the allowance').toBe(0);
+});
+
+// --- A-7: the production adapter is driven without a single Playground module being loaded ---
+
+test('the production adapter reaches a document state with nothing under playground/ loaded', async ({ page }) => {
+    test.setTimeout(120_000);
+
+    const requested: string[] = [];
+    page.on('request', (request) => requested.push(request.url()));
+
+    await openPage(page);
+    const report = await runTransport(page, 'transport-identity');
+
+    // The harness imports the browser artifact through its fingerprinted URL, so the assertion matches the asset
+    // directory rather than a literal filename.
+    const browserAsset = requested.find((url) => url.includes('/js/browser/') && url.endsWith('.mjs'));
+    expect(browserAsset, `the page must obtain the adapter from the shared browser artifact; requests were ${requested.join(' | ')}`).toBeTruthy();
+    expect(requested.some((url) => url.includes('/js/playground/')), 'no Playground driver may be reachable').toBe(false);
+    expect(requested.some((url) => url.includes('/playground')), 'no Playground route may be reachable').toBe(false);
+
+    // A document state, reached through the production adapter alone: both instances committed and exported their own
+    // canonical bytes, which is only observable because the adapter — not a Playground module — owns the session.
+    const observed = report.browser;
+    expect(observed['attachedBoth']).toBe(true);
+    expect(observed['independentDocuments']).toBe(true);
+    expect(numberIn(observed, 'wireMessages'), 'the adapter put its own records on the wire').toBeGreaterThan(0);
+});
+
+// --- A-6: Unicode and escaping-heavy payloads across the smallest supported allowance ---
+
+test('an escaping-heavy document crosses the minimum response allowance without losing a character', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openPage(page);
+
+    const report = await runTransport(page, 'transport-unicode');
+    const observed = report.browser;
+
+    expect(numberIn(observed, 'allowanceBytes'), 'this case runs at the 4 KiB minimum').toBe(minimumAllowance);
+    expect(numberIn(observed, 'chunkCount'), 'the payload must be split by the derived capacity').toBeGreaterThan(1);
+    expect(numberIn(observed, 'maxMessageBytes'), 'the browser\'s own plan bound').toBeLessThanOrEqual(minimumAllowance);
+
+    // The host's measurement, not the browser's estimate. This case runs at two allowances - the 4 KiB minimum on one
+    // instance and the 64 KiB default on the re-import instance - so each message is checked against the allowance of
+    // the transfer that produced it rather than against one figure.
+    expect(report.transport.allowanceBytes, 'the tightest allowance this case reached').toBe(minimumAllowance);
+    expect(report.transport.hostMaxBytes, 'the host really did carry chunk-sized messages').toBeGreaterThan(0);
+    expect(report.transport.hostOverAllowance, 'no host message crossed its transfer allowance').toBe(0);
+
+    expect(numberIn(observed, 'wireMaxBytes'), 'the largest browser-produced message').toBeGreaterThan(0);
+    expect(numberIn(observed, 'wireOverAllowance'), 'no browser message crossed its transfer allowance').toBe(0);
+
+    expect(observed['reimportOk'], 'the bytes came back through a second instance').toBe(true);
+    expect(observed['canonicalStableAcrossInstances'], 'the canonical bytes are byte-stable across instances').toBe(true);
+    expect(observed['unicodeSurvived'], 'astral pairs and multi-byte runs survive the chunk boundaries').toBe(true);
+    expect(observed['escapingSurvived'], 'the characters the host encoder expands survive').toBe(true);
+});
+
+// --- A-8/A-9: typed refusals, and the document that stays in force throughout ---
+
+test('truncated, reordered, oversized, corrupted, cancelled, stale and identical transfers are refused by name', async ({ page }) => {
+    test.setTimeout(180_000);
+    await openPage(page);
+
+    const report = await runTransport(page, 'transport-refusals');
+    const observed = report.browser;
+    const results = (observed['results'] ?? []) as Array<Record<string, unknown>>;
+    const codes = results.map((result) => String(result['code'] ?? ''));
+
+    // Each fault is named by the outcome it produced rather than collapsing into one generic failure.
+    expect(codes).toContain('transferIncomplete');
+    expect(codes).toContain('chunkOutOfOrder');
+    expect(codes).toContain('aggregateBytesExceeded');
+    expect(codes).toContain('digestMismatch');
+    expect(codes).toContain('staleExpectedToken');
+    expect(codes).toContain('identicalReplacement');
+
+    // The cancellation is an outcome of its own: the transfer retires and publishes nothing, which is why the token
+    // in force is still the one the last accepted commit minted.
+    expect(codes).toContain('transferRetired');
+
+    // None of the refusals moved the document: the token in force is still the one the last accepted commit minted.
+    expect(observed['tokenEqualsLastCommit'], 'a refused replacement leaves the document in force').toBe(true);
+
+    // Every transfer in this case runs at the 4 KiB minimum, so both directions' largest message is a measurement against
+    // that smallest supported allowance rather than a figure averaged over the case.
+    expect(report.transport.allowanceBytes).toBe(minimumAllowance);
+    expect(report.transport.hostMaxBytes).toBeLessThanOrEqual(minimumAllowance);
+    expect(report.transport.hostOverAllowance).toBe(0);
+    expect(numberIn(observed, 'wireAllowance')).toBe(minimumAllowance);
+    expect(numberIn(observed, 'wireMaxBytes')).toBeLessThanOrEqual(minimumAllowance);
+    expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
+});
+
+// --- A-7/A-10: ordinary export bound, recovery export, and browser-local recovery with no host connection ---
+
+test('an oversized document is refused by ordinary export, recovered by recovery export, and recoverable with the host gone', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openPage(page);
+
+    const report = await runTransport(page, 'transport-recovery');
+    const observed = report.browser;
+
+    expect(observed['ordinaryRefused'], 'an ordinary export above the re-import allowance refuses').toBe(true);
+    expect(numberIn(observed, 'ordinaryLimit'), 'the bound is the tightened re-import allowance, not a new one').toBe(8_192);
+    expect(observed['recoveryOk'], 'the same bytes are handed out for recovery').toBe(true);
+    expect(observed['recoveryOnly'], 'the recovery capture says what it is').toBe(true);
+    expect(numberIn(observed, 'recoveryBytes'), 'the recovered bytes are above the ordinary bound').toBeGreaterThan(8_192);
+
+    // The bytes are recovered inside the browser, and they are the same bytes the export handed out.
+    expect(observed['localRecoveryOk'], 'recovery needs no active host connection').toBe(true);
+    expect(observed['localRecoveryEqualsExportBytes'], 'recovery preserves the exact canonical bytes').toBe(true);
+
+    // Definitive connection loss suspends editing, retains the state, and does not pretend the document is saved.
+    expect(observed['suspendedWhileLost'], 'editing is suspended while the host is unreachable').toBe(true);
+    expect(observed['connectionReportedLost']).toBe(true);
+    expect(observed['dirtyStillTrue'], 'recovery never falsely clears a dirty state').toBe(true);
+
+    // This case runs entirely on the instance whose response allowance is the 4 KiB minimum, so the recovery bytes
+    // crossed the wire in messages measured against the smallest supported allowance.
+    expect(report.transport.allowanceBytes).toBe(minimumAllowance);
+    expect(report.transport.hostMaxBytes).toBeLessThanOrEqual(minimumAllowance);
+    expect(report.transport.hostOverAllowance).toBe(0);
+    expect(numberIn(observed, 'wireMaxBytes')).toBeLessThanOrEqual(minimumAllowance);
+    expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
+});
+
+// --- A-11: resource retirement, and receipts that stay bounded without inventing an outcome ---
+
+test('retired transfers hold nothing and an over-budget receipt history reports an unknown outcome', async ({ page }) => {
+    test.setTimeout(180_000);
+    await openPage(page);
+
+    const report = await runTransport(page, 'transport-retirement');
+    const observed = report.browser;
+
+    expect(numberIn(observed, 'retainedReceipts'), 'the receipt history is bounded by the instance allowance').toBe(4);
+    expect(observed['oldestReceiptUnknown'], 'an expired receipt is not an invented success').toBe(true);
+    expect(observed['oldestReceiptReason'], 'and it says why').toBe('retired');
+    expect(observed['newestReceiptFound'], 'a retained receipt still reconciles').toBe(true);
+
+    const retirement = (observed['retirementStep'] ?? {}) as Record<string, unknown>;
+    expect(numberIn(retirement, 'retainedChunks'), 'the in-flight buffers were released while chunks remained').toBe(2);
+    expect(retirement['code'], 'the chunk that arrives afterwards is refused as unknown, not appended').toBe('transferUnknown');
+
+    // Again a single-allowance case: the receipt history and the retirement both happened at the 4 KiB minimum.
+    expect(report.transport.allowanceBytes).toBe(minimumAllowance);
+    expect(report.transport.hostMaxBytes).toBeLessThanOrEqual(minimumAllowance);
+    expect(report.transport.hostOverAllowance).toBe(0);
+    expect(numberIn(observed, 'wireMaxBytes')).toBeLessThanOrEqual(minimumAllowance);
+    expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
+});
+
+// --- A-4: the four representative workloads, edited by a real keystroke between load and export ---
+
+async function runWorkload(page: import('@playwright/test').Page, shape: string, chars: number): Promise<{
+    load: TransportReport;
+    export: TransportReport;
+}> {
+    await openPage(page);
+
+    const load = await runTransport(page, `workload-${shape}${chars}-load`);
+
+    // A real keystroke in a real browser: the caret is placed by a click into the rendered document, and the
+    // character is typed by the browser. Nothing here calls into the editing layer directly.
+    const paragraph = page.locator('#we-transport-a p');
+    await expect(paragraph, 'the loaded document must be rendered before it can be edited').toHaveCount(1, { timeout: 30_000 });
+    await paragraph.click({ position: { x: 120, y: 8 } });
+    await page.keyboard.type('X');
+
+    const exported = await runTransport(page, `workload-${shape}${chars}-export`);
+    return { load, export: exported };
+}
+
+for (const shape of ['sparse', 'formatted'] as const) {
+    for (const chars of [30_000, 60_000] as const) {
+        test(`${shape} ${chars}-character document loads, edits, exports and re-imports through the live host`, async ({ page }) => {
+            test.setTimeout(180_000);
+            const { load, export: report } = await runWorkload(page, shape, chars);
+
+            const loaded = load.browser;
+            expect(loaded['loadedOk'], 'the document loaded through the transport').toBe(true);
+            expect(numberIn(loaded, 'allowanceBytes'), 'the default response allowance is in force').toBe(defaultAllowance);
+            expect(numberIn(loaded, 'maxMessageBytes'), 'the browser planned its chunks inside that allowance').toBeLessThanOrEqual(defaultAllowance);
+            expect(numberIn(loaded, 'chunkCount'), 'the document is split as its own plan says').toBeGreaterThanOrEqual(1);
+            expect(numberIn(loaded, 'canonicalBytesBeforeEdit'), 'the canonical bytes are the document, not a summary').toBeGreaterThan(chars);
+            expect(load.transport.hostMaxBytes).toBeLessThanOrEqual(defaultAllowance);
+            expect(load.transport.hostOverAllowance).toBe(0);
+            expect(numberIn(loaded, 'wireMaxBytes'), 'the browser messages fit the same allowance').toBeLessThanOrEqual(defaultAllowance);
+            expect(numberIn(loaded, 'wireOverAllowance')).toBe(0);
+
+            const observed = report.browser;
+            expect(observed['typedCharInExport'], 'the typed character is in the exported bytes').toBe(true);
+            expect(observed['editReflectedInExport'], 'the export is one byte longer than the pre-edit capture').toBe(true);
+            expect(observed['tokenMovedByEdit'], 'the edit minted a new change token').toBe(true);
+            expect(observed['reimportOk'], 'the exported bytes went back through a second instance').toBe(true);
+            expect(observed['canonicalStableAcrossInstances'], 'and came back byte-identical').toBe(true);
+            expect(observed['dirtyStillTrue'], 'an export is not persistence').toBe(true);
+            expect(observed['unexportedEditsCleared'], 'the exported state is recorded as exported').toBe(true);
+            expect(report.transport.hostMaxBytes).toBeLessThanOrEqual(defaultAllowance);
+            expect(report.transport.hostOverAllowance).toBe(0);
+            expect(numberIn(observed, 'wireMaxBytes'), 'the browser messages fit the same allowance').toBeLessThanOrEqual(defaultAllowance);
+            expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
+            expect(report.transport.rootCount, 'the workload used two independent instances').toBe(2);
+        });
+    }
+}

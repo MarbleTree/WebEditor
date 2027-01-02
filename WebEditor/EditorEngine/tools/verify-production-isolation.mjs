@@ -1,9 +1,15 @@
-// WE-M1.4-P.1 (WP1, Q-P04, TD-67): default-production isolation evidence.
+// WE-M1.4-P.1 (WP1, Q-P04, TD-67) / WE-M1.6-A (WP5): default-production isolation evidence.
 //
-// Publishes the Blazor host with WebEditorDevTooling left at its default (false) and proves two things about
-// that publication: the development-only assets are not published, and the development-only routes are not
-// served. The engine asset is checked byte for byte against the pinned engine artifact identity, so the isolation
-// cannot have been achieved by altering the engine artifact the repository builds.
+// Publishes the Blazor host with WebEditorDevTooling left at its default (false) and proves what that publication
+// contains and what it does not. The development-only assets are not published, and the development-only routes are
+// not served. Both production artifacts are checked byte for byte against their pinned identities, so the isolation
+// cannot have been achieved by altering an artifact the repository builds.
+//
+// WE-M1.6-A (WP5) moved the shared browser layer out of the development-only set: the production adapter and the
+// Playground consume the same reviewed browser artifact, so a default production build publishes it without
+// WebEditorDevTooling=true. The browser identity below is the one measured from the generated output at this
+// checkpoint. The WE-M1.4-P.1 browser artifact (260 723 bytes `3b329933...`) is not carried forward as an unchanged-
+// artifact expectation; the layer has since gained the production adapter, transfer and identity modules.
 //
 // Usage: npm run test:production-isolation
 //        npm run test:production-isolation -- --skip-publish   (reuse an existing publication)
@@ -15,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const engineRoot = resolve(here, '..');
@@ -39,9 +46,14 @@ const HOST_WAIT_MS = Number(process.env.PRODUCTION_ISOLATION_WAIT_MS ?? 300_000)
 const ENGINE_BYTES = 424_678;
 const ENGINE_SHA256 = 'fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e';
 
-// Development-only assets that a default publication must not contain.
+// The shared browser artifact identity, measured from the generated output at WE-M1.6-A. A default production build
+// must publish exactly this artifact, and the engine pin above must not move because the browser layer changed.
+const BROWSER_BYTES = 291_021;
+const BROWSER_SHA256 = 'ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab';
+
+// Development-only assets that a default publication must not contain. The browser layer is not in this list: since
+// WE-M1.6-A (WP5) it is production-available.
 const EXCLUDED_ASSETS = [
-    'wwwroot/js/browser/index.mjs',
     'wwwroot/js/playground/index.mjs',
     'wwwroot/js/engine-interop/verification.mjs',
 ];
@@ -50,16 +62,33 @@ const EXCLUDED_ASSETS = [
 const EXCLUDED_URLS = [
     '/playground',
     '/engine-interop',
-    '/js/browser/index.mjs',
     '/js/playground/index.mjs',
     '/js/engine-interop/verification.mjs',
 ];
 // The published app's root page calls the article service, which is not running here, so host liveness is probed
-// through a static asset. The engine asset is also the production URL that must still be served.
+// through a static asset. Both production artifacts are also URLs the default publication must still serve.
 const REQUIRED_URLS = [
     ['/js/engine/index.mjs', 200],
+    ['/js/browser/index.mjs', 200],
 ];
 const PROBE_URL = '/js/engine/index.mjs';
+
+// WE-M1.6-A (A-5): the development control identities and labels that the Playground markup contributes. None of them
+// may appear in HTML a default-publication host serves, nor in any HTML file the publication writes. This is the
+// negative half of the isolation claim: excluding the Playground *asset* is not enough if its controls could still be
+// rendered into a production page.
+const DEV_CONTROL_IDENTITIES = [
+    'we-playground-toolbar', 'we-playground-history', 'we-playground-color', 'we-playground-highlight',
+    'we-playground-link', 'we-playground-probe', 'we-playground-selection', 'we-playground-open-file',
+    'we-playground-sample-select', 'we-playground-stage',
+];
+const DEV_CONTROL_LABELS = [
+    'Toggle developer tools', 'Enable editing', 'Disable editing', 'Inspect canonical JSON', 'Probe a coordinate',
+    'Inspect the selection', 'Show diagnostics', 'Show interaction performance', 'Clear interaction performance samples',
+    'Show toolbar state', 'Show editing state', 'Show history state', 'Show clipboard state', 'Re-project',
+    'Detach playground', 'Open pasted DJSON',
+];
+const DEV_MARKERS = [...DEV_CONTROL_IDENTITIES, ...DEV_CONTROL_LABELS];
 
 function spawnAndWait(command, args, options) {
     const child = spawn(command, args, options);
@@ -69,7 +98,7 @@ function spawnAndWait(command, args, options) {
     });
 }
 
-function get(url) {
+function get(url, timeoutMs = 10_000) {
     return new Promise((done) => {
         const req = request(url);
         req.on('error', () => done({ status: 0, body: Buffer.alloc(0) }));
@@ -79,7 +108,7 @@ function get(url) {
             res.on('end', () => done({ status: res.statusCode, body: Buffer.concat(chunks) }));
         });
         req.method = 'GET';
-        req.setTimeout(10_000, () => {
+        req.setTimeout(timeoutMs, () => {
             req.destroy();
             done({ status: 0, body: Buffer.alloc(0) });
         });
@@ -158,6 +187,19 @@ async function main() {
         console.log(`  ok   the engine asset is published unchanged: ${engine.bytes} bytes sha256 ${engine.sha256}`);
     }
 
+    // WE-M1.6-A (WP5): the shared browser artifact must be present in a default publication, byte-identical to the
+    // generated output, while no Playground driver is published alongside it.
+    const browser = await sizeAndDigest(join(outDir, 'wwwroot', 'js', 'browser', 'index.mjs'));
+    if (!browser.exists) {
+        console.error('  FAIL the shared browser asset is not published; a default host has no production editing surface');
+        failures += 1;
+    } else if (browser.bytes !== BROWSER_BYTES || browser.sha256 !== BROWSER_SHA256) {
+        console.error(`  FAIL the published browser asset is ${browser.bytes} bytes sha256 ${browser.sha256}, not the pinned ${BROWSER_BYTES} bytes sha256 ${BROWSER_SHA256}`);
+        failures += 1;
+    } else {
+        console.log(`  ok   the shared browser asset is published: ${browser.bytes} bytes sha256 ${browser.sha256}`);
+    }
+
     // 2. Route and URL isolation, served by the published app in Production.
     console.log(`[production-isolation] starting the published app in Production at ${HOST_URL}`);
     const host = spawn('dotnet', [join(outDir, 'WebEditor.dll')], {
@@ -194,8 +236,64 @@ async function main() {
             }
         }
 
+        // Served-asset identity: the bytes the default publication actually answers with must be the generated
+        // artifacts, not a rewritten or truncated copy of them.
+        for (const [url, bytes, sha256] of [
+            ['/js/engine/index.mjs', ENGINE_BYTES, ENGINE_SHA256],
+            ['/js/browser/index.mjs', BROWSER_BYTES, BROWSER_SHA256],
+        ]) {
+            const response = await get(`${HOST_URL}${url}`);
+            const served = createHash('sha256').update(response.body).digest('hex');
+            if (response.body.length !== bytes || served !== sha256) {
+                console.error(`  FAIL ${url} is served as ${response.body.length} bytes sha256 ${served}, not the generated ${bytes} bytes sha256 ${sha256}`);
+                failures += 1;
+            } else {
+                console.log(`  ok   ${url} is served byte-identical to the generated artifact (${bytes} bytes sha256 ${served})`);
+            }
+        }
+
+        // A-5: no development control identity or label may appear in any HTML the publication produces. Both the
+        // HTML the host serves and the HTML files the publication writes are scanned, and at least one HTML body must
+        // have been scanned for the assertion to count.
+        console.log('[production-isolation] scanning published HTML for development control identities and labels');
+        const htmlBodies = [];
+        for (const url of ['/', ...EXCLUDED_URLS]) {
+            // The article page waits on the article service, which is deliberately not running here; the host's own
+            // resilience policy retries for tens of seconds before it answers. The scan waits for that answer rather
+            // than treating the page as unreachable - the bytes it eventually returns are HTML this publication produced.
+            const response = await get(`${HOST_URL}${url}`, 120_000);
+            if (response.status !== 0 && response.body.length > 0) {
+                htmlBodies.push([url, response.body.toString('utf8')]);
+            }
+        }
+        const publishedHtml = [];
+        try {
+            const wwwroot = join(outDir, 'wwwroot');
+            for (const entry of await readdir(wwwroot, { recursive: true })) {
+                if (/\.html?$/i.test(entry)) {
+                    publishedHtml.push([entry, await readFile(join(wwwroot, entry), 'utf8')]);
+                }
+            }
+        } catch {
+            // No wwwroot directory: the served HTML scan still applies.
+        }
+        for (const [label, body] of [...htmlBodies, ...publishedHtml]) {
+            const found = DEV_MARKERS.filter((marker) => body.includes(marker));
+            if (found.length > 0) {
+                console.error(`  FAIL ${label} contains development control marker(s): ${found.join(', ')}`);
+                failures += 1;
+            }
+        }
+        const scanned = htmlBodies.length + publishedHtml.length;
+        if (scanned === 0) {
+            console.error('  FAIL no HTML was scanned; the development control assertion proves nothing');
+            failures += 1;
+        } else if (failures === 0) {
+            console.log(`  ok   ${scanned} HTML body(ies) contain none of the ${DEV_MARKERS.length} development control identities or labels`);
+        }
+
         if (failures === 0) {
-            console.log('[production-isolation] the default production publication excludes the Playground, the browser layer and the verification harness, and preserves the pinned engine asset byte for byte');
+            console.log('[production-isolation] the default production publication serves the pinned engine and shared browser artifacts byte for byte, excludes the Playground, its routes and the verification harness, and carries no development control identity or label');
             return 0;
         }
         console.error(`[production-isolation] ${failures} isolation check(s) failed`);

@@ -27,3 +27,23 @@ Approved (a) as the baseline surface. WE-M1.0 adds a verified interop smoke path
 verified by `WebEditor.Tests/EngineInteropTests.cs` (3 tests) and `EditorEngine/e2e/blazor/interop.spec.ts`.
 No transaction transport is added. The 256 KiB / 512 KiB mismatch is **not** reconciled at WE-M1.0; it is
 recorded as SEC-08 with resolution milestone WE-M1.2.
+
+## WE-M1.6 amendment disposition (applied at the CP0 final acceptance, 2026-12-31)
+
+**Applied, not proposed.** With the Project Lead's acceptance of WE-M1.6-CP0, WE-M1.6-CP0-R1 and the targeted closure
+(closure revision `5d178d985b3e07e0f5bbade5698e38fc126e92f9`, reviewed HEAD `f118173f20e8fd644a3a4a67f2cb7b75c2a6e92d`,
+Linux CI run **215** `53211928043`), the amendment first proposed at WE-M1.6-CP0 and revised at CP0-R1 becomes a disposition
+of this ADR:
+
+- The WE-M1.6-CP0 **raw-size document transport ceiling** (256 KiB default / 512 KiB ceiling) is **not adopted**. Document
+  movement across this interop boundary uses **bounded chunked document transfer** under **three distinct boundaries**: ordinary
+  import bounded by `maxImportBytes` (an import gate, checked before decode), ordinary export bounded by an allowance **derived
+  from the response allowance in force**, and recovery export bounded by the engine's own `maxEncodedBytes`. Per-message bounds
+  are **measured against the encoder that carries the message**, per **AD-C16-06** and ADR-014 **AD-E06**.
+- **No accepted allowance is widened.** `maxInteropResponseBytes` keeps its **64 KiB default** and **4 KiB supported minimum**;
+  the SignalR frame is not raised.
+- **SEC-08 remains open.** The milestone discrepancy noted at line 29 above (WE-M1.2 here, WE-M5.3 in
+  `WE-SECURITY-REGISTER.md`) is **still not resolved**; this ADR's successor documents follow the register, and the discrepancy
+  stays submitted for Project Lead reconciliation.
+- The baseline surface itself — `init` / `getDocument` for the v1 article editor — is **unchanged**. The bounded transfer surface
+  is additive and belongs to the WE-M1.6 checkpoints, whose implementation is **submitted for review, not accepted**.

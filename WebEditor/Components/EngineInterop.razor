@@ -1,4 +1,5 @@
 @using Microsoft.JSInterop
+@using System.Text
 @using System.Text.Json
 @rendermode InteractiveServer
 @inject IJSRuntime JS
@@ -16,6 +17,22 @@
     }
 </div>
 
+@* WE-M1.6-A (WP6, A-6): the live document-transfer lane. The four containers below are the roots the served
+   browser artifact claims - one per adapter instance - and the page reads the registered root count back through
+   its own engine module reference, so a root this lane claimed is only visible when page, harness and browser layer
+   resolved to one engine module instance. *@
+<div class="we-transport" data-role="we-transport">
+    <div id="we-transport-a" data-role="we-transport-root" data-instance="a"></div>
+    <div id="we-transport-b" data-role="we-transport-root" data-instance="b"></div>
+    <div id="we-transport-c" data-role="we-transport-root" data-instance="c"></div>
+    <div id="we-transport-d" data-role="we-transport-root" data-instance="d"></div>
+    @foreach (var transportCase in TransportCases)
+    {
+        <button type="button" data-role="engine-transport" data-case="@transportCase" disabled="@(_harness is null)" @onclick="() => VerifyTransportAsync(transportCase)">Run @transportCase</button>
+        <pre data-role="engine-transport-report" data-case="@transportCase">@GetReport(transportCase)</pre>
+    }
+</div>
+
 @code {
     // Published by EditorEngine (`npm run build`) into wwwroot/js/engine/index.mjs.
     private const string EngineModulePath = "js/engine/index.mjs";
@@ -28,9 +45,34 @@
     private static readonly string[] VerificationCases =
         ["load", "text", "mark", "structural", "mixed", "refusal", "ownership"];
 
+    // Published by EditorEngine (`npm run build`) into wwwroot/js/browser/index.mjs. WE-M1.6-A WP5 makes this a
+    // production asset as well as a Playground one; this page is still development-only, and so is everything below.
+    private const string BrowserModulePath = "js/browser/index.mjs";
+
+    // WE-M1.6-A (WP6, A-4 and A-6): the four representative workloads are split into a load phase and an export phase
+    // so the Playwright spec can type into the live root between them. A real keystroke in a real browser is the only
+    // honest way to show the shared editing host works under the production adapter.
+    private static readonly string[] TransportCases =
+    [
+        "transport-identity",
+        "transport-unicode",
+        "transport-refusals",
+        "transport-recovery",
+        "transport-retirement",
+        "workload-sparse30000-load",
+        "workload-sparse30000-export",
+        "workload-sparse60000-load",
+        "workload-sparse60000-export",
+        "workload-formatted30000-load",
+        "workload-formatted30000-export",
+        "workload-formatted60000-load",
+        "workload-formatted60000-export",
+    ];
+
     private IJSObjectReference? _module;
     private IJSObjectReference? _harness;
     private string? _engineModuleUrl;
+    private string? _browserModuleUrl;
     private string? _pingText;
     private int _pingCount;
     private int _rootCount;
@@ -46,6 +88,11 @@
         // Assets[...] resolves to the fingerprinted URL; dynamic import() needs an absolute one.
         _engineModuleUrl = Navigation.ToAbsoluteUri(Assets[EngineModulePath]).ToString();
         _module = await JS.InvokeAsync<IJSObjectReference>("import", _engineModuleUrl);
+
+        // The browser artifact is imported by its fingerprinted URL too, so the harness receives the same module
+        // instance the page holds, and the engine it hands that artifact is the engine the page already imported.
+        _browserModuleUrl = Navigation.ToAbsoluteUri(Assets[BrowserModulePath]).ToString();
+        await JS.InvokeAsync<IJSObjectReference>("import", _browserModuleUrl);
 
         // The harness imports the same fingerprinted URL, so it receives the module instance the page already
         // holds rather than a second copy of the engine.
@@ -88,5 +135,162 @@
     private string GetReport(string verificationCase)
     {
         return _reports.TryGetValue(verificationCase, out var report) ? report : string.Empty;
+    }
+
+    // WE-M1.6-A (WP6, A-6): the host drives the transfer. It asks the browser for one chunk at a time and hands each
+    // chunk back as an argument, so a chunk of a document crosses a real Blazor transport rather than a simulation of
+    // one. The two directions are measured by the encoder that produces them: the arguments this host sends are encoded
+    // by this host's own JSON encoder and counted in UTF-8 bytes, while the records the browser sends are counted by the
+    // browser's own encoder (see the `wire` fields the harness reports), because the two encoders escape differently and
+    // only the one that produced the bytes is a fact about the wire.
+    private async Task VerifyTransportAsync(string transportCase)
+    {
+        if (_harness is null || _module is null || _engineModuleUrl is null || _browserModuleUrl is null)
+        {
+            return;
+        }
+
+        var hostMessages = 0;
+        var hostMaxBytes = 0;
+        var hostMaxTextChars = 0;
+        var hostMaxTextRawBytes = 0;
+        var hostOverAllowance = 0;
+        var hostOverMaxBytes = 0;
+        var allowanceBytes = 0;
+        var currentAllowance = 0;
+        var currentTextChars = 0;
+        var currentTextRawBytes = 0;
+
+        // Only the messages this host itself encodes are counted here. Re-encoding a record the browser produced would
+        // charge bytes the wire never carried: System.Text.Json escapes '/', '+' and every non-ASCII code point, while
+        // the browser's transport encoder leaves most of them alone.
+        void MeasureHostMessage(string serialized)
+        {
+            hostMessages += 1;
+            var bytes = Encoding.UTF8.GetByteCount(serialized);
+            if (bytes > hostMaxBytes)
+            {
+                hostMaxBytes = bytes;
+                hostMaxTextChars = currentTextChars;
+                hostMaxTextRawBytes = currentTextRawBytes;
+            }
+            if (currentAllowance > 0 && bytes > currentAllowance)
+            {
+                hostOverAllowance += 1;
+                if (bytes > hostOverMaxBytes)
+                {
+                    hostOverMaxBytes = bytes;
+                }
+            }
+        }
+
+        var transfer = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportBegin", transportCase, _browserModuleUrl, _engineModuleUrl);
+
+        // A transfer whose begin was refused is an outcome of its own, so the case continues to the next transfer
+        // instead of stopping: the refusals this lane proves are a sequence of them.
+        while (transfer is not null && !ReadFlag(transfer, "done"))
+        {
+            var transferAllowance = ReadNumber(transfer, "allowanceBytes");
+            if (transferAllowance > 0)
+            {
+                currentAllowance = transferAllowance;
+                allowanceBytes = allowanceBytes == 0 ? transferAllowance : Math.Min(allowanceBytes, transferAllowance);
+            }
+
+            if (ReadFlag(transfer, "ok"))
+            {
+                var transferId = ReadText(transfer, "transferId");
+                var inbound = ReadText(transfer, "direction") == "import";
+                var count = ReadNumber(transfer, "count");
+
+                // The host's own bound on how many chunk messages one transfer can ask for: the browser's plan says
+                // how many it intends, and the host does not go past it however long the transfer runs.
+                for (var step = 0; step < count + 2; step += 1)
+                {
+                    var chunk = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportChunk", transferId);
+                    if (chunk is null || ReadFlag(chunk, "done"))
+                    {
+                        break;
+                    }
+                    if (!inbound)
+                    {
+                        continue;
+                    }
+
+                    var index = ReadNumber(chunk, "index");
+                    var text = ReadText(chunk, "text");
+                    currentTextChars = text.Length;
+                    currentTextRawBytes = Encoding.UTF8.GetByteCount(text);
+                    MeasureHostMessage(JsonSerializer.Serialize(new object?[] { transferId, index, text }));
+                    var accept = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportAccept", transferId, index, text);
+                    if (accept is null || !ReadFlag(accept, "ok"))
+                    {
+                        break;
+                    }
+                }
+
+                await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportTerminal", transferId);
+            }
+
+            transfer = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportNextTransfer", transportCase);
+        }
+
+        var finish = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportFinish", transportCase);
+
+        // Read back through the page's own engine module reference: the roots the adapter instances claimed are
+        // visible here only when the page, the harness and the browser artifact share one engine module instance.
+        _rootCount = await _module.InvokeAsync<int>("registeredRootCount");
+
+        _reports[transportCase] = JsonSerializer.Serialize(new
+        {
+            verificationCase = transportCase,
+            browser = finish ?? new Dictionary<string, JsonElement>(),
+            transport = new
+            {
+                hostMessages,
+                hostMaxBytes,
+                hostMaxTextChars,
+                hostMaxTextRawBytes,
+                hostOverAllowance,
+                hostOverMaxBytes,
+                allowanceBytes,
+                rootCount = _rootCount,
+            },
+        });
+        StateHasChanged();
+    }
+
+    // The report fields are read as JSON-safe scalars, so the host never holds a browser-owned object across the
+    // interop boundary.
+    private static bool ReadFlag(Dictionary<string, JsonElement>? record, string key)
+    {
+        if (record is null || !record.TryGetValue(key, out var element))
+        {
+            return false;
+        }
+        return JsonSerializer.Serialize(element) == "true";
+    }
+
+    private static int ReadNumber(Dictionary<string, JsonElement>? record, string key)
+    {
+        if (record is null || !record.TryGetValue(key, out var element))
+        {
+            return 0;
+        }
+        return int.TryParse(JsonSerializer.Serialize(element), out var parsed) ? parsed : 0;
+    }
+
+    private static string ReadText(Dictionary<string, JsonElement>? record, string key)
+    {
+        if (record is null || !record.TryGetValue(key, out var element))
+        {
+            return string.Empty;
+        }
+        var serialized = JsonSerializer.Serialize(element);
+        if (!serialized.StartsWith("\"") || !serialized.EndsWith("\""))
+        {
+            return string.Empty;
+        }
+        return JsonSerializer.Deserialize<string>(serialized) ?? string.Empty;
     }
 }

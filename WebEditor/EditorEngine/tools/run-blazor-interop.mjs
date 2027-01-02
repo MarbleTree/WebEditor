@@ -246,6 +246,25 @@ async function main() {
         }
         console.log(`[blazor-interop] verification harness served at /${harnessPath} (${harness.body.length} chars), sha256 ${harnessDiskDigest} — identical to the asset on disk`);
 
+        // WE-M1.6-A (WP5/WP6): the transport lane drives the shared browser artifact, so the served copy must be the
+        // bundle this run built. This is blocking: a stale artifact would measure transport envelopes for a module
+        // that no longer matches the reviewed source, which is exactly the evidence A-6 depends on.
+        const browserPath = 'js/browser/index.mjs';
+        const browserAsset = await get(`${HOST_URL}/${browserPath}`);
+        if (browserAsset.status !== 200) {
+            console.error(`[blazor-interop] the host did not serve /${browserPath} (HTTP ${browserAsset.status}); the compiled app was built without the shared browser artifact`);
+            return 1;
+        }
+
+        const builtBrowser = await readFile(join(engineRoot, 'dist-browser', 'webeditor-browser.esm.js'), 'utf8');
+        const browserServedDigest = createHash('sha256').update(browserAsset.body).digest('hex');
+        const browserBuiltDigest = createHash('sha256').update(builtBrowser).digest('hex');
+        if (browserServedDigest !== browserBuiltDigest) {
+            console.error(`[blazor-interop] the served browser artifact at /${browserPath} (sha256 ${browserServedDigest}) is not the bundle built this run (sha256 ${browserBuiltDigest})`);
+            return 1;
+        }
+        console.log(`[blazor-interop] shared browser artifact served at /${browserPath} (${browserAsset.body.length} chars), sha256 ${browserBuiltDigest} — identical to the bundle built this run`);
+
         const code = await spawnAndWait(
             process.execPath,
             [PLAYWRIGHT_CLI, 'test', '--config', CONFIG],

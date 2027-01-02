@@ -137,6 +137,21 @@ const ENGINE_CAPABILITIES = [
 export const PLAYGROUND_ROOT = 'we-playground';
 
 /**
+ * WE-M1.6-A (WP1): the root name one production editor instance claims.
+ *
+ * The engine's root registry refuses a second claim of a name already in force, so a single shared name would let the
+ * first editor on a page own the registry and leave every later one unable to integrate at all. Each instance therefore
+ * claims a name derived from its own instance token, and releases it when it is disposed - which is what makes root
+ * ownership per-instance rather than per-page (ImplementationPlan A-1).
+ */
+export function editorRootName(instanceToken: string): string {
+    if (typeof instanceToken !== 'string' || instanceToken.length === 0) {
+        throw new TypeError('an editor instance must be given a non-empty instance token');
+    }
+    return 'we-editor-' + instanceToken;
+}
+
+/**
  * Prove an injected module actually is the engine before anything is read from it.
  *
  * A page can be served the wrong file - a stale asset, a proxy's error page, a different build. Refusing here keeps

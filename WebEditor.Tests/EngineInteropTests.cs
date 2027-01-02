@@ -10,8 +10,29 @@ public class EngineInteropTests
     private const string EngineModuleUrl = "http://localhost/js/engine/index.mjs";
     private const string EnginePingResult = "@marbletree/webeditor-engine@2.0.0+WE-M1.3";
     private const string HarnessModuleUrl = "http://localhost/js/engine-interop/verification.mjs";
+    private const string BrowserModuleUrl = "http://localhost/js/browser/index.mjs";
     private static readonly string[] VerificationCases =
         ["load", "text", "mark", "structural", "mixed", "refusal", "ownership"];
+
+    // WE-M1.6-A (WP6, A-4/A-6): the live document-transfer cases, each driven through the served browser artifact by
+    // the host-side loop in EngineInterop.razor. The workload cases are split into a load phase and an export phase so
+    // a real keystroke can be typed between them.
+    private static readonly string[] TransportCases =
+    [
+        "transport-identity",
+        "transport-unicode",
+        "transport-refusals",
+        "transport-recovery",
+        "transport-retirement",
+        "workload-sparse30000-load",
+        "workload-sparse30000-export",
+        "workload-sparse60000-load",
+        "workload-sparse60000-export",
+        "workload-formatted30000-load",
+        "workload-formatted30000-export",
+        "workload-formatted60000-load",
+        "workload-formatted60000-export",
+    ];
 
     [Fact]
     public async Task Engine_module_is_served_from_the_Blazor_static_asset_root()
@@ -67,10 +88,21 @@ public class EngineInteropTests
         {
             Assert.Contains($"data-case=\"{verificationCase}\"", html);
         }
+
+        // WE-M1.6-A (WP6): the live transport lane - one root container per adapter instance, and one trigger and
+        // one report element per transport case.
+        Assert.Contains("data-role=\"we-transport\"", html);
+        Assert.Contains("data-role=\"we-transport-root\"", html);
+        Assert.Contains("data-role=\"engine-transport\"", html);
+        Assert.Contains("data-role=\"engine-transport-report\"", html);
+        foreach (var transportCase in TransportCases)
+        {
+            Assert.Contains($"data-case=\"{transportCase}\"", html);
+        }
     }
 
     [Fact]
-    public void Engine_and_verification_harness_modules_are_imported_once_each()
+    public void Engine_browser_and_verification_harness_modules_are_imported_once_each()
     {
         using var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -79,13 +111,15 @@ public class EngineInteropTests
 
         var rendered = context.Render<Components.EngineInterop>();
 
-        // Amended for WE-M1.4.6 (WP4, AD-I03): the page now performs two dynamic imports - the
-        // published engine module and the verification harness that drives it. The count is still
-        // one import per module, which is what keeps both sides on a single engine instance.
-        context.JSInterop.VerifyInvoke("import", calledTimes: 2);
+        // Amended for WE-M1.6-A (WP6): the page now performs three dynamic imports - the published engine module,
+        // the shared browser artifact the transport lane drives, and the verification harness. The count is still
+        // one import per module, which is what keeps every consumer on a single engine and browser instance.
+        context.JSInterop.VerifyInvoke("import", calledTimes: 3);
         module.VerifyInvoke("ping", calledTimes: 1);
         Assert.Contains(context.JSInterop.Invocations, invocation =>
             invocation.Identifier == "import" && Equals(invocation.Arguments[0], EngineModuleUrl));
+        Assert.Contains(context.JSInterop.Invocations, invocation =>
+            invocation.Identifier == "import" && Equals(invocation.Arguments[0], BrowserModuleUrl));
         Assert.Contains(context.JSInterop.Invocations, invocation =>
             invocation.Identifier == "import" && Equals(invocation.Arguments[0], HarnessModuleUrl));
 
@@ -96,5 +130,14 @@ public class EngineInteropTests
         Assert.True(rendered.Find("span[data-role='engine-root-count']") is not null, "The rendered component exposes the registered root counter.");
         Assert.Equal(VerificationCases.Length, rendered.FindAll("button[data-role='engine-verify']").Count);
         Assert.Equal(VerificationCases.Length, rendered.FindAll("pre[data-role='engine-verify-report']").Count);
+        Assert.Equal(TransportCases.Length, rendered.FindAll("button[data-role='engine-transport']").Count);
+        Assert.Equal(TransportCases.Length, rendered.FindAll("pre[data-role='engine-transport-report']").Count);
+        // One container per adapter instance the lane can claim: the two default-allowance instances, the minimum-allowance
+        // instance and the instance whose ordinary export bound the recovery case proves.
+        Assert.Equal(4, rendered.FindAll("div[data-role='we-transport-root']").Count);
+        foreach (var instance in new[] { "a", "b", "c", "d" })
+        {
+            Assert.Single(rendered.FindAll($"div[data-instance='{instance}']"));
+        }
     }
 }

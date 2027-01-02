@@ -1,13 +1,16 @@
 
 # WE-M1.6 — Implementation Plan
 
-**Status:** **proposed, revision 1.2.** The checkpoints below are **planning boundaries**. Completing CP0 does not authorise
-any of them, and nothing in this document has been implemented. Revised at **WE-M1.6-CP0-R1** under review findings
-**F-C16-01** (artifact identity is acquired, not inherited), **F-C16-02** (bounded chunked transfer replaces the raw-size
-ceiling) and **F-C16-06** (staged gates and library-owned assets), and again at the **WE-M1.6-CP0-R1 targeted closure**
-under conditions **C01**–**C05**.
+**Status:** **accepted planning boundaries, revision 1.3.** The checkpoint breakdown below was accepted with the
+revision 1.2 planning documents at the **WE-M1.6-A directive** review. **WE-M1.6-A is authorized and delivered** — see
+`WE-M1.6-A-Completion.md` — and is **submitted for architectural review, not accepted**. **WE-M1.6-B, C and D remain
+unauthorized.** Completing CP0 does not authorise any checkpoint by itself, and no implementation in this plan is accepted.
+Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-01** (artifact identity is acquired, not inherited),
+**F-C16-02** (bounded chunked transfer replaces the raw-size ceiling) and **F-C16-06** (staged gates and library-owned
+assets), again at the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**, and again at **WE-M1.6-A** for
+the A-stage disposition and the measured encoder clarification.
 
-**Date:** 2026-12-31 · **Revision:** 1.2 · **Milestone:** WE-M1.6-CP0-R1
+**Date:** 2026-12-31 · **Revision:** 1.3 · **Milestone:** WE-M1.6-A
 
 **This document owns:** the WE-M1.6-A → D checkpoint breakdown, each checkpoint's scope, dependencies, exit criteria and
 sequencing risk, and the WP7 capability-boundary reconciliation. The architecture and decision register live in
@@ -149,6 +152,23 @@ Any Razor component, any host API, any toolbar, any article page, any change to 
 | A-9 | A truncated, out-of-order or digest-mismatched transfer never becomes the active document and is never acknowledged | new automated cases |
 | A-10 | The per-message bound is measured **in a live Blazor host** (`npm run test:blazor`, specs in `e2e/blazor/`) at the 64 KiB default response allowance **and** at the 4 KiB supported minimum; a browser-only measurement is not accepted as evidence of SignalR compliance (**C05**) | existing live interop harness, extended |
 | A-11 | A document grown past the ordinary export boundary is refused by name and then exports through the **recovery** path with `RecoveryOnly` reported, dirty state preserved and no false save acknowledgement (**C01**) | new automated boundary cases |
+
+### A-stage disposition (recorded at WE-M1.6-A)
+
+**Authorized, delivered and submitted for review.** All eleven criteria above are satisfied by the delivered checkpoint; the
+evidence is recorded in `WE-M1.6-A-Completion.md`. Two clarifications were applied while implementing them:
+
+- **A-1 / A-6:** the acquired shared browser artifact identity is **291 021 bytes / `ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab`**, measured from the generated
+  output and pinned in the same change; the engine pin stays **424 678 bytes / `fcf8b97c…`** unchanged. The accepted browser
+  (3 301 unit tests across 135 files) and Playground (254) suites pass with the module unchanged in behaviour.
+- **A-8 / A-10:** the measured worst-case host-encoded chunk for the 60 000-character formatted workload is **65 369 bytes**
+  inside the **65 536** usable envelope of the 64 KiB default allowance, and **3 929 bytes** inside the **4 096** minimum. The
+  chunk plan is derived from the **host's** JSON encoder cost, not the browser's: the two disagree on the double quote (2 bytes
+  vs 6), and planning against the browser's model let a quote-heavy document's live-host messages exceed the allowance in force.
+  This **tightens** the plan; no allowance moved.
+- **A-5** is satisfied by negative assertions over the HTML a default publication serves (26 development control identities and
+  labels), and **A-7** by a live-host case that asserts no request under `/js/playground/` is made while the production adapter
+  reaches a document state.
 
 ### Sequencing risk
 

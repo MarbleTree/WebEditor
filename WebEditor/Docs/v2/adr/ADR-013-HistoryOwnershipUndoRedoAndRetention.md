@@ -373,3 +373,20 @@ implemented, and no new module-level export is introduced.
 
 **What the amendment does not decide.** TD-73 remains open; the closure adds canonical printing at group boundaries and at
 restoration, which the committed measurement prices rather than hides. **TD-72, TD-73 and TD-74 remain open and unchanged.**
+
+## WE-M1.6 clarification (applied at the CP0 final acceptance, 2026-12-31)
+
+**Applied, not proposed.** The acceptance of WE-M1.6-CP0, WE-M1.6-CP0-R1 and the targeted closure (closure revision
+`5d178d985b3e07e0f5bbade5698e38fc126e92f9`, reviewed HEAD `f118173f20e8fd644a3a4a67f2cb7b75c2a6e92d`, Linux CI run **215**
+`53211928043`) records the following clarification against this ADR, per **AD-C16-13** and ADR-014 **AD-E11**:
+
+- **Disposal is exactly-once.** Each browser-owned resource — session, selection controller, editing host, formatting and
+  clipboard controllers, command target, composition record, observers, listeners, transfer buffers and the per-instance engine
+  root claim — is released **once** through a browser-layer release latch, and the root claim is released **in the same commit**
+  as an accepted session `dispose()`.
+- **A declined disposal is not completed cleanup.** Where the accepted session declines (`dispose()` returning `false` while an
+  update is in flight), the result reports `Completed = false` with the outstanding ownership named, and ownership stays explicit.
+- **API shape.** `IAsyncDisposable.DisposeAsync()` returns a bare `ValueTask`; the **typed** close result is returned by the
+  explicitly named `CloseAsync()`. A `ValueTask<EditorDisposeResult>` overload is **not** adopted.
+- **Nothing in the accepted history architecture changes.** Undo/redo grouping, retention allowances, charging scope and the
+  accepted availability observer are untouched, and **TD-72, TD-73 and TD-74 remain open and unchanged**.

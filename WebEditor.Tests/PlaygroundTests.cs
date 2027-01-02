@@ -61,6 +61,9 @@ public class PlaygroundTests
         var script = await response.Content.ReadAsStringAsync();
         Assert.Contains("EditorSession", script);
         Assert.Contains("DEFAULT_ALLOWANCES", script);
+        // WE-M1.6-A (WP1): the same served artifact carries the production adapter, which is why the Playground and
+        // a production host consume one reviewed browser layer rather than two.
+        Assert.Contains("ProductionEditor", script);
 
         // Q-P05: the browser layer is written against an injected engine, so the published artifact carries no
         // engine copy and no engine URL of its own.

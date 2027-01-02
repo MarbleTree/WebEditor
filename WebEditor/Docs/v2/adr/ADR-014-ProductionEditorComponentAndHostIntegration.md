@@ -1,16 +1,20 @@
 
 # ADR-014 — Production editor component, host integration contract and production asset boundary
 
-**Status:** **proposed, revision 1.2, awaiting architectural review.** Delivered by **WE-M1.6-CP0** as a proposed
-document, amended at **WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, and amended again at the
-**WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**. Nothing in this ADR is adopted, and no implementation
-checkpoint is authorised by it. It follows the WE-M1.5-CP0 precedent of delivering ADR-013 as a proposed document at a
-planning checkpoint. Where a later review amends this ADR, the amendment is recorded in the amendments section — the ADR is
-amended, not replaced, following ADR-011's and ADR-012's precedent. Amended decisions keep their original identifiers;
-**AD-E02**, **AD-E06** and **AD-E08** are amended in place and **AD-E11…AD-E15** are added by the corrective.
+**Status:** **accepted — architecture only, revision 1.3.** The Project Lead formally accepted WE-M1.6-CP0, WE-M1.6-CP0-R1
+and the targeted closure at the **WE-M1.6-A directive** review (closure revision `5d178d985b3e07e0f5bbade5698e38fc126e92f9`,
+reviewed HEAD `f118173f20e8fd644a3a4a67f2cb7b75c2a6e92d`, Linux CI run **215** `53211928043`), together with the revision
+1.2 planning documents. Acceptance is of the **architecture**: it is not acceptance of any implementation, and **WE-M1.6-A
+is submitted for review, not accepted**. It was delivered by **WE-M1.6-CP0** as a proposed document, amended at
+**WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, amended again at the **WE-M1.6-CP0-R1
+targeted closure** under conditions **C01**–**C05**, and accepted subject to the **mandatory implementation clarifications
+of directive §7**, recorded as amendment **13** below. Where a later review amends this ADR, the amendment is recorded in
+the amendments section — the ADR is amended, not replaced, following ADR-011's and ADR-012's precedent. Amended decisions
+keep their original identifiers; **AD-E02**, **AD-E06** and **AD-E08** are amended in place and **AD-E11…AD-E15** are added
+by the corrective.
 
 **Date:** 2026-12-31
-**Revision:** 1.2
+**Revision:** 1.3
 **Supersedes:** nothing. It **fills the boundary ADR-012 AD-P08 left open** — AD-P08 established development isolation
 and Q-P09 recorded the browser layer as development-only, and neither describes how a production host consumes the
 accepted browser layer. It consumes ADR-005's interop baseline, ADR-012's AD-P01…AD-P08 and ADR-013's AD-H01…AD-H12
@@ -319,7 +323,14 @@ authorization, stale-target refusal and release behaviour preserved unchanged.
   exceeds **67 108 864** bytes (`WireLimits.maxEncodedBytes`) are not exportable at all, and that boundary is stated rather than
   hidden behind a borrowed allowance (**C01**).
 - Protocol-boundary evidence must be measured **in a live Blazor host**; a browser-only measurement of chunk encoding is not
-  evidence about SignalR transport compliance (**C05**).
+  evidence about SignalR transport compliance (**C05**). **Measured at WE-M1.6-A:** the two directions of a transfer are
+  encoded by different encoders that **disagree** — `JSON.stringify` escapes a double quote as `\"` (2 bytes) while this
+  SDK's `System.Text.Json` escapes it as `\u0022` (6 bytes) and additionally escapes U+007F, U+2028 and U+2029. A chunk
+  plan costed with the browser-side model under-charges a quote-heavy document by four bytes per quote: a 60 000-character
+  formatted document measured **65 354 bytes** under that model and **76 789 bytes** as the live host actually encoded it.
+  The transfer layer therefore derives its chunk capacity from a **measured host-encoder cost** (`hostEscapeByteFor`,
+  `hostSerializedBytes`) while the accepted `escapeByteFor` is left intact for the accepted gates. This **tightens** the
+  plan; no allowance is widened.
 - TD-72, TD-73 and TD-74 are inherited unchanged. The production component does not resolve them and must not be recorded
   as if it did.
 - **Recorded documentation discrepancy (not resolved here):** `ADR-005-BlazorInterop.md` records SEC-08's resolution milestone
@@ -342,3 +353,4 @@ authorization, stale-target refusal and release behaviour preserved unchanged.
 | 10 | **C03** | **AD-E12** amended: four distinguishable outcomes with `Outcome = Unknown` never reported as committed, and a retained per-instance operation receipt enabling reconciliation while the browser instance survives; **AD-E13** amended: document-change and non-document state channels separated, and an explicit bounded delivery schedule replacing any eventual-delivery claim |
 | 11 | **C04** | **AD-E08** amended: editing is **suspended** while host communication is unavailable, resumed only to the host's current authorization, with a hosting lifecycle bridge instead of a dependency on the application's reconnect script, and unsaved data exportable before a destructive reload; **AD-E11** amended: `DisposeAsync()` returns a bare `ValueTask` and `CloseAsync()` returns `EditorDisposeResult` |
 | 12 | **C05** | **AD-E02** amended: a later checkpoint may re-acquire the shared browser artifact's identity when its authorized browser-layer change requires it, with the engine pin unchanged; **AD-E06** amended: protocol-boundary measurement is performed in a live Blazor host, and the A/B/C/D gate staging is recorded in the companion plans |
+| 13 | **WE-M1.6-A directive §7 clarifications (accepted with mandatory clarifications)** | **AD-E06** clarified by measurement: message cost is derived from the **actual serialized protocol envelope under the encoder that carries it**, not from a fixed raw payload size or from the opposite direction's encoder (amendment above). **AD-E13** clarified: animation-frame coalescing alone is **insufficient** — a practical debounce interval, a **maximum delivery delay while communication is healthy**, one callback in flight, one bounded pending slot, bounded failure recovery and explicit synchronization are required, and **notification identity is distinct from document commit identity**. **AD-E08** clarified: browser-local recovery must be reachable **without an active host connection**, so definitive loss leaves a recovery opportunity before destructive reload. **AD-E11** clarified: `DisposeAsync()` returns `ValueTask` and typed close results belong to `CloseAsync()`. These are recorded in `WE-M1.6-HostIntegrationContract.md` §4.7, §6.4 and §7.6 before the corresponding implementation begins |

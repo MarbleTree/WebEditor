@@ -370,6 +370,15 @@ export function utf8Length(text: string): number {
  * response budget is measured against what is actually sent rather than against what was authored.
  */
 export function serializedBytes(value: unknown): number {
+    return measureBytes(value, escapeBytes);
+}
+
+/** WE-M1.6-A (WP2): the size a value will occupy when the host encodes it on its way out. */
+export function hostSerializedBytes(value: unknown): number {
+    return measureBytes(value, hostEscapeBytes);
+}
+
+function measureBytes(value: unknown, stringBytes: (text: string) => number): number {
     if (value === null || value === undefined || typeof value === 'function' || typeof value === 'symbol') {
         return value === null ? 4 : 0;
     }
@@ -380,7 +389,7 @@ export function serializedBytes(value: unknown): number {
         return value ? 4 : 5;
     }
     if (typeof value === 'string') {
-        return 2 + escapeBytes(value);
+        return 2 + stringBytes(value);
     }
 
     if (Array.isArray(value)) {
@@ -389,7 +398,7 @@ export function serializedBytes(value: unknown): number {
             if (index > 0) {
                 bytes += 1;
             }
-            bytes += serializedBytes(value[index]);
+            bytes += measureBytes(value[index], stringBytes);
         }
         return bytes;
     }
@@ -404,11 +413,12 @@ export function serializedBytes(value: unknown): number {
         if (members > 0) {
             bytes += 1;
         }
-        bytes += 2 + escapeBytes(key) + 1 + serializedBytes(member);
+        bytes += 2 + stringBytes(key) + 1 + measureBytes(member, stringBytes);
         members += 1;
     }
     return bytes;
 }
+
 
 /**
  * The bytes one string costs once JSON encoding and host escaping are applied, excluding its delimiting quotes.
@@ -453,6 +463,43 @@ export function escapeByteFor(unit: number): number {
 }
 
 /**
+ * WE-M1.6-A (WP2): the bytes one UTF-16 code unit costs under the encoder the host uses when it sends.
+ *
+ * The R1 measure above models a response the host writes out of a browser-supplied value, where a quote keeps its
+ * two-byte JSON escape. A document chunk travels the other way: the host encodes the argument itself, and the host's
+ * encoder renders a quote as a six-byte `\u0022` escape rather than a two-byte `\"`, and expands U+007F, U+2028 and
+ * U+2029 as well. A chunk plan built on the R1 cost therefore under-charges a quote-heavy document by four bytes per
+ * quote, and the live Blazor host measures exactly that. Chunk capacity is derived from the encoder that will actually
+ * carry the bytes, which is the tighter of the two and can never widen a transport.
+ */
+export function hostEscapeByteFor(unit: number): number {
+    if (unit === 0x5c) {
+        // The host's encoder keeps the backslash's two-byte JSON escape.
+        return 2;
+    }
+    if (unit === 0x08 || unit === 0x09 || unit === 0x0a || unit === 0x0c || unit === 0x0d) {
+        return 2;
+    }
+    if (unit < 0x20 || unit === 0x22 || unit === 0x26 || unit === 0x27 || unit === 0x3c || unit === 0x3e
+        || unit === 0x7f || unit === 0x2028 || unit === 0x2029 || unit >= 0x80) {
+        // The quote joins the set the encoder renders as a six-byte escape.
+        return 6;
+    }
+    return 1;
+}
+
+/** The bytes one string costs under the host's sending encoder, excluding its delimiting quotes. */
+function hostEscapeBytes(text: string): number {
+    let bytes = 0;
+
+    for (let index = 0; index < text.length; index += 1) {
+        bytes += hostEscapeByteFor(text.charCodeAt(index));
+    }
+
+    return bytes;
+}
+
+/**
  * R1 F06.1: a surrogate-safe text cap that reports the cut rather than hiding it.
  *
  * Diagnostic text is bounded field by field before it is aggregated, so a long path or a long authored excerpt can
@@ -471,4 +518,178 @@ export function capText(text: string, maxChars: number): { text: string; truncat
     }
 
     return { text: text.slice(0, cut), truncated: true };
+}
+
+// ---------------------------------------------------------------------------
+// WE-M1.6-A (WP2, WP3, WP4): the document-transfer allowance family.
+//
+// CP0 §6.2 introduces a second, separate family for moving a whole document across the interop transport. It is
+// deliberately *not* added to `PresentationAllowances`: the presentation family is accepted, its ceilings are
+// reviewed, and widening any of them to accommodate a document transfer would change what the accepted Playground
+// gates permit. A new family with its own resolver, its own ceilings and its own provenance record keeps the accepted
+// family exactly as it is while still bounding the new resource class.
+//
+// What is *not* in this family is the per-message size. A chunk message's bound is derived at runtime from the
+// serialized protocol envelope and the `maxInteropResponseBytes` value actually in force (HostIntegrationContract §6.4),
+// never from a fixed raw payload size, so there is no knob here that could be set to widen the transport.
+
+export interface TransferAllowances {
+    /**
+     * WP3: the largest canonical document an *ordinary* export may hand back.
+     *
+     * An ordinary export is a persistence step, so it is bounded by what the same host configuration can put back
+     * through its own import gate - see `ordinaryExportBytes` below, which takes the smaller of this figure and the
+     * effective `maxImportBytes`. A document above it is not lost: it goes down the recovery path instead.
+     */
+    readonly maxDocumentExportBytes: number;
+    /**
+     * WP2: the largest number of chunks one transfer may carry.
+     *
+     * The aggregate byte bound alone does not bound the *number* of messages a transfer can generate, and a message
+     * count is a resource: each one is a host round trip and a retained buffer slot. The ceiling is the chunk count a
+     * ceiling-sized document at the smallest supported response budget would need, so the gate is a derivation of the
+     * other two bounds rather than an independent policy knob.
+     */
+    readonly maxTransferChunks: number;
+    /**
+     * WP4: the number of operation receipts one adapter retains.
+     *
+     * A receipt is what lets an interrupted operation be reconciled by its exact identity, so the ledger has to outlive
+     * the operation that produced it - but it cannot grow with the length of an editing session. An evicted receipt is
+     * an unknown outcome, never an invented success or refusal.
+     */
+    readonly maxOperationReceipts: number;
+}
+
+export const TRANSFER_ALLOWANCE_KEYS: readonly (keyof TransferAllowances)[] = Object.freeze([
+    'maxDocumentExportBytes',
+    'maxTransferChunks',
+    'maxOperationReceipts',
+]);
+
+export const DEFAULT_TRANSFER_ALLOWANCES: TransferAllowances = Object.freeze({
+    // The same order of magnitude the import gate uses, because an ordinary export is the mirror image of an import
+    // under the same host configuration. The effective bound is the smaller of the two, so this default can never
+    // permit an export the same host could not re-import.
+    maxDocumentExportBytes: 2 * 1024 * 1024,
+    // A default-sized chunk message at the default 64 KiB budget carries roughly 65 KiB of canonical text, so a 2 MiB
+    // document needs about 32 chunks. 4 096 leaves an enormous margin for a tightened response budget while still
+    // bounding the message count a single transfer can generate.
+    maxTransferChunks: 4_096,
+    // Sixty-four recent operations is far past anything a person can have started and not yet reconciled, and a receipt
+    // is a handful of scalars, so the window costs nothing while remaining wide enough to answer "what became of the
+    // operation I was interrupted in".
+    maxOperationReceipts: 64,
+});
+
+export const TRANSFER_CEILINGS: TransferAllowances = Object.freeze({
+    // Four times the reviewed default, the same multiple the import gate's ceiling uses: a development host may tighten
+    // the ordinary export bound, and no host may raise it past the reviewed policy.
+    maxDocumentExportBytes: 8 * 1024 * 1024,
+    // Sixteen times the reviewed default, which is the count a ceiling-sized document needs at the smallest supported
+    // response budget (8 MiB of text at roughly 500 bytes a message). Above that a transfer is not a tightened policy,
+    // it is a different transport contract.
+    maxTransferChunks: 65_536,
+    maxOperationReceipts: 1_024,
+});
+
+/**
+ * The provenance record for this family, kept separate from the presentation family's.
+ *
+ * The rule CP0 C01 established for presentation allowances applies unchanged here: `Object.isFrozen` says nothing about
+ * whether a property's value is stable, so only a record this module built from captured scalar values may be reused
+ * by identity.
+ */
+const RESOLVED_TRANSFER_RECORDS = new WeakSet<object>();
+
+function frozenTransferRecord(values: Map<string, number>): TransferAllowances {
+    const record: Record<keyof TransferAllowances, number> = {} as Record<keyof TransferAllowances, number>;
+    for (const key of TRANSFER_ALLOWANCE_KEYS) {
+        record[key] = values.get(key as string) as number;
+    }
+    const frozen = Object.freeze(record);
+    RESOLVED_TRANSFER_RECORDS.add(frozen);
+    return frozen;
+}
+
+/**
+ * Resolve a caller-supplied transfer allowance record against the reviewed defaults and ceilings.
+ *
+ * The rules are the presentation resolver's, unchanged: a fresh frozen record owned by the caller, a non-integer or
+ * non-positive value reported as a configuration fault rather than replaced by a default, an override above an approved
+ * ceiling clamped to that ceiling with the fault still visible, and a record this module already resolved returned as-is
+ * so the adapter, the transfer and the ledger can share one effective record by reference.
+ */
+export function transferAllowancesOf(overrides: Partial<TransferAllowances> | null | undefined): {
+    allowances: TransferAllowances;
+    faults: string[];
+} {
+    if (RESOLVED_TRANSFER_RECORDS.has(overrides as object)) {
+        return { allowances: overrides as TransferAllowances, faults: [] };
+    }
+
+    const values = new Map<string, number>();
+    for (const key of TRANSFER_ALLOWANCE_KEYS) {
+        values.set(key as string, DEFAULT_TRANSFER_ALLOWANCES[key]);
+    }
+
+    const faults: string[] = [];
+
+    if (overrides === null || overrides === undefined) {
+        return { allowances: frozenTransferRecord(values), faults };
+    }
+
+    let names: string[];
+    try {
+        names = Object.keys(overrides);
+    } catch {
+        faults.push('the supplied transfer allowance record could not be read');
+        names = [];
+    }
+
+    for (const name of names) {
+        if (!TRANSFER_ALLOWANCE_KEYS.includes(name as keyof TransferAllowances)) {
+            faults.push('unrecognised transfer allowance ' + name);
+            continue;
+        }
+
+        const key = name as keyof TransferAllowances;
+        let value: unknown;
+        try {
+            value = overrides[key];
+        } catch {
+            faults.push('the transfer allowance ' + name + ' could not be read');
+            continue;
+        }
+        if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+            faults.push('the transfer allowance ' + name + ' must be a positive safe integer');
+            continue;
+        }
+
+        const ceiling = TRANSFER_CEILINGS[key];
+        if (value > ceiling) {
+            faults.push(
+                'the transfer allowance ' + name + ' may not exceed the approved transfer ceiling ' + ceiling,
+            );
+            values.set(name, ceiling);
+            continue;
+        }
+
+        values.set(name, value);
+    }
+
+    return { allowances: frozenTransferRecord(values), faults };
+}
+
+/**
+ * WP3: the bound an *ordinary* export must satisfy.
+ *
+ * "An ordinary export must not exceed the effective re-import allowance of the same host configuration" is a rule about
+ * two gates agreeing, so it is computed rather than configured: the ordinary export bound is the smaller of the export
+ * allowance and the import allowance actually in force. A host that tightens its import gate therefore tightens its
+ * ordinary export bound with it, and no configuration can produce an export the same host could not put back.
+ */
+export function ordinaryExportBytes(presentation: PresentationAllowances,
+    transfer: TransferAllowances): number {
+    return Math.min(transfer.maxDocumentExportBytes, presentation.maxImportBytes);
 }

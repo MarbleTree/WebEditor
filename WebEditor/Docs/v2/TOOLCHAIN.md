@@ -45,7 +45,7 @@ Run from `WebEditor/EditorEngine`:
 
 ```
 npm run typecheck      # tsc --p tsconfig.json (strict, noEmit)
-npm run build          # vite build, then tools/publish-to-blazor.mjs
+npm run build          # vite build, then npm run build:browser, then tools/publish-to-blazor.mjs
 npm run fixtures:verify # SHA-256 provenance check of the vendored upstream corpus
 npm run test:unit      # vitest run (unit + conformance + regression tests)
 npm run test:e2e       # playwright test (static browser pages)
@@ -56,6 +56,13 @@ npm run test:blazor    # tools/run-blazor-interop.mjs (live Blazor host + browse
 `WebEditor/wwwroot/js/engine/index.mjs` (193,876 bytes at WE-M1.1-R1). That published asset is **generated and
 gitignored** (`.gitignore`: `WebEditor/wwwroot/js/engine/`), so any consumer that needs it must run `npm run build`
 first — this is the ordering requirement recorded as TD-17/TD-23.
+
+Since **WE-M1.6-A** the same command also builds the shared browser layer (`vite.browser.config.ts`) and publishes it to
+`WebEditor/wwwroot/js/browser/index.mjs` (**291 021 bytes** measured at WE-M1.6-A, SHA-256 `ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab`).
+`tools/publish-to-blazor.mjs` publishes **both** artifacts, reports each one's byte length and SHA-256, and fails when either
+input is missing; `WebEditor/wwwroot/js/browser/` is gitignored under the same rule, and neither publication requires
+`WebEditorDevTooling=true`. The canonical engine artifact is unchanged at **424 678 bytes** / SHA-256
+`fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e`.
 
 ## 4. Host build, publish and test commands
 

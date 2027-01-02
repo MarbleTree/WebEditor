@@ -911,7 +911,17 @@ test.describe('WE-M1.4-P.1-R1 Playground corrections', () => {
         expect(await downloadedText(page)).toBe(canonical);
     });
 
+    // The app root this test navigates away to is the article editor's own page, whose handler blocks on outbound
+    // article-service calls. In a sandbox without that service the request alone costs 23-26 s, which leaves this
+    // test within a fraction of a second of the default 30 s cap even at the reviewed baseline. What the test
+    // asserts is host, root and projection counts, not wall time, so it gets its own cap instead of a weaker wait.
     test('navigating away and back leaves one host, one root and one projection (R1 F05)', async ({ page }) => {
+        // The app root this test navigates away to is the article editor's own page, whose handler blocks on outbound
+        // article-service calls. In a sandbox without that service the request alone costs 23-26 s, which leaves this
+        // test within a fraction of a second of the default 30 s cap even at the reviewed baseline. What the test
+        // asserts is host, root and projection counts, not wall time, so it gets its own cap instead of a weaker wait.
+        test.setTimeout(90_000);
+
         await loadSample(page, 'flow-basic');
         expect((await stageCounts(page)).classes['we-flow']).toBe(1);
 

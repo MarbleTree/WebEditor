@@ -178,6 +178,16 @@ export const PLAYGROUND_CODES = [
     // The branch moved but the restored state is the one already in force, so no snapshot was adopted and the document is
     // unchanged. The history still consumed the entry; this session reports the fact rather than inventing a change.
     'historyNoChange',
+    // WE-M1.6-A (WP4): a document replacement whose expected change token no longer names the state this session has
+    // in force. The caller was authorized against a state that has since moved, so the replacement is refused rather
+    // than committed over a document the caller never saw. Nothing about the session changes (HostIntegrationContract
+    // §4.1, ImplementationPlan A-4).
+    'staleExpectedToken',
+    // WE-M1.6-A (WP4): a Load or New Document whose payload is byte-identical to the document already in force, refused
+    // because replacing a document with itself would silently discard the unsaved edits the person has made to it. The
+    // comparison is of the payload that established the current state, so an edit that happens to reproduce the original
+    // bytes is still reported as the same document (ImplementationPlan A-4).
+    'identicalReplacement',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

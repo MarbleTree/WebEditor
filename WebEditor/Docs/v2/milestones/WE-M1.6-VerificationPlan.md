@@ -1,11 +1,13 @@
 
 # WE-M1.6 — Verification Plan
 
-**Status:** **proposed, revision 1.2.** Nothing in this document has been executed as WE-M1.6 verification. Rows marked
+**Status:** **proposed, revision 1.3.** Nothing in this document has been executed as WE-M1.6 verification. Rows marked
 *proposed* describe work to be done at a future authorised checkpoint; rows marked *previously verified* point at evidence
 that already exists at the accepted baseline. **No proposed result is claimed anywhere in this plan.** Revised at
 **WE-M1.6-CP0-R1** so every requirement is traceable to a review finding (**§10**), and again at the **WE-M1.6-CP0-R1
 targeted closure** for conditions **C01**–**C05** (**§11**).
+
+**Checkpoint status at WE-M1.6-A:** checkpoint **A** is authorized, delivered and submitted for architectural review; **B**, **C** and **D** remain unauthorized. The A-stage evidence is recorded in **§12**.
 
 **Date:** 2026-12-31 · **Revision:** 1.2 · **Milestone:** WE-M1.6-CP0-R1
 
@@ -209,3 +211,30 @@ The closure refines five CP0-R1 positions. Each condition names the verification
 | **C03** operation outcomes and notifications | Four distinguishable outcomes with `Outcome = Unknown` never reported as committed; retained operation receipts reconciled through `SyncStateAsync()`; document-change and non-document state channels separated; the bounded delivery schedule (one delivery per frame window, one in flight, ≤ 3 attempts, then `DeliveryFailed` plus one fault) instead of one .NET call per keystroke | Matrix 10, 12a; ImplementationPlan B-2, B-6 |
 | **C04** reconnection and disposal | Editing **suspended** while disconnected; resume honours the host's authorization including read-only; the assertions hold without the application reconnect script; unsaved data exportable before a destructive reload; `DisposeAsync(): ValueTask` and `CloseAsync(): EditorDisposeResult`; declined close reported as pending | Matrix 15, 16a; ImplementationPlan B-10, B-12; M-9 |
 | **C05** documentary consistency | A-stage adapter, B-stage library and C-stage production-UI gates separated; protocol-boundary measurement performed in a live Blazor host; reviewed browser-artifact identity re-acquired at a later checkpoint when its authorized browser-layer change requires it, with the engine pin unchanged | Matrix 2, 2a, 17a; gate I-2, I-11; ArchitecturePlan §6.3 staging table |
+
+## 12. WE-M1.6-A evidence and the measured transport boundary
+
+The delivered checkpoint A satisfies the A-stage rows it owns. One of those measurements changed the implementation.
+
+| A-stage row | Evidence | Where |
+|---|---|---|
+| A-1, A-6 (asset inclusion, byte-identical engine) | the default publication contains the shared browser module at its measured identity, the engine pin is unchanged, and the served bytes equal the published bytes | isolation gate I-2, live-host asset identity assertion |
+| A-2, A-3, A-4, A-7 (adapter, session, isolation) | a live-host case with two independent production-adapter instances, no request under `playground/`, and one engine module plus one browser module in the page | live-host transport lane |
+| A-5 (development exclusion) | negative assertions over the HTML a default publication serves: none of the 26 development control identities or labels appear | isolation gate I-2 |
+| A-8, A-9 (transport, workloads) | measured host messages per case, per-transfer chunk counts, and four 30 000 / 60 000 sparse and formatted round-trips with canonical bytes and digests | live-host transport lane |
+| A-10 (malformed transfers) | refusal codes observed by name for truncated, reordered, oversized, digest-mismatched, cancelled and retired transfers, plus stale-token and identical-replacement refusals | live-host transport lane |
+| A-11 (recovery export) | ordinary export refused by name above the configured ordinary boundary, recovery export completed with `RecoveryOnly`, dirty preserved, and browser-local recovery bytes equal to the host export bytes | live-host transport lane |
+
+**The measurement that changed the implementation.** The chunk bound was first derived with the browser's own JSON cost
+model, which charges two bytes for a double quote. The live host's serializer charges **six** (`\u0022`), and also escapes
+U+007F, U+2028 and U+2029. A quote-heavy 60 000-character formatted document therefore planned inside the 64 KiB allowance
+while its actual host messages exceeded it — the browser model reported 65 354 bytes where the host measured 76 789. The
+transfer layer now plans against the **host** encoder while the accepted presentation-layer cost model is left intact for the
+accepted gates. The corrected figures are **65 369 bytes** for the worst host message at the 64 KiB default and **3 929 bytes**
+at the 4 KiB minimum, both inside the allowance in force. A browser-only simulation cannot detect this class of error, which
+is the concrete reason matrix row 17a exists.
+
+**Named limitation carried forward.** The accepted presentation-layer response-budget cost model still charges two bytes
+for a quote. It bounds Playground diagnostic responses, which are small and are never re-parsed as document payloads, so no
+accepted gate is wrong; a later checkpoint that reuses that model for a host-parsed payload must re-measure against the host
+encoder.

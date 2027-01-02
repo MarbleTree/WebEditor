@@ -36,7 +36,15 @@ import {
     HistoryOutcome, HistoryAvailability,
     FormatOutcome, ToolbarSummary,
     COLOR_PALETTE, HIGHLIGHT_PALETTE,
+    // WE-M1.6-A (WP1): the response-budget machinery lives in the shared browser layer, because the production
+    // adapter measures the same interop envelopes this host measures. The fitters below are the accepted ones, imported
+    // rather than restated, so one figure bounds every browser-to-host response on the page.
+    wrapperBytes, fitFindingsList, fitTextResponse, COUNTER_DIGITS,
 } from '../../browser/src/index';
+// WE-M1.6-A (WP1): re-exported rather than restated. The accepted Playground entry and its two suites reach the
+// response-budget machinery through this module, and the measurement itself now belongs to the shared browser layer, so
+// the names keep resolving where they always did while only one copy of the code exists.
+export { COUNTER_DIGITS, wrapperBytes, fitFindingsList, fitTextResponse };
 import { projectInspectorJson, InspectorOutcome, inspectorCodeText } from './inspectorJson';
 import { projectPerformancePanel, PERFORMANCE_DISCLAIMER } from './perfPanel';
 import type { PerformancePanel } from './perfPanel';
@@ -136,11 +144,9 @@ const PROBE_PATH_MAX_ENTRIES = 64;
  */
 const SELECTION_KEY_MAX_CHARS = 32;
 
-/**
- * The widest a JSON number for a safe integer can be. `fitFindings` reserves two of these because the two counters
- * it writes (`findingsOmitted`, `responseBytes`) are not known when the envelope is measured.
- */
-const COUNTER_DIGITS = 19;
+// `COUNTER_DIGITS` is imported from the shared browser layer (WE-M1.6-A WP1): the same reservation of the widest
+// safe-integer JSON number is what makes a reported `responseBytes` an upper bound for the Playground and for a
+// document-transfer chunk message alike.
 
 /**
  * CP0 C03: the fixed cost of the `{ kind: 'outcome', outcome: ... }` envelope every HostOutcome is published inside.
@@ -2576,108 +2582,13 @@ export class PlaygroundHost {
              }
         }
 
-/**
- * CP0 C03: the fixed cost the published response envelope adds on top of the record the fitters measure.
- *
- * A response is never only the record: the host wraps it in `{ kind, ... }` or `{ kind, name: record }`, and that
- * wrapper is part of what crosses the interop boundary. Measuring it by building the envelope around a minimal
- * payload and subtracting the minimal payload gives the exact wrapper cost under the same encoder the fitters use,
- * because the wrapper text does not depend on the payload. `key === null` means the response fields are spread
- * into the same object as the discriminator, which costs the same as naming a wrapper field.
- */
-export function wrapperBytes(kind: string, key: string | null): number {
-    const payload = { probe: '' };
-    const envelope = key === null
-        ? { kind, probe: '' }
-        : { kind, [key]: payload };
-    return serializedBytes(envelope) - serializedBytes(payload);
-}
-
-/**
- * R1 F06: trim a findings array to the aggregate response budget.
- *
- * The envelope is measured with an empty findings array and then grown item by item against the serialized encoding,
- * so a response can never exceed the budget no matter how many findings the boundary produced. What did not fit is
- * counted rather than left implicit. The two counters are written after the measurement, so their final width is
- * reserved up front: a safe integer is at most 19 digits, which makes the reported size an upper bound on the
- * envelope as published rather than an estimate of it.
- *
- * CP0 C03: `wrapper` is the fixed cost of the envelope this record is published inside, so `responseBytes` bounds
- * the complete browser-to-host response rather than only the record within it. The return value says whether the
- * complete response fits; a caller told it does not must publish a bounded refusal instead of this record.
- */
-export function fitFindingsList(
-    envelope: { findings: unknown[]; findingsOmitted: number; responseBytes: number },
-    budget: number,
-    wrapper = 0,
-): boolean {
-    const supplied = envelope.findings;
-    const kept: unknown[] = [];
-    envelope.findings = kept;
-
-    let serialized = serializedBytes(envelope) + 2 * COUNTER_DIGITS + wrapper;
-    for (let index = 0; index < supplied.length; index += 1) {
-        const cost = serializedBytes(supplied[index]) + (kept.length === 0 ? 0 : 1);
-        if (serialized + cost > budget) {
-            break;
-        }
-        kept.push(supplied[index]);
-        serialized += cost;
-    }
-
-    envelope.findingsOmitted = supplied.length - kept.length;
-    envelope.responseBytes = serialized;
-    return serialized <= budget;
-}
-
-/**
- * R1 F06: cut a long text field to the aggregate response budget, measured in serialized bytes.
- *
- * The inspector allowance bounds that view by characters, which is the right unit for what a developer reads and the
- * wrong unit for what the transport carries: the interop encoder turns markup and non-ASCII text into six bytes per
- * code unit, so a view inside the character allowance can still be several times the byte budget. The cut is made at
- * the largest prefix the budget can carry and the characters it left out are counted, not dropped silently.
- *
- * CP0 C03: `wrapper` is the fixed cost of the envelope this record is published inside, and the return value says
- * whether the complete response fits. When it does not, shortening the text field cannot rescue the record: the
- * caller must publish a bounded refusal instead.
- */
-export function fitTextResponse(
-    envelope: { text: string; charsOmitted: number; responseBytes: number },
-    budget: number,
-    wrapper = 0,
-): boolean {
-    // The envelope is measured with the text removed, so what is left is the fixed cost of the record itself plus the
-    // widest the two counters written after the measurement can be, plus the envelope published around it.
-    const overhead = serializedBytes({ ...envelope, text: '' }) + 2 * COUNTER_DIGITS + wrapper;
-    const allowed = budget - overhead;
-
-    let used = 0;
-    let cut = 0;
-    for (let index = 0; index < envelope.text.length; index += 1) {
-        const cost = escapeByteFor(envelope.text.charCodeAt(index));
-        if (used + cost > allowed) {
-            break;
-        }
-        used += cost;
-        cut += 1;
-    }
-
-    // A cut that lands between the halves of a surrogate pair would publish half a character, so it is pulled back
-    // one code unit; the six bytes that high half would have cost are given back.
-    if (cut > 0 && cut < envelope.text.length) {
-        const last = envelope.text.charCodeAt(cut - 1);
-        if (last >= 0xd800 && last <= 0xdbff) {
-            cut -= 1;
-            used -= 6;
-        }
-    }
-
-    envelope.charsOmitted = envelope.text.length - cut;
-    envelope.text = envelope.text.slice(0, cut);
-    envelope.responseBytes = overhead + used;
-    return overhead <= budget;
-}
+// WE-M1.6-A (WP1): `wrapperBytes`, `fitFindingsList` and `fitTextResponse` are no longer defined here. They moved
+// into the shared browser layer (`browser/src/responseBudget.ts`) because the production document transfer measures
+// the same interop envelopes this host measures, and one measurement of one envelope shape must bound both consumers
+// or the two layers can drift apart on the transport they share. The Playground imports them from the browser entry
+// module, so every figure `playground/tests/response-budget.test.ts` was written against is the figure still in force.
+// The three fitters below stay here: their shapes are Playground report shapes, and only the measurement machinery
+// they consume is shared.
 
 /**
  * P.2b: trim a coordinate report to the aggregate response budget.

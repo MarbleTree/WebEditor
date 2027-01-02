@@ -1,0 +1,681 @@
+// WE-M1.6-A (WP2, WP3): the bounded document transfer.
+//
+// A document is the one thing this layer has to move across the interop transport that is larger than a message. CP0
+// established the rule that decides how: the size that matters is the size of the *serialized protocol envelope*,
+// measured under the same encoder the host uses, against the `maxInteropResponseBytes` value actually in force — never
+// a fixed raw payload size (HostIntegrationContract §6.4). A 64 KiB allowance does not mean 64 KiB of canonical text
+// per message, because the encoder turns markup, control characters and every non-ASCII character into six-byte escapes.
+//
+// So this module does three things and nothing else:
+//
+//   1. it derives the per-message text capacity from the measured envelope and the effective allowance;
+//   2. it runs one import and one export as an explicit state machine, so a chunk that arrives out of order, twice,
+//      after cancellation, or for a transfer this layer never minted is a typed refusal rather than a corrupted document;
+//   3. it publishes an import only after the whole payload has been validated, and captures an export as an immutable
+//      value bound to the change token of the state it came from.
+//
+// Nothing here reads the canonical model. An export goes through the session's own `exportCanonical()`, which is the
+// snapshot's own canonical text, so there is exactly one serializer in the system and no second one hiding in the
+// transport layer.
+//
+// The digest this module checks is the integrity digest from `digest.ts`: it detects a chunk that was dropped,
+// reordered, truncated or corrupted in transport. It is not a defence against a sender that deliberately supplies a
+// payload and a matching digest, and nothing here claims otherwise.
+
+import {
+    PresentationAllowances, TransferAllowances, ordinaryExportBytes, utf8Length, hostSerializedBytes, hostEscapeByteFor,
+    MIN_INTEROP_RESPONSE_BYTES,
+} from './limits';
+import { COUNTER_DIGITS, wrapperBytes } from './responseBudget';
+import { digestOf } from './digest';
+import type { EditorSession, ReplacementAuthorization } from './session';
+
+/**
+ * The protocol envelope a chunk message is published inside.
+ *
+ * `kind` is the discriminator the host puts on every interop message and `key` is the field the chunk record is carried
+ * under. The pair is what `wrapperBytes` measures, so the bound a chunk is held to includes the envelope around it
+ * rather than only the text inside it.
+ */
+export interface TransferEnvelope {
+    kind: string;
+    key: string;
+}
+
+/** The envelope a document chunk crosses in. Both directions use this one, so both are measured the same way. */
+export const DOCUMENT_CHUNK_ENVELOPE: TransferEnvelope = Object.freeze({
+    kind: 'we.document',
+    key: 'document',
+});
+
+/**
+ * The transport's own refusal vocabulary.
+ *
+ * Deliberately separate from `playground.*`: those codes name what the editing layer did with a document, and these
+ * name what happened to a payload in transit. A developer reading `playground.documentRefused` and a developer reading
+ * `transfer.digestMismatch` are being told different things — the first says the engine rejected a document, the second
+ * says the bytes never arrived intact in the first place.
+ */
+export type TransferCode =
+    // A chunk or a commit naming a transfer this adapter never minted.
+    | 'transferUnknown'
+    // The transfer ran to completion, was cancelled, or was retired; it holds no buffers any more.
+    | 'transferRetired'
+    // A chunk index ahead of the next one this transfer expects.
+    | 'chunkOutOfOrder'
+    // A chunk index this transfer has already taken.
+    | 'chunkDuplicate'
+    // A chunk whose serialized text exceeds the derived per-message capacity.
+    | 'chunkTooLarge'
+    // More chunks than the transfer allowance permits.
+    | 'chunkCountExceeded'
+    // More canonical bytes than the import gate permits, checked as they arrive rather than at the end.
+    | 'aggregateBytesExceeded'
+    // More bytes arrived than the sender declared.
+    | 'declaredBytesExceeded'
+    // The reassembled byte count does not match the declared one.
+    | 'declaredBytesMismatch'
+    // The reassembled payload's digest does not match the declared one.
+    | 'digestMismatch'
+    // A publication was attempted before every declared chunk had arrived.
+    | 'transferIncomplete'
+    // The effective response allowance is too small for an envelope to carry any canonical text at all.
+    | 'budgetUnavailable'
+    // A supplied transfer identity or declared digest is not a usable value.
+    | 'identityInvalid'
+    // The session refused the reassembled document; the engine's own classification accompanies this.
+    | 'documentRefused'
+    // The document the transfer was authorized against is no longer the one in force.
+    | 'staleExpectedToken'
+    // The payload is the document already in force.
+    | 'identicalReplacement'
+    // The session has been disposed and can adopt nothing.
+    | 'sessionDisposed';
+
+/** Where one transfer is in its life. A retired transfer holds no buffers, which is what makes cleanup checkable. */
+export type TransferPhase = 'idle' | 'accepting' | 'complete' | 'cancelled' | 'retired';
+
+/**
+ * The per-message capacity a transfer may use, derived rather than configured.
+ *
+ * There is no allowance anywhere in this layer that says "a chunk is N bytes". The capacity is what is left of the
+ * effective response allowance once the measured envelope, the fixed chunk record fields and the widest the counters
+ * written after the measurement can be are taken out of it. Tightening `maxInteropResponseBytes` therefore tightens
+ * chunks automatically, and nothing can be set here that would widen the transport.
+ */
+export interface ChunkBudget {
+    ok: boolean;
+    /** The largest canonical text, in serialized wire bytes, one chunk may carry. */
+    textBytes: number;
+    /** The fixed cost of the message around that text. */
+    overheadBytes: number;
+    /** The complete message size the plan produces, so the bound a host is being held to is visible. */
+    messageBytes: number;
+    detail: string;
+}
+
+/**
+ * Derive the per-message text capacity for one envelope and one effective allowance.
+ *
+ * The chunk record's non-text fields are measured at their actual widths for the transfer in question — the transfer
+ * identity and the declared digest are fixed-length strings known before the first chunk is cut — and the three counters
+ * (`index`, `count`, `bytes`) are reserved at the widest a safe integer can be, exactly as the accepted response fitters
+ * do, so the reported message size is an upper bound on the message as published rather than an estimate of it.
+ */
+export function planChunkBudget(envelope: TransferEnvelope, interopResponseBytes: number,
+    identity: { transferId: string; digest: string }): ChunkBudget {
+    const allowance = Number.isSafeInteger(interopResponseBytes) && interopResponseBytes >= MIN_INTEROP_RESPONSE_BYTES
+        ? interopResponseBytes
+        : MIN_INTEROP_RESPONSE_BYTES;
+
+    const record = {
+        transferId: identity.transferId,
+        index: 0,
+        count: 0,
+        bytes: 0,
+        digest: identity.digest,
+        text: '',
+    };
+    const overhead = wrapperBytes(envelope.kind, envelope.key)
+        + hostSerializedBytes(record)
+        + 3 * COUNTER_DIGITS;
+    const textBytes = allowance - overhead;
+
+    if (textBytes <= 0) {
+        return {
+            ok: false,
+            textBytes: 0,
+            overheadBytes: overhead,
+            messageBytes: allowance,
+            detail: 'the effective response allowance of ' + allowance + ' bytes cannot carry a document chunk '
+                + 'envelope of ' + overhead + ' bytes',
+        };
+    }
+
+    return { ok: true, textBytes, overheadBytes: overhead, messageBytes: overhead + textBytes, detail: '' };
+}
+
+/**
+ * The cut points that split a canonical text into chunks the derived capacity can carry.
+ *
+ * The walk is over serialized cost, not character count, and a cut that would land between the halves of a surrogate
+ * pair is pulled back one code unit — half a character on the wire is a corrupted document, and the six bytes its high
+ * half would have cost are given back to the previous chunk. The offsets are computed once and the text is sliced on
+ * demand, so a large document is never held twice in memory at once.
+ */
+export function chunkOffsets(text: string, textBytes: number): number[] {
+    const offsets: number[] = [];
+    let start = 0;
+    while (start < text.length) {
+        let used = 0;
+        let cut = start;
+        let index = start;
+        while (index < text.length) {
+            const cost = hostEscapeByteFor(text.charCodeAt(index));
+            if (used + cost > textBytes) {
+                break;
+            }
+            used += cost;
+            index += 1;
+            cut = index;
+        }
+        if (cut > start && cut < text.length) {
+            const last = text.charCodeAt(cut - 1);
+            if (last >= 0xd800 && last <= 0xdbff) {
+                cut -= 1;
+            }
+        }
+        // A single code unit more expensive than the whole capacity would otherwise loop forever. The capacity is
+        // bounded below by the smallest supported response allowance, so this is a guard rather than a reachable state,
+        // and it is reported by advancing one code unit rather than by stalling.
+        if (cut === start) {
+            cut = start + 1;
+        }
+        offsets.push(cut);
+        start = cut;
+    }
+    return offsets;
+}
+
+/**
+ * WE-M1.6-A WP3: an immutable export capture.
+ *
+ * The capture is taken once, at the moment the export begins, and never re-read: if the person keeps editing while the
+ * export is in flight, the chunks still describe the state that was captured, and the change token they carry names
+ * that state rather than the one currently in force. That is what makes "the bytes left the browser" a claim about a
+ * specific document state instead of a claim about whatever happens to be on screen when the last chunk is sent.
+ */
+export interface ExportCapture {
+    ok: boolean;
+    code: TransferCode | '';
+    detail: string;
+    /** The change token of the state these bytes came from, read at capture time. */
+    changeToken: string;
+    /** The canonical bytes, exactly as the session's own export path produced them. */
+    text: string;
+    /** The UTF-8 byte count of those bytes, which is what the host declares back on every chunk. */
+    bytes: number;
+    /** The integrity digest of those bytes. */
+    digest: string;
+    /** True when the same host configuration could put these bytes back through its own import gate. */
+    reimportSupported: boolean;
+    /** True when these bytes are above the ordinary export bound and are being handed out for recovery only. */
+    recoveryOnly: boolean;
+    /** The bound an ordinary export had to satisfy, so a refusal can name the gate it missed. */
+    ordinaryLimit: number;
+}
+
+/**
+ * Capture the current document's canonical bytes for export.
+ *
+ * `recovery` selects the second of the two boundaries WP3 keeps apart. An ordinary export refuses when the canonical
+ * bytes exceed the effective re-import allowance of the same host configuration, because an ordinary export is a
+ * persistence step and a persistence step that cannot be put back is not persistence. A recovery export hands out the
+ * same bytes when the accepted engine could serialize them, and says honestly whether they could be re-imported.
+ *
+ * Neither kind clears the dirty state, and neither is ordinary persistence: only a host acknowledgment can move that
+ * (HostIntegrationContract §4.2).
+ */
+export function captureExport(session: EditorSession, presentation: PresentationAllowances,
+    transfer: TransferAllowances, recovery: boolean): ExportCapture {
+    const serialized = session.exportCanonical();
+    if (!serialized.ok || serialized.truncated) {
+        // The engine could not produce the document's canonical bytes, or produced them up to its own wire bound. Either
+        // way there are no exact canonical bytes to hand out, so nothing is handed out: a partial serialization presented
+        // as a document is worse than a refusal, and the person's document is untouched.
+        return {
+            ok: false,
+            code: 'documentRefused',
+            detail: serialized.truncated
+                ? 'the engine truncated its own serialization, so the exact canonical bytes are unavailable'
+                : 'the engine could not serialize the document in force',
+            changeToken: session.changeToken(),
+            text: '',
+            bytes: 0,
+            digest: '',
+            reimportSupported: false,
+            recoveryOnly: false,
+            ordinaryLimit: ordinaryExportBytes(presentation, transfer),
+        };
+    }
+
+    const bytes = utf8Length(serialized.text);
+    const ordinaryLimit = ordinaryExportBytes(presentation, transfer);
+    const aboveOrdinary = bytes > ordinaryLimit;
+
+    if (!recovery && aboveOrdinary) {
+        // The refusal names the gate, and says what will work, because a person with a large document needs to be told
+        // that their bytes are recoverable rather than merely that the ordinary path declined.
+        return {
+            ok: false,
+            code: 'aggregateBytesExceeded',
+            detail: bytes + ' canonical bytes exceed the ordinary export bound of ' + ordinaryLimit
+                + ' bytes derived from the same host configuration',
+            changeToken: session.changeToken(),
+            text: '',
+            bytes,
+            digest: '',
+            reimportSupported: bytes <= presentation.maxImportBytes,
+            recoveryOnly: false,
+            ordinaryLimit,
+        };
+    }
+
+    return {
+        ok: true,
+        code: '',
+        detail: '',
+        changeToken: session.changeToken(),
+        text: serialized.text,
+        bytes,
+        digest: digestOf(serialized.text),
+        // Stated as a fact about the host configuration, not about the export: a document above the import gate is
+        // recoverable bytes and nothing more, and this layer never claims a supported re-import it has no evidence for.
+        reimportSupported: bytes <= presentation.maxImportBytes,
+        recoveryOnly: aboveOrdinary,
+        ordinaryLimit,
+    };
+}
+
+/**
+ * WE-M1.6-A WP2: one export, as the sequence of messages it produces.
+ *
+ * The capture is immutable and the offsets are computed once, so the live document can move while the host is still
+ * sending chunk three of forty and chunk four will still come from the captured bytes. The count is bounded by the
+ * transfer allowance before any chunk is cut, so a document that would generate more messages than the allowance
+ * permits is refused rather than beginning a transfer it cannot finish.
+ */
+export class ChunkedExport {
+    private readonly offsets: number[];
+    private readonly budget: ChunkBudget;
+    private readonly maxChunks: number;
+    /** The refusal this export reached at construction, or the empty string when it can run. */
+    private refusal: TransferCode | '' = '';
+
+    constructor(readonly capture: ExportCapture, readonly envelope: TransferEnvelope, budget: ChunkBudget,
+        maxChunks: number) {
+        if (!budget.ok) {
+            throw new TypeError('a chunked export needs a usable per-message budget: ' + budget.detail);
+        }
+        if (!capture.ok) {
+            throw new TypeError('a chunked export needs a captured document: ' + capture.detail);
+        }
+        this.budget = budget;
+        this.maxChunks = maxChunks;
+        this.offsets = chunkOffsets(capture.text, budget.textBytes);
+        if (this.offsets.length > maxChunks) {
+            this.refusal = 'chunkCountExceeded';
+        }
+    }
+
+    /** The refusal this export reached at construction, or the empty string when it can run. */
+    fault(): { code: TransferCode | ''; detail: string } {
+        return this.refusal === ''
+            ? { code: '', detail: '' }
+            : {
+                code: this.refusal,
+                detail: this.offsets.length + ' chunks exceed the transfer allowance of ' + this.maxChunks,
+            };
+    }
+
+    /** The number of messages this export produces. */
+    count(): number {
+        return this.refusal === '' ? this.offsets.length : 0;
+    }
+
+    /**
+     * The chunk at `index`, as the host will receive it.
+     *
+     * Every message carries the whole document's declared byte count and digest, so a host that receives chunk nine
+     * out of forty can tell that it is missing one without having to be told, and a dropped message cannot go unnoticed.
+     */
+    chunkAt(index: number): {
+        transferId: string;
+        index: number;
+        count: number;
+        bytes: number;
+        digest: string;
+        text: string;
+    } | null {
+        if (this.refusal !== '' || index < 0 || index >= this.offsets.length) {
+            return null;
+        }
+        const start = index === 0 ? 0 : this.offsets[index - 1];
+        const end = this.offsets[index];
+        return {
+            transferId: this.transferId,
+            index,
+            count: this.offsets.length,
+            bytes: this.capture.bytes,
+            digest: this.capture.digest,
+            text: this.capture.text.slice(start, end),
+        };
+    }
+
+    /**
+     * The browser-minted identity of this export, echoed by the host on every chunk it receives.
+     *
+     * Minted where the export is started - by the adapter, which owns transfer identities - rather than here, so one
+     * layer decides what a transfer identity means and this one only carries it.
+     */
+    private transferId = '';
+
+    /** The identity of this export, for the adapter's routing of a chunk request. */
+    transferIdOf(): string {
+        return this.transferId;
+    }
+
+    setTransferId(transferId: string): void {
+        this.transferId = transferId;
+    }
+
+    /** The serialized size of one of this export's messages, measured under the host's own encoder. */
+    messageBytesAt(index: number): number {
+        const chunk = this.chunkAt(index);
+        if (chunk === null) {
+            return 0;
+        }
+        return wrapperBytes(this.envelope.kind, this.envelope.key) + hostSerializedBytes(chunk);
+    }
+
+    /** The largest message this export produces, so a host can check its own transport against one figure. */
+    maxMessageBytes(): number {
+        let largest = 0;
+        for (let index = 0; index < this.offsets.length; index += 1) {
+            const bytes = this.messageBytesAt(index);
+            if (bytes > largest) {
+                largest = bytes;
+            }
+        }
+        return largest;
+    }
+}
+
+/**
+ * WE-M1.6-A WP2: one document import, as an explicit state machine.
+ *
+ * The transfer identity is minted by this layer and must be echoed by the host, so a chunk arriving for a transfer that
+ * was never started, or that already finished, is refused on its identity rather than being appended to something.
+ * Chunks are accepted in one order only, the aggregate byte bound is enforced as bytes arrive rather than at the end,
+ * and the document is published through the session's own open path only after the whole payload has been reassembled
+ * and checked against both its declared byte count and its declared digest.
+ *
+ * Every terminal path — publication, cancellation, refusal — releases the retained chunk buffers. A transfer that has
+ * retired holds nothing, which is what makes the resource bound checkable rather than assumed.
+ */
+export class DocumentImport {
+    private phase: TransferPhase = 'idle';
+    private chunks: string[] = [];
+    private receivedBytes = 0;
+    private nextIndex = 0;
+    private declaredBytes = -1;
+    private declaredDigest = '';
+    private budget: ChunkBudget;
+
+    constructor(readonly session: EditorSession, readonly transferId: string, readonly envelope: TransferEnvelope,
+        readonly presentation: PresentationAllowances, readonly transfer: TransferAllowances,
+        budget: ChunkBudget, readonly expectedToken: string | null) {
+        this.budget = budget;
+    }
+
+    /**
+     * Declare the transfer: how many canonical bytes are coming, and their digest.
+     *
+     * The declaration is checked against the import gate before a single chunk is accepted, so an oversized document
+     * cannot make this layer allocate its way into a refusal.
+     */
+    begin(declaredBytes: number, declaredDigest: string): TransferOutcome {
+        if (this.phase !== 'idle') {
+            return this.outcome(false, 'transferRetired', 'this transfer has already begun');
+        }
+        if (typeof declaredBytes !== 'number' || !Number.isSafeInteger(declaredBytes) || declaredBytes <= 0) {
+            return this.outcome(false, 'identityInvalid', 'the declared byte count is not a positive safe integer');
+        }
+        if (typeof declaredDigest !== 'string' || declaredDigest.length === 0) {
+            return this.outcome(false, 'identityInvalid', 'the declared payload digest is missing');
+        }
+        if (!this.budget.ok) {
+            return this.outcome(false, 'budgetUnavailable', this.budget.detail);
+        }
+        if (declaredBytes > this.presentation.maxImportBytes) {
+            // The same gate the session would apply, applied before the bytes arrive.
+            return this.outcome(false, 'aggregateBytesExceeded',
+                declaredBytes + ' declared bytes exceed the import allowance of '
+                + this.presentation.maxImportBytes + ' bytes');
+        }
+
+        this.declaredBytes = declaredBytes;
+        this.declaredDigest = declaredDigest;
+        this.phase = 'accepting';
+        return this.outcome(true, '', '');
+    }
+
+    /**
+     * Accept one chunk.
+     *
+     * The index has to be exactly the next one expected: a reordered pair of messages is a transport fault, not something
+     * to be sorted out, because a document whose chunks arrived out of order is a different document. A repeated index
+     * is named separately, because a host that retried a message needs to be told it already has it rather than being
+     * given a document with the same text in it twice.
+     */
+    accept(index: number, text: string): TransferOutcome {
+        if (this.phase !== 'accepting') {
+            return this.outcome(false, this.phase === 'retired' || this.phase === 'cancelled'
+                ? 'transferRetired'
+                : 'transferUnknown', 'this transfer is not accepting chunks');
+        }
+        if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) {
+            return this.refuse('identityInvalid', 'the chunk index is not a non-negative safe integer');
+        }
+        if (index < this.nextIndex) {
+            return this.refuse('chunkDuplicate', 'chunk ' + index + ' was already accepted');
+        }
+        if (index > this.nextIndex) {
+            return this.refuse('chunkOutOfOrder', 'chunk ' + index + ' arrived while chunk '
+                + this.nextIndex + ' is still outstanding');
+        }
+        if (this.chunks.length + 1 > this.transfer.maxTransferChunks) {
+            return this.refuse('chunkCountExceeded',
+                'chunk ' + index + ' exceeds the transfer allowance of ' + this.transfer.maxTransferChunks
+                + ' chunks');
+        }
+
+        const bytes = utf8Length(text);
+        if (bytes > this.budget.textBytes) {
+            return this.refuse('chunkTooLarge', 'chunk ' + index + ' carries ' + bytes
+                + ' bytes of canonical text, past the derived per-message capacity of ' + this.budget.textBytes);
+        }
+        if (this.receivedBytes + bytes > this.presentation.maxImportBytes) {
+            return this.refuse('aggregateBytesExceeded', 'the transfer has reached ' + (this.receivedBytes + bytes)
+                + ' bytes, past the import allowance of ' + this.presentation.maxImportBytes);
+        }
+        if (this.declaredBytes >= 0 && this.receivedBytes + bytes > this.declaredBytes) {
+            return this.refuse('declaredBytesExceeded', 'the transfer has received ' + (this.receivedBytes + bytes)
+                + ' bytes against a declaration of ' + this.declaredBytes);
+        }
+
+        this.chunks.push(text);
+        this.receivedBytes += bytes;
+        this.nextIndex = index + 1;
+
+        if (this.receivedBytes === this.declaredBytes) {
+            this.phase = 'complete';
+        }
+        return this.outcome(true, '', '');
+    }
+
+    /**
+     * Publish the reassembled document.
+     *
+     * Validation of the whole payload happens here, before anything is adopted: the byte count against the declaration,
+     * and the digest of the reassembled text against the declared digest. Only a payload that passes both reaches the
+     * session, and the session's own authorization then decides whether it may replace the document in force. A refusal
+     * at any of these gates leaves the current document exactly as it was.
+     */
+    commit(): TransferOutcome {
+        if (this.phase === 'retired' || this.phase === 'cancelled') {
+            return this.outcome(false, 'transferRetired', 'this transfer no longer holds a payload');
+        }
+        if (this.phase !== 'complete') {
+            return this.outcome(false, 'transferIncomplete', 'the declared ' + this.declaredBytes
+                + ' bytes have not all arrived: ' + this.receivedBytes + ' received');
+        }
+
+        const text = this.chunks.join('');
+        if (utf8Length(text) !== this.declaredBytes) {
+            return this.refuse('declaredBytesMismatch', 'the reassembled payload is ' + utf8Length(text)
+                + ' bytes against a declaration of ' + this.declaredBytes);
+        }
+        if (digestOf(text) !== this.declaredDigest) {
+            return this.refuse('digestMismatch', 'the reassembled payload does not match its declared digest');
+        }
+
+        // Publication goes through the session's single open path, with the replacement authorization this transfer was
+        // started under. The expected token is checked where the replacement commits, so a transfer that completed after
+        // the document moved underneath it is refused rather than overwriting work the caller never saw.
+        const authorization: ReplacementAuthorization = {
+            expectedChangeToken: this.expectedToken,
+            requireDistinctDocument: true,
+        };
+        const opened = this.session.open(text, authorization);
+        this.release();
+        this.phase = 'retired';
+
+        if (!opened.ok) {
+            return {
+                ok: false,
+                code: opened.code === 'staleExpectedToken' || opened.code === 'identicalReplacement'
+                    ? opened.code
+                    : 'documentRefused',
+                detail: opened.classification === 'playground'
+                    ? 'the session declined the document: ' + opened.classification
+                    : 'the canonical boundary declined the document: ' + opened.classification,
+                phase: this.phase,
+                transferId: this.transferId,
+                receivedBytes: 0,
+                chunks: 0,
+                declaredBytes: this.declaredBytes,
+                nodeCount: opened.nodeCount,
+                snapshotGeneration: opened.snapshotGeneration,
+                projectionGeneration: opened.projectionGeneration,
+                changeToken: '',
+            };
+        }
+
+        return {
+            ok: true,
+            code: '',
+            detail: '',
+            phase: this.phase,
+            transferId: this.transferId,
+            receivedBytes: 0,
+            chunks: 0,
+            declaredBytes: this.declaredBytes,
+            nodeCount: opened.nodeCount,
+            snapshotGeneration: opened.snapshotGeneration,
+            projectionGeneration: opened.projectionGeneration,
+            changeToken: this.session.changeToken(),
+        };
+    }
+
+    /**
+     * Abandon the transfer.
+     *
+     * Cancellation is available at every point before publication and releases whatever has been retained. A second
+     * cancellation reports the transfer as retired rather than pretending to do it again.
+     */
+    cancel(reason: string): TransferOutcome {
+        if (this.phase === 'retired' || this.phase === 'cancelled') {
+            return this.outcome(false, 'transferRetired', 'this transfer is already ' + this.phase);
+        }
+        this.release();
+        this.phase = 'cancelled';
+        return this.outcome(false, 'transferRetired', 'the transfer was cancelled: ' + reason);
+    }
+
+    /** The chunk buffers this transfer currently retains, for a resource report. Empty once it retires. */
+    retainedChunks(): number {
+        return this.chunks.length;
+    }
+
+    /** Where this transfer is in its life. */
+    phaseOf(): TransferPhase {
+        return this.phase;
+    }
+
+    private release(): void {
+        this.chunks = [];
+        this.receivedBytes = 0;
+    }
+
+    private refuse(code: TransferCode, detail: string): TransferOutcome {
+        // A refusal that cannot be recovered from retires the transfer and releases what it held: a payload that arrived
+        // out of order cannot be repaired by waiting, and retaining it would be unbounded retention of a document that
+        // will never be published.
+        if (code === 'chunkOutOfOrder' || code === 'chunkDuplicate' || code === 'chunkTooLarge'
+            || code === 'chunkCountExceeded' || code === 'aggregateBytesExceeded' || code === 'declaredBytesExceeded'
+            || code === 'identityInvalid') {
+            this.release();
+            this.phase = 'retired';
+        }
+        return this.outcome(false, code, detail);
+    }
+
+    private outcome(ok: boolean, code: TransferCode | '', detail: string): TransferOutcome {
+        return {
+            ok,
+            code,
+            detail,
+            phase: this.phase,
+            transferId: this.transferId,
+            receivedBytes: this.receivedBytes,
+            chunks: this.chunks.length,
+            declaredBytes: this.declaredBytes,
+            nodeCount: 0,
+            snapshotGeneration: 0,
+            projectionGeneration: 0,
+            changeToken: '',
+        };
+    }
+}
+
+/** What one import step produced. Every field is a scalar, so the outcome can cross an interop boundary. */
+export interface TransferOutcome {
+    ok: boolean;
+    code: TransferCode | '';
+    detail: string;
+    phase: TransferPhase;
+    transferId: string;
+    /** The canonical bytes accepted so far. */
+    receivedBytes: number;
+    /** The chunks retained so far. */
+    chunks: number;
+    /** The declared total, or -1 while no declaration has been made. */
+    declaredBytes: number;
+    /** The session's structural occurrence count, once a publication ran. */
+    nodeCount: number;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+    /** The change token the published document now carries. */
+    changeToken: string;
+}

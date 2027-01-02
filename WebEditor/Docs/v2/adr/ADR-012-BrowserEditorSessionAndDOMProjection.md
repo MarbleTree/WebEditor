@@ -523,3 +523,26 @@ is what gates the next navigation work. **P.4.2b**, the DJSON formatting interop
 (verification-host reliability) stays open with both residuals and **TD-70** stays open in `WE-TECHNICAL-DEBT.md`; the **Firefox
 full-Playground coverage limitation** stays disclosed. The canonical engine artifact remains **389 556 bytes
 `ab2cf4e54ef7d9c49fecc494550430294359e146933402668cec7fd836e57c2d`**, byte-identical to the accepted baseline.
+
+## WE-M1.6 amendment disposition (applied at the CP0 final acceptance, 2026-12-31)
+
+**Applied, not proposed.** The acceptance of WE-M1.6-CP0, WE-M1.6-CP0-R1 and the targeted closure (closure revision
+`5d178d985b3e07e0f5bbade5698e38fc126e92f9`, reviewed HEAD `f118173f20e8fd644a3a4a67f2cb7b75c2a6e92d`, Linux CI run **215**
+`53211928043`) turns the two WE-M1.6 amendments proposed against this ADR into dispositions:
+
+1. **Q-P09 is superseded for the shared browser module's *availability*, not for its isolation.** Q-P09 recorded the browser
+   layer as development-only and "not a production-facing editor API". Since **WE-M1.6-A** the same reviewed browser artifact
+   is published to a default production build and consumed by production and Playground alike, while **AD-P08** development
+   isolation is **strengthened rather than relaxed**: the Playground driver, its routes and the live verification harness remain
+   excluded from a default publication, and the isolation gate gains digest-pinned presence for the browser artifact plus
+   negative assertions that no development control identity or label reaches published production markup.
+2. **The accepted history availability observer is unchanged.** A **narrow additional browser-local commit observer** is added
+   alongside it (per **AD-C16-12** / ADR-014 **AD-E13**) for commit, token and notification purposes. The accepted observer,
+   the accepted history grouping architecture and the accepted `HistoryAvailability` semantics are **not** modified, and a
+   history fault cannot suppress document notification.
+3. **One engine module identity is preserved.** The production path consumes the canonical engine artifact **byte-identically**
+   (424 678 bytes, SHA-256 `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` at this checkpoint); no second
+   engine implementation and no second serializer is introduced.
+
+This disposition does not accept any WE-M1.6 implementation: **WE-M1.6-A is submitted for review**, and **WE-M1.6-B, C and D
+remain unauthorized**.

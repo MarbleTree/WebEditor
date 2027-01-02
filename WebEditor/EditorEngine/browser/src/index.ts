@@ -9,8 +9,10 @@
 // of the browser implementation (D-P01-02). The consequence is that this surface has to carry everything the Playground
 // actually consumes, which is why the measurement helpers below are re-exported here.
 //
-// The layer is development-only for this milestone (Q-P09). It is not a production-facing editor API and nothing here
-// is offered as one.
+// WE-M1.6-A WP5 changes one thing above: this artifact is no longer development-only. It is published into the
+// production asset set as well as the Playground's (see the publication tooling and the isolation gate). What is still
+// true is that this is not a public editor API — the production Razor component and the public Blazor host API are
+// checkpoint B deliverables, and nothing here is offered as them.
 
 // Types are re-exported with `export type` so the value graph the bundler walks stays closed: every name below
 // that is not a runtime value is declared as such, which is what lets the browser artifact build.
@@ -36,6 +38,7 @@ export type { InteractionStages, TransactionTiming, InteractionEnvelope, Perform
 export {
     DEFAULT_ALLOWANCES, PRESENTATION_CEILINGS, MIN_INTEROP_RESPONSE_BYTES,
     allowancesOf, utf8Length, serializedBytes, escapeByteFor, capText,
+    hostSerializedBytes, hostEscapeByteFor,
 } from './limits';
 export type { PresentationAllowances } from './limits';
 
@@ -103,3 +106,37 @@ export {
 } from './coverage';
 
 export { LINK_CLASSIFICATION, classifyHref, applyInertLinkAffordance } from './uriPolicy';
+
+// WE-M1.6-A WP1: the production browser adapter. It composes the session above rather than reimplementing it, and it is
+// the second consumer of this module, which is the whole point of the shared browser layer.
+export { ProductionEditor } from './adapter';
+export type { AdapterConfiguration, TimerScheduler, HostConnectionState, EditorStatePayload, LoadStart, ExportStart,
+    ExportEnd, DocumentChunk } from './adapter';
+
+// WE-M1.6-A WP4: browser-minted operation identity. The session owns a change-token mint and a safety state; the ledger
+// belongs to the adapter, which is the layer that dispatches operations and therefore the layer that has to be able to
+// say what became of them.
+export { nextInstanceToken, ChangeTokenMinter, DocumentSafetyState, OperationLedger } from './identity';
+export type { ChangeToken, DocumentSafetySnapshot, OperationOutcome, OperationReceipt, OperationLookup } from './identity';
+
+// WE-M1.6-A WP2: the bounded document transfer. The chunk bound is derived from the measured protocol envelope and the
+// effective response allowance, so there is no configurable "chunk size" anywhere in this layer.
+export { DOCUMENT_CHUNK_ENVELOPE, planChunkBudget, chunkOffsets, captureExport, ChunkedExport, DocumentImport } from './transfer';
+export type { TransferEnvelope, TransferCode, TransferPhase, ChunkBudget, ExportCapture, TransferOutcome } from './transfer';
+
+// WE-M1.6-A WP3: the ordinary export bound, derived from the same host configuration that gates re-import.
+export { DEFAULT_TRANSFER_ALLOWANCES, TRANSFER_ALLOWANCE_KEYS, TRANSFER_CEILINGS, transferAllowancesOf, ordinaryExportBytes } from './limits';
+export type { TransferAllowances } from './limits';
+
+// CP0-R1: the response-budget machinery, relocated out of the Playground driver so production and Playground measure a
+// message the same way. The Playground still reaches these names through its own module (see playground/src/host.ts).
+export { COUNTER_DIGITS, wrapperBytes, fitFindingsList, fitTextResponse } from './responseBudget';
+
+// WE-M1.6-A WP1: the integrity digest behind a transfer's declared payload digest.
+export { digestOf } from './digest';
+
+// WE-M1.6-A WP1: per-instance root claims, so two editors on one page cannot take the same root.
+export { editorRootName } from './engine';
+
+// WE-M1.6-A WP4: the replacement authorization a session checks at the commit boundary.
+export type { ReplacementAuthorization, CommitKind, CommitRecord } from './session';

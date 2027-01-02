@@ -1,12 +1,16 @@
 # WE-M1.6 — Architecture Plan
 
-**Status:** **proposed, revision 1.2.** Every decision in §9 carries **Status: Proposed — awaiting Project Lead approval.**
-Nothing in this document is accepted, and nothing in it authorizes an implementation checkpoint. Revised at
-**WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, and again at the **WE-M1.6-CP0-R1 targeted
-closure** under conditions **C01**–**C05**; the superseded CP0 positions are preserved in **§9.2** and the superseded
-CP0-R1 positions in **§9.3**, so each correction is traceable rather than silent.
+**Status:** **accepted — architecture only, revision 1.3.** Every decision in §9 — **AD-C16-01 … AD-C16-15** — was
+**accepted** by the Project Lead at the **WE-M1.6-A directive** review, together with **ADR-014** and the revision 1.2
+planning documents, subject to the **mandatory implementation clarifications of that directive's §7** (recorded in
+**§9.4**). Acceptance is of the architecture: it is **not** acceptance of any implementation, and **WE-M1.6-A is submitted
+for review, not accepted**. Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, again at
+the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**, and again at **WE-M1.6-A** for the acceptance
+record; the superseded CP0 positions are preserved in **§9.2** and the superseded CP0-R1 positions in **§9.3**, so each
+correction is traceable rather than silent. The per-decision rows below keep their **Proposed — awaiting Project Lead
+approval** wording as the state at which they were written; **§9.4** is the authoritative disposition that supersedes it.
 **Date:** 2026-12-31
-**Revision:** 1.2
+**Revision:** 1.3
 **Owns (authoritative location):** the WE-M1.6 system architecture, the repository inventory and classification
 (**WP1**), the production component architecture and packaging comparison (**WP2**), the production asset and
 isolation architecture (**WP5**), the production UI and article-page integration architecture (**WP6**), and the
@@ -815,7 +819,11 @@ AD-C16-02)*
   belong to the focused instance.
 - **Status.** Proposed — awaiting Project Lead approval.
 
-### 9.1 Proposed ADR amendments (not applied)
+### 9.1 ADR amendments — proposed at CP0 and CP0-R1, applied at the CP0 final acceptance
+
+The dispositions in the table are as they stood at CP0-R1. **At the CP0 final acceptance the ADR-005, ADR-012 and ADR-013
+amendments below became applied dispositions and are recorded in those ADR files** (§9.4); ADR-014 itself is accepted at
+revision 1.3. The rows are not rewritten so the CP0-R1 state remains readable.
 
 | ADR | Amendment | Disposition |
 |---|---|---|
@@ -854,6 +862,38 @@ CP0-R1 text said and where the closure replaced it, so the second correction is 
 | `Committed = true` with `acknowledgementLost = true`, and an "eventual delivery" claim for the latest state | **AD-C16-11** four outcomes with `Outcome = Unknown` and retained operation receipts; **AD-C16-12** separated document-change and state channels with an explicit bounded delivery schedule | **C03** |
 | "Editing remains authorised while disconnected", and `DisposeAsync()` returning `ValueTask<EditorDisposeResult>` | **AD-C16-07** editing suspended while host communication is unavailable, resumed to the host's current authorization, through a hosting lifecycle bridge; **AD-C16-13** `DisposeAsync(): ValueTask` plus `CloseAsync(): Task<EditorDisposeResult>` | **C04** |
 | A browser-only protocol-boundary measurement, `Options.Mode` naming, and gate rows that assumed a component existed at A | **§6.3** A/B/C/D stage ownership; measurement in a **live Blazor host**; `Mode` as the public parameter | **C05** |
+
+### 9.4 Dispositions applied at the CP0 final acceptance
+
+The Project Lead **accepted WE-M1.6-CP0, WE-M1.6-CP0-R1 and the targeted closure**, closing them architecturally:
+
+| Item | Value |
+|---|---|
+| Accepted closure revision | `5d178d985b3e07e0f5bbade5698e38fc126e92f9` |
+| Reviewed HEAD | `f118173f20e8fd644a3a4a67f2cb7b75c2a6e92d` |
+| Independently verified Linux CI | run **215**, `53211928043`, successful |
+| Accepted documents | `WE-M1.6-ArchitecturePlan.md`, `WE-M1.6-HostIntegrationContract.md`, `WE-M1.6-ImplementationPlan.md`, `WE-M1.6-VerificationPlan.md` at revision 1.2, and **ADR-014** at revision 1.2 |
+| Condition of acceptance | The **mandatory implementation clarifications** of the WE-M1.6-A directive §7 — bounded latest-state notification delivery with a maximum healthy delay, notification identity distinct from commit identity, browser-local recovery reachable without a host connection, and `DisposeAsync()` / `CloseAsync()` separation — recorded in **§4.7**, **§6.4** and **§7.6** of the host contract and in **ADR-014 amendment 13** |
+
+Consequences of that acceptance, stated so no later checkpoint can quietly extend or weaken them:
+
+1. **AD-C16-01 … AD-C16-15 are accepted decisions**, and the ADR amendments in **§9.1** are **applied** rather than proposed.
+   The per-decision rows keep their original wording as the state at which they were written; this section is the disposition
+   that supersedes it.
+2. Acceptance is **architecture only**. No implementation checkpoint is accepted by it. **WE-M1.6-A is authorized** by the
+   same directive and is **submitted for review**; **WE-M1.6-B, C and D remain unauthorized**.
+3. **No further planning checkpoint is opened.** CP0-R2 and any other general planning round stay closed; later corrections
+   land as amendments inside the authorized implementation checkpoints, each traceable in the relevant superseded-position
+   table.
+4. **SEC-08 remains open** at WE-M5.3, and **TD-72, TD-73 and TD-74 remain unchanged**.
+
+### 9.5 Superseded positions at the CP0 final acceptance
+
+| Position at revision 1.2 | Superseded by | Where |
+|---|---|---|
+| "Every decision in §9 carries Status: Proposed — awaiting Project Lead approval" | **§9.4**: all sixteen decisions accepted, architecture only | This plan's header and §9.4 |
+| "Proposed ADR amendments (not applied)" for ADR-005, ADR-012 and ADR-013 | **§9.1** applied dispositions, with the amendments recorded in the ADR files themselves | §9.1; `adr/ADR-005-BlazorInterop.md`; `adr/ADR-012-BrowserEditorSessionAndDOMProjection.md` |
+| A chunk bound derived from the browser-side `serializedBytes` cost model | A bound derived from the **encoder that carries the message**: the live host's JSON encoder expands a double quote to six bytes where the browser's expands it to two, so the transfer layer plans against `hostSerializedBytes` | `WE-M1.6-HostIntegrationContract.md` §6.4; ADR-014 amendment 13; `browser/src/limits.ts` |
 
 ---
 
