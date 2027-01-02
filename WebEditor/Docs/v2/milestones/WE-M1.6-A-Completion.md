@@ -5,8 +5,8 @@ Document:     WE-M1.6-A-Completion
 Checkpoint:   WE-M1.6-A — Production Browser and Asset Integration
 Milestone:    WE-M1.6 — Production Editor and Blazor Integration
 Directive:    WE-M1.6-A-Directive, revision 1.0
-Revision:     1.0
-Date:         2026-12-31
+Revision:     1.1
+Date:         2027-01-02
 Status:       Delivered — submitted for Project Lead architectural review; not accepted on this repository's behalf
 ```
 
@@ -422,4 +422,20 @@ No accepted engine, browser or SignalR allowance was widened. **SEC-08** remains
 
 ## 18. Delivered head and CI record
 
-Pending — appended in the follow-up delivery commit once Linux CI confirms the delivered head.
+**Delivered head:** `94836671ae8ef44737a3716f89526397cc5a64a7`, pushed to `master`.
+
+**Linux CI run 216** (`53246077931`) is **successful** at that head on the **first attempt**, `ubuntu-24.04`:
+
+| Job | Identity | Conclusion |
+|---|---|---|
+| engine | `164892312005` | success |
+| host | `164892738624` | success |
+
+The engine job succeeds through strict typecheck, the engine build publishing the Blazor asset, upstream fixture
+provenance, the **3 301**-case Vitest unit suite across **135** files, the Playwright browser smoke tests and the live
+Blazor host interop lane. The host job succeeds through the .NET build and publish with the development tooling enabled,
+the **130** .NET tests, the **254** Chromium Playground browser integration tests and Default-production isolation.
+
+Those runs are the authoritative execution of the TypeScript, Chromium Playground, Blazor interop and production isolation
+suites at the delivered head; the local measurements in §14 are the same suites run on the delivering machine. No further
+CI transcription cycle is initiated.
