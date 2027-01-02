@@ -594,13 +594,14 @@ Measured live at the delivered tree, in all four workload export cases:
 | `workload-formatted30000-export` | `i1-export3` | **39 388** B | `1e910be1a6548430` | refused, kept dirty | `dirtyBefore: true` → `dirty: false` |
 | `workload-formatted60000-export` | `i1-export3` | **78 613** B (2 chunks) | `f6b0bbe9a82c885e` | refused, kept dirty | `dirtyBefore: true` → `dirty: false` |
 
-`persistenceAckSent: false` — the rule refusing, not an unattempted call — in `transport-unicode`, in `transport-recovery`
-(whose only readback is recovery-only, `b05e463970fca354` at 12 188 B) and in `growth-export` (recovery-only `6c6c4f6d00c2dbe8`
-at 9 188 B, `editedSinceLoad: true`).
+`persistenceAckSent: false` — the rule refusing, not an unattempted call — in the other **12** report objects, including
+`transport-recovery` (whose only readback is recovery-only, `b05e463970fca354` at 12 188 B) and `growth-export` (recovery-only
+`6c6c4f6d00c2dbe8` at 9 188 B with `editedSinceLoad: true`), and in every load-only case.
 
 **The attestation leg is measured separately**, so the two branches are never read as one claim: `attestationAckSent: true` and
-`attestationAckOk: true` in `transport-unicode` and in all eight workload cases, each aimed at a readback that was validated,
-complete, not recovery-only and whose state was **not** edited since load.
+`attestationAckOk: true` in **12** of the 16 report objects — `transport-identity` ×2, `transport-unicode`, `growth-load` and all
+eight workload cases — each aimed at a readback that was validated, complete, not recovery-only and whose state was **not** edited
+since load; and `attestationAckSent: false` in `transport-refusals`, `transport-recovery`, `growth-export` and `transport-retirement`.
 
 **Regression evidence.** 9 cases under `C02: persistence acknowledgment qualification`: editing alone leaves nothing that can
 be acknowledged; an ordinary export that never finished its chunks cannot be acknowledged; a cancelled ordinary export cannot
@@ -687,8 +688,8 @@ green, with host digests `649d230e99becf55`, `9787536c48b05937`, `1e910be1a65484
 | Claim | What the evidence actually shows |
 |---|---|
 | §9's per-case rows mixing "65 536 load / 4 096 re-import" | Superseded — §24 reports each allowance's own maximum, per direction |
-| §9's "maximum browser-side export message of **65 483** bytes" | Not reproduced by the closure run, which measures that case's browser-direction maximum at the 65 536 allowance as **53 125 B** (level 2) and **53 170 B** (level 3) |
-| §10's "19 exports … across the 14 live transport cases" | The closure run reads back **20** exports across **16** report objects; the digests and byte counts are unchanged |
+| §9's "maximum browser-side export message of **65 483** bytes" | Not reproduced by the closure run, which measures that case's browser-direction maximum at the 65 536 allowance as **53 125 B** serialized (level 2) and **53 170 B** as a complete envelope (level 3); the lane's overall browser-direction maxima at that allowance are **60 330 B** and **55 745 B** |
+| §10's "19 exports … across the 14 live transport cases" | The closure run reads back **21** exports across **16** report objects; the digests and byte counts are unchanged |
 | §8 item 7's "the lane **disconnects the host** before the local recovery leg" | **Overstated.** `recoveredWithHostDisconnected` reports the adapter's own `hostConnectionState()`, which the harness sets to `lost` before the leg. What is proven is that browser-local recovery returns the exact canonical bytes with **no host call** on that leg, and the unit case proves it with no transport at all. A live circuit disconnection is a checkpoint B hosting-lifecycle behaviour and is **not** claimed |
 | `frameTransport: "websocket+webtransport"` | Renamed `websocket+webtransport-available`: Chromium merely exposes the WebTransport constructor; the non-zero WebSocket frame counts are what prove the WebSocket carried this traffic |
 
@@ -758,7 +759,21 @@ isolation gate asserts alongside the Playground, its routes, the verification ha
 
 ---
 
-## 29. Submission
+## 29. Closure delivered head and CI record
+
+| Item | Value |
+|---|---|
+| Closure commit | `e8ef5ee621b4611073c11e43e731ee99bdda1081` — pushed to `master` |
+| Linux CI | run **220** (`53285962823`), **successful**, first attempt, `ubuntu-24.04` |
+| Engine job | `165019373315` — strict typecheck, engine build publishing the Blazor asset, upstream fixture provenance, the **3 374**-case Vitest unit suite across **136** files, Playwright browser smoke tests, live Blazor host interop lane |
+| Host job | `165019900443` — .NET build and publish with the development tooling, **130** .NET tests, **254** Chromium Playground browser integration tests, Default-production isolation |
+
+The governance reconciliation — this record's closure sections, `ROADMAP.md` 1.85 → 1.86, `migration-log-v2.md` 1.99 → 1.100
+and **ADR-014** amendment **15** — is delivered in the following commit, which is itself CI-verified.
+
+---
+
+## 30. Submission
 
 WE-M1.6-A-R1's four targeted closure conditions are submitted for **final Project Lead architectural review**.
 
