@@ -430,7 +430,20 @@ No canonical engine source file is among the changed files.
 
 ## 17. Delivered head and CI record
 
-*To be filled in after the delivery push; see §18 for the residual limitations first.*
+| Item | Value |
+|---|---|
+| Delivered head | `7361e58d1522240c9d833616d627fefb1940bc26` |
+| Branch | `master` |
+| Linux CI run | **218** (`53269490371`) — **successful**, first attempt, `ubuntu-24.04` |
+| Engine job | `164966527062` |
+| Host job | `164967008080` |
+
+The engine job succeeds through strict typecheck, the engine build publishing the Blazor asset, upstream fixture provenance,
+the **3 350**-case Vitest unit suite across **135** files, the Playwright browser smoke tests and the live Blazor host
+interop lane. The host job succeeds through the .NET build and publish with the development tooling enabled, the **130**
+.NET tests, the **254** Chromium Playground browser integration tests and Default-production isolation.
+
+Every gate in §13 was executed by that run, and the same gates were run locally at the delivered tree with the same results.
 
 ---
 
