@@ -1,10 +1,12 @@
 
 # WE-M1.6 — Implementation Plan
 
-**Status:** **accepted planning boundaries, revision 1.3.** The checkpoint breakdown below was accepted with the
+**Status:** **accepted planning boundaries, revision 1.4.** The checkpoint breakdown below was accepted with the
 revision 1.2 planning documents at the **WE-M1.6-A directive** review. **WE-M1.6-A is authorized and delivered** — see
-`WE-M1.6-A-Completion.md` — and is **submitted for architectural review, not accepted**. **WE-M1.6-B, C and D remain
-unauthorized.** Completing CP0 does not authorise any checkpoint by itself, and no implementation in this plan is accepted.
+`WE-M1.6-A-Completion.md` — is **submitted for architectural review, not accepted**, and is **corrected by WE-M1.6-A-R1**
+— see `WE-M1.6-A-R1-Completion.md` — which stays inside checkpoint A's browser layer and verification lane and opens no
+new checkpoint. **WE-M1.6-B, C and D remain unauthorized.** Completing CP0 does not authorise any checkpoint by itself, and
+no implementation in this plan is accepted.
 Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-01** (artifact identity is acquired, not inherited),
 **F-C16-02** (bounded chunked transfer replaces the raw-size ceiling) and **F-C16-06** (staged gates and library-owned
 assets), again at the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**, and again at **WE-M1.6-A** for
@@ -169,6 +171,19 @@ evidence is recorded in `WE-M1.6-A-Completion.md`. Two clarifications were appli
 - **A-5** is satisfied by negative assertions over the HTML a default publication serves (26 development control identities and
   labels), and **A-7** by a live-host case that asserts no request under `/js/playground/` is made while the production adapter
   reaches a document state.
+
+### A-R1 disposition (recorded at WE-M1.6-A-R1)
+
+**Authorized, delivered and submitted for review.** The corrective closes review findings **F-A01** through **F-A07** without
+changing any A criterion, and adds no new work item to this plan. Two clarifications were applied while implementing it:
+
+- **A-1 / A-6:** the shared browser artifact identity is **re-acquired** at **298 916 bytes / `90d3b1505b59c3f53e4e9d16d07520d2c790231ff295f896c5f122523a89df8a`**, superseding the
+  A-stage identity above under the accepted C05 allowance; both superseded identities are recorded in the isolation gate, and
+  the engine pin stays **424 678 bytes / `fcf8b97c…`** unchanged.
+- **A-8 / A-10:** the same measured figures hold — **65 369 bytes** inside **65 536** at the 64 KiB default and **3 929 bytes**
+  inside **4 096** at the minimum — now with the browser's **receiving** leg measuring the serialized message rather than the
+  raw payload, and with **19** exports reconstructed and digest-verified on the .NET side and **10** host-received byte streams
+  re-imported into a fresh instance.
 
 ### Sequencing risk
 

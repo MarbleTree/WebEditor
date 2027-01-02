@@ -7,7 +7,10 @@ that already exists at the accepted baseline. **No proposed result is claimed an
 **WE-M1.6-CP0-R1** so every requirement is traceable to a review finding (**§10**), and again at the **WE-M1.6-CP0-R1
 targeted closure** for conditions **C01**–**C05** (**§11**).
 
-**Checkpoint status at WE-M1.6-A:** checkpoint **A** is authorized, delivered and submitted for architectural review; **B**, **C** and **D** remain unauthorized. The A-stage evidence is recorded in **§12**.
+**Checkpoint status at WE-M1.6-A-R1:** checkpoint **A** is authorized, delivered, **conditionally accepted subject to review
+findings F-A01 through F-A07** and corrected by **WE-M1.6-A-R1**, which is itself authorized, delivered and submitted for
+architectural review; **B**, **C** and **D** remain unauthorized. The A-stage evidence is recorded in **§12**, and the
+corrective's additional evidence in `WE-M1.6-A-R1-Completion.md`.
 
 **Date:** 2026-12-31 · **Revision:** 1.2 · **Milestone:** WE-M1.6-CP0-R1
 
@@ -238,3 +241,12 @@ is the concrete reason matrix row 17a exists.
 for a quote. It bounds Playground diagnostic responses, which are small and are never re-parsed as document payloads, so no
 accepted gate is wrong; a later checkpoint that reuses that model for a host-parsed payload must re-measure against the host
 encoder.
+
+**Strengthened at WE-M1.6-A-R1.** Three rows above were satisfied more weakly than this plan requires, and the corrective
+closes them in the same live lane: **A-8 / A-9** now compare bytes **reconstructed on the .NET receiving side** — order, byte
+count and a recomputed payload digest — and re-import those received bytes into a fresh instance, rather than comparing only
+browser-side; **A-10** additionally observes `replacementUnauthorized` and `discardUnauthorized` by name, and the receiving leg
+now measures the **serialized** message rather than the raw payload; and **A-11** now proves browser-local recovery **with the
+host connection lost**, refuses a recovery-only acknowledgment as persistence, and shows an ordinary export refusing atomically
+for a document that **grew past the boundary by editing**. The measured envelope figures are unchanged at **65 369** and
+**3 929** bytes, and no allowance moved.

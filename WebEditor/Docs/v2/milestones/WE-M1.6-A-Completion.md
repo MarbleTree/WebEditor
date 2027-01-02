@@ -10,6 +10,11 @@ Date:         2027-01-02
 Status:       Delivered — submitted for Project Lead architectural review; not accepted on this repository's behalf
 ```
 
+> **Reconciliation added at WE-M1.6-A-R1.** Sections 10–14 below describe evidence the corrective found insufficient in
+> seven respects. The original text is preserved unchanged; `WE-M1.6-A-R1-Completion.md` **§14** lists each claim, what the
+> evidence actually showed, and where the corrective closes it. Nothing in this record was found wrong about the canonical
+> engine artifact, the canonical preservation gates, the Playground behaviour or production isolation.
+
 ---
 
 ## 1. Disposition
@@ -231,6 +236,10 @@ The Razor Class Library project itself remains a **checkpoint B** deliverable.
 
 ## 10. Transport-boundary measurements
 
+> **R1 note (F-A02):** the figures below are sound — each direction is counted by the encoder that produced it. The defect
+> was that the browser's own receiving leg did not *use* that measurement: it compared raw payload bytes with an
+> encoded-message capacity. Corrected at `WE-M1.6-A-R1-Completion.md` **§3**.
+
 All figures below are **measured in the live Blazor host**, not simulated. Each direction is counted by the encoder that
 produced it: browser→host records by `utf8Length(JSON.stringify(record))`, host→browser arguments by
 `Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(args))`. `hostOverAllowance` was **0** in every case.
@@ -256,6 +265,10 @@ which is the concrete evidence for the live-host requirement in the verification
 
 ## 11. Representative document round-trips
 
+> **R1 note (F-A07 item 2):** the "byte-identical, digest match" comparison below was made **browser-side** — one instance
+> exported and another imported. The .NET side never reconstructed the bytes it received, so the claim was not corroborated
+> across the transport. Closed at `WE-M1.6-A-R1-Completion.md` **§10**.
+
 Each workload was loaded, edited, exported and re-imported in the live Blazor host, with canonical bytes and digests
 compared at each boundary.
 
@@ -273,6 +286,12 @@ chunks, each inside the 64 KiB default allowance, and re-imports byte-identicall
 
 ## 12. Recovery export evidence
 
+> **R1 notes (F-A03, F-A07 items 5 and 7):** "succeeded: 4 chunks" below described a **call**, not a delivery — the lane
+> never retrieved the chunks, and `exportEnd()` did not verify ordered complete delivery. "Re-import supported" was derived
+> from a byte-count check alone, without the budget in force or the chunk count. "Without any host connection" was not
+> actually exercised with the host disconnected. All three are closed at `WE-M1.6-A-R1-Completion.md` **§4**, **§8** and
+> **§10**.
+
 On host `d` (4 096-byte response allowance, 8 192-byte ordinary export bound):
 
 1. The document was grown past the ordinary bound.
@@ -286,6 +305,10 @@ On host `d` (4 096-byte response allowance, 8 192-byte ordinary export bound):
 ---
 
 ## 13. Notification and lifecycle requirements recorded before implementation
+
+> **R1 note (F-A06):** "at most one callback in flight" below was recorded as a **requirement**, not enforced — an
+> asynchronous or rejecting listener could overlap, and a maximum-delay delivery could leave a duplicate scheduled callback.
+> Closed at `WE-M1.6-A-R1-Completion.md` **§7**.
 
 The directive §7 requirements were recorded in the accepted **HostIntegrationContract** (revision 1.3) before the
 relevant implementation begins, and the browser-side half was implemented in the adapter:
@@ -311,6 +334,9 @@ The full RCL lifecycle and production UI were **not** implemented in checkpoint 
 ---
 
 ## 14. Test counts and CI identity
+
+> **R1 note:** the counts below are superseded by `WE-M1.6-A-R1-Completion.md` **§13** (3 350 unit tests, 20 live transport
+> lane tests, 130 .NET tests).
 
 At the delivered tree:
 

@@ -188,6 +188,15 @@ export const PLAYGROUND_CODES = [
     // comparison is of the payload that established the current state, so an edit that happens to reproduce the original
     // bytes is still reported as the same document (ImplementationPlan A-4).
     'identicalReplacement',
+    // WE-M1.6-A-R1 (F-A01): a replacement of a document that is in force, supplied without any expected change token at
+    // all. The accepted C02 contract makes the token mandatory once a document exists — "the host asked for a replacement
+    // of the document it saw" is only meaningful when the host said which document it saw — so a null or empty token is a
+    // refusal rather than a bypass of the protection (HostIntegrationContract §4.2, CP0-R1 targeted closure C02).
+    'replacementUnauthorized',
+    // WE-M1.6-A-R1 (F-A01): a replacement authorized against the token in force while the browser still holds work the
+    // host has never been given — unexported edits, or edits it exported but never persisted. Proceeding would discard
+    // that work, so it requires the caller's explicit discard authorization (HostIntegrationContract §4.2, C02).
+    'discardUnauthorized',
 ] as const;
 
 export type PlaygroundCode = (typeof PLAYGROUND_CODES)[number];

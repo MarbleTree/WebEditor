@@ -502,6 +502,12 @@ export type SuspensionOrigin = 'projection' | 'host';
  * and its behaviour is regression-covered as it stands. A production host supplies both, which is what turns "the host
  * asked for a replacement" into "the host asked for a replacement of the document it saw" (HostIntegrationContract §4.1,
  * ImplementationPlan A-4).
+ *
+ * WE-M1.6-A-R1 (F-A01): the optionality is bounded rather than removed. A caller that supplies an authorization and
+ * replaces a document that **is** in force is held to the accepted C02 contract: the token is mandatory, and discarding
+ * work the host was never given requires the explicit `discardUnexportedEdits` declaration. A caller that supplies no
+ * authorization at all — the accepted Playground, which has no notion of a change token — keeps the behaviour its
+ * regression gates cover.
  */
 export interface ReplacementAuthorization {
     /**
@@ -509,10 +515,21 @@ export interface ReplacementAuthorization {
      *
      * Checked where the replacement commits rather than where it was requested, so a transfer that completed after the
      * document moved underneath it is refused instead of overwriting work the caller never saw.
+     *
+     * WE-M1.6-A-R1 (F-A01): while a document is in force, null and the empty string are refusals rather than bypasses.
      */
     expectedChangeToken: string | null;
     /** True when a payload identical to the document already in force must be refused rather than adopted. */
     requireDistinctDocument: boolean;
+    /**
+     * WE-M1.6-A (WP4) / corrected under WE-M1.6-A-R1 (F-A01): the caller's intentional discard authorization.
+     *
+     * The accepted C02 contract names this pair: ordinary replacement is refused whenever the document is dirty, which
+     * includes edits the host exported but never persisted, and the host may proceed only by declaring the discard. It
+     * is token-qualified because the token above is what identifies the state being discarded — declaring discard
+     * against a token that is not current is a stale-token refusal, never a licence.
+     */
+    discardUnexportedEdits: boolean;
 }
 
 /**
@@ -993,6 +1010,10 @@ export class EditorSession {
      * Only a host acknowledgment reaches this method, which is what keeps an export from quietly clearing the dirty
      * state. A token that does not parse against this session's mint, or that names a state other than the one in force,
      * is declined: accepting it would report a document clean on the strength of bytes this layer cannot describe.
+     *
+     * WE-M1.6-A-R1 (F-A03): a state whose bytes were handed out only through the recovery path is declined here as
+     * well, and an acknowledgment of a state older than the one already confirmed stored is declined rather than
+     * allowed to move the record backwards. Both refusals are reported to the caller rather than absorbed.
      */
     notePersisted(changeToken: string): boolean {
         const parsed = this.changeTokens.parse(changeToken);
@@ -1004,7 +1025,12 @@ export class EditorSession {
                 this.snapshotGeneration, this.renderer.projectionId());
             return false;
         }
-        this.safety.notePersist(parsed);
+        if (!this.safety.notePersist(parsed)) {
+            this.diagnostics.record('identity', 'staleExpectedToken',
+                'the state named by ' + changeToken + ' is not one this session can credit as stored',
+                this.snapshotGeneration, this.renderer.projectionId());
+            return false;
+        }
         return true;
     }
 
@@ -1014,13 +1040,17 @@ export class EditorSession {
      * The token is the one captured when the export began, not the one in force now: if the person kept editing while
      * the export was in flight, the bytes describe the older state and the record says so rather than crediting the
      * newest state with an export it never produced.
+     *
+     * WE-M1.6-A-R1 (F-A03): `recoveryOnly` carries the second boundary across this seam, so the session knows that the
+     * bytes it handed out were recovery bytes. A recovery export is not ordinary persistence, and this is what stops a
+     * later host acknowledgment from treating it as such.
      */
-    noteExported(changeToken: string): boolean {
+    noteExported(changeToken: string, recoveryOnly = false): boolean {
         const parsed = this.changeTokens.parse(changeToken);
         if (parsed === null) {
             return false;
         }
-        this.safety.noteExport(parsed);
+        this.safety.noteExport(parsed, recoveryOnly);
         return true;
     }
 
@@ -1104,29 +1134,67 @@ export class EditorSession {
         // answered against the state in force when the replacement commits. Nothing can interleave between this check
         // and the adoption below: the guard above refuses a nested replacement, and this layer runs on one thread, so
         // the check and the commit are one indivisible sequence (HostIntegrationContract §4.1).
+        //
+        // WE-M1.6-A-R1 (F-A01): the accepted C02 contract is enforced at this boundary rather than offered by it. The
+        // gates run in the order the contract states them, and each one refuses without touching the snapshot, the
+        // projection, the selection, the composition, the history or either generation.
         if (authorization !== null) {
+            const safety = this.safety.snapshot();
+            const inForce = safety.currentToken !== '';
             const expected = authorization.expectedChangeToken;
-            if (expected !== null && expected !== '') {
+
+            if (inForce) {
+                // A replacement of a document that is in force has to name it. An earlier revision let a null or empty
+                // token through, which made the whole protection opt-out-able by the caller who simply omitted it: the
+                // production path could reach this boundary with no expectation at all and still overwrite a document
+                // the person was looking at (CP0-R1 targeted closure C02).
+                if (expected === null || expected === '') {
+                    this.diagnostics.record('open', 'replacementUnauthorized',
+                        'a replacement of the document in force was supplied without an expected change token',
+                        this.snapshotGeneration, this.renderer.projectionId());
+                    return this.refuse('replacementUnauthorized',
+                        'a document replacement must name the document state it replaces', null, null);
+                }
                 if (!this.safety.isCurrentToken(expected)) {
                     this.diagnostics.record('open', 'staleExpectedToken',
                         'the replacement expected ' + expected + ' while ' +
-                        (this.safety.snapshot().currentToken === '' ? 'no state' : this.safety.snapshot().currentToken) +
+                        (safety.currentToken === '' ? 'no state' : safety.currentToken) +
                         ' is in force',
                         this.snapshotGeneration, this.renderer.projectionId());
                     return this.refuse('staleExpectedToken',
                         'the document this caller expected to replace is no longer the one in force', null, null);
                 }
             }
+
             if (authorization.requireDistinctDocument && this.documentDigest !== ''
                 && digestOf(input) === this.documentDigest) {
                 // Replacing the document with itself would discard the edits the person has made to it since it was
                 // loaded, which is exactly the loss the identical-replacement protection exists for. The refusal leaves
                 // the current document, selection and history untouched.
+                //
+                // WE-M1.6-A-R1 (F-A01): this gate runs ahead of the discard gate on purpose. A payload that is the
+                // document already in force is a no-op the caller did not need to authorize, and reporting it as a
+                // discard the caller failed to declare would describe a loss that cannot happen. The two facts stay
+                // distinguishable in the code (ImplementationPlan A-4).
                 this.diagnostics.record('open', 'identicalReplacement',
                     'the supplied payload is identical to the document in force',
                     this.snapshotGeneration, this.renderer.projectionId());
                 return this.refuse('identicalReplacement',
                     'the document supplied is the document already in force', null, null);
+            }
+
+            // WE-M1.6-A-R1 (F-A01): the discard gate. The accepted contract refuses ordinary replacement whenever the
+            // document is **dirty** — the state in force is not the state the host last confirmed it stored — and that
+            // condition already covers both kinds of work at risk: edits the host exported but never persisted, and edits
+            // it was never even handed the bytes of, since any edit mints a token behind the persisted one. `unexported
+            // EditsExist` is published separately because it answers a different question (has anything been handed out
+            // at all); gating on it as well would refuse a document the host has stored but simply never re-exported.
+            if (inForce && safety.dirty && !authorization.discardUnexportedEdits) {
+                this.diagnostics.record('open', 'discardUnauthorized',
+                    'the document in force holds unsaved edits and the caller did not declare the discard',
+                    this.snapshotGeneration, this.renderer.projectionId());
+                return this.refuse('discardUnauthorized',
+                    'the document in force holds edits the caller has not authorized discarding', null, null);
             }
         }
 
@@ -3485,6 +3553,18 @@ export class EditorSession {
     /** WE-M1.4-P.4.3 §6: the sample allowance this session actually enforces, as a scalar. */
     performanceSampleAllowance(): number {
         return this.allowances.maxPerformanceSamples;
+    }
+
+    /**
+     * WE-M1.6-A-R1 (F-A05): whether this session's resources have already been released.
+     *
+     * A caller that owns something *outside* the session — the production adapter's engine root claim — needs to know
+     * whether a disposal it attempted actually released this session, so it releases its own resource exactly once
+     * instead of on every attempt. `dispose()` returning false does not by itself say which of the two happened: a
+     * declined disposal left everything in place, and a completed one did not.
+     */
+    isDisposed(): boolean {
+        return this.disposed;
     }
 
     /**

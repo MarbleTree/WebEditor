@@ -1,18 +1,20 @@
 
 # WE-M1.6 — Host Integration Contract
 
-**Status:** **accepted — architecture only, revision 1.3.** The Project Lead formally accepted this contract with
+**Status:** **accepted — architecture only, revision 1.4.** The Project Lead formally accepted this contract with
 WE-M1.6-CP0, WE-M1.6-CP0-R1 and the targeted closure at the **WE-M1.6-A directive** review, subject to the **mandatory
 implementation clarifications of that directive's §7**, which are recorded in **§4.7**, **§6.4** and **§7.6** below. Acceptance
 is of the contract, **not** of an implementation: the **browser-side** obligations of checkpoints A (adapter, transfer,
 export/recovery and operation identity) are implemented at **WE-M1.6-A**, which is itself **submitted for review and not
-accepted**, while the typed host API, the Razor component and saved-state acknowledgement remain **checkpoint B** work.
-Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-02**, **F-C16-03**, **F-C16-04**, **F-C16-05**, **F-C16-06** and
-**F-C16-07**, again at the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**, and again at **WE-M1.6-A**
-for the §7 clarifications and the measured encoder finding; the superseded CP0 positions are preserved in §11 and the
-superseded CP0-R1 positions in **§11.1**, so each correction is traceable rather than silent.
+accepted**, and corrected at **WE-M1.6-A-R1**, while the typed host API, the Razor component and saved-state acknowledgement
+remain **checkpoint B** work. Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-02**, **F-C16-03**, **F-C16-04**,
+**F-C16-05**, **F-C16-06** and **F-C16-07**, again at the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**,
+again at **WE-M1.6-A** for the §7 clarifications and the measured encoder finding, and again at **WE-M1.6-A-R1** for the
+implementation positions in **§12**; the superseded CP0 positions are preserved in §11, the superseded CP0-R1 positions in
+**§11.1**, and the R1 additions are recorded rather than folded silently into the earlier sections, so each correction is
+traceable.
 
-**Date:** 2026-12-31 · **Revision:** 1.3 · **Milestone:** WE-M1.6-A
+**Date:** 2027-01-07 · **Revision:** 1.4 · **Milestone:** WE-M1.6-A-R1
 
 **This document owns:** the proposed typed host-facing Blazor API (WP3), the browser interop surface, document
 ownership and revision identity, change-notification semantics, the bounded transport strategy, and the complete
@@ -1039,5 +1041,25 @@ left in place; these rows record what changed.
 | 3 | C03 | `Committed = true` with `Acknowledged = false` as the uncertain case; "eventual delivery" of the latest state | §3.3 / §4.2 / §4.7: four outcomes with `Outcome = Unknown` and a retained operation receipt; an explicit bounded delivery schedule with bounded retry and `SyncStateAsync()` reconciliation |
 | 4 | C04 | "Editing remains authorised while disconnected"; `DisposeAsync()` returning `ValueTask<EditorDisposeResult>` | §7.6 / §7.8: editing suspended while host communication is unavailable, resumed to the host's current authorization; hosting lifecycle bridge instead of the application reconnect script; `DisposeAsync(): ValueTask` plus `CloseAsync(): Task<EditorDisposeResult>` |
 | 5 | C05 | A browser-only protocol-boundary test; `Options.Mode` naming; a single gate row for the shared browser layer | §6.2 / §8.1: measurement in a live Blazor host; `Mode` as the public parameter; A-stage adapter, B-stage library and C-stage production-UI gates separated |
+
+---
+
+## 12. Positions pinned by WE-M1.6-A-R1
+
+Each row below was **already required** by this contract; **WE-M1.6-A-R1** records the wording the shared browser layer now
+implements, so a later checkpoint cannot read the earlier prose more loosely. Nothing here changes an accepted allowance.
+
+| # | Position | Finding |
+|---|---|---|
+| 1 | A replacement of a document that is in force must **name** the state it replaces. A null or empty expected change token is an unqualified request and is refused; it is not the absence of an expectation. | F-A01 |
+| 2 | The **identical-replacement** refusal runs ahead of the **discard** refusal, so a no-op is never reported as an unauthorized loss. | F-A01 |
+| 3 | The protected condition is **dirty**, which already covers work that was exported but never persisted. "Unexported" is not the boundary. | F-A01 |
+| 4 | The per-message transfer bound is measured against the **serialized message in the direction that carries it** — the host's response allowance on the import leg, the browser's request allowance on the export leg — on the receiving leg as well as the sending leg. | F-A02 |
+| 5 | An export is complete only when the receiver has obtained **every chunk in order**. The accepted end-of-stream probe — one index past the last chunk, answered with no chunk — is not a delivery fault. | F-A03 |
+| 6 | A **recovery-only** export cannot be acknowledged as ordinary persistence, and a saved-state acknowledgment cannot move the persisted token backwards. | F-A03 |
+| 7 | Operation identity is a **bounded arithmetic namespace** that distinguishes retained, retired and never-minted identities, and a terminal outcome is immutable once recorded. | F-A04 |
+| 8 | A **declined** disposal neither closes the adapter nor releases its root claim; a later valid disposal must succeed. | F-A05 |
+| 9 | A host authorization issued while the connection is unavailable does **not** take effect, then or on reconnection. Editing resumes only after a confirmed restoration plus a fresh valid authorization. | F-A06 |
+| 10 | A re-import claim is justified only by the byte gate, the budget **in force**, and the derived chunk count within `maxTransferChunks`. A byte-count check alone is insufficient. | F-A07 |
 
 ---

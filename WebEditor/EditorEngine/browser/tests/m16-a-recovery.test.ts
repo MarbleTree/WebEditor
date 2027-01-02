@@ -187,6 +187,22 @@ describe('recovery is not persistence', () => {
         return new ProductionEditor({ engine: ENGINE, transfer } as AdapterConfiguration);
     }
 
+    // Drive a whole import through the adapter. The expected token defaults to the state actually in force, because the
+    // accepted contract makes naming it mandatory once a document exists.
+    function loadWholeDocument(a: ProductionEditor, source: string, expectedToken: string | null = a.changeToken()) {
+        const begun = a.loadBegin(expectedToken, source.length, digestOf(source));
+        const accepted = a.loadChunk(begun.transferId, 0, source);
+        const committed = a.loadCommit(begun.transferId);
+        return { begun, accepted, committed };
+    }
+
+    // A document the host has stored: loading it and acknowledging the token it was handed is the only way a browser-
+    // local state becomes clean.
+    function storeDocument(a: ProductionEditor, source: string) {
+        const run = loadWholeDocument(a, source);
+        return { ...run, acknowledged: run.committed.ok && a.notePersisted(run.committed.changeToken) };
+    }
+
     test('a recovery export leaves the document dirty', () => {
         // The ordinary export bound is tightened below the document's canonical size, so the recovery path is the
         // one that has to be used.
@@ -224,6 +240,11 @@ describe('recovery is not persistence', () => {
 
         const ordinary = a.exportBegin();
         expect(ordinary.ok).toBe(true);
+        // WE-M1.6-A-R1 (F-A03): an export is complete when its chunks have arrived, not when the host says it is over.
+        // The earlier form of this test called exportEnd() without retrieving a single chunk, which is the defect.
+        for (let index = 0; index < ordinary.count; index += 1) {
+            expect(a.exportChunk(ordinary.transferId, index)).not.toBeNull();
+        }
         expect(a.exportEnd(ordinary.transferId).ok).toBe(true);
         expect(a.safety().dirty).toBe(true);
 
@@ -232,6 +253,62 @@ describe('recovery is not persistence', () => {
 
         // A persistence acknowledgment for a state that is not the one in force is refused rather than accepted.
         expect(a.notePersisted('we-not-a-token')).toBe(false);
+    });
+
+    test('a recovery-only acknowledgment cannot clear the dirty state', () => {
+        // WE-M1.6-A-R1 (F-A03): the bytes of a document above the ordinary export bound reached the host, so `exported
+        // Token` is set and `unexportedEditsExist` is false. A host that now claims it stored them is claiming a step
+        // its own configuration refused to accept back, so the acknowledgment is refused where it is made rather than
+        // left for the caller to remember.
+        const a = adapter({ maxDocumentExportBytes: 8 * 1024 });
+        const source = sparseDocument(30_000);
+        const begun = a.loadBegin(null, source.length, digestOf(source));
+        expect(begun.ok).toBe(true);
+        expect(a.loadChunk(begun.transferId, 0, source).ok).toBe(true);
+        expect(a.loadCommit(begun.transferId).ok).toBe(true);
+
+        const recovery = a.recoveryExportBegin();
+        expect(recovery.ok).toBe(true);
+        // These bytes do sit inside this configuration's import gate, so re-import is honestly supported for them.
+        // That is not the question this test asks: the ordinary path declined, the recovery path served, and a recovery
+        // result is not a persistence step whatever the re-import answer happens to be.
+        expect(recovery.reimportSupported).toBe(true);
+        for (let index = 0; index < recovery.count; index += 1) {
+            expect(a.exportChunk(recovery.transferId, index)).not.toBeNull();
+        }
+        expect(a.exportEnd(recovery.transferId).ok).toBe(true);
+        expect(a.safety().recoveryOnlyExport).toBe(true);
+        expect(a.safety().exportedToken).toBe(recovery.changeToken);
+
+        expect(a.notePersisted(recovery.changeToken)).toBe(false);
+        expect(a.safety().dirty).toBe(true);
+        expect(a.safety().persistedToken).toBe('');
+    });
+
+    test('an older save acknowledgment cannot clear a newer dirty state', () => {
+        // WE-M1.6-A-R1 (F-A03): the acknowledgment is token-qualified in both directions. A save that was dispatched for
+        // a superseded state and arrives late must not turn the document clean, and must not undo the newer confirmation
+        // either — which is why the refusal is a refusal rather than a silent no-op the caller cannot distinguish.
+        const a = adapter();
+        const stored = storeDocument(a, sparseDocument(1_000));
+        expect(stored.committed.ok).toBe(true);
+        const older = a.changeToken();
+        expect(a.safety().dirty).toBe(false);
+
+        const replaced = loadWholeDocument(a, sparseDocument(2_000));
+        expect(replaced.committed.ok).toBe(true);
+        const newer = a.changeToken();
+        expect(newer).not.toBe(older);
+        expect(a.safety().dirty).toBe(true);
+
+        expect(a.notePersisted(older)).toBe(false);
+        expect(a.safety().dirty).toBe(true);
+        expect(a.safety().persistedToken).toBe(older);
+
+        // The save the host actually performed for the state now in force is accepted, and clears the state.
+        expect(a.notePersisted(newer)).toBe(true);
+        expect(a.safety().dirty).toBe(false);
+        expect(a.safety().persistedToken).toBe(newer);
     });
 
     test('browser-local recovery works with no host connection at all', () => {

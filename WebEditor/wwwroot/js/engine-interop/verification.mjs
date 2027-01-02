@@ -399,6 +399,9 @@ const transport = {
     observed: {},
     // The allowance in force for the transfer currently running, so a wire measurement has something to compare to.
     wireAllowance: 0,
+    // Whether this case asks the host to put the bytes it reassembled back through an import of its own.
+    hostImportWanted: false,
+    hostImportInstance: '',
     // Case-scoped observations are reset per case; this memory is not, so a two-phase workload case can carry what
     // its first phase measured into the phase that finishes it.
     memory: {},
@@ -453,6 +456,16 @@ function hostFor(key) {
             engine: transport.engine,
             allowances: { maxInteropResponseBytes: 4096 },
             transfer: { maxDocumentExportBytes: 8192 },
+        });
+    } else if (key === 'e') {
+        // The instance the .NET host re-imports its own reassembled bytes into. It starts empty on purpose: a
+        // replacement of an instance that already holds those exact bytes would be refused as a duplicate, which
+        // would prove the duplicate check rather than that the host's bytes survive an import. It carries the
+        // 4 KiB minimum response allowance so that leg is measured against the tightest boundary the project
+        // supports, whatever the exporting instance used.
+        editor = new browser.ProductionEditor({
+            engine: transport.engine,
+            allowances: { maxInteropResponseBytes: 4096 },
         });
     } else {
         editor = new browser.ProductionEditor({ engine: transport.engine });
@@ -514,12 +527,24 @@ function importSpec(editorKey, source, options) {
         declaredBytes: settings.declaredBytes ?? null,
         declaredDigest: settings.declaredDigest ?? null,
         expectedToken: settings.expectedToken ?? null,
+        // WE-M1.6-A-R1 (F-A01): the accepted C02 contract makes replacement of a document that is in force name the
+        // state it replaces, and makes replacement of a document holding unsaved work declare the discard. A live
+        // lane that omitted both would be driving a path the contract says must not exist, so the scenarios below
+        // state the authorization they mean to exercise rather than relying on an unprotected default.
+        discardUnexportedEdits: settings.discardUnexportedEdits === true,
         // An explicit emission plan is how a transport fault is provoked: the host is handed the chunks in the
         // order the plan names, so an out-of-order or truncated sequence is a real arrival rather than a mock.
         plan: settings.plan ?? null,
         corruptAt: settings.corruptAt ?? null,
         terminal: settings.terminal ?? 'commit',
     };
+}
+
+// The token currently in force on one instance. A host that means to replace a document names it, which is what
+// this reads: the live lane authorizes its replacements the way a real host would, so the refusals this case
+// provokes are the ones the contract adds rather than the ones an unprotected caller used to avoid.
+function currentToken(editorKey) {
+    return () => hostFor(editorKey).editor.changeToken();
 }
 
 function exportSpec(editorKey, recovery) {
@@ -543,7 +568,8 @@ function startTransfer(spec) {
         const declaredDigest = value(spec, 'declaredDigest') ?? browser.digestOf(source);
         const expectedToken = value(spec, 'expectedToken');
 
-        const begun = editor.loadBegin(expectedToken, declaredBytes, declaredDigest);
+        const begun = editor.loadBegin(expectedToken, declaredBytes, declaredDigest,
+            spec.discardUnexportedEdits === true);
 
         if (!begun.ok) {
             transport.results.push({ step: 'begin', editor: spec.editor, ok: false, code: begun.code });
@@ -619,6 +645,9 @@ function startTransfer(spec) {
             editor: spec.editor,
             recovery: spec.recovery === true,
             code: begun.code,
+            // A refused export plans no messages, so a host that asked it for one has nothing to be given. This is
+            // what makes an atomic refusal observable from the receiving side rather than only asserted in the browser.
+            count: 0,
             bytes: begun.bytes,
             ordinaryLimit: begun.ordinaryLimit,
             reimportSupported: begun.reimportSupported,
@@ -701,6 +730,15 @@ export async function weTransportBegin(caseName, browserUrl, engineUrl) {
     transport.results = [];
     transport.observed = {};
     transport.wireAllowance = 0;
+    // The cases whose exported bytes the host puts back through an import of its own. The re-import leg carries the
+    // payload the host reassembled from the chunk messages it received, so it belongs on the cases whose whole point
+    // is that the bytes survive the boundary byte for byte.
+    transport.hostImportWanted = caseName === 'transport-unicode'
+        || caseName === 'growth-export'
+        || /^workload-(sparse|formatted)(30000|60000)-export$/.test(caseName);
+    // Always a fresh instance: the point of this leg is that bytes the host reassembled can go back through an
+    // import, so it must not be aimed at an instance that is already holding those bytes.
+    transport.hostImportInstance = 'e';
 
     return wireRecord(startNextTransfer());
 }
@@ -805,6 +843,8 @@ export function weTransportTerminal(transferId) {
 
     const editor = active.editor;
     const step = { editor: active.spec.editor };
+    // Which leg this terminal belongs to: a host-driven re-import is a transfer the host itself planned and sent.
+    step.hostDriven = active.spec.hostDriven === true;
     let answer;
 
     if (active.spec.direction === 'import') {
@@ -872,6 +912,85 @@ export function weTransportNextTransfer(caseName) {
         return wireRecord({ done: true, reason: 'case changed' });
     }
     return wireRecord(startNextTransfer());
+}
+
+// WE-M1.6-A-R1 (F-A07): the host's own re-import. The payload on this leg is not a copy the browser still holds -
+// it is the bytes the .NET host reassembled from the chunk messages it actually received, declared with the byte
+// count and the digest the host computed for itself. What the harness hands back is only the chunk plan, so the
+// payload crossing the boundary is the host's. If any chunk had been dropped, reordered, truncated or corrupted
+// in transport, the host's payload would not carry the digest the host computed for it, and this transfer would be
+// refused rather than committed.
+export function weTransportHostImportBegin(caseName, declaredBytes, declaredDigest) {
+    if (caseName !== transport.caseName || transport.hostImportWanted !== true) {
+        return wireRecord({ done: true, reason: 'this case has no host re-import leg' });
+    }
+
+    const browser = transport.browser;
+    const editorKey = transport.hostImportInstance;
+    const editor = hostFor(editorKey).editor;
+    const allowance = editor.presentationAllowances().maxInteropResponseBytes;
+    transport.wireAllowance = allowance;
+
+    // The instance this leg replaces already holds a document, so the replacement names the state in force and
+    // declares the discard, exactly as every other replacement in this lane does.
+    const begun = editor.loadBegin(editor.changeToken(), declaredBytes, declaredDigest, true);
+    if (!begun.ok) {
+        recordDescriptor({ ok: false, kind: 'hostImport', editor: editorKey, code: begun.code, allowanceBytes: allowance });
+        transport.results.push({ step: 'hostBegin', editor: editorKey, ok: false, code: begun.code });
+        return {
+            ok: false,
+            kind: 'hostImport',
+            editor: editorKey,
+            transferId: begun.transferId,
+            count: 0,
+            allowanceBytes: allowance,
+            beginCode: begun.code,
+        };
+    }
+
+    // The split is planned against the same budget the transfer derived, over the bytes the browser intended to
+    // send. The host slices its own reassembled string at these offsets, so a payload that had lost or gained bytes
+    // in transport would not fill the plan and would be refused by the declared byte count.
+    const budget = browser.planChunkBudget(browser.DOCUMENT_CHUNK_ENVELOPE, allowance,
+        { transferId: begun.transferId, digest: declaredDigest });
+    const offsets = browser.chunkOffsets(transport.memory.exportedText ?? '', budget.textBytes);
+
+    transport.memory.hostDeclaredBytes = declaredBytes;
+    transport.memory.hostDeclaredDigest = declaredDigest;
+    transport.active = {
+        spec: { direction: 'import', editor: editorKey, hostDriven: true },
+        editor,
+        transferId: begun.transferId,
+        offsets,
+        plan: offsets.map((_, index) => index),
+        position: 0,
+        allowance,
+        declaredBytes,
+        declaredDigest,
+    };
+    transport.observed.operationIds = (transport.observed.operationIds ?? []).concat([begun.operationId]);
+    recordDescriptor({
+        ok: true,
+        kind: 'hostImport',
+        editor: editorKey,
+        count: offsets.length,
+        allowanceBytes: allowance,
+        declaredBytes,
+        maxMessageBytes: budget.messageBytes,
+        textBytes: budget.textBytes,
+    });
+
+    return {
+        ok: true,
+        kind: 'hostImport',
+        editor: editorKey,
+        transferId: begun.transferId,
+        operationId: begun.operationId,
+        count: offsets.length,
+        allowanceBytes: allowance,
+        offsets,
+        maxMessageBytes: budget.messageBytes,
+    };
 }
 
 function recordDescriptor(descriptor) {
@@ -961,25 +1080,40 @@ function scenarioFor(caseName) {
         const cancelled = flowDocument([paragraph('p1', 'a document cancelled mid-transfer')]);
         const committed = flowDocument([paragraph('p1', 'c'.repeat(12000))]);
         const stale = flowDocument([paragraph('p1', 'd'.repeat(12000))]);
+        // The authorization a real host supplies when it means to replace a document it knows the person may have
+        // unsaved work in: name the state in force, and declare the discard.
+        const authorized = { expectedToken: currentToken('c'), discardUnexportedEdits: true };
         return [
             importSpec('c', inForce, null),
+            // WE-M1.6-A-R1 (F-A01): a replacement of the document in force that names no document state. The contract
+            // makes the expectation mandatory, so omitting it is a refusal of its own rather than an opt-out.
+            importSpec('c', multi, null),
+            // WE-M1.6-A-R1 (F-A01): the token is current, but the document in force holds work the host has never
+            // been told is stored, and the caller did not declare the discard.
+            importSpec('c', multi, { expectedToken: currentToken('c') }),
             // Truncated: the host is handed two chunks of a many-chunk transfer and then asked to publish.
-            importSpec('c', multi, { plan: [0, 1] }),
+            importSpec('c', multi, { plan: [0, 1], ...authorized }),
             // Reordered: chunk two arrives while chunk one is still outstanding.
-            importSpec('c', multi, { plan: [0, 2, 1] }),
+            importSpec('c', multi, { plan: [0, 2, 1], ...authorized }),
             // Oversized: the declaration alone is past the import gate, so no chunk is ever sent.
             importSpec('c', multi, {
                 declaredBytes: () => hostFor('c').editor.presentationAllowances().maxImportBytes + 1,
+                ...authorized,
             }),
             // Corrupted in transit: the byte count still matches, so the digest is what refuses it.
-            importSpec('c', multi, { corruptAt: 1 }),
+            importSpec('c', multi, { corruptAt: 1, ...authorized }),
             // Cancelled before publication.
-            importSpec('c', cancelled, { terminal: 'cancel' }),
-            // A committed replacement, which is what makes the next two authorizations meaningful.
-            importSpec('c', committed, null),
-            // Stale: authorized against the token that was current when this case's first load committed.
+            importSpec('c', cancelled, { terminal: 'cancel', ...authorized }),
+            // A committed replacement, which is what makes the next authorizations meaningful. The discard is declared
+            // because the document this load replaces is dirty: nothing in this lane has told the host it was stored.
+            importSpec('c', committed, authorized),
+            // Stale: authorized against the token that was current when this case's first load committed. The stale
+            // check runs ahead of the discard gate, so this names the token that is no longer in force rather than
+            // the work at risk.
             importSpec('c', stale, { expectedToken: () => transport.observed.firstCommitToken }),
-            // Identical: authorized against the token in force, carrying the document already in force.
+            // Identical: authorized against the token in force, carrying the document already in force. A no-op is
+            // distinguished from a discard the caller failed to declare, so this reports the duplicate rather than
+            // a loss that cannot happen.
             importSpec('c', committed, { expectedToken: () => transport.memory.lastCommittedToken }),
         ];
     }
@@ -1001,16 +1135,39 @@ function scenarioFor(caseName) {
         for (let index = 0; index < 6; index += 1) {
             docs.push(flowDocument([paragraph('p1', 'receipt document ' + index)]));
         }
+        // Every load after the first replaces a document that is in force and dirty, so each one names the state
+        // it replaces and declares the discard, exactly as the refusal case's authorized replacements do.
+        const authorized = { expectedToken: currentToken('c'), discardUnexportedEdits: true };
         return [
             importSpec('c', docs[0], null),
-            importSpec('c', docs[1], null),
-            importSpec('c', docs[2], null),
-            importSpec('c', docs[3], null),
-            importSpec('c', docs[4], null),
-            importSpec('c', docs[5], null),
+            importSpec('c', docs[1], authorized),
+            importSpec('c', docs[2], authorized),
+            importSpec('c', docs[3], authorized),
+            importSpec('c', docs[4], authorized),
+            importSpec('c', docs[5], authorized),
             // Retired mid-transfer: the buffers go away while chunks are still outstanding, and the chunk that
             // arrives afterwards has no transfer to be appended to.
-            importSpec('c', flowDocument([paragraph('p1', 'e'.repeat(12000))]), { plan: [0, 1], terminal: 'release' }),
+            importSpec('c', flowDocument([paragraph('p1', 'e'.repeat(12000))]),
+                { plan: [0, 1], terminal: 'release', ...authorized }),
+        ];
+    }
+
+    if (caseName === 'growth-load') {
+        // WE-M1.6-A-R1 (F-A07): an editing-driven growth case. Instance 'd' carries the 8 KiB ordinary export bound,
+        // so a 7,000-character sparse document is deliberately captured just inside it: the ordinary export below
+        // succeeds, and the keystrokes the page types afterwards are what cross the boundary.
+        return [
+            importSpec('d', sparseDocument(7000), null),
+            exportSpec('d', false),
+        ];
+    }
+
+    if (caseName === 'growth-export') {
+        // The document in force is now the edited one. The ordinary export refuses atomically — it hands out no
+        // chunks and moves no token — and the recovery export hands the same bytes out under the recovery path.
+        return [
+            exportSpec('d', false),
+            exportSpec('d', true),
         ];
     }
 
@@ -1112,12 +1269,97 @@ export function weTransportFinish(caseName) {
         const local = editor.recoverLocal();
         editor.syncState();
         const payload = lastNotification(hostFor('d'));
-        out.localRecoveryOk = local.ok;
-        out.localRecoveryEqualsExportBytes = local.bytes === transport.memory.exportedBytes;
-        out.suspendedWhileLost = payload?.suspended ?? false;
-        out.connectionReportedLost = payload?.hostConnection === 'lost';
-        out.dirtyStillTrue = payload?.dirty ?? false;
-    }
+             out.localRecoveryOk = local.ok;
+             out.localRecoveryEqualsExportBytes = local.bytes === transport.memory.exportedBytes;
+             out.suspendedWhileLost = payload?.suspended ?? false;
+             out.connectionReportedLost = payload?.hostConnection === 'lost';
+             out.dirtyStillTrue = payload?.dirty ?? false;
+
+             // WE-M1.6-A-R1 (F-A07): a recovery-only export is not persistence. The host acknowledging the exact token
+             // the recovery export handed out is refused, and the dirty state survives that acknowledgment rather than
+             // being cleared by bytes that were never stored.
+             out.recoveryToken = transport.memory.exportedToken ?? '';
+             out.recoveryAcknowledgmentRefused = editor.notePersisted(out.recoveryToken) === false;
+             editor.syncState();
+             const afterAcknowledgment = lastNotification(hostFor('d'));
+             out.dirtyAfterRecoveryAcknowledgment = afterAcknowledgment?.dirty ?? false;
+
+             // WE-M1.6-A-R1 (F-A06): an editing authorization issued while the transport is broken is refused and not
+             // recorded, so it cannot take effect retroactively when the connection comes back. Editing resumes only on
+             // a confirmed restoration, and resumes to the mode the host authorized while it was genuinely connected.
+             out.authorizationWhileLostRefused = editor.setHostAuthorizedEditing(true) === false;
+             editor.syncState();
+             const stillSuspended = lastNotification(hostFor('d'));
+             out.stillSuspendedAfterRefusedAuthorization = stillSuspended?.suspended === true;
+             editor.noteHostConnectionState('connected');
+             const resumed = lastNotification(hostFor('d'));
+                 out.editingResumedOnReconnect = resumed?.suspended === false && editor.hostConnectionState() === 'connected';
+
+                 // WE-M1.6-A-R1 (F-A06): a read-only posture the host authorized while it was genuinely connected is what a
+                 // reconnect resumes to, rather than the mode defaulting back to editing.
+                 out.readOnlyAuthorizedWhileConnected = editor.setHostAuthorizedEditing(false) === true;
+                 editor.noteHostConnectionState('lost');
+                 editor.noteHostConnectionState('connected');
+                 editor.syncState();
+                 const readOnlyPayload = lastNotification(hostFor('d'));
+                 out.readOnlySurvivesReconnect = readOnlyPayload?.editing === false;
+             }
+
+        if (caseName === 'growth-load') {
+            // WE-M1.6-A-R1 (F-A07): the pre-edit half of the growth case. The canonical bytes are deliberately captured
+            // inside the 8 KiB ordinary export bound this instance carries, so the boundary the export phase crosses is
+            // one the editing caused rather than one the document was loaded past.
+            const editor = hostFor('d').editor;
+            out.loadedOk = out.results.some((result) => result.code === 'committed' && result.ok);
+            out.loadedBytes = descriptors[0]?.declaredBytes ?? 0;
+            out.chunkCount = descriptors[0]?.count ?? 0;
+            out.allowanceBytes = descriptors[0]?.allowanceBytes ?? 0;
+            out.maxMessageBytes = descriptors[0]?.maxMessageBytes ?? 0;
+            out.baselineOk = exports.length >= 1 && exports[0].ok === true;
+            out.baselineBytes = exports.length >= 1 ? exports[0].bytes : 0;
+            out.baselineDigest = exports.length >= 1 ? exports[0].digest : '';
+            out.baselineWithinOrdinaryBound = out.baselineBytes > 0 && out.baselineBytes < 8192;
+            out.tokenAfterLoad = transport.memory.lastCommittedToken ?? '';
+            out.dirtyAfterBaselineExport = editor.safety().dirty;
+        }
+
+        if (caseName === 'growth-export') {
+            // WE-M1.6-A-R1 (F-A07): the post-edit half. The page typed into the live root since the load phase, so the
+            // document in force is now above the ordinary bound the same instance carries.
+            const editor = hostFor('d').editor;
+            const refusal = descriptors.find((descriptor) => descriptor.ok === false && descriptor.kind === 'export'
+                && descriptor.recovery !== true) ?? {};
+            out.ordinaryRefused = refusal.code === 'aggregateBytesExceeded';
+            out.ordinaryLimit = refusal.ordinaryLimit ?? 0;
+            out.ordinaryBytes = refusal.bytes ?? 0;
+            out.grewPastOrdinaryBound = out.ordinaryBytes > out.ordinaryLimit;
+            // The refusal is atomic: a refused ordinary export plans no messages, so the receiving side was handed
+            // nothing at all for it, and the only export this case delivered chunks for is the recovery export.
+            out.ordinaryPlannedNoChunks = refusal.count === 0;
+            const recovery = descriptors.find((descriptor) => descriptor.ok === true && descriptor.recovery === true) ?? {};
+            out.recoveryOk = recovery.ok === true;
+            out.recoveryOnly = recovery.recoveryOnly ?? false;
+            out.recoveryChunkCount = recovery.count ?? 0;
+            out.recoveryBytes = exports.length >= 1 ? exports[exports.length - 1].bytes : 0;
+            out.recoveryDigest = exports.length >= 1 ? exports[exports.length - 1].digest : '';
+            out.recoveryAboveOrdinaryBound = out.recoveryBytes > out.ordinaryLimit;
+            // The bytes the host reassembled from the recovery export's chunk messages went back through an import of
+            // the host's own, and browser-local recovery afterwards produces the same bytes without any host connection.
+            out.hostReimportOk = out.results.some((result) => result.hostDriven === true && result.ok === true
+                && result.code === 'committed');
+            editor.noteHostConnectionState('lost');
+            const local = editor.recoverLocal();
+            editor.syncState();
+            const payload = lastNotification(hostFor('d'));
+            out.localRecoveryOk = local.ok;
+            out.localRecoveryBytes = local.bytes;
+            out.localRecoveryDigest = local.digest;
+            out.localRecoveryEqualsHostReadback = local.bytes === (transport.memory.hostDeclaredBytes ?? 0)
+                && local.digest === (transport.memory.hostDeclaredDigest ?? '');
+            out.recoveredWithHostDisconnected = editor.hostConnectionState() === 'lost';
+            out.dirtyStillTrue = payload?.dirty ?? false;
+            out.suspendedWhileLost = payload?.suspended ?? false;
+        }
 
     if (caseName === 'transport-retirement') {
         const editor = hostFor('c').editor;
@@ -1161,6 +1403,18 @@ export function weTransportFinish(caseName) {
             out.maxMessageBytes = descriptors[0]?.maxMessageBytes ?? 0;
         }
     }
+
+    // WE-M1.6-A-R1 (F-A07): the host's own re-import leg. The byte count and digest below are the figures the .NET
+    // host computed for the bytes it reassembled from the chunk messages it received, and the commit is the browser
+    // accepting that payload under its own integrity check. A chunk lost or reordered in transport would not survive
+    // it, so this is the readback evidence rather than a restatement of the browser's own copy.
+    out.hostDeclaredBytes = transport.memory.hostDeclaredBytes ?? 0;
+    out.hostDeclaredDigest = transport.memory.hostDeclaredDigest ?? '';
+    out.hostReimportOk = out.results.some((result) => result.hostDriven === true && result.ok === true
+        && result.code === 'committed');
+    out.hostReimportMatchesExport = out.hostReimportOk === true
+        && (transport.memory.hostDeclaredBytes ?? 0) === (transport.memory.exportedBytes ?? 0)
+        && (transport.memory.hostDeclaredDigest ?? '') === (transport.memory.exportedDigest ?? '');
 
     out.hosts = hosts.map((host) => ({
         attached: host.attached,

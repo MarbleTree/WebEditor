@@ -65,7 +65,10 @@ export type TransferCode =
     | 'chunkOutOfOrder'
     // A chunk index this transfer has already taken.
     | 'chunkDuplicate'
-    // A chunk whose serialized text exceeds the derived per-message capacity.
+    // WE-M1.6-A-R1 (F-A03): a chunk index outside the range this export produces. The export refuses it rather than
+    // answering a request for a chunk that does not exist, which is what would let a host claim completion it never earned.
+    | 'chunkInvalid'
+    // A chunk whose complete serialized message exceeds the response allowance in force.
     | 'chunkTooLarge'
     // More chunks than the transfer allowance permits.
     | 'chunkCountExceeded'
@@ -83,14 +86,50 @@ export type TransferCode =
     | 'budgetUnavailable'
     // A supplied transfer identity or declared digest is not a usable value.
     | 'identityInvalid'
+    // WE-M1.6-A-R1 (F-A02): a chunk payload that is not text, or carries an unpaired surrogate that has no UTF-8 encoding
+    // and therefore cannot round-trip the bytes the sender declared.
+    | 'payloadInvalid'
     // The session refused the reassembled document; the engine's own classification accompanies this.
     | 'documentRefused'
     // The document the transfer was authorized against is no longer the one in force.
     | 'staleExpectedToken'
     // The payload is the document already in force.
     | 'identicalReplacement'
+    // WE-M1.6-A-R1 (F-A01): a replacement of a document that is in force, supplied with no expected change token at all.
+    // The accepted C02 contract makes the token mandatory once a document exists, so an omitted token is a refusal rather
+    // than a bypass of the protection.
+    | 'replacementUnauthorized'
+    // WE-M1.6-A-R1 (F-A01): a replacement authorized against the state in force while the browser still holds edits the
+    // host was never given — unexported, or exported but never persisted. The caller must declare the discard.
+    | 'discardUnauthorized'
     // The session has been disposed and can adopt nothing.
     | 'sessionDisposed';
+
+/**
+ * The session codes that are already transfer codes.
+ *
+ * The replacement boundary can raise only these before it reaches the engine, so a refusal naming one of them is
+ * reported to the caller as itself rather than collapsed into `documentRefused`. The list is deliberately explicit:
+ * the Playground layer has dozens of codes that mean nothing about a document in transit, and a refusal carrying one
+ * of those (or none at all) is the engine declining the document, which is a different fact needing a different remedy.
+ */
+const REPLACEMENT_CODES: readonly TransferCode[] = Object.freeze([
+    'replacementUnauthorized',
+    'staleExpectedToken',
+    'identicalReplacement',
+    'discardUnauthorized',
+    'sessionDisposed',
+]);
+
+/** The session's refusal code as a transfer code, or null when it is not one this layer can report directly. */
+function asReplacementCode(code: string | null): TransferCode | null {
+    for (const candidate of REPLACEMENT_CODES) {
+        if (code === candidate) {
+            return candidate;
+        }
+    }
+    return null;
+}
 
 /** Where one transfer is in its life. A retired transfer holds no buffers, which is what makes cleanup checkable. */
 export type TransferPhase = 'idle' | 'accepting' | 'complete' | 'cancelled' | 'retired';
@@ -298,6 +337,21 @@ export function captureExport(session: EditorSession, presentation: Presentation
 }
 
 /**
+ * One chunk of an export, as the host will receive it.
+ *
+ * Every message carries the whole document's declared byte count and digest, so a host that receives chunk nine out of
+ * forty can tell that it is missing one without having to be told.
+ */
+export interface ExportChunkRecord {
+    transferId: string;
+    index: number;
+    count: number;
+    bytes: number;
+    digest: string;
+    text: string;
+}
+
+/**
  * WE-M1.6-A WP2: one export, as the sequence of messages it produces.
  *
  * The capture is immutable and the offsets are computed once, so the live document can move while the host is still
@@ -346,17 +400,10 @@ export class ChunkedExport {
     /**
      * The chunk at `index`, as the host will receive it.
      *
-     * Every message carries the whole document's declared byte count and digest, so a host that receives chunk nine
-     * out of forty can tell that it is missing one without having to be told, and a dropped message cannot go unnoticed.
+     * A pure read: it records nothing, which is what lets the measurement helpers below sample every chunk of an export
+     * without disturbing what has actually been delivered.
      */
-    chunkAt(index: number): {
-        transferId: string;
-        index: number;
-        count: number;
-        bytes: number;
-        digest: string;
-        text: string;
-    } | null {
+    chunkAt(index: number): ExportChunkRecord | null {
         if (this.refusal !== '' || index < 0 || index >= this.offsets.length) {
             return null;
         }
@@ -371,6 +418,86 @@ export class ChunkedExport {
             text: this.capture.text.slice(start, end),
         };
     }
+
+    // --- WE-M1.6-A-R1 (F-A03): the delivery record ----------------------------------------
+    //
+    // An export that "ended" is not an export that completed. The three fields below are what this layer knows about the
+    // bytes that actually left the browser, recorded as the chunks are handed out and independent of anything the host
+    // later claims, so completion can be verified rather than assumed.
+    /** The highest index delivered so far, in order. -1 before the first delivery. */
+    private deliveredThrough = -1;
+    /** How many chunks have been delivered. */
+    private delivered = 0;
+    /** The canonical bytes carried by the chunks delivered so far. */
+    private deliveredBytes = 0;
+    /** The first fault the delivery sequence hit, if any. */
+    private deliveryFault: TransferCode | null = null;
+
+    /**
+     * Hand out the chunk at `index`, and record that it was handed out.
+     *
+     * This is the delivery path, and the only thing that can make an export's completion a fact. Delivery is recorded in
+     * order: a repeated index is named separately from a skipped one, because a host that retried a message needs to be
+     * told it already has it, and an index outside the range this export produces is refused rather than answered.
+     */
+    deliver(index: number): { chunk: ExportChunkRecord | null; code: TransferCode | '' } {
+        if (this.refusal !== '') {
+            return { chunk: null, code: this.refusal };
+        }
+        // The accepted protocol ends an export by the host asking for the next chunk and receiving nothing. Once every
+        // chunk of the capture has been handed out in order, that one past-the-end question is the host saying it has
+        // stopped asking — it is not a broken delivery, and treating it as one would refuse an export that completed.
+        // An out-of-range index that is *not* the next one the sequential protocol would ask for is still a fault.
+        if (index === this.deliveredThrough + 1 && index >= this.offsets.length) {
+            return { chunk: null, code: '' };
+        }
+        if (!Number.isInteger(index) || index < 0 || index >= this.offsets.length) {
+            this.deliveryFault = this.deliveryFault ?? 'chunkInvalid';
+            return { chunk: null, code: 'chunkInvalid' };
+        }
+        if (index === this.deliveredThrough) {
+            this.deliveryFault = this.deliveryFault ?? 'chunkDuplicate';
+            return { chunk: null, code: 'chunkDuplicate' };
+        }
+        if (index !== this.deliveredThrough + 1) {
+            this.deliveryFault = this.deliveryFault ?? 'chunkOutOfOrder';
+            return { chunk: null, code: 'chunkOutOfOrder' };
+        }
+        const chunk = this.chunkAt(index);
+        if (chunk === null) {
+            this.deliveryFault = this.deliveryFault ?? 'chunkInvalid';
+            return { chunk: null, code: 'chunkInvalid' };
+        }
+        this.deliveredThrough = index;
+        this.delivered += 1;
+        this.deliveredBytes += utf8Length(chunk.text);
+        return { chunk, code: '' };
+    }
+
+    /**
+     * Whether every chunk of the capture has left the browser, in order, carrying the capture's whole byte count.
+     *
+     * The byte total is checked as well as the chunk count: a delivery sequence that skipped nothing but was truncated
+     * inside the last chunk would otherwise look complete.
+     */
+    deliveryComplete(): { complete: boolean; code: TransferCode | ''; detail: string } {
+        if (this.deliveryFault !== null) {
+            return { complete: false, code: this.deliveryFault,
+                detail: 'the delivery sequence for this export is broken at chunk ' + this.deliveredThrough };
+        }
+        if (this.delivered !== this.offsets.length || this.deliveredBytes !== this.capture.bytes) {
+            return { complete: false, code: 'transferIncomplete',
+                detail: this.delivered + ' of ' + this.offsets.length + ' chunks delivered, '
+                    + this.deliveredBytes + ' of ' + this.capture.bytes + ' bytes' };
+        }
+        return { complete: true, code: '', detail: '' };
+    }
+
+    /** The chunks this export has handed out, for a resource report. */
+    deliveredChunks(): number {
+        return this.delivered;
+    }
+
 
     /**
      * The browser-minted identity of this export, echoed by the host on every chunk it receives.
@@ -434,7 +561,11 @@ export class DocumentImport {
 
     constructor(readonly session: EditorSession, readonly transferId: string, readonly envelope: TransferEnvelope,
         readonly presentation: PresentationAllowances, readonly transfer: TransferAllowances,
-        budget: ChunkBudget, readonly expectedToken: string | null) {
+        budget: ChunkBudget, readonly expectedToken: string | null,
+        // WE-M1.6-A-R1 (F-A01): the discard declaration travels with the transfer that needs it. The default is the safe
+        // side of the gate — no declaration means a dirty document cannot be replaced — so a caller that forgets it is
+        // refused rather than silently allowed to overwrite work the host was never shown.
+        readonly discardUnexportedEdits: boolean = false) {
         this.budget = budget;
     }
 
@@ -451,9 +582,6 @@ export class DocumentImport {
         if (typeof declaredBytes !== 'number' || !Number.isSafeInteger(declaredBytes) || declaredBytes <= 0) {
             return this.outcome(false, 'identityInvalid', 'the declared byte count is not a positive safe integer');
         }
-        if (typeof declaredDigest !== 'string' || declaredDigest.length === 0) {
-            return this.outcome(false, 'identityInvalid', 'the declared payload digest is missing');
-        }
         if (!this.budget.ok) {
             return this.outcome(false, 'budgetUnavailable', this.budget.detail);
         }
@@ -462,6 +590,14 @@ export class DocumentImport {
             return this.outcome(false, 'aggregateBytesExceeded',
                 declaredBytes + ' declared bytes exceed the import allowance of '
                 + this.presentation.maxImportBytes + ' bytes');
+        }
+        if (typeof declaredDigest !== 'string' || !/^[0-9a-f]{16}$/.test(declaredDigest)) {
+            // WE-M1.6-A-R1 (F-A02): the declaration is checked against the representation the digest function actually
+            // produces — two 8-digit hex lanes, lowercase — rather than merely being non-empty. A host that sends an
+            // uppercase, truncated or otherwise malformed digest cannot get a transfer started whose integrity check
+            // could never succeed, and the refusal names the declaration rather than a later payload. It runs after the
+            // size gate so an oversized declaration is still refused without any of this being considered.
+            return this.outcome(false, 'digestMismatch', 'the declared payload digest is not 16 lowercase hex digits');
         }
 
         this.declaredBytes = declaredBytes;
@@ -500,11 +636,39 @@ export class DocumentImport {
                 + ' chunks');
         }
 
-        const bytes = utf8Length(text);
-        if (bytes > this.budget.textBytes) {
-            return this.refuse('chunkTooLarge', 'chunk ' + index + ' carries ' + bytes
-                + ' bytes of canonical text, past the derived per-message capacity of ' + this.budget.textBytes);
+        if (typeof text !== 'string') {
+            return this.refuse('payloadInvalid', 'chunk ' + index + ' is not a text payload');
         }
+        if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)) {
+            // A lone surrogate has no UTF-8 encoding: it would be replaced on the way in, so the bytes this layer retains
+            // would not be the bytes the sender meant, and the digest check would blame the payload for a defect that
+            // was in the message. The export side already refuses to cut a chunk in the middle of a surrogate pair;
+            // the import side refuses to accept one that is already broken.
+            return this.refuse('payloadInvalid', 'chunk ' + index + ' contains an unpaired surrogate');
+        }
+
+        const bytes = utf8Length(text);
+
+        // WE-M1.6-A-R1 (F-A02): the boundary a chunk has to clear is the one the host actually faces. The host sends this
+        // chunk as a serialized message, so what it spends on the chunk is the envelope around it plus the escaping the
+        // serializer applies to the text — markup, control characters and every non-ASCII character cost more on the wire
+        // than they do as canonical bytes. Comparing raw UTF-8 bytes with the encoded-message capacity accepted a chunk
+        // whose raw payload fit while the message carrying it did not, which is a chunk the host could never have sent.
+        const messageBytes = wrapperBytes(this.envelope.kind, this.envelope.key)
+            + hostSerializedBytes({
+                transferId: this.transferId,
+                index,
+                count: this.chunks.length + 1,
+                bytes: this.declaredBytes,
+                digest: this.declaredDigest,
+                text,
+            });
+        if (messageBytes > this.budget.messageBytes) {
+            return this.refuse('chunkTooLarge', 'chunk ' + index + ' serializes to ' + messageBytes
+                + ' bytes inside the ' + this.envelope.kind + ' envelope, past the response allowance of '
+                + this.budget.messageBytes + ' bytes (' + bytes + ' of them raw canonical bytes)');
+        }
+
         if (this.receivedBytes + bytes > this.presentation.maxImportBytes) {
             return this.refuse('aggregateBytesExceeded', 'the transfer has reached ' + (this.receivedBytes + bytes)
                 + ' bytes, past the import allowance of ' + this.presentation.maxImportBytes);
@@ -537,6 +701,12 @@ export class DocumentImport {
             return this.outcome(false, 'transferRetired', 'this transfer no longer holds a payload');
         }
         if (this.phase !== 'complete') {
+            // WE-M1.6-A-R1 (F-A04): a commit asked for before the declared bytes have all arrived is a terminal outcome.
+            // The host has said the transfer is over; a truncated payload is not something later messages repair, so the
+            // partial buffers are released and the transfer retires instead of holding a document that will never be
+            // published.
+            this.release();
+            this.phase = 'retired';
             return this.outcome(false, 'transferIncomplete', 'the declared ' + this.declaredBytes
                 + ' bytes have not all arrived: ' + this.receivedBytes + ' received');
         }
@@ -551,22 +721,26 @@ export class DocumentImport {
         }
 
         // Publication goes through the session's single open path, with the replacement authorization this transfer was
-        // started under. The expected token is checked where the replacement commits, so a transfer that completed after
-        // the document moved underneath it is refused rather than overwriting work the caller never saw.
+        // started under — the expected token and the discard declaration together. The expected token is checked where the
+        // replacement commits, so a transfer that completed after the document moved underneath it is refused rather than
+        // overwriting work the caller never saw.
         const authorization: ReplacementAuthorization = {
             expectedChangeToken: this.expectedToken,
             requireDistinctDocument: true,
+            discardUnexportedEdits: this.discardUnexportedEdits,
         };
         const opened = this.session.open(text, authorization);
         this.release();
         this.phase = 'retired';
 
         if (!opened.ok) {
+            // Every refusal the session can raise at the replacement boundary is already a transfer code, so it is
+            // reported as itself. Collapsing them into `documentRefused` was what let a replacement-protection refusal
+            // look like an engine decision about the document, which is a different thing and needs a different remedy.
+            const replacement = asReplacementCode(opened.code);
             return {
                 ok: false,
-                code: opened.code === 'staleExpectedToken' || opened.code === 'identicalReplacement'
-                    ? opened.code
-                    : 'documentRefused',
+                code: replacement === null ? 'documentRefused' : replacement,
                 detail: opened.classification === 'playground'
                     ? 'the session declined the document: ' + opened.classification
                     : 'the canonical boundary declined the document: ' + opened.classification,
@@ -631,10 +805,13 @@ export class DocumentImport {
     private refuse(code: TransferCode, detail: string): TransferOutcome {
         // A refusal that cannot be recovered from retires the transfer and releases what it held: a payload that arrived
         // out of order cannot be repaired by waiting, and retaining it would be unbounded retention of a document that
-        // will never be published.
+        // will never be published. WE-M1.6-A-R1 (F-A04): the payload-level refusals are in that same class — a chunk that
+        // is not text, or that broke the declared byte count or the declared digest, condemns the transfer, so the buffers
+        // it accumulated are released rather than held against a document that has already been shown to be wrong.
         if (code === 'chunkOutOfOrder' || code === 'chunkDuplicate' || code === 'chunkTooLarge'
             || code === 'chunkCountExceeded' || code === 'aggregateBytesExceeded' || code === 'declaredBytesExceeded'
-            || code === 'identityInvalid') {
+            || code === 'identityInvalid' || code === 'payloadInvalid' || code === 'declaredBytesMismatch'
+            || code === 'digestMismatch') {
             this.release();
             this.phase = 'retired';
         }

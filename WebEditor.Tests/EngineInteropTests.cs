@@ -24,6 +24,10 @@ public class EngineInteropTests
         "transport-refusals",
         "transport-recovery",
         "transport-retirement",
+        // WE-M1.6-A-R1 (F-A07): the editing-driven growth case, split so a real keystroke crosses the ordinary
+        // export boundary between its two halves.
+        "growth-load",
+        "growth-export",
         "workload-sparse30000-load",
         "workload-sparse30000-export",
         "workload-sparse60000-load",
@@ -133,9 +137,10 @@ public class EngineInteropTests
         Assert.Equal(TransportCases.Length, rendered.FindAll("button[data-role='engine-transport']").Count);
         Assert.Equal(TransportCases.Length, rendered.FindAll("pre[data-role='engine-transport-report']").Count);
         // One container per adapter instance the lane can claim: the two default-allowance instances, the minimum-allowance
-        // instance and the instance whose ordinary export bound the recovery case proves.
-        Assert.Equal(4, rendered.FindAll("div[data-role='we-transport-root']").Count);
-        foreach (var instance in new[] { "a", "b", "c", "d" })
+        // instance, the instance whose ordinary export bound the recovery case proves, and the fresh instance WE-M1.6-A-R1
+        // (F-A07) re-imports the host's own received bytes into.
+        Assert.Equal(5, rendered.FindAll("div[data-role='we-transport-root']").Count);
+        foreach (var instance in new[] { "a", "b", "c", "d", "e" })
         {
             Assert.Single(rendered.FindAll($"div[data-instance='{instance}']"));
         }

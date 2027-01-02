@@ -222,6 +222,85 @@ describe('operation receipts', () => {
         expect(ledger.retained()[0].outcome).toBe('refused');
     });
 
+    // WE-M1.6-A-R1 (F-A04): a terminal outcome is a fact about the person's document, not a field to be overwritten.
+    test('a terminal outcome cannot be rewritten by a second terminal step', () => {
+        const ledger = new OperationLedger(4);
+        const begun = ledger.begin('load', 'token-1');
+
+        expect(ledger.record(begun.operationId, 'refused', '')).toBe(true);
+        // A host that retried the commit after a timeout, or an adapter that reached the terminal step twice, must not
+        // be able to turn a refusal into a commitment. The first terminal answer stands.
+        expect(ledger.record(begun.operationId, 'committed', 'token-2')).toBe(false);
+        const found = ledger.lookup(begun.operationId);
+        expect(found.found).toBe(true);
+        if (found.found) {
+            expect(found.receipt.outcome).toBe('refused');
+            expect(found.receipt.resultingToken).toBe('');
+        }
+
+        // Repeating the same terminal answer is also declined rather than counted as a second finalization, which is
+        // what keeps "finalized" meaning "exactly once".
+        expect(ledger.record(begun.operationId, 'refused', '')).toBe(false);
+    });
+
+    // WE-M1.6-A-R1 (F-A04): the receipts were always bounded; what grew without bound was the set of identities kept
+    // purely so a retired one could be told apart from one that never existed. This is the regression for that: the
+    // window is exceeded many times over, and the ledger's total retained identity state is still the window plus
+    // four scalars.
+    test('identity state stays bounded long past the receipt window', () => {
+        const window = 16;
+        const ledger = new OperationLedger(window, 'i1');
+        const mints = 4_000;
+        expect(mints).toBeGreaterThan(window * 100);
+
+        let peakRetained = 0;
+        let lastId = '';
+        for (let index = 0; index < mints; index += 1) {
+            const begun = ledger.begin('load', 'token-' + index);
+            lastId = begun.operationId;
+            // Every operation gets its terminal answer before it ages out, which is what the adapter does on every
+            // path that reaches one.
+            ledger.record(begun.operationId, 'committed', 'token-' + index);
+            peakRetained = Math.max(peakRetained, ledger.accounting().retained);
+        }
+
+        const state = ledger.accounting();
+        expect(peakRetained).toBe(window);
+        expect(state.retained).toBe(window);
+        expect(state.window).toBe(window);
+        expect(state.mintedUpTo).toBe(mints);
+        // The retained band is the last `window` sequences, and everything below it is accounted for by a count rather
+        // than by a retained string.
+        expect(state.retainedFrom).toBe(mints - window + 1);
+        expect(state.retired).toBe(mints - window);
+        expect(state.retired).toBe(state.retainedFrom - 1);
+
+        // The discrimination a retired identity needs is arithmetic, so it holds for identities anywhere in the retired
+        // range without the ledger having kept their names.
+        for (const sequence of [1, 2, mints / 2, mints - window]) {
+            const retired = ledger.lookup('i1-op-' + sequence);
+            expect(retired.found).toBe(false);
+            if (!retired.found) {
+                expect(retired.reason).toBe('retired');
+            }
+        }
+        // And a name beyond what was ever minted is still distinguished from one that aged out.
+        const never = ledger.lookup('i1-op-' + (mints + 1));
+        expect(never.found).toBe(false);
+        if (!never.found) {
+            expect(never.reason).toBe('neverMinted');
+        }
+
+        // The oldest retained receipt is the first one of the retained band, in order, with its outcome intact.
+        const kept = ledger.retained();
+        expect(kept.length).toBe(window);
+        expect(kept[0].operationId).toBe('i1-op-' + (mints - window + 1));
+        expect(kept[window - 1].operationId).toBe(lastId);
+        for (const receipt of kept) {
+            expect(receipt.outcome).toBe('committed');
+        }
+    });
+
     test('the window cannot be configured away', () => {
         expect(() => new OperationLedger(0)).toThrow(TypeError);
         expect(() => new OperationLedger(1.5)).toThrow(TypeError);

@@ -110,8 +110,8 @@ export { LINK_CLASSIFICATION, classifyHref, applyInertLinkAffordance } from './u
 // WE-M1.6-A WP1: the production browser adapter. It composes the session above rather than reimplementing it, and it is
 // the second consumer of this module, which is the whole point of the shared browser layer.
 export { ProductionEditor } from './adapter';
-export type { AdapterConfiguration, TimerScheduler, HostConnectionState, EditorStatePayload, LoadStart, ExportStart,
-    ExportEnd, DocumentChunk } from './adapter';
+export type { AdapterConfiguration, TimerScheduler, HostConnectionState, EditorStatePayload, LoadStart, NewDocumentResult,
+    ExportStart, ExportEnd, DocumentChunk } from './adapter';
 
 // WE-M1.6-A WP4: browser-minted operation identity. The session owns a change-token mint and a safety state; the ledger
 // belongs to the adapter, which is the layer that dispatches operations and therefore the layer that has to be able to

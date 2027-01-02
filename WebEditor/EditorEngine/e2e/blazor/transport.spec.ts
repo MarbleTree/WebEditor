@@ -28,6 +28,26 @@ type TransportReport = {
         allowanceBytes: number;
         hostOverAllowance: number;
         rootCount: number;
+        // WE-M1.6-A-R1 (F-A07): what this host reassembled from the export chunk messages it received, and what it
+        // then put back through an import of its own. These are the .NET side's own figures, not the browser's.
+        exportReadbacks: Array<{
+            transferId: string;
+            chunks: number;
+            orderOk: boolean;
+            bytes: number;
+            digest: string;
+            browserBytes: number;
+            browserDigest: string;
+            matches: boolean;
+        }>;
+        exportReadbackCount: number;
+        exportReadbacksMatch: boolean;
+        hostImportChunks: number;
+        hostImportDeclaredBytes: number;
+        hostImportDeclaredDigest: string;
+        hostImportAccepted: boolean;
+        hostImportCommitOk: boolean;
+        hostImportCommitCode: string;
     };
 };
 
@@ -145,6 +165,23 @@ test('an escaping-heavy document crosses the minimum response allowance without 
     expect(observed['canonicalStableAcrossInstances'], 'the canonical bytes are byte-stable across instances').toBe(true);
     expect(observed['unicodeSurvived'], 'astral pairs and multi-byte runs survive the chunk boundaries').toBe(true);
     expect(observed['escapingSurvived'], 'the characters the host encoder expands survive').toBe(true);
+
+    // WE-M1.6-A-R1 (F-A07): the host reassembled the export chunk messages it received, in order, and its own byte
+    // count and digest match the browser's canonical capture. These are the .NET side's arithmetic over the bytes
+    // that actually crossed the transport, not a figure the browser reported about itself.
+    expect(report.transport.exportReadbackCount, 'the host received no export chunks to reassemble').toBeGreaterThan(0);
+    expect(report.transport.exportReadbacksMatch, 'the host readback does not match the browser capture').toBe(true);
+    for (const readback of report.transport.exportReadbacks) {
+        expect(readback.orderOk, `export chunks for ${readback.transferId} arrived out of order`).toBe(true);
+        expect(readback.bytes).toBe(readback.browserBytes);
+        expect(readback.digest).toBe(readback.browserDigest);
+    }
+
+    // WE-M1.6-A-R1 (F-A07): the host then put those received bytes back through an import of its own at the allowance
+    // in force. Only the host can know this succeeded, so the report says so.
+    expect(report.transport.hostImportAccepted, 'the host did not accept its own readback as an import').toBe(true);
+    expect(report.transport.hostImportCommitOk, 'the host could not commit its own readback').toBe(true);
+    expect(report.transport.hostImportChunks).toBeGreaterThan(0);
 });
 
 // --- A-8/A-9: typed refusals, and the document that stays in force throughout ---
@@ -165,6 +202,12 @@ test('truncated, reordered, oversized, corrupted, cancelled, stale and identical
     expect(codes).toContain('digestMismatch');
     expect(codes).toContain('staleExpectedToken');
     expect(codes).toContain('identicalReplacement');
+
+    // WE-M1.6-A-R1 (F-A01): the replacement authorization itself is enforced on the live path. A replacement of the
+    // document in force that names no document state is refused, and a replacement that names the current state but
+    // does not declare the discard of a document holding unsaved work is refused separately.
+    expect(codes, 'a replacement must name the document state it replaces').toContain('replacementUnauthorized');
+    expect(codes, 'replacing a dirty document requires a declared discard').toContain('discardUnauthorized');
 
     // The cancellation is an outcome of its own: the transfer retires and publishes nothing, which is why the token
     // in force is still the one the last accepted commit minted.
@@ -214,6 +257,87 @@ test('an oversized document is refused by ordinary export, recovered by recovery
     expect(report.transport.hostOverAllowance).toBe(0);
     expect(numberIn(observed, 'wireMaxBytes')).toBeLessThanOrEqual(minimumAllowance);
     expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
+
+    // WE-M1.6-A-R1 (F-A07) item 6: the host acknowledging the exact token a recovery-only export handed out is refused,
+    // and the dirty state survives that acknowledgment. Bytes that were never stored cannot clear a dirty document,
+    // even when the host names the right token.
+    expect(String(observed['recoveryToken'] ?? ''), 'the recovery export named a token for the host to acknowledge').not.toBe('');
+    expect(observed['recoveryAcknowledgmentRefused'], 'a recovery-only export was acknowledged as persistence').toBe(true);
+    expect(observed['dirtyAfterRecoveryAcknowledgment'], 'the dirty state was cleared by unrecovered bytes').toBe(true);
+});
+
+// --- WE-M1.6-A-R1 (F-A07): editing-driven growth across the ordinary export boundary ---
+
+test('a document that grows past the ordinary export bound by editing refuses atomically and recovers exactly', async ({ page }) => {
+    test.setTimeout(180_000);
+    await openPage(page);
+
+    // The load phase captures the document inside the 8 KiB ordinary export bound the instance carries, so the
+    // boundary the export phase crosses is one the page's own typing caused rather than one the document was loaded
+    // past. This is the case the accepted evidence did not previously exercise.
+    const load = await runTransport(page, 'growth-load');
+    const loaded = load.browser;
+
+    expect(loaded['loadedOk'], 'the document loaded through the transport').toBe(true);
+    expect(numberIn(loaded, 'loadedBytes'), 'the declared payload is the document, not a summary').toBeGreaterThan(6_000);
+    expect(loaded['baselineOk'], 'the ordinary export succeeds before any editing').toBe(true);
+    expect(loaded['baselineWithinOrdinaryBound'], 'the pre-edit capture starts inside the ordinary bound').toBe(true);
+    expect(numberIn(loaded, 'baselineBytes'), 'and is genuinely close to it').toBeGreaterThan(6_000);
+
+    // A real keystroke sequence in a real browser: the caret is placed by a click into the rendered document and the
+    // text is inserted by the page, so the growth is editing rather than a second, larger load.
+    const paragraph = page.locator('#we-transport-d p');
+    await expect(paragraph, 'the loaded document must be rendered before it can be edited').toHaveCount(1, { timeout: 30_000 });
+    // The centre of the paragraph, not a point 8 px below its top: this document wraps to more than a viewport of
+    // lines, and the application's sticky header sits over the top of the viewport once the paragraph is scrolled
+    // into view. The caret still lands inside the text either way.
+    await paragraph.click();
+    await page.keyboard.insertText('grown'.repeat(400));
+
+    const report = await runTransport(page, 'growth-export');
+    const observed = report.browser;
+
+    // The ordinary export now refuses, and it refuses by name and by measurement rather than by truncation.
+    expect(observed['ordinaryRefused'], 'an ordinary export above the ordinary bound refuses').toBe(true);
+    expect(numberIn(observed, 'ordinaryLimit'), 'the bound is the tightened ordinary export bound').toBe(8_192);
+    expect(observed['grewPastOrdinaryBound'], 'the edited document really is above that bound').toBe(true);
+    expect(numberIn(observed, 'ordinaryBytes'), 'and the refusal reports the bytes it measured').toBeGreaterThan(8_192);
+
+    // The refusal is atomic: it plans no messages at all, so the receiving side was handed nothing for the export it
+    // refused. The only export this case delivered chunks for is the recovery export.
+    expect(observed['ordinaryPlannedNoChunks'], 'a refused ordinary export still handed out chunks').toBe(true);
+
+    // Browser-local recovery returns the exact canonical bytes under the recovery path.
+    expect(observed['recoveryOk'], 'the same bytes are handed out for recovery').toBe(true);
+    expect(observed['recoveryOnly'], 'the recovery capture says what it is').toBe(true);
+    expect(observed['recoveryAboveOrdinaryBound'], 'the recovered bytes are above the ordinary bound').toBe(true);
+    expect(numberIn(observed, 'recoveryChunkCount'), 'and crossed the wire in more than one message').toBeGreaterThan(1);
+
+    // WE-M1.6-A-R1 (F-A07) item 2: the .NET host reassembled those recovery chunk messages in order, computed its own
+    // byte count and digest, and put them back through an import of its own. The host is the only party that can know
+    // this completed, so the report says so.
+    expect(report.transport.exportReadbackCount, 'the host received no export chunks to reassemble').toBeGreaterThan(0);
+    expect(report.transport.exportReadbacksMatch, 'the host readback does not match the browser capture').toBe(true);
+    for (const readback of report.transport.exportReadbacks) {
+        expect(readback.orderOk, `export chunks for ${readback.transferId} arrived out of order`).toBe(true);
+        expect(readback.bytes).toBe(readback.browserBytes);
+        expect(readback.digest).toBe(readback.browserDigest);
+    }
+    expect(observed['hostReimportOk'], 'the host could not put its own readback back through an import').toBe(true);
+
+    // WE-M1.6-A-R1 (F-A07) item 7: browser-local recovery with no host connection at all, and the recovered bytes are
+    // the same bytes the host had received.
+    expect(observed['localRecoveryOk'], 'recovery needs no active host connection').toBe(true);
+    expect(observed['recoveredWithHostDisconnected'], 'and the host really was disconnected for it').toBe(true);
+    expect(observed['localRecoveryEqualsHostReadback'], 'recovery returns the exact bytes the host received').toBe(true);
+
+    // The growth case runs on the instance at the 4 KiB minimum response allowance, so the recovery bytes crossed in
+    // messages measured against the smallest supported allowance.
+    expect(report.transport.allowanceBytes).toBe(minimumAllowance);
+    expect(report.transport.hostMaxBytes).toBeLessThanOrEqual(minimumAllowance);
+    expect(report.transport.hostOverAllowance).toBe(0);
+    expect(numberIn(observed, 'wireMaxBytes')).toBeLessThanOrEqual(minimumAllowance);
+    expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
 });
 
 // --- A-11: resource retirement, and receipts that stay bounded without inventing an outcome ---
@@ -256,7 +380,9 @@ async function runWorkload(page: import('@playwright/test').Page, shape: string,
     // character is typed by the browser. Nothing here calls into the editing layer directly.
     const paragraph = page.locator('#we-transport-a p');
     await expect(paragraph, 'the loaded document must be rendered before it can be edited').toHaveCount(1, { timeout: 30_000 });
-    await paragraph.click({ position: { x: 120, y: 8 } });
+    // The centre of the paragraph: these documents wrap to more than a viewport of lines, and the application's
+    // sticky header sits over the top of the viewport once a paragraph that tall is scrolled into view.
+    await paragraph.click();
     await page.keyboard.type('X');
 
     const exported = await runTransport(page, `workload-${shape}${chars}-export`);
@@ -292,7 +418,24 @@ for (const shape of ['sparse', 'formatted'] as const) {
             expect(report.transport.hostOverAllowance).toBe(0);
             expect(numberIn(observed, 'wireMaxBytes'), 'the browser messages fit the same allowance').toBeLessThanOrEqual(defaultAllowance);
             expect(numberIn(observed, 'wireOverAllowance')).toBe(0);
-            expect(report.transport.rootCount, 'the workload used two independent instances').toBe(2);
+            expect(report.transport.rootCount, 'the workload used three independent instances').toBe(3);
+
+            // WE-M1.6-A-R1 (F-A07): the host reassembled the export chunk messages for this workload, in order, and
+            // its own byte count and digest match the browser's post-edit canonical capture. The typed character is
+            // therefore present in the bytes the host actually received, not merely in a figure the browser claimed.
+            expect(report.transport.exportReadbackCount, 'the host received no export chunks to reassemble').toBeGreaterThan(0);
+            expect(report.transport.exportReadbacksMatch, 'the host readback does not match the browser capture').toBe(true);
+            for (const readback of report.transport.exportReadbacks) {
+                expect(readback.orderOk, `export chunks for ${readback.transferId} arrived out of order`).toBe(true);
+                expect(readback.bytes).toBe(readback.browserBytes);
+                expect(readback.digest).toBe(readback.browserDigest);
+            }
+
+            // WE-M1.6-A-R1 (F-A07) item 5: the re-import support the browser reported is corroborated by the host
+            // actually completing an import of those bytes at the allowance in force.
+            expect(report.transport.hostImportAccepted, 'the host did not accept its own readback as an import').toBe(true);
+            expect(report.transport.hostImportCommitOk, 'the host could not commit its own readback').toBe(true);
+            expect(report.transport.hostImportChunks).toBeGreaterThan(0);
         });
     }
 }

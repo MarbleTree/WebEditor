@@ -46,10 +46,14 @@ const HOST_WAIT_MS = Number(process.env.PRODUCTION_ISOLATION_WAIT_MS ?? 300_000)
 const ENGINE_BYTES = 424_678;
 const ENGINE_SHA256 = 'fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e';
 
-// The shared browser artifact identity, measured from the generated output at WE-M1.6-A. A default production build
-// must publish exactly this artifact, and the engine pin above must not move because the browser layer changed.
-const BROWSER_BYTES = 291_021;
-const BROWSER_SHA256 = 'ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab';
+// The shared browser artifact identity, measured from the generated output at WE-M1.6-A-R1. A default production build
+// must publish exactly this artifact, and the engine pin above must not move because the browser layer changed. Two
+// earlier identities are superseded rather than carried forward as unchanged expectations: the WE-M1.6-A artifact at
+// 291 021 bytes `ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab`, and the 298 807-byte
+// `8e457fc26aff30fb29b42043cd85acd0e0c4e2b2c8c04d83661fe95c86c088b4` measured part-way through this corrective
+// checkpoint, before the F-A03 end-of-stream delivery probe was distinguished from a broken delivery.
+const BROWSER_BYTES = 298_916;
+const BROWSER_SHA256 = '90d3b1505b59c3f53e4e9d16d07520d2c790231ff295f896c5f122523a89df8a';
 
 // Development-only assets that a default publication must not contain. The browser layer is not in this list: since
 // WE-M1.6-A (WP5) it is production-available.

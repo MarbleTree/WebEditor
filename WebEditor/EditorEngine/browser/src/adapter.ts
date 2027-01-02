@@ -32,6 +32,7 @@ import {
     DOCUMENT_CHUNK_ENVELOPE,
     ChunkBudget,
     planChunkBudget,
+    chunkOffsets,
     captureExport,
     ChunkedExport,
     DocumentImport,
@@ -49,6 +50,7 @@ import {
     OperationOutcome,
 } from './identity';
 import { HistorySettings } from './session';
+import { PlaygroundCode } from './codes';
 
 // --- Bounded state notification (HostIntegrationContract §7) ---
 //
@@ -139,6 +141,29 @@ export interface LoadStart {
 }
 
 /**
+ * A New Document request, decided at the same replacement boundary a Load is decided at.
+ *
+ * WE-M1.6-A-R1 (F-A01): the contract treats a new document as a replacement — it discards the document in force — so it
+ * reports the same three outcomes a load does at its commit: accepted, refused on the token, or refused because the caller
+ * did not declare the discard of work the host was never given.
+ */
+export interface NewDocumentResult {
+    ok: boolean;
+    /** The operation identity minted for this request, so its receipt can be reconciled later. */
+    operationId: string;
+    /** The replacement boundary's Playground code when it refused, otherwise null. */
+    code: PlaygroundCode | null;
+    /** The canonical classification when the boundary itself declined the document. */
+    classification: string;
+    detail: string;
+    /** The change token the new document now carries, or the empty string when nothing was created. */
+    changeToken: string;
+    nodeCount: number;
+    snapshotGeneration: number;
+    projectionGeneration: number;
+}
+
+/**
  * The production browser adapter.
  *
  * One instance owns one root claim, one EditorSession, one history, one operation ledger and one document transfer at a
@@ -173,6 +198,8 @@ export class ProductionEditor {
     /** The editing mode the host last authorized, so a reconnect can resume to it and nothing else. */
     private authorizedEditing = true;
     private attached = false;
+    /** Whether this instance currently holds the engine root claim, so it can be released exactly once. */
+    private rootClaimed = false;
     private closed = false;
     /** The container placement this instance's painter was given, kept so a replacement can repaint. */
     private painter: (root: HTMLElement | null) => void = () => {};
@@ -264,6 +291,7 @@ export class ProductionEditor {
         if (!this.engine.registerRoot(this.rootName)) {
             return false;
         }
+        this.rootClaimed = true;
         this.session.initialize();
         this.session.setProjectionPainter(painter);
         this.painter = painter;
@@ -271,7 +299,11 @@ export class ProductionEditor {
             this.requestState();
         });
         if (!this.session.attachSelection(document)) {
+            // WE-M1.6-A-R1 (F-A05): the claim this instance made is released here, and the claim is recorded as released,
+            // so a later dispose() does not release the same root a second time. The instance is left unattached rather
+            // than closed: the caller may attach again, and until it does this adapter owns nothing.
             this.engine.disposeRoot(this.rootName);
+            this.rootClaimed = false;
             return false;
         }
         // WP1: the same controlled editing and clipboard listeners the Playground attaches. Without them this adapter
@@ -292,14 +324,25 @@ export class ProductionEditor {
         if (this.closed) {
             return false;
         }
-        this.closed = true;
         this.cancelTimer();
+        const released = this.session.dispose();
+        if (!released) {
+            // WE-M1.6-A-R1 (F-A05): the session declined disposal — it is still completing an update — so this instance
+            // still owns its session, its history and its root. Marking the adapter closed and releasing the root anyway
+            // would strand a live document behind an adapter that reports itself dead, and would leave the root released
+            // by an attempt that did not happen. Nothing is marked closed and the root stays claimed, so the caller can
+            // make a valid disposal once the update it is running inside has returned.
+            return false;
+        }
+        this.closed = true;
         this.activeImport = null;
         this.activeExport = null;
-        const released = this.session.dispose();
-        this.engine.disposeRoot(this.rootName);
+        if (this.rootClaimed) {
+            this.engine.disposeRoot(this.rootName);
+            this.rootClaimed = false;
+        }
         this.attached = false;
-        return released;
+        return true;
     }
 
     /**
@@ -324,8 +367,12 @@ export class ProductionEditor {
      * The transfer identity and the operation identity are minted here, before the first chunk is dispatched, so a host
      * that is interrupted can reconcile the operation by the exact identity it was given. The replacement authorization
      * is held by the transfer and checked where the replacement actually commits, not here.
+     *
+     * WE-M1.6-A-R1 (F-A01): the discard declaration is part of the authorization the transfer carries, so a load cannot
+     * replace a document the person has unsaved work in unless the caller said it may.
      */
-    loadBegin(expectedChangeToken: string | null, declaredBytes: number, declaredDigest: string): LoadStart {
+    loadBegin(expectedChangeToken: string | null, declaredBytes: number, declaredDigest: string,
+        discardUnexportedEdits = false): LoadStart {
         if (this.closed) {
             return { ok: false, transferId: '', operationId: '', code: 'sessionDisposed', detail: 'this adapter is closed', declaredBytes: 0 };
         }
@@ -341,7 +388,7 @@ export class ProductionEditor {
         }
 
         const candidate = new DocumentImport(this.session, transferId, DOCUMENT_CHUNK_ENVELOPE, this.presentation,
-            this.transfer, budget, expectedChangeToken);
+            this.transfer, budget, expectedChangeToken, discardUnexportedEdits);
         const started = candidate.begin(declaredBytes, declaredDigest);
         if (!started.ok) {
             this.ledger.record(begun.operationId, 'refused', '');
@@ -352,13 +399,28 @@ export class ProductionEditor {
         return { ok: true, transferId, operationId: begun.operationId, code: 'ok', detail: '', declaredBytes };
     }
 
-    /** Accept one chunk of an import the caller names. */
+    /**
+     * Accept one chunk of an import the caller names.
+     *
+     * WE-M1.6-A-R1 (F-A04): a chunk refusal that retires the transfer is already a terminal outcome for this operation
+     * — a payload that arrived out of order, or that broke the declared byte count or digest, cannot be repaired by
+     * waiting — so the receipt is finalized as refused here rather than left open for a terminal step the host may never
+     * take. A refusal that leaves the transfer accepting keeps the receipt open, which is the honest answer.
+     */
     loadChunk(transferId: string, index: number, text: string): TransferOutcome {
         const active = this.activeImport;
         if (active === null || active.transferId !== transferId) {
             return this.noImport(transferId);
         }
-        return active.accept(index, text);
+        const accepted = active.accept(index, text);
+        if (accepted.phase === 'retired') {
+            // WE-M1.6-A-R1 (F-A04): a chunk refusal that retires the transfer is already a known terminal outcome, so the
+            // receipt is finalized rather than left unknown. The import object itself released its retained buffers when
+            // it retired, and the adapter keeps the (now empty) transfer so it can keep answering honestly about an
+            // identity it was really given; `loadCancel` is what lets the host start the next one.
+            this.ledger.record(this.activeImportOperation, 'refused', '');
+        }
+        return accepted;
     }
 
     /** Publish a completed import. */
@@ -396,6 +458,53 @@ export class ProductionEditor {
         return cancelled;
     }
 
+    /**
+     * Create a new empty document, under the same replacement protection a Load is subject to.
+     *
+     * WE-M1.6-A-R1 (F-A01): a new document discards the one in force, so the accepted contract authorizes it against the
+     * current token and requires the discard declaration in exactly the way `loadCommit` does. The work happens on the
+     * session's single open path — this method mints the operation identity and hands the authorization over, and adds no
+     * second replacement boundary of its own.
+     */
+    newDocument(expectedChangeToken: string | null, discardUnexportedEdits: boolean): NewDocumentResult {
+        if (this.closed) {
+            return { ok: false, operationId: '', code: null, classification: 'sessionDisposed', detail: 'this adapter is closed',
+                changeToken: '', nodeCount: 0, snapshotGeneration: 0, projectionGeneration: 0 };
+        }
+        if (this.activeImport !== null || this.activeExport !== null) {
+            return { ok: false, operationId: '', code: null, classification: 'transferInFlight',
+                detail: 'a document transfer is in flight, so a replacement is refused',
+                changeToken: '', nodeCount: 0, snapshotGeneration: 0, projectionGeneration: 0 };
+        }
+
+        const begun = this.ledger.begin('newDocument', expectedChangeToken ?? '');
+        const authorization: ReplacementAuthorization = {
+            expectedChangeToken,
+            requireDistinctDocument: true,
+            discardUnexportedEdits,
+        };
+        const opened = this.session.newEmpty(authorization);
+        this.ledger.record(begun.operationId, opened.ok ? 'committed' : 'refused',
+            opened.ok ? this.session.changeToken() : '');
+        if (opened.ok) {
+            // The same placement a committed load performs: the session projected the new document, and this is the call
+            // that puts that projection where the person can see and edit it. A refused replacement repaints nothing.
+            this.paintCurrentProjection();
+            this.requestState();
+        }
+        return {
+            ok: opened.ok,
+            operationId: begun.operationId,
+            code: opened.code,
+            classification: opened.classification,
+            detail: opened.ok ? '' : opened.classification,
+            changeToken: opened.ok ? this.session.changeToken() : '',
+            nodeCount: opened.nodeCount,
+            snapshotGeneration: opened.snapshotGeneration,
+            projectionGeneration: opened.projectionGeneration,
+        };
+    }
+
     // --- Document export (WP2, WP3) ---
 
     /**
@@ -420,34 +529,76 @@ export class ProductionEditor {
         return this.beginExport(true);
     }
 
-    /** One chunk of an export the caller names, as the host will receive it. */
+    /**
+     * One chunk of an export the caller names, as the host will receive it.
+     *
+     * WE-M1.6-A-R1 (F-A03): handing a chunk out is recorded, so this is the delivery path rather than a read. A chunk
+     * index outside the range this export produces, or one that repeats or skips, is refused and the export remembers that
+     * its sequence is broken.
+     */
     exportChunk(transferId: string, index: number): DocumentChunk | null {
         const active = this.activeExport;
         if (active === null || active.transferIdOf() !== transferId) {
             return null;
         }
-        return active.chunkAt(index);
+        return active.deliver(index).chunk;
     }
 
     /**
      * Finish an export.
      *
-     * Only here does the exported token move, because only here have the bytes actually left the browser. The token that
-     * moves is the one the capture was taken under, not whatever the document has become in the meantime.
+     * Only here does the exported token move, and only when every chunk of the capture has actually been delivered in
+     * order and carries the capture's whole byte count. WE-M1.6-A-R1 (F-A03): invoking this method is not evidence that
+     * bytes left the browser — an earlier revision advanced the token on the strength of the call alone, which turned
+     * "the host said it was done" into "the browser sent it". A refusal leaves the export in flight and its receipt
+     * unresolved, so the host can still deliver what is missing and finish honestly.
+     *
+     * A recovery export does move the exported token, because the bytes did go out, but it records that the move was
+     * recovery-only: that is what lets a later persistence acknowledgment for the same token be refused rather than
+     * clearing a dirty state on the strength of bytes that were never stored.
      */
     exportEnd(transferId: string): ExportEnd {
         const active = this.activeExport;
         if (active === null || active.transferIdOf() !== transferId) {
-            return { ok: false, code: 'transferUnknown', detail: 'no export is in flight under that transfer identity', changeToken: '', bytes: 0, digest: '' };
+            return { ok: false, code: 'transferUnknown', detail: 'no export is in flight under that transfer identity',
+                changeToken: '', bytes: 0, digest: '' };
+        }
+        const capture = active.capture;
+        const delivery = active.deliveryComplete();
+        if (!delivery.complete) {
+            return { ok: false, code: delivery.code, detail: delivery.detail,
+                changeToken: capture.changeToken, bytes: capture.bytes, digest: capture.digest };
+        }
+        const operationId = this.activeExportOperation;
+        this.activeExport = null;
+        this.activeExportOperation = '';
+        this.session.noteExported(capture.changeToken, capture.recoveryOnly);
+        this.ledger.record(operationId, 'committed', capture.changeToken);
+        this.requestState();
+        return { ok: true, code: '', detail: '', changeToken: capture.changeToken, bytes: capture.bytes,
+            digest: capture.digest };
+    }
+
+    /**
+     * Abandon an export.
+     *
+     * WE-M1.6-A-R1 (F-A03/F-A04): an interrupted export has to be closable, and closing it has to retire the transfer and
+     * finalize its receipt rather than leaving an operation whose outcome is known but unrecorded. The document and its
+     * dirty state are untouched: nothing about an export that did not finish changes what the browser holds.
+     */
+    exportCancel(transferId: string, reason: string): ExportEnd {
+        const active = this.activeExport;
+        if (active === null || active.transferIdOf() !== transferId) {
+            return { ok: false, code: 'transferUnknown', detail: 'no export is in flight under that transfer identity',
+                changeToken: '', bytes: 0, digest: '' };
         }
         const capture = active.capture;
         const operationId = this.activeExportOperation;
         this.activeExport = null;
         this.activeExportOperation = '';
-        this.session.noteExported(capture.changeToken);
-        this.ledger.record(operationId, 'committed', capture.changeToken);
-        this.requestState();
-        return { ok: true, code: '', detail: '', changeToken: capture.changeToken, bytes: capture.bytes, digest: capture.digest };
+        this.ledger.record(operationId, 'cancelled', '');
+        return { ok: false, code: 'transferRetired', detail: 'the export was cancelled: ' + reason,
+            changeToken: capture.changeToken, bytes: capture.bytes, digest: capture.digest };
     }
 
     /**
@@ -458,7 +609,9 @@ export class ProductionEditor {
      * cross the transport that is not working. It is not persistence, and it does not clear the dirty state.
      */
     recoverLocal(): ExportCapture {
-        return captureExport(this.session, this.presentation, this.transfer, true);
+        const capture = captureExport(this.session, this.presentation, this.transfer, true);
+        const reimport = this.reimportJustified(capture);
+        return capture.reimportSupported === reimport ? capture : { ...capture, reimportSupported: reimport };
     }
 
     /** Place the projection currently in force into this instance's container. */
@@ -508,6 +661,11 @@ export class ProductionEditor {
             // a second request has nothing to add and must not extend the wait. It can, however, reach the maximum
             // delay, in which case it is served immediately rather than deferred again.
             if (this.now() - this.pendingSince >= NOTIFICATION_MAX_DELAY_MS) {
+                // WE-M1.6-A-R1 (F-A06): the slot is retired before the immediate delivery, not after it. Serving the
+                // maximum delay while leaving the handle in place left a scheduled callback standing for a request that
+                // had already been answered, so the host got the same state twice and the "at most one outstanding
+                // callback" property was a matter of timing rather than of construction.
+                this.cancelTimer();
                 this.deliver();
             }
             return;
@@ -526,7 +684,9 @@ export class ProductionEditor {
      * Deliver the state now, and re-open the failure budget.
      *
      * This is the explicit synchronisation the contract requires: a host that needs an answer immediately, or that has
-     * to recover from a run of failed deliveries, calls this rather than waiting for the debounce.
+     * to recover from a run of failed deliveries, calls this rather than waiting for the debounce. It reports that a
+     * callback was made; for an asynchronous listener the callback is still running when it returns, and
+     * `notificationOutstanding()` is how a caller can tell.
      */
     syncState(): boolean {
         if (this.closed) {
@@ -547,6 +707,16 @@ export class ProductionEditor {
         this.pendingSince = 0;
     }
 
+    /** Whether a listener this instance called has still not finished. */
+    notificationOutstanding(): boolean {
+        return this.inFlight;
+    }
+
+    /** How many deliveries have failed in a row, which is what the failure budget is made of. */
+    notificationFailures(): number {
+        return this.consecutiveFailures;
+    }
+
     private deliver(): boolean {
         if (this.inFlight) {
             // At most one callback in flight. A listener that provokes another request gets a fresh scheduled slot,
@@ -562,16 +732,46 @@ export class ProductionEditor {
 
         this.inFlight = true;
         this.notificationSequence += 1;
+        let produced: unknown;
         try {
-            this.listener(this.buildPayload(this.notificationSequence));
-            this.inFlight = false;
-            this.consecutiveFailures = 0;
-            return true;
+            produced = this.listener(this.buildPayload(this.notificationSequence));
         } catch {
             this.inFlight = false;
             this.consecutiveFailures += 1;
             return false;
         }
+
+        // WE-M1.6-A-R1 (F-A06): a listener that returned a promise has not finished, and a listener that returned one
+        // that later rejects has failed — a thrown exception was never the only way a host callback can go wrong. The
+        // slot stays occupied until the listener's own work settles, so a second delivery cannot overtake it, and a
+        // rejection enters the same bounded failure budget a throw does.
+        if (typeof produced === 'object' && produced !== null
+            && typeof (produced as { then?: unknown }).then === 'function') {
+            void Promise.resolve(produced).then(
+                () => {
+                    this.finishDelivery();
+                },
+                () => {
+                    this.failDelivery();
+                },
+            );
+            return true;
+        }
+
+        this.finishDelivery();
+        return true;
+    }
+
+    /** A delivery that completed: the slot is free again and the failure budget is re-opened. */
+    private finishDelivery(): void {
+        this.inFlight = false;
+        this.consecutiveFailures = 0;
+    }
+
+    /** A delivery that failed, by throw or by rejected promise. */
+    private failDelivery(): void {
+        this.inFlight = false;
+        this.consecutiveFailures += 1;
     }
 
     /**
@@ -629,11 +829,22 @@ export class ProductionEditor {
         this.syncState();
     }
 
-    /** The editing mode the host has authorized, recorded so a reconnect can resume to it. */
+    /**
+     * The editing mode the host has authorized, recorded so a reconnect can resume to it and nothing else.
+     *
+     * WE-M1.6-A-R1 (F-A06): while host communication is unavailable, editing stays suspended whatever the caller asks for,
+     * and the request is not recorded either — an authorization made into a broken transport is not a valid one, so it
+     * must not take effect retroactively when the connection comes back. The only event that can lift the suspension is a
+     * confirmed connection restoration, and the mode it restores to is the last one the host authorized while it was
+     * genuinely connected. A request for read-only is recorded the same way, so a read-only posture survives a disconnect
+     * and a reconnect rather than defaulting back to editing.
+     */
     setHostAuthorizedEditing(enabled: boolean): boolean {
-        const accepted = this.session.setEditing(enabled);
+        if (this.connection !== 'connected') {
+            return false;
+        }
         this.authorizedEditing = enabled;
-        return accepted;
+        return this.session.setEditing(enabled);
     }
 
     hostConnectionState(): HostConnectionState {
@@ -680,23 +891,29 @@ export class ProductionEditor {
                 code: capture.code === '' ? 'documentRefused' : capture.code,
                 detail: capture.detail,
                 count: 0, bytes: capture.bytes, digest: '', changeToken: capture.changeToken,
-                reimportSupported: capture.reimportSupported, recoveryOnly: false,
+                reimportSupported: false, recoveryOnly: false,
                 ordinaryLimit: capture.ordinaryLimit, maxMessageBytes: 0,
             };
         }
+
+        // WE-M1.6-A-R1 (F-A07): the answer is measured once, against the boundaries a re-import would really face, and
+        // every path below reports that same answer. A capture that never produced bytes cannot be re-imported, so the
+        // refusal above says so rather than passing on the capture's byte-gate answer about a payload it never measured.
+        const reimport = this.reimportJustified(capture);
 
         const transferId = this.nextTransferId(recovery ? 'recover' : 'export');
         const budget = this.chunkBudget(transferId, capture.digest);
         if (!budget.ok) {
             this.ledger.record(begun.operationId, 'refused', '');
-            return this.exportRefusal('budgetUnavailable', budget.detail, transferId, begun.operationId, capture);
+            return this.exportRefusal('budgetUnavailable', budget.detail, transferId, begun.operationId, capture,
+                reimport);
         }
 
         const candidate = new ChunkedExport(capture, DOCUMENT_CHUNK_ENVELOPE, budget, this.transfer.maxTransferChunks);
         const fault = candidate.fault();
         if (fault.code !== '') {
             this.ledger.record(begun.operationId, 'refused', '');
-            return this.exportRefusal(fault.code, fault.detail, transferId, begun.operationId, capture);
+            return this.exportRefusal(fault.code, fault.detail, transferId, begun.operationId, capture, reimport);
         }
 
         candidate.setTransferId(transferId);
@@ -712,7 +929,7 @@ export class ProductionEditor {
             bytes: capture.bytes,
             digest: capture.digest,
             changeToken: capture.changeToken,
-            reimportSupported: capture.reimportSupported,
+            reimportSupported: reimport,
             recoveryOnly: capture.recoveryOnly,
             ordinaryLimit: capture.ordinaryLimit,
             maxMessageBytes: candidate.maxMessageBytes(),
@@ -720,7 +937,7 @@ export class ProductionEditor {
     }
 
     private exportRefusal(code: TransferCode, detail: string, transferId = '', operationId = '',
-        capture: ExportCapture | null = null): ExportStart {
+        capture: ExportCapture | null = null, reimport = false): ExportStart {
         return {
             ok: false,
             transferId,
@@ -731,11 +948,35 @@ export class ProductionEditor {
             bytes: capture === null ? 0 : capture.bytes,
             digest: '',
             changeToken: capture === null ? '' : capture.changeToken,
-            reimportSupported: capture === null ? false : capture.reimportSupported,
+            reimportSupported: reimport,
             recoveryOnly: false,
             ordinaryLimit: capture === null ? 0 : capture.ordinaryLimit,
             maxMessageBytes: 0,
         };
+    }
+
+    /**
+     * Whether this host configuration could actually put the captured bytes back through its own import path.
+     *
+     * WE-M1.6-A-R1 (F-A07): the capture's own figure is the byte-count gate, and a byte-count gate alone is not enough
+     * to call a re-import supported. The same configuration also has to be able to carry the bytes: the response
+     * allowance in force has to leave room for a chunk envelope at all, and the split that capacity produces has to
+     * fit inside the chunk-count allowance. A document that clears the import gate but cannot be delivered inside the
+     * transport is reported as unsupported, because this layer never claims a re-import it has no evidence for.
+     *
+     * The probe identity is the one the next transfer would mint if it were a load, which is the width the host's own
+     * re-import identity will have; the counters in the envelope are already reserved at their widest.
+     */
+    private reimportJustified(capture: ExportCapture): boolean {
+        if (!capture.reimportSupported) {
+            return false;
+        }
+        const budget = this.chunkBudget(this.session.instanceTokenOf() + '-load' + (this.transferSequence + 1),
+            capture.digest);
+        if (!budget.ok) {
+            return false;
+        }
+        return chunkOffsets(capture.text, budget.textBytes).length <= this.transfer.maxTransferChunks;
     }
 
     private now(): number {

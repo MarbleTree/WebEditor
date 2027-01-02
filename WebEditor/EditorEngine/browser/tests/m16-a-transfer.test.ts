@@ -345,7 +345,15 @@ describe('export capture', () => {
 });
 
 describe('import state machine', () => {
-    function importer(s: EditorSession, transferId = 'i1-load1', expectedToken: string | null = null): DocumentImport {
+    function importer(s: EditorSession, transferId = 'i1-load1',
+        expectedToken: string | null = s.changeToken()): DocumentImport {
+        // WE-M1.6-A-R1 (F-A01): a transfer is authorized against a document the host has stored. A session whose document
+        // was never acknowledged as stored is dirty by definition, and the accepted C02 contract then refuses the
+        // replacement unless the caller declares the discard. The helper therefore credits the host with the state already
+        // in force, which is the state a caller is actually in when it starts a load.
+        if (s.changeToken() !== '') {
+            expect(s.notePersisted(s.changeToken())).toBe(true);
+        }
         const budget = planChunkBudget(DOCUMENT_CHUNK_ENVELOPE, DEFAULT_ALLOWANCES.maxInteropResponseBytes,
             { transferId, digest: digestOf(OTHER) });
         return new DocumentImport(s, transferId, DOCUMENT_CHUNK_ENVELOPE, s.presentationAllowances(),
@@ -426,10 +434,55 @@ describe('import state machine', () => {
             DEFAULT_TRANSFER_ALLOWANCES, budget, null);
         expect(import1.begin(utf8(OTHER), digestOf(OTHER)).ok).toBe(true);
 
-        const oversized = import1.accept(0, 'a'.repeat(budget.textBytes + 1));
+        const oversized = import1.accept(0, 'a'.repeat(budget.textBytes + 64));
         expect(oversized.ok).toBe(false);
         expect(oversized.code).toBe('chunkTooLarge');
         expect(import1.retainedChunks()).toBe(0);
+    });
+
+    // WE-M1.6-A-R1 (F-A02): the boundary that matters is the one the host faces. A chunk of accented text costs two
+    // UTF-8 bytes per character as raw payload but six serialized bytes per character inside the message, because the
+    // encoder escapes every non-ASCII character. Measuring the raw payload accepted a chunk the host could never have
+    // sent, so the negative case is constructed deliberately: raw bytes comfortably inside the capacity, message not.
+    test('a chunk whose raw payload fits but whose serialized message does not is refused', () => {
+        const s = session(null);
+        s.open(SMALL);
+        const budget = planChunkBudget(DOCUMENT_CHUNK_ENVELOPE, 4 * 1024, { transferId: 'i1-load1', digest: digestOf(OTHER) });
+        const import1 = new DocumentImport(s, 'i1-load1', DOCUMENT_CHUNK_ENVELOPE, s.presentationAllowances(),
+            DEFAULT_TRANSFER_ALLOWANCES, budget, null);
+        expect(import1.begin(64 * 1024, digestOf(OTHER)).ok).toBe(true);
+
+        const text = 'é'.repeat(Math.floor(budget.textBytes / 2));
+        expect(utf8(text)).toBeLessThanOrEqual(budget.textBytes);
+
+        const accepted = import1.accept(0, text);
+        expect(accepted.ok).toBe(false);
+        expect(accepted.code).toBe('chunkTooLarge');
+        expect(import1.retainedChunks()).toBe(0);
+    });
+
+    // WE-M1.6-A-R1 (F-A02): a payload that has no UTF-8 encoding at all cannot round-trip the bytes the sender declared,
+    // so it is refused on its shape rather than being retained and blamed on the digest later.
+    test('a chunk carrying an unpaired surrogate is refused on its payload shape', () => {
+        const s = session(null);
+        s.open(SMALL);
+        const import1 = importer(s, 'i1-load1');
+        expect(import1.begin(utf8(OTHER), digestOf(OTHER)).ok).toBe(true);
+        const broken = import1.accept(0, 'a\uD800b');
+        expect(broken.ok).toBe(false);
+        expect(broken.code).toBe('payloadInvalid');
+        expect(import1.retainedChunks()).toBe(0);
+    });
+
+    // WE-M1.6-A-R1 (F-A02): the declaration is checked against the representation the digest function actually produces,
+    // so a malformed digest is named at the point it was declared rather than surfacing later as a payload mismatch.
+    test('a declared digest that is not a digest is refused at the declaration', () => {
+        const s = session(null);
+        s.open(SMALL);
+        const import1 = importer(s, 'i1-load1');
+        const begun = import1.begin(utf8(OTHER), 'DEADBEEF');
+        expect(begun.ok).toBe(false);
+        expect(begun.code).toBe('digestMismatch');
     });
 
     test('a payload that does not match its declared digest is refused before publication', () => {
@@ -546,7 +599,10 @@ describe('import state machine', () => {
             DEFAULT_TRANSFER_ALLOWANCES,
             planChunkBudget(DOCUMENT_CHUNK_ENVELOPE, DEFAULT_ALLOWANCES.maxInteropResponseBytes,
                 { transferId: 'i1-load3', digest: digestOf(SMALL) }),
-            null);
+            // WE-M1.6-A-R1 (F-A01): the caller names the document it is replacing. A no-op replacement is still refused
+            // as `identicalReplacement` rather than as an undeclared discard, which is what keeps the two facts
+            // distinguishable to a host reading the code.
+            s.changeToken());
         expect(import1.begin(utf8(SMALL), digestOf(SMALL)).ok).toBe(true);
         expect(import1.accept(0, SMALL).ok).toBe(true);
 
@@ -554,6 +610,167 @@ describe('import state machine', () => {
         expect(committed.ok).toBe(false);
         expect(committed.code).toBe('identicalReplacement');
         expect(s.exportCanonical().text).toBe(before);
+    });
+});
+
+// WE-M1.6-A-R1 (F-A01): the accepted CP0-R1 C02 replacement contract, enforced where the replacement commits.
+//
+// The contract is not a courtesy the transfer offers: an earlier revision let a caller reach the browser-local commit
+// boundary with no expectation at all, which made the whole protection opt-out-able. These cases are the ones the
+// contract names, and each one checks that a refusal left the document, its token and both generations exactly where
+// they were.
+describe('replacement authorization at the browser-local commit boundary', () => {
+    // A transfer that has taken every chunk of `source` and is standing at its commit, with the authorization the
+    // case under test wants.
+    function guarded(s: EditorSession, source: string, expectedToken: string | null, discard = false): DocumentImport {
+        const transferId = 'i1-guard1';
+        const candidate = new DocumentImport(s, transferId, DOCUMENT_CHUNK_ENVELOPE, s.presentationAllowances(),
+            DEFAULT_TRANSFER_ALLOWANCES,
+            planChunkBudget(DOCUMENT_CHUNK_ENVELOPE, DEFAULT_ALLOWANCES.maxInteropResponseBytes,
+                { transferId, digest: digestOf(source) }),
+            expectedToken, discard);
+        expect(candidate.begin(utf8(source), digestOf(source)).ok).toBe(true);
+        expect(candidate.accept(0, source).ok).toBe(true);
+        return candidate;
+    }
+
+    // A session holding a document the host has stored — the only state in which an ordinary replacement is safe.
+    function stored(): EditorSession {
+        const s = session(null);
+        s.open(SMALL);
+        expect(s.notePersisted(s.changeToken())).toBe(true);
+        return s;
+    }
+
+    test('a replacement that names no document is refused rather than allowed to bypass the gate', () => {
+        const s = stored();
+        const before = s.summary();
+        const beforeText = s.exportCanonical().text;
+        const token = s.changeToken();
+
+        for (const omitted of [null, '']) {
+            const committed = guarded(s, OTHER, omitted).commit();
+            expect(committed.ok).toBe(false);
+            expect(committed.code).toBe('replacementUnauthorized');
+            expect(s.changeToken()).toBe(token);
+            expect(s.summary().snapshotGeneration).toBe(before.snapshotGeneration);
+            expect(s.summary().projectionGeneration).toBe(before.projectionGeneration);
+            expect(s.exportCanonical().text).toBe(beforeText);
+        }
+    });
+
+    test('a replacement that names a state the browser no longer holds is refused', () => {
+        const s = stored();
+        const committed = guarded(s, OTHER, 'we-00000000-00000000').commit();
+        expect(committed.ok).toBe(false);
+        expect(committed.code).toBe('staleExpectedToken');
+        expect(s.summary().hasDocument).toBe(true);
+    });
+
+    test('a dirty document is refused without an explicit discard, even when the token is current', () => {
+        // The document is in force and the caller named it correctly. It has simply never been confirmed as stored,
+        // which is exactly the condition the contract says makes replacement unsafe.
+        const s = session(null);
+        s.open(SMALL);
+        expect(s.documentSafety().dirty).toBe(true);
+        const beforeText = s.exportCanonical().text;
+
+        const committed = guarded(s, OTHER, s.changeToken()).commit();
+        expect(committed.ok).toBe(false);
+        expect(committed.code).toBe('discardUnauthorized');
+        expect(s.exportCanonical().text).toBe(beforeText);
+        expect(s.changeToken()).not.toBe('');
+    });
+
+    test('a document the host exported but never persisted is still protected', () => {
+        // Export success is not persistence success. The bytes reached the host, so `unexportedEditsExist` is false,
+        // and the document is still dirty, so the protection still has to hold.
+        const s = session(null);
+        s.open(SMALL);
+        const token = s.changeToken();
+        expect(s.noteExported(token)).toBe(true);
+        expect(s.documentSafety().unexportedEditsExist).toBe(false);
+        expect(s.documentSafety().dirty).toBe(true);
+
+        const committed = guarded(s, OTHER, token).commit();
+        expect(committed.ok).toBe(false);
+        expect(committed.code).toBe('discardUnauthorized');
+        expect(s.documentSafety().exportedToken).toBe(token);
+        expect(s.documentSafety().persistedToken).toBe('');
+    });
+
+    test('an explicit discard authorizes replacement of a dirty document', () => {
+        const s = session(null);
+        s.open(SMALL);
+        const token = s.changeToken();
+
+        const committed = guarded(s, OTHER, token, true).commit();
+        expect(committed.ok).toBe(true);
+        expect(committed.changeToken).not.toBe(token);
+        expect(s.changeToken()).toBe(committed.changeToken);
+        // The discard authorized the replacement; it did not store anything. The new document is therefore still dirty
+        // and the host still has nothing confirmed for it.
+        expect(s.documentSafety().dirty).toBe(true);
+        expect(s.documentSafety().persistedToken).toBe('');
+    });
+
+    test('a document that changed after the final chunk was delivered is caught at the commit', () => {
+        const s = stored();
+        const token = s.changeToken();
+
+        const candidate = guarded(s, OTHER, token);
+        // The last chunk has arrived. The document then moves — a Playground open, which is the only thing that can
+        // move it while a production transfer is standing at its commit — and the transfer is still holding the
+        // expectation it was given at the start.
+        s.open(OTHER);
+        const moved = s.summary();
+
+        const committed = candidate.commit();
+        expect(committed.ok).toBe(false);
+        expect(committed.code).toBe('staleExpectedToken');
+        expect(s.summary().snapshotGeneration).toBe(moved.snapshotGeneration);
+        expect(s.summary().projectionGeneration).toBe(moved.projectionGeneration);
+    });
+
+    test('a new document is protected by the same boundary as a load', () => {
+        // C02: starting a new document discards the one in force, so it authorizes against the current token and must
+        // declare the discard in exactly the way a load does. Both refusals run through the session's single open path.
+        const s = session(null);
+        s.open(SMALL);
+        const token = s.changeToken();
+        const before = s.summary();
+
+        const refused = s.newEmpty({
+            expectedChangeToken: token,
+            requireDistinctDocument: true,
+            discardUnexportedEdits: false,
+        });
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('discardUnauthorized');
+        expect(s.summary().snapshotGeneration).toBe(before.snapshotGeneration);
+        expect(s.summary().projectionGeneration).toBe(before.projectionGeneration);
+        expect(s.changeToken()).toBe(token);
+
+        const authorized = s.newEmpty({
+            expectedChangeToken: token,
+            requireDistinctDocument: true,
+            discardUnexportedEdits: true,
+        });
+        expect(authorized.ok).toBe(true);
+        expect(s.changeToken()).not.toBe(token);
+    });
+
+    test('a new document with no expectation at all is refused once a document is in force', () => {
+        const s = stored();
+        const refused = s.newEmpty({
+            expectedChangeToken: null,
+            requireDistinctDocument: true,
+            discardUnexportedEdits: true,
+        });
+        // The discard declaration cannot stand in for the expectation: without a token there is nothing to qualify.
+        expect(refused.ok).toBe(false);
+        expect(refused.code).toBe('replacementUnauthorized');
+        expect(s.summary().hasDocument).toBe(true);
     });
 });
 

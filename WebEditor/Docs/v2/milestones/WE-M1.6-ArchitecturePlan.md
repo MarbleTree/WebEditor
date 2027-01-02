@@ -1,10 +1,12 @@
 # WE-M1.6 — Architecture Plan
 
-**Status:** **accepted — architecture only, revision 1.3.** Every decision in §9 — **AD-C16-01 … AD-C16-15** — was
+**Status:** **accepted — architecture only, revision 1.4.** Every decision in §9 — **AD-C16-01 … AD-C16-15** — was
 **accepted** by the Project Lead at the **WE-M1.6-A directive** review, together with **ADR-014** and the revision 1.2
 planning documents, subject to the **mandatory implementation clarifications of that directive's §7** (recorded in
 **§9.4**). Acceptance is of the architecture: it is **not** acceptance of any implementation, and **WE-M1.6-A is submitted
-for review, not accepted**. Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, again at
+for review, not accepted**, and **corrected by WE-M1.6-A-R1**, which changes **no decision in §9** and only records that the
+implementation now honours the accepted contract, with the newly pinned implementation positions in
+`WE-M1.6-HostIntegrationContract.md` **§12** and **ADR-014 amendment 14**. Revised at **WE-M1.6-CP0-R1** under review findings **F-C16-01** through **F-C16-07**, again at
 the **WE-M1.6-CP0-R1 targeted closure** under conditions **C01**–**C05**, and again at **WE-M1.6-A** for the acceptance
 record; the superseded CP0 positions are preserved in **§9.2** and the superseded CP0-R1 positions in **§9.3**, so each
 correction is traceable rather than silent. The per-decision rows below keep their **Proposed — awaiting Project Lead

@@ -105,12 +105,25 @@ export interface DocumentSafetySnapshot {
     persistedToken: string;
     dirty: boolean;
     unexportedEditsExist: boolean;
+    /**
+     * WE-M1.6-A-R1 (F-A03): true when the bytes last handed out were handed out through the recovery path, above the
+     * ordinary export bound. Such an export is not a persistence step, and the snapshot says so rather than leaving a
+     * host to infer it from `exportedToken` merely being set.
+     */
+    recoveryOnlyExport: boolean;
 }
 
 export class DocumentSafetyState {
     private current: ChangeToken | null = null;
     private exported: ChangeToken | null = null;
     private persisted: ChangeToken | null = null;
+    /**
+     * WE-M1.6-A-R1 (F-A03): the token whose bytes were handed out through the recovery path and never through an
+     * ordinary export. A document above the ordinary bound can only ever be in this state, and a host that received
+     * those bytes still has no evidence it could store them, so this is what a persistence acknowledgment is checked
+     * against.
+     */
+    private recoveryOnly: ChangeToken | null = null;
 
     /** The state this layer has committed most recently. */
     noteCommit(token: ChangeToken): void {
@@ -123,12 +136,19 @@ export class DocumentSafetyState {
      * The token is supplied rather than read from the current state, because an export is taken of a state captured
      * when the export began: if the person kept editing while the export was in flight, the export describes the older
      * state and must say so rather than being credited to the newest one.
+     *
+     * WE-M1.6-A-R1 (F-A03): `recoveryOnly` keeps the two export boundaries apart. A recovery export hands out bytes
+     * that sit above the ordinary export bound, which the same host configuration has already refused to accept back;
+     * recording those bytes as an ordinary export would let a host acknowledge a persistence step it cannot perform.
      */
-    noteExport(token: ChangeToken): void {
+    noteExport(token: ChangeToken, recoveryOnly = false): void {
         if (this.current === null || token.revision > this.current.revision) {
             return;
         }
         this.exported = token;
+        if (recoveryOnly) {
+            this.recoveryOnly = token;
+        }
     }
 
     /**
@@ -136,12 +156,25 @@ export class DocumentSafetyState {
      *
      * Only a host acknowledgment reaches this method. Nothing in this layer calls it, which is what keeps an export
      * from quietly clearing the dirty state (ImplementationPlan A-11, HostIntegrationContract §4.2).
+     *
+     * WE-M1.6-A-R1 (F-A03): two refusals are made here rather than assumed of the caller. A state whose bytes were only
+     * ever handed out through the recovery path has no ordinary export behind it, so acknowledging it as stored would
+     * report a document clean on the strength of bytes the host could not have put back. And an acknowledgment of an
+     * older state cannot move the record backwards: §5.4 makes the acknowledgment token-qualified in both directions,
+     * so a late save of a superseded state must not turn a clean document dirty or undo a newer confirmation.
      */
-    notePersist(token: ChangeToken): void {
+    notePersist(token: ChangeToken): boolean {
         if (this.current === null || token.revision > this.current.revision) {
-            return;
+            return false;
+        }
+        if (this.recoveryOnly !== null && token.value === this.recoveryOnly.value) {
+            return false;
+        }
+        if (this.persisted !== null && token.revision < this.persisted.revision) {
+            return false;
         }
         this.persisted = token;
+        return true;
     }
 
     snapshot(): DocumentSafetySnapshot {
@@ -159,6 +192,8 @@ export class DocumentSafetyState {
             // yet, and a discard authorization has to be about edits that were never handed out at all.
             unexportedEditsExist: this.current !== null
                 && (this.exported === null || this.exported.value !== this.current.value),
+            recoveryOnlyExport: this.recoveryOnly !== null
+                && this.exported !== null && this.recoveryOnly.value === this.exported.value,
         };
     }
 
@@ -248,12 +283,24 @@ export type OperationLookup =
  * holding `unknown`, and a later reconciliation can fill it in against the identity the caller already has. Retention
  * is bounded by the reviewed `maxOperationReceipts`: the oldest receipt is retired when the window is full, and a
  * retired receipt is an unknown outcome forever after.
+ *
+ * WE-M1.6-A-R1 (F-A04): the identity *namespace* is bounded by arithmetic rather than by a retained collection. An
+ * earlier revision kept every identity it had ever minted in a `Set`, so the ledger's total retained identity state
+ * grew without bound even though its receipts did not - a long-running editor accumulated one string per operation
+ * forever. Because identities are minted from a strictly increasing per-instance counter, two integers say the same
+ * thing: the highest sequence ever minted, and the lowest sequence still retained. A name below the second is retired,
+ * a name above the first was never minted, and neither answer needs a retained string. The ledger's total retained
+ * state is therefore `maxReceipts` records plus four scalars, whatever the number of operations the session dispatches.
  */
 export class OperationLedger {
     private readonly receipts = new Map<string, ReceiptRecord>();
-    private readonly minted = new Set<string>();
-    private readonly order: string[] = [];
     private sequence = 0;
+    /** The highest sequence this ledger has ever minted. 0 means it has minted nothing at all. */
+    private mintedUpTo = 0;
+    /** The lowest sequence still inside the window. 0 means nothing has been retired yet. */
+    private retainedFrom = 0;
+    /** How many identities this ledger has retired, so a stress regression can name the number rather than infer it. */
+    private retiredCount = 0;
 
     constructor(maxReceipts: number, instanceToken = '') {
         if (!Number.isSafeInteger(maxReceipts) || maxReceipts <= 0) {
@@ -276,8 +323,11 @@ export class OperationLedger {
      */
     begin(kind: string, expectedToken: string): { operationId: string; sequence: number } {
         this.sequence += 1;
+        this.mintedUpTo = this.sequence;
+        if (this.retainedFrom === 0) {
+            this.retainedFrom = this.sequence;
+        }
         const operationId = this.prefix + this.sequence;
-        this.minted.add(operationId);
         this.receipts.set(operationId, {
             operationId,
             kind,
@@ -286,9 +336,27 @@ export class OperationLedger {
             sequence: this.sequence,
             outcome: 'unknown',
         });
-        this.order.push(operationId);
         this.retireOldest();
         return { operationId, sequence: this.sequence };
+    }
+
+    /**
+     * Read a supplied operation identity back as this ledger's own sequence number.
+     *
+     * Parsing against this ledger's prefix is what makes an identity from another editor instance fail on its face
+     * rather than being compared against a counter that happens to agree - the same rule the change-token mint applies
+     * to a token a host echoes back.
+     */
+    private sequenceOf(operationId: string): number {
+        if (typeof operationId !== 'string' || !operationId.startsWith(this.prefix)) {
+            return -1;
+        }
+        const digits = operationId.slice(this.prefix.length);
+        if (!/^\d+$/.test(digits)) {
+            return -1;
+        }
+        const sequence = Number(digits);
+        return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : -1;
     }
 
     /**
@@ -297,10 +365,18 @@ export class OperationLedger {
      * An operation whose receipt has already been retired is not resurrected: the window is what bounds retention, and
      * a late answer about an operation this layer can no longer describe is reported as such to the caller rather than
      * reopening the window.
+     *
+     * WE-M1.6-A-R1 (F-A04): a terminal outcome is also not rewritable. An adapter that reached a terminal step twice -
+     * a host that retried a commit after a timeout, say - must not be able to turn a `refused` into a `committed`,
+     * because the two describe different facts about the person's document. The first terminal answer stands, and a
+     * later conflicting one is declined rather than silently overwriting it.
      */
     record(operationId: string, outcome: OperationOutcome, resultingToken: string): boolean {
         const receipt = this.receipts.get(operationId);
         if (receipt === undefined) {
+            return false;
+        }
+        if (receipt.outcome !== 'unknown') {
             return false;
         }
         receipt.outcome = outcome;
@@ -313,27 +389,56 @@ export class OperationLedger {
         if (receipt !== undefined) {
             return { found: true, receipt: published(receipt) };
         }
-        return this.minted.has(operationId)
-            ? { found: false, reason: 'retired' }
-            : { found: false, reason: 'neverMinted' };
+        const sequence = this.sequenceOf(operationId);
+        if (sequence < 0 || sequence > this.mintedUpTo) {
+            // Not a name this ledger can have issued: a foreign identity, a malformed one, or one from a dispatch that
+            // has not happened.
+            return { found: false, reason: 'neverMinted' };
+        }
+        // Inside the minted range but outside the retained range: this ledger did issue that identity and can no longer
+        // describe it.
+        return { found: false, reason: 'retired' };
     }
 
     /** The receipts currently held, oldest first. A bounded read of the window, not a history of the session. */
     retained(): OperationReceipt[] {
         const kept: OperationReceipt[] = [];
-        for (const operationId of this.order) {
-            const receipt = this.receipts.get(operationId);
-            if (receipt !== undefined) {
-                kept.push(published(receipt));
-            }
+        for (const receipt of this.receipts.values()) {
+            kept.push(published(receipt));
         }
+        // The map is insertion-ordered and identities are minted in increasing sequence, so `values()` is already oldest
+        // first; nothing has to be sorted into place.
         return kept;
     }
 
+    /**
+     * The ledger's total retained identity state, as scalars a regression can assert against.
+     *
+     * `retained` is the window and can never exceed the reviewed allowance; `retired` is a count rather than a collection,
+     * so it costs the same whether the session has dispatched twelve operations or twelve million.
+     */
+    accounting(): { retained: number; window: number; retired: number; mintedUpTo: number; retainedFrom: number } {
+        return {
+            retained: this.receipts.size,
+            window: this.maxReceipts,
+            retired: this.retiredCount,
+            mintedUpTo: this.mintedUpTo,
+            retainedFrom: this.retainedFrom,
+        };
+    }
+
     private retireOldest(): void {
-        while (this.order.length > this.maxReceipts) {
-            const oldest = this.order.shift() as string;
+        while (this.receipts.size > this.maxReceipts) {
+            const oldest = this.receipts.keys().next().value as string | undefined;
+            if (oldest === undefined) {
+                break;
+            }
             this.receipts.delete(oldest);
+            this.retiredCount += 1;
+            const sequence = this.sequenceOf(oldest);
+            if (sequence >= 0 && sequence >= this.retainedFrom) {
+                this.retainedFrom = sequence + 1;
+            }
         }
     }
 }
