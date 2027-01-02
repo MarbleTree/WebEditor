@@ -51,15 +51,21 @@ const ENGINE_SHA256 = 'fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a
 // earlier identities are superseded rather than carried forward as unchanged expectations: the WE-M1.6-A artifact at
 // 291 021 bytes `ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab`, and the 298 807-byte
 // `8e457fc26aff30fb29b42043cd85acd0e0c4e2b2c8c04d83661fe95c86c088b4` measured part-way through this corrective
-// checkpoint, before the F-A03 end-of-stream delivery probe was distinguished from a broken delivery.
-const BROWSER_BYTES = 298_916;
-const BROWSER_SHA256 = '90d3b1505b59c3f53e4e9d16d07520d2c790231ff295f896c5f122523a89df8a';
+// checkpoint, before the F-A03 end-of-stream delivery probe was distinguished from a broken delivery. The 298 916-byte
+// `90d3b1505b59c3f53e4e9d16d07520d2c790231ff295f896c5f122523a89df8a` measured at the WE-M1.6-A-R1 round-one delivery is
+// superseded by the targeted closure, which changed the replacement boundary, the persistence qualification and the
+// terminal transfer store in the shared browser layer.
+const BROWSER_BYTES = 302_679;
+const BROWSER_SHA256 = 'b8ad24997003a161340c7799a8cb006a0c42c4ef4ad3ec09f1396239a41b713c';
 
 // Development-only assets that a default publication must not contain. The browser layer is not in this list: since
 // WE-M1.6-A (WP5) it is production-available.
 const EXCLUDED_ASSETS = [
     'wwwroot/js/playground/index.mjs',
     'wwwroot/js/engine-interop/verification.mjs',
+    // WE-M1.6-A-R1 (C04): the complete-envelope recorder the live transport page loads. It measures the transport;
+    // it is not part of any production page.
+    'wwwroot/js/engine-interop/wire-recorder.js',
 ];
 
 // Development-only URLs that a default publication must not serve, and the production URLs it must still serve.
@@ -68,6 +74,7 @@ const EXCLUDED_URLS = [
     '/engine-interop',
     '/js/playground/index.mjs',
     '/js/engine-interop/verification.mjs',
+    '/js/engine-interop/wire-recorder.js',
 ];
 // The published app's root page calls the article service, which is not running here, so host liveness is probed
 // through a static asset. Both production artifacts are also URLs the default publication must still serve.

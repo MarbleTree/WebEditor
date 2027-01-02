@@ -27,6 +27,9 @@ type TransportReport = {
         hostMaxBytes: number;
         allowanceBytes: number;
         hostOverAllowance: number;
+        // WE-M1.6-A-R1 (C04): the host's own serialized-argument measurement split by the allowance in force when each
+        // message crossed, so the two allowances a case can pass through are reported apart from one another.
+        hostBuckets: Record<string, { messages: number; maxBytes: number; overAllowance: number }>;
         rootCount: number;
         // WE-M1.6-A-R1 (F-A07): what this host reassembled from the export chunk messages it received, and what it
         // then put back through an import of its own. These are the .NET side's own figures, not the browser's.
@@ -39,6 +42,9 @@ type TransportReport = {
             browserBytes: number;
             browserDigest: string;
             matches: boolean;
+            recoveryOnly: boolean;
+            terminalOk: boolean;
+            editedSinceLoad: boolean;
         }>;
         exportReadbackCount: number;
         exportReadbacksMatch: boolean;
@@ -48,6 +54,21 @@ type TransportReport = {
         hostImportAccepted: boolean;
         hostImportCommitOk: boolean;
         hostImportCommitCode: string;
+        // WE-M1.6-A-R1 (C02): the persistence acknowledgment this host only sends after it has validated the export
+        // it received, with the byte count and digest it measured for itself.
+        persistenceAckSent: boolean;
+        persistenceAckOk: boolean;
+        persistenceAckDirty: boolean;
+        persistenceAckDirtyBefore: boolean;
+        persistenceAckCorruptRefused: boolean;
+        persistenceAckCorruptKeptDirty: boolean;
+        persistenceAckTransferId: string;
+        persistenceAckEditor: string;
+        // The contract's other branch: a state established by loading and unchanged since is attested by the host on
+        // its own knowledge rather than on an ordinary export, and is reported apart from the qualified leg.
+        attestationAckSent: boolean;
+        attestationAckOk: boolean;
+        attestationAckTransferId: string;
     };
 };
 
@@ -75,11 +96,131 @@ async function runTransport(page: import('@playwright/test').Page, caseName: str
     process.stdout.write(`[transport-envelope] ${JSON.stringify(parsed.transport)}\n`);
     process.stdout.write(`[transport-browser] ${JSON.stringify(parsed.browser)}\n`);
 
+    // WE-M1.6-A-R1 (C04): the complete protocol frames are checked and printed for every case, at the boundary of
+    // whichever allowance was in force when each frame crossed.
+    checkFrames(parsed);
+    checkSerializedBuckets(parsed);
+
     return parsed;
 }
 
 function numberIn(record: Record<string, unknown>, key: string): number {
     return Number(record[key]);
+}
+
+// WE-M1.6-A-R1 (C04): the third measurement level. `transport.hostMaxBytes` is the serialized argument array the host
+// encoded, and `browser.wireMaxBytes` is the serialized response record the browser encoded - neither is the whole
+// message. `frameHost` and `frameBrowser` are the complete interop protocol frames as the transport actually framed
+// them, recorded by the page's own recorder, bucketed by the response allowance in force when each crossed. A
+// maximum reached at the 64 KiB default is therefore never credited to a transfer that ran at the 4 KiB minimum.
+type FrameBucket = { messages: number; maxBytes: number; overAllowance: number };
+
+function framesOf(report: TransportReport, key: 'frameHost' | 'frameBrowser'): Array<[number, FrameBucket]> {
+    const buckets = (report.browser[key] ?? {}) as Record<string, FrameBucket>;
+    return Object.entries(buckets)
+        .map(([allowance, bucket]) => [Number(allowance), bucket] as [number, FrameBucket])
+        .sort((left, right) => left[0] - right[0]);
+}
+
+function checkFrames(report: TransportReport): void {
+    process.stdout.write(`[wire-frames] ${JSON.stringify({
+        case: report.verificationCase,
+        transport: report.browser['frameTransport'],
+        host: report.browser['frameHost'],
+        browser: report.browser['frameBrowser'],
+    })}\n`);
+
+    for (const key of ['frameHost', 'frameBrowser'] as const) {
+        const buckets = framesOf(report, key);
+        expect(buckets.length, `the recorder saw no ${key} frames for ${report.verificationCase}`).toBeGreaterThan(0);
+        let measured = 0;
+        for (const [allowance, bucket] of buckets) {
+            if (allowance === 0) {
+                // Frames that crossed before any transfer began are the transport's own bookkeeping, not chunk
+                // messages, so there is no transfer boundary for them to sit inside.
+                continue;
+            }
+            measured += 1;
+            expect(bucket.overAllowance, `${key} frame crossed the ${allowance}-byte boundary in ${report.verificationCase}`)
+                .toBe(0);
+            expect(bucket.maxBytes, `${key} frame maximum exceeded the ${allowance}-byte boundary in force`)
+                .toBeLessThanOrEqual(allowance);
+        }
+        expect(measured, `no frame in ${report.verificationCase} crossed while a transfer allowance was in force`)
+            .toBeGreaterThan(0);
+    }
+}
+
+// WE-M1.6-A-R1 (C04): the second measurement level, split the same way as the frames. `transport.hostBuckets` counts
+// the argument arrays this host serialized and `browser.wireBuckets` the response records the browser serialized, each
+// bucketed by the response allowance in force when the record crossed. A maximum from the 64 KiB default is therefore
+// never attributed to a transfer that ran at the 4 KiB minimum.
+function checkSerializedBuckets(report: TransportReport): void {
+    const directions: [string, Record<string, FrameBucket>][] = [
+        ['host', report.transport.hostBuckets],
+        ['browser', (report.browser['wireBuckets'] ?? {}) as Record<string, FrameBucket>],
+    ];
+
+    for (const [direction, buckets] of directions) {
+        const entries = Object.entries(buckets).sort((left, right) => Number(left[0]) - Number(right[0]));
+        expect(entries.length, `no ${direction} serialized-message buckets for ${report.verificationCase}`).toBeGreaterThan(0);
+        for (const [allowance, bucket] of entries) {
+            expect(
+                bucket.overAllowance,
+                `${direction} ${bucket.maxBytes}B serialized message over the ${allowance}-byte allowance in ${report.verificationCase}`,
+            ).toBe(0);
+            process.stdout.write(
+                `[transport-envelope] ${report.verificationCase} ${direction} allowance=${allowance} ` +
+                `messages=${bucket.messages} maxBytes=${bucket.maxBytes}\n`,
+            );
+        }
+    }
+}
+
+// WE-M1.6-A-R1 (C02): the receiving side only acknowledges persistence for an export it has itself reassembled and
+// validated, and only for the instance that produced that export. Two branches of the contract are reported apart from
+// one another: the qualified leg, for a state the person had edited, which needs a completed ordinary export of that
+// same state and is checked against the receiver's own figures; and the attestation leg, for a state that was only ever
+// loaded, which the host may attest on its own knowledge. A `false` expectation is the rule refusing to acknowledge
+// rather than an acknowledgment that was never attempted by accident.
+function checkPersistenceAck(report: TransportReport, qualified: boolean, attested: boolean): void {
+    if (!qualified) {
+        expect(report.transport.persistenceAckSent,
+            `${report.verificationCase} acknowledged persistence without a validated ordinary export of an edited state`)
+            .toBe(false);
+    } else {
+        const acknowledged = report.transport.exportReadbacks
+            .find((readback) => readback.transferId === report.transport.persistenceAckTransferId);
+        expect(acknowledged, 'the acknowledged export is not one this host reassembled').not.toBeUndefined();
+        expect(acknowledged?.matches, 'an export this host did not validate was acknowledged').toBe(true);
+        expect(acknowledged?.terminalOk, 'an export the browser did not complete was acknowledged').toBe(true);
+        expect(acknowledged?.recoveryOnly, 'a recovery-only export was acknowledged as persistence').toBe(false);
+        expect(acknowledged?.editedSinceLoad, 'the acknowledgment was aimed at a document nobody had edited').toBe(true);
+
+        expect(report.transport.persistenceAckDirtyBefore, 'the acknowledged instance held no unsaved work').toBe(true);
+        expect(report.transport.persistenceAckCorruptRefused, 'a receiver figure mismatch was accepted as persistence')
+            .toBe(true);
+        expect(report.transport.persistenceAckCorruptKeptDirty, 'the refused acknowledgment cleared the dirty state')
+            .toBe(true);
+        expect(report.transport.persistenceAckOk, 'the receiver-qualified acknowledgment was refused').toBe(true);
+        expect(report.transport.persistenceAckDirty, 'the qualified acknowledgment did not clear the dirty state')
+            .toBe(false);
+    }
+
+    if (!attested) {
+        expect(report.transport.attestationAckSent,
+            `${report.verificationCase} attested a document that was not a validated unchanged load`).toBe(false);
+        return;
+    }
+
+    const loaded = report.transport.exportReadbacks
+        .find((readback) => readback.transferId === report.transport.attestationAckTransferId);
+    expect(loaded, 'the attested export is not one this host reassembled').not.toBeUndefined();
+    expect(loaded?.matches, 'an export this host did not validate was attested').toBe(true);
+    expect(loaded?.terminalOk, 'an attestation was made for an export the browser did not complete').toBe(true);
+    expect(loaded?.recoveryOnly, 'a recovery-only export was attested as persistence').toBe(false);
+    expect(loaded?.editedSinceLoad, 'an edited state was attested rather than qualified').toBe(false);
+    expect(report.transport.attestationAckOk, 'the loaded-document attestation was refused').toBe(true);
 }
 
 // --- A-1/A-2: one shared browser implementation, one engine module, independent per-instance state ---
@@ -92,6 +233,7 @@ test('two adapter instances claim their own roots and hold independent documents
     const observed = report.browser;
 
     expect(observed['instanceIdsDiffer'], 'each instance mints its own instance identity').toBe(true);
+    expect(String(observed['frameTransport']), 'the lane must have measured real transport frames').toContain('websocket');
     expect(observed['rootNamesDiffer'], 'each instance claims its own root').toBe(true);
     expect(observed['tokensDiffer'], 'each instance owns its own change token').toBe(true);
     expect(observed['attachedBoth'], 'both instances attach through the shared layer').toBe(true);
@@ -182,6 +324,11 @@ test('an escaping-heavy document crosses the minimum response allowance without 
     expect(report.transport.hostImportAccepted, 'the host did not accept its own readback as an import').toBe(true);
     expect(report.transport.hostImportCommitOk, 'the host could not commit its own readback').toBe(true);
     expect(report.transport.hostImportChunks).toBeGreaterThan(0);
+
+    // WE-M1.6-A-R1 (C02): this host validated the export it received, but neither export in this case was taken from a
+    // state the person had edited, so the qualified leg puts nothing through; the unchanged loads are the contract's
+    // attestation instead.
+    checkPersistenceAck(report, false, true);
 });
 
 // --- A-8/A-9: typed refusals, and the document that stays in force throughout ---
@@ -249,6 +396,10 @@ test('an oversized document is refused by ordinary export, recovered by recovery
     expect(observed['suspendedWhileLost'], 'editing is suspended while the host is unreachable').toBe(true);
     expect(observed['connectionReportedLost']).toBe(true);
     expect(observed['dirtyStillTrue'], 'recovery never falsely clears a dirty state').toBe(true);
+
+    // WE-M1.6-A-R1 (C02): a recovery-only capture is never acknowledged as persistence, whatever the receiver measured,
+    // so this case sends no acknowledgment at all.
+    checkPersistenceAck(report, false, false);
 
     // This case runs entirely on the instance whose response allowance is the 4 KiB minimum, so the recovery bytes
     // crossed the wire in messages measured against the smallest supported allowance.
@@ -330,6 +481,10 @@ test('a document that grows past the ordinary export bound by editing refuses at
     expect(observed['localRecoveryOk'], 'recovery needs no active host connection').toBe(true);
     expect(observed['recoveredWithHostDisconnected'], 'and the host really was disconnected for it').toBe(true);
     expect(observed['localRecoveryEqualsHostReadback'], 'recovery returns the exact bytes the host received').toBe(true);
+
+    // WE-M1.6-A-R1 (C02): a recovery-only capture is never acknowledged as persistence, whatever the receiver measured,
+    // so this case sends no acknowledgment at all.
+    checkPersistenceAck(report, false, false);
 
     // The growth case runs on the instance at the 4 KiB minimum response allowance, so the recovery bytes crossed in
     // messages measured against the smallest supported allowance.
@@ -436,6 +591,11 @@ for (const shape of ['sparse', 'formatted'] as const) {
             expect(report.transport.hostImportAccepted, 'the host did not accept its own readback as an import').toBe(true);
             expect(report.transport.hostImportCommitOk, 'the host could not commit its own readback').toBe(true);
             expect(report.transport.hostImportChunks).toBeGreaterThan(0);
+
+            // WE-M1.6-A-R1 (C02): the persistence acknowledgment only goes out because this host validated the export
+            // it received, and it carries the byte count and digest this host measured for those bytes. The page typed
+            // into this instance between the two phases, so this is the qualified leg for a state the person edited.
+            checkPersistenceAck(report, true, true);
         });
-    }
+}
 }

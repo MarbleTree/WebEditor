@@ -111,6 +111,15 @@ export interface DocumentSafetySnapshot {
      * host to infer it from `exportedToken` merely being set.
      */
     recoveryOnlyExport: boolean;
+    /**
+     * WE-M1.6-A-R1 targeted closure (C02): the token the replacement boundary minted for the document now in force, and
+     * whether anything has been committed against that document since. These two facts are what separate "the host loaded
+     * its own copy and knows it is stored" from "the person edited this and the host says it saved it".
+     */
+    loadedToken: string;
+    editedSinceLoad: boolean;
+    /** The token whose bytes were handed out through an ordinary (not recovery) export, and their measured shape. */
+    ordinaryExportedToken: string;
 }
 
 export class DocumentSafetyState {
@@ -124,10 +133,38 @@ export class DocumentSafetyState {
      * against.
      */
     private recoveryOnly: ChangeToken | null = null;
+    /**
+     * WE-M1.6-A-R1 targeted closure (C02): the token minted when the document now in force was established, and whether
+     * any commit has been made against it since. A persistence acknowledgment is only believed without export evidence
+     * while both hold, which is the contract's "the host independently knows this document is already stored" case and
+     * nothing more.
+     */
+    private loaded: ChangeToken | null = null;
+    private editedSinceLoad = false;
+    /**
+     * WE-M1.6-A-R1 targeted closure (C02): the ordinary export of the state a persistence acknowledgment names, together
+     * with the byte count and digest this browser measured for the bytes it handed out. A cancelled, incomplete, refused
+     * or recovery-only export leaves this field pointing somewhere else, which is what makes such an acknowledgment refuse.
+     */
+    private ordinaryExported: ChangeToken | null = null;
+    private ordinaryExportBytes = -1;
+    private ordinaryExportDigest = '';
 
-    /** The state this layer has committed most recently. */
-    noteCommit(token: ChangeToken): void {
+    /**
+     * The state this layer has committed most recently.
+     *
+     * WE-M1.6-A-R1 targeted closure (C02): `kind` is what tells a document replacement - which establishes a document and
+     * its persistence baseline - apart from an edit or a restoration, which disturbs it. The kind is optional so a caller
+     * that has no document lifecycle to describe (the bare record, as used by the identity tests) keeps its old behaviour.
+     */
+    noteCommit(token: ChangeToken, kind = ''): void {
         this.current = token;
+        if (kind === 'replaced') {
+            this.loaded = token;
+            this.editedSinceLoad = false;
+        } else if (kind === 'commit' || kind === 'restored') {
+            this.editedSinceLoad = true;
+        }
     }
 
     /**
@@ -141,13 +178,17 @@ export class DocumentSafetyState {
      * that sit above the ordinary export bound, which the same host configuration has already refused to accept back;
      * recording those bytes as an ordinary export would let a host acknowledge a persistence step it cannot perform.
      */
-    noteExport(token: ChangeToken, recoveryOnly = false): void {
+    noteExport(token: ChangeToken, recoveryOnly = false, exportBytes = -1, exportDigest = ''): void {
         if (this.current === null || token.revision > this.current.revision) {
             return;
         }
         this.exported = token;
         if (recoveryOnly) {
             this.recoveryOnly = token;
+        } else {
+            this.ordinaryExported = token;
+            this.ordinaryExportBytes = exportBytes;
+            this.ordinaryExportDigest = exportDigest;
         }
     }
 
@@ -163,7 +204,7 @@ export class DocumentSafetyState {
      * older state cannot move the record backwards: §5.4 makes the acknowledgment token-qualified in both directions,
      * so a late save of a superseded state must not turn a clean document dirty or undo a newer confirmation.
      */
-    notePersist(token: ChangeToken): boolean {
+    notePersist(token: ChangeToken, receiverBytes = -1, receiverDigest = ''): boolean {
         if (this.current === null || token.revision > this.current.revision) {
             return false;
         }
@@ -172,6 +213,26 @@ export class DocumentSafetyState {
         }
         if (this.persisted !== null && token.revision < this.persisted.revision) {
             return false;
+        }
+        if (this.loaded !== null) {
+            // The contract's initial-loaded-document attestation: the state named is the one this boundary established,
+            // and nothing has been committed against it since. The host is reporting its own storage of a document it
+            // handed this browser, which is evidence this layer cannot produce and does not need an export for.
+            const attestation = token.value === this.loaded.value && !this.editedSinceLoad;
+            if (!attestation) {
+                // WE-M1.6-A-R1 targeted closure (C02): for anything else, a current token is not sufficient. The state
+                // has to have had an ordinary export of exactly this token completed, and where the receiver reported
+                // what it received, that report has to match the bytes this browser says it handed over.
+                if (this.ordinaryExported === null || this.ordinaryExported.value !== token.value) {
+                    return false;
+                }
+                if (receiverBytes >= 0 && receiverBytes !== this.ordinaryExportBytes) {
+                    return false;
+                }
+                if (receiverDigest !== '' && receiverDigest !== this.ordinaryExportDigest) {
+                    return false;
+                }
+            }
         }
         this.persisted = token;
         return true;
@@ -194,6 +255,9 @@ export class DocumentSafetyState {
                 && (this.exported === null || this.exported.value !== this.current.value),
             recoveryOnlyExport: this.recoveryOnly !== null
                 && this.exported !== null && this.recoveryOnly.value === this.exported.value,
+            loadedToken: this.loaded === null ? '' : this.loaded.value,
+            editedSinceLoad: this.editedSinceLoad,
+            ordinaryExportedToken: this.ordinaryExported === null ? '' : this.ordinaryExported.value,
         };
     }
 

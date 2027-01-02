@@ -1088,8 +1088,9 @@ describe('terminal paths finalize their receipts and release what they held (F-A
             expect(run.a.releaseBrowserResources().retainedChunks).toBe(0);
 
             // A terminal outcome that has already been recorded is not rewritten by a later step against the same
-            // identity. A transfer that retired itself is still owned until the host ends it, so the late cancellation
-            // is answered here, and the answer it gives must not change the receipt the refusal already wrote.
+            // identity. WE-M1.6-A-R1 targeted closure (C03): a transfer that retired itself released its ownership when
+            // it retired, so these late steps are answered from the bounded terminal receipt rather than from an import
+            // still held in the slot - and the answer they give must not change the receipt the refusal already wrote.
             expect(receiptOutcome(run.a, run.operationId)).toBe(scenario.outcome);
             run.a.loadCancel(run.transferId, 'a late cancellation');
             run.a.loadCommit(run.transferId);

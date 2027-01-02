@@ -247,6 +247,11 @@ Each of the directive's seven evidence requirements is now executed by the live 
    (`recoveredWithHostDisconnected: true`), and the unit case "browser-local recovery works with no host connection at all"
    covers it without a transport at all.
 
+   > **Corrected by the targeted closure (§24).** The host was not actually disconnected. `recoveredWithHostDisconnected` reports
+   > the adapter's own `hostConnectionState()`, which the harness sets to `lost` before the leg. What the lane does prove is that
+   > browser-local recovery produces the exact canonical bytes with **no host call** on that leg, and the unit case proves it with
+   > no transport at all. A live circuit disconnection is a checkpoint B hosting-lifecycle behaviour and is not claimed here.
+
 ---
 
 ## 9. Live transport measurement
@@ -275,6 +280,13 @@ maximum browser-side export message of **65 483 bytes**. The 4 KiB minimum is ex
 through instance `e`: the same 78 613-byte payload arrives in **27** host messages with a maximum of **65 369 bytes** and
 zero over-allowance.
 
+> **Superseded by the targeted closure (§24).** The rows above mix the two allowances a case can pass through into one row and
+> give one maximum per direction per case. The closure re-measures the same lane at three explicit levels — raw canonical bytes,
+> serialized interop arguments and response records, and complete interop protocol message envelopes — with the maxima reported
+> separately per direction **and** per allowance. The `65 483` browser-side export figure is not reproduced by the closure run,
+> which measures that case's browser-direction maximum at the 65 536 allowance as **53 125 B** (serialized records) and **53 170 B
+> (complete frames).
+
 ---
 
 ## 10. Canonical readback and host re-import
@@ -298,6 +310,10 @@ The re-import leg deliberately targets a **fresh** instance (`e`) rather than th
 importing into the instance already holding those exact bytes is refused as `identicalReplacement`, which is F-A01 working
 as designed and would not be evidence of anything.
 
+> **Superseded by the targeted closure (§24 and §25).** The closure run reads back **20** exports across **16** report objects
+> rather than 19 across 14, because the identity case runs twice and each workload case reports its load and export legs apart.
+> The digests and byte counts in the table above are reproduced unchanged by that run.
+
 ---
 
 ## 11. Artifact identities and production isolation
@@ -306,6 +322,10 @@ as designed and would not be evidence of anything.
 |---|---|
 | Canonical engine | **424 678 bytes**, SHA-256 `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **byte-identical to the reviewed baseline**; no canonical engine source changed |
 | Shared browser artifact | **298 916 bytes**, SHA-256 `90d3b1505b59c3f53e4e9d16d07520d2c790231ff295f896c5f122523a89df8a` — **acquired from the generated output** |
+
+> Superseded by the targeted closure: the shared browser artifact at the closure's delivered tree is **302 679 bytes**,
+> SHA-256 `b8ad24997003a161340c7799a8cb006a0c42c4ef4ad3ec09f1396239a41b713c` (§26). The canonical engine identity is unchanged
+> by both.
 
 The re-acquired browser identity supersedes two earlier figures, both recorded in `tools/verify-production-isolation.mjs`
 rather than silently replaced: **291 021 bytes** / `ba4af1da95514b341a34076f9bd0e5c5a5b75509dd7adb53bf1d2cc0cb1cabab` (the
@@ -352,6 +372,8 @@ At the delivered tree:
 |---|---|
 | `npm run typecheck` | clean |
 | `npm run test:unit` | **3 350** tests across **135** files — **49** new cases over the 3 301 baseline, all inside the four WE-M1.6-A test files |
+
+> Superseded by the targeted closure (§25): **3 374** tests across **136** files at the closure's delivered tree.
 | `npm run test:playground` | **254** Chromium Playground tests (inherited gate, unchanged) |
 | `npm run test:e2e` | **4** engine browser smoke tests (inherited gate, unchanged) |
 | `npm run test:blazor` | **20** live Blazor lane tests — 2 interop smoke, 7 engine transaction, **11** transport cases — with blocking served-asset identity assertions for the engine, the harness and the browser artifact |
@@ -465,3 +487,279 @@ Every gate in §13 was executed by that run, and the same gates were run locally
 WE-M1.6-A-R1 is submitted for **Project Lead architectural review**.
 
 This corrective does **not** declare final architectural acceptance of WE-M1.6-A, and **WE-M1.6-B has not begun**.
+
+---
+---
+
+# Part 2 — WE-M1.6-A-R1 targeted architectural closure
+
+**Directive:** WE-M1.6-A-R1 targeted architectural closure, conditions **C01**–**C04**
+**Date:** 2027-01-08
+**Status:** **delivered and submitted for final Project Lead architectural review.** Not accepted on this repository's behalf.
+
+---
+
+## 20. Closure disposition
+
+**WE-M1.6-A-R1** is **conditionally accepted**. The production adapter architecture, shared browser ownership, production asset
+publication, the encoded chunk receiver checks, the bounded identity namespace, the root-ownership correction, the asynchronous
+notification implementation and the representative workload verification are **approved**.
+
+| Reviewed item | Identity |
+|---|---|
+| Implementation revision | `7361e58d1522240c9d833616d627fefb1940bc26` |
+| Reviewed HEAD | `a4470fe5f37903d344062c86b56bdabc94e2e57a` |
+| Independently verified Linux CI | run **219**, `53270412313`, successful |
+| Canonical engine artifact | **424 678 bytes**, SHA-256 `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — **unchanged** |
+
+Only the four conditions above were authorised. No general A-R2 milestone was opened, **CP0 was not reopened**, and checkpoint
+**B** remains unauthorized pending final acceptance.
+
+---
+
+## 21. C01 — intentional replacement semantics
+
+**Condition.** The digest of the *originally loaded payload* was being used as evidence that the *current edited document* is
+identical to the incoming document. That is not the same fact: a document the person had since edited still looked unchanged,
+so an intentional reload of the original payload was refused as a no-op.
+
+**Correction.** `session.ts` `openLocked()` now decides "is this the document already in force?" from two facts, **neither
+cached across commits**:
+
+| Fact | What it proves | How it is established |
+|---|---|---|
+| The incoming payload is byte-for-byte the payload that **established** this document, **and** nothing has been committed against that document since it arrived | the accidental duplicate request | `digestOf(input)` against `documentDigest`, gated on `!safety.editedSinceLoad` |
+| The incoming payload is the **canonical serialization of the document now in force** | the actual no-op replacement, including bytes that came back from an export of the document already on screen | `digestOf(input)` against `canonicalOfDocumentInForce()` |
+
+Where neither can be established — a document this layer cannot serialize — the boundary **declines to claim identity** and the
+discard gate decides. `canonicalOfDocumentInForce()` is called at the replacement boundary only: nothing is serialized or digested
+per keystroke, and it is deliberately separate from `exportCanonical` because it is an internal comparison that records no findings
+and credits no export.
+
+The scenario the condition requires now succeeds: a new empty document is created, valid canonical editing is performed, New
+Document is requested with the **current** expected token and **explicit discard authorization**, and a new empty document is
+established through the accepted replacement boundary.
+
+**Preservation.** A stale request, and a current token without the discard declaration, still preserve the document and its
+history. Measured live in `transport-refusals`: the sequence ends `staleExpectedToken` then `identicalReplacement`, with
+`documentStillInForce: true`, `tokenAfterRefusals: we-i1-2` and `tokenEqualsLastCommit: true`. Intentional reloading of the
+original payload after editing is covered by the case "an edited document may be reloaded from the payload it was originally
+loaded from".
+
+**Regression evidence.** 8 cases in `m16-a-closure.test.ts` under `C01: intentional replacement against the current change
+token`: an edited empty document is replaced by a new empty document when authorized; an edited document may be reloaded from
+the payload it was originally loaded from; a replacement identical to the document in force is refused as a no-op; an unedited
+document reloaded from its own payload stays refused; a stale token preserves the edited document and its history; an authorized
+token without discard authorization preserves the edited document; the adapter refuses to re-import the canonical bytes of the
+document in force; the adapter accepts an intentional reload with the current token and discard.
+
+---
+
+## 22. C02 — persistence acknowledgment qualification
+
+**Condition.** A current change token alone was sufficient to acknowledge an edited document whose ordinary export failed, was
+incomplete or was cancelled.
+
+**Correction.** `identity.ts` `DocumentSafetyState` now keeps three facts a bare token cannot fake:
+
+| Field | Set by | Read by |
+|---|---|---|
+| `loaded`, `editedSinceLoad` | `noteCommit(token, kind)` — `kind === 'replaced'` establishes them, `'commit'` and `'restored'` set `editedSinceLoad` | `notePersist` |
+| `ordinaryExported`, `ordinaryExportBytes`, `ordinaryExportDigest` | `noteExport(token, recoveryOnly = false, bytes, digest)` — a recovery-only capture never touches them | `notePersist` |
+| `receiverBytes`, `receiverDigest` | the receiver's own measurement of the bytes it obtained | `notePersist` |
+
+`notePersist` accepts in exactly two situations:
+
+1. **Initial-loaded-document attestation** — `token.value === loaded.value && !editedSinceLoad`. The host is reporting its own
+   storage of a document it handed this browser. This is the separately defined branch and needs no export.
+2. **Qualified acknowledgment** — otherwise `ordinaryExported.value === token.value` **and**, where the receiver reported figures,
+   `receiverBytes === ordinaryExportBytes` and `receiverDigest === ordinaryExportDigest`.
+
+No ordinary export, an incomplete one, a cancelled one, one refused by the configured bound, a receiver figure mismatch, or a
+recovery-only export leaves the state dirty. An older acknowledgment still cannot move a newer state backwards: the revision
+check runs ahead of both branches.
+
+**Receiver-qualified completion in the live lane.** `EngineInterop.razor` selects the export leg to acknowledge only from a
+readback that reassembled **in order**, whose recomputed byte count and digest **agree with what the browser claimed**, that the
+browser declared complete (`terminalOk`), that was **not** recovery-only, and whose state was **edited since load**. It then
+sends the acknowledgment carrying **its own** measured byte count and digest — and first sends the same acknowledgment with
+deliberately wrong figures as a negative control.
+
+Measured live at the delivered tree, in all four workload export cases:
+
+| Case | Acknowledged export | Bytes | Host digest | Corrupt control | Dirty transition |
+|---|---|---|---|---|---|
+| `workload-sparse30000-export` | `i1-export3` | **30 189** B | `649d230e99becf55` | refused, kept dirty | `dirtyBefore: true` → `dirty: false` |
+| `workload-sparse60000-export` | `i1-export3` | **60 189** B | `9787536c48b05937` | refused, kept dirty | `dirtyBefore: true` → `dirty: false` |
+| `workload-formatted30000-export` | `i1-export3` | **39 388** B | `1e910be1a6548430` | refused, kept dirty | `dirtyBefore: true` → `dirty: false` |
+| `workload-formatted60000-export` | `i1-export3` | **78 613** B (2 chunks) | `f6b0bbe9a82c885e` | refused, kept dirty | `dirtyBefore: true` → `dirty: false` |
+
+`persistenceAckSent: false` — the rule refusing, not an unattempted call — in `transport-unicode`, in `transport-recovery`
+(whose only readback is recovery-only, `b05e463970fca354` at 12 188 B) and in `growth-export` (recovery-only `6c6c4f6d00c2dbe8`
+at 9 188 B, `editedSinceLoad: true`).
+
+**The attestation leg is measured separately**, so the two branches are never read as one claim: `attestationAckSent: true` and
+`attestationAckOk: true` in `transport-unicode` and in all eight workload cases, each aimed at a readback that was validated,
+complete, not recovery-only and whose state was **not** edited since load.
+
+**Regression evidence.** 9 cases under `C02: persistence acknowledgment qualification`: editing alone leaves nothing that can
+be acknowledged; an ordinary export that never finished its chunks cannot be acknowledged; a cancelled ordinary export cannot
+be acknowledged; an ordinary export refused by the configured bound cannot be acknowledged; a receiver report that disagrees with
+the exported bytes is refused; a completed ordinary export qualifies the acknowledgment; the initial loaded document may be
+acknowledged with no export at all; an older acknowledgment arriving after further editing does not clear the newer state; a
+recovery-only export never qualifies as persistence.
+
+---
+
+## 23. C03 — terminal transfer cleanup and receipts
+
+**Correction.**
+
+- **A terminally refused transfer releases both its buffers and its ownership.** `adapter.ts` clears `activeImport` and
+  `activeImportOperation` at the moment the import retires. An earlier revision kept the emptied import in the active slot, so
+  the host had to send a redundant cancel or commit before it could start the next transfer. Measured live in `transport-refusals`:
+  `chunkOutOfOrder` → `transferRetired` → the **next** `loadBegin` is accepted, with no cleanup step in between.
+- **Bounded terminal receipts.** `ProductionEditor.terminalTransfers` is one small record per transfer inside a window the size
+  of the reviewed receipt allowance (**64**), plus two scalars. A late step against a recorded identity is answered `transferRetired`
+  naming the code that ended it; an identity that has aged out of the window is answered `transferUnknown`, which is the same
+  honesty the operation ledger applies to a retired receipt. `transferReceiptAccounting()` publishes `retained`, `window`, `retired`,
+  `mintedUpTo` and `retainedFrom` as scalars a regression can assert against.
+- **Definite refusals finalize the receipt**, including an unavailable chunk budget at both `loadBegin` and `beginExport`.
+- **Extra and duplicate chunks after the declared payload is whole retire the transfer.** `transfer.ts` `accept()` in the `complete`
+  phase returns `chunkDuplicate` for an index already taken and `chunkCountExceeded` otherwise; either retires the transfer, so no
+  later step can acknowledge an invalid transfer as a successful publication.
+- **A cancellation is not a definite refusal** this browser established about the payload, so it produces no terminal receipt: the
+  honest answer about a cancelled identity is `transferUnknown` for `loadChunk`, `loadCommit` and `exportEnd` alike.
+- **Terminal outcomes remain immutable** — the ledger refuses to rewrite a finalized receipt, and the terminal transfer record is
+  written once (`recordTerminalTransfer` returns early on a repeat).
+
+**Stress regression.** "the terminal receipts stay bounded however many transfers the session runs" mints **400** transfers against
+the **64**-receipt window and asserts `retained === 64`, `retired === 336`, `mintedUpTo === 400` and `retainedFrom === 337`; the
+oldest identity answers `transferUnknown`, the newest `transferRetired`, and the operation ledger beside it stays within 64.
+
+**Honest limitation.** The `budgetUnavailable` branch is not reachable through any host configuration this contract permits — the
+resolver clamps the response allowance up to the reviewed 4 KiB floor, far above the envelope's own overhead — so its receipt
+finalization is written and unit-asserted but not exercised end-to-end.
+
+---
+
+## 24. C04 — transport evidence and documentation reconciliation
+
+**Three measurement levels, reported apart from one another.**
+
+| Level | What it measures | Measured by |
+|---|---|---|
+| 1 | Raw canonical **UTF-8 bytes** of the document | `declaredBytes`, `exportedBytes`, and the host's own reassembled byte count |
+| 2 | Serialized interop **arguments** (host→browser) and **response records** (browser→host) | `MeasureHostMessage` on the host's own `JsonSerializer` output; `wireRecord` on the browser's own encoder |
+| 3 | **Complete applicable interop protocol message envelopes** | `wwwroot/js/engine-interop/wire-recorder.js` — a development-only classic script that records the byte length of every frame the page's transport actually framed, stamped with the allowance in force at that moment |
+
+The two encoders escape differently — System.Text.Json expands `/`, `+` and every non-ASCII code point, the browser's transport
+encoder leaves most of them alone — so each direction is counted by the encoder that **produced** it. Re-encoding the other side's
+bytes would charge bytes the wire never carried.
+
+**Level 3 maxima, per direction and per allowance** (every bucket reports `overAllowance: 0`):
+
+| Allowance | Host→browser frame max | Browser→host frame max | Headroom |
+|---|---|---|---|
+| **4 096** (minimum) | **3 980** B | **4 053** B | 116 B / **43 B** |
+| **65 536** (default) | **65 420** B | **55 745** B | 116 B / 9 791 B |
+
+**Level 2 maxima, per direction and per allowance:**
+
+| Allowance | Host→browser max | Browser→host max |
+|---|---|---|
+| **4 096** | **3 930** B | **4 009** B |
+| **65 536** | **65 369** B | **60 330** B |
+
+The protocol's own framing adds **44–51 B** on top of level 2 depending on direction, and the tightest margin anywhere in the
+lane is **43 B** in the browser direction at the 4 KiB minimum. **The complete applicable envelope fits inside the project's
+per-message allowance at both allowances; no limit was widened.** Per-case maxima are printed by the lane itself for every case
+(`[wire-frames]` and `[transport-envelope] … allowance=… messages=… maxBytes=…`), so a maximum reached at the 64 KiB default is
+never attributed to a transfer that ran at the 4 KiB minimum.
+
+**Preserved unchanged** from the round-1 delivery: the .NET-side export reconstruction with order, byte-count and digest
+verification; the host-driven re-import of the received bytes; and the editing-driven growth case that starts inside the ordinary
+export boundary and crosses it. The four required 30 000- and 60 000-character sparse and formatted workload successes all remain
+green, with host digests `649d230e99becf55`, `9787536c48b05937`, `1e910be1a6548430` and `f6b0bbe9a82c885e`.
+
+**Reconciled claims.**
+
+| Claim | What the evidence actually shows |
+|---|---|
+| §9's per-case rows mixing "65 536 load / 4 096 re-import" | Superseded — §24 reports each allowance's own maximum, per direction |
+| §9's "maximum browser-side export message of **65 483** bytes" | Not reproduced by the closure run, which measures that case's browser-direction maximum at the 65 536 allowance as **53 125 B** (level 2) and **53 170 B** (level 3) |
+| §10's "19 exports … across the 14 live transport cases" | The closure run reads back **20** exports across **16** report objects; the digests and byte counts are unchanged |
+| §8 item 7's "the lane **disconnects the host** before the local recovery leg" | **Overstated.** `recoveredWithHostDisconnected` reports the adapter's own `hostConnectionState()`, which the harness sets to `lost` before the leg. What is proven is that browser-local recovery returns the exact canonical bytes with **no host call** on that leg, and the unit case proves it with no transport at all. A live circuit disconnection is a checkpoint B hosting-lifecycle behaviour and is **not** claimed |
+| `frameTransport: "websocket+webtransport"` | Renamed `websocket+webtransport-available`: Chromium merely exposes the WebTransport constructor; the non-zero WebSocket frame counts are what prove the WebSocket carried this traffic |
+
+**Re-import justification** remains gated on all three boundaries — the byte gate, a usable chunk budget at the allowance in force,
+and the derived chunk count within `maxTransferChunks` — and an import byte-count check alone remains insufficient.
+
+---
+
+## 25. Closure test counts and CI identity
+
+At the closure's delivered tree:
+
+| Suite | Result |
+|---|---|
+| `npm run typecheck` | clean |
+| `npm run test:unit` | **3 374** tests across **136** files — **24** new cases over the 3 350 baseline, all in `m16-a-closure.test.ts` |
+| `npm run test:playground` | **254** Chromium Playground tests (inherited gate, unchanged) |
+| `npm run test:e2e` | **4** engine browser smoke tests (inherited gate, unchanged) |
+| `npm run test:blazor` | **20** live Blazor lane tests — 2 interop smoke, 7 engine transaction, **11** transport cases |
+| `dotnet build WebEditor.slnx -p:WebEditorDevTooling=true` | succeeded |
+| `dotnet test WebEditor.slnx -p:WebEditorDevTooling=true` | **130** .NET tests |
+| `npm run test:production-isolation` | green, with the re-acquired browser pin |
+
+New cases by file: `m16-a-closure.test.ts` **24** (new file) — **C01 8**, **C02 9**, **C03 7**. The live lane remains at **20**
+tests; its transport cases were strengthened rather than replaced, and the existing gates from WE-M1.6-A, WE-M1.6-CP0-R1 and the
+targeted closure are all retained.
+
+---
+
+## 26. Closure artifact identities and production isolation
+
+| Artifact | Identity at the closure's delivered tree |
+|---|---|
+| Canonical engine | **424 678 bytes**, SHA-256 `fcf8b97ce9aa9e2cdb6dd65a81d8e613d1780fd6cfb42ce4870f4e15a685656e` — byte-identical to the reviewed baseline; no canonical engine source changed |
+| Shared browser artifact | **302 679 bytes**, SHA-256 `b8ad24997003a161340c7799a8cb006a0c42c4ef4ad3ec09f1396239a41b713c` — acquired from the generated output, superseding the 298 916-byte figure in §11 |
+
+`wwwroot/js/engine-interop/wire-recorder.js` is pinned **development-only** in `verify-production-isolation.mjs` (`EXCLUDED_ASSETS`
+and `EXCLUDED_URLS`): it is served to the verification page and is absent from the default production publication, which the
+isolation gate asserts alongside the Playground, its routes, the verification harness and the 26 development control identities.
+
+---
+
+## 27. Closure governance boundary
+
+| Area | Status |
+|---|---|
+| Public Blazor host API surface and backend persistence orchestration | **checkpoint B** — unchanged here; the browser-local contract is closed, the host half is not built |
+| Razor Class Library component, production reference route, toolbar | **checkpoint B** — not introduced |
+| Canonical engine source | **forbidden** — untouched, artifact identity unchanged |
+| SignalR and every accepted allowance | **unchanged** — nothing was widened |
+| New editor features, performance optimization, DJSON v1, IME, pagination | **out of scope** — untouched |
+| SEC-08 | **Open** |
+| TD-72, TD-73, TD-74 | **unchanged** |
+| Checkpoints B, C, D | **remain unauthorized** |
+
+---
+
+## 28. Closure residual limitations
+
+| # | Limitation | Why it remains |
+|---|---|---|
+| 1 | The live lane's disconnection leg is a **harness-driven connection state**, not a real circuit loss | The production hosting lifecycle bridge is checkpoint B; the browser-local recovery proof does not depend on it |
+| 2 | `budgetUnavailable` receipt finalization is not exercised end-to-end | No host configuration this contract permits can produce an unavailable chunk budget |
+| 3 | The .NET readback digest remains a **port** of the browser digest algorithm, cross-checked over astral, combining-mark and 70 000-character inputs | A shared digest conformance suite is checkpoint B scope |
+| 4 | The C03 stress regression exercises the adapter directly; the live lane mints far fewer transfers | The lane's operation count is bounded by its scenario count |
+| 5 | The growth case crosses the boundary by **editing**, not by host-driven import growth | Host-driven growth across the boundary is a checkpoint B import path |
+
+---
+
+## 29. Submission
+
+WE-M1.6-A-R1's four targeted closure conditions are submitted for **final Project Lead architectural review**.
+
+This closure does **not** declare final architectural acceptance of WE-M1.6-A, and **WE-M1.6-B has not begun**.

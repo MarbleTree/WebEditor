@@ -616,6 +616,18 @@ export class DocumentImport {
      */
     accept(index: number, text: string): TransferOutcome {
         if (this.phase !== 'accepting') {
+            if (this.phase === 'complete') {
+                // WE-M1.6-A-R1 targeted closure (C03): the declared payload is already whole, so a further chunk does not
+                // belong to this transfer at all. This used to be reported as an unknown transfer while the import stayed
+                // complete, which let a later commit publish a document the host had just contradicted with a message
+                // outside the payload. A repeat of a chunk already taken is named as such; anything else exceeds the
+                // declared payload. Either one retires the transfer, so no later step can acknowledge this invalid transfer
+                // as a successful publication.
+                return index < this.nextIndex
+                    ? this.refuse('chunkDuplicate', 'chunk ' + index + ' was already accepted')
+                    : this.refuse('chunkCountExceeded', 'the declared payload is complete at ' + this.declaredBytes
+                        + ' bytes, so chunk ' + index + ' does not belong to this transfer');
+            }
             return this.outcome(false, this.phase === 'retired' || this.phase === 'cancelled'
                 ? 'transferRetired'
                 : 'transferUnknown', 'this transfer is not accepting chunks');

@@ -17,6 +17,11 @@
     }
 </div>
 
+@* WE-M1.6-A-R1 (C04): the complete-envelope recorder. It is a classic script, so it runs while this markup is being
+   parsed - before the fingerprinted blazor.web.js at the end of <body> opens the interop connection - which is what
+   lets it count the real frames of that connection rather than a re-encoding of their contents. *@
+<script src="@Assets["js/engine-interop/wire-recorder.js"]"></script>
+
 @* WE-M1.6-A (WP6, A-6): the live document-transfer lane. The four containers below are the roots the served
    browser artifact claims - one per adapter instance - and the page reads the registered root count back through
    its own engine module reference, so a root this lane claimed is only visible when page, harness and browser layer
@@ -177,6 +182,9 @@
         var readbackOrderOk = true;
         var exportReadbacks = new List<Dictionary<string, object>>();
         var lastExportText = string.Empty;
+        var lastExportTerminalOk = false;
+        var lastExportRecoveryOnly = false;
+        var lastExportEdited = false;
 
         void BeginReadback(string transferId)
         {
@@ -189,7 +197,11 @@
 
         // Only the messages this host itself encodes are counted here. Re-encoding a record the browser produced would
         // charge bytes the wire never carried: System.Text.Json escapes '/', '+' and every non-ASCII code point, while
-        // the browser's transport encoder leaves most of them alone.
+        // the browser's transport encoder leaves most of them alone. `hostBuckets` keeps the same measurement split by
+        // the allowance in force when the message crossed, because a maximum reached at the 64 KiB default says nothing
+        // about a transfer that ran at the 4 KiB minimum.
+        var hostBuckets = new Dictionary<string, Dictionary<string, object>>();
+
         void MeasureHostMessage(string serialized)
         {
             hostMessages += 1;
@@ -207,6 +219,27 @@
                 {
                     hostOverMaxBytes = bytes;
                 }
+            }
+
+            var key = currentAllowance.ToString();
+            if (!hostBuckets.TryGetValue(key, out var entry))
+            {
+                entry = new Dictionary<string, object>
+                {
+                    ["messages"] = 0,
+                    ["maxBytes"] = 0,
+                    ["overAllowance"] = 0,
+                };
+                hostBuckets[key] = entry;
+            }
+            entry["messages"] = Convert.ToInt32(entry["messages"]) + 1;
+            if (bytes > Convert.ToInt32(entry["maxBytes"]))
+            {
+                entry["maxBytes"] = bytes;
+            }
+            if (currentAllowance > 0 && bytes > currentAllowance)
+            {
+                entry["overAllowance"] = Convert.ToInt32(entry["overAllowance"]) + 1;
             }
         }
 
@@ -279,6 +312,9 @@
                     var reassembledDigest = DigestOf(reassembled);
                     var browserBytes = ReadNumber(terminal, "bytes");
                     var browserDigest = ReadText(terminal, "digest");
+                    lastExportTerminalOk = ReadFlag(terminal, "ok");
+                    lastExportRecoveryOnly = ReadFlag(terminal, "recovery");
+                    lastExportEdited = ReadFlag(terminal, "editedSinceLoad");
                     exportReadbacks.Add(new Dictionary<string, object>
                     {
                         ["transferId"] = readbackId,
@@ -288,6 +324,13 @@
                         ["digest"] = reassembledDigest,
                         ["browserBytes"] = browserBytes,
                         ["browserDigest"] = browserDigest,
+                        ["recoveryOnly"] = lastExportRecoveryOnly,
+                        // Whether the export this host reassembled was taken from a state the person had changed since
+                        // it was established. The contract treats an acknowledgment of a merely loaded document as an
+                        // attestation the host may make on its own knowledge; an edited state is the one that has to
+                        // have a completed ordinary export behind it, so this is the leg worth qualifying.
+                        ["terminalOk"] = lastExportTerminalOk,
+                        ["editedSinceLoad"] = lastExportEdited,
                         ["matches"] = readbackOrderOk && reassembledBytes == browserBytes
                             && string.Equals(reassembledDigest, browserDigest, StringComparison.OrdinalIgnoreCase),
                     });
@@ -363,6 +406,86 @@
 
         var finish = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportFinish", transportCase);
 
+        // WE-M1.6-A-R1 (C02): the receiver validates before it acknowledges. This host only puts a persistence
+        // acknowledgment through when the export it received reassembled in order and its own recomputed byte count and
+        // digest agree with the capture the browser claimed - and the figures it sends are the ones it measured itself,
+        // not the browser's. `persistenceAckCorruptRefused` is the negative control on the same leg: the identical
+        // acknowledgment with the receiver's figures deliberately wrong must be refused, and the document must still be
+        // dirty afterwards. A recovery-only capture is never acknowledged at all, whatever the receiver measured.
+        var persistenceAckSent = false;
+        var persistenceAckOk = false;
+        var persistenceAckDirty = true;
+        var persistenceAckCorruptRefused = false;
+        var persistenceAckCorruptKeptDirty = false;
+        var persistenceAckDirtyBefore = false;
+        var persistenceAckTransferId = string.Empty;
+        var persistenceAckEditor = string.Empty;
+
+        // The leg this host qualifies: an export that reassembled in order, whose byte count and digest this host
+        // recomputed and found agreeing with the capture the browser claimed, that the browser declared complete, that
+        // was not a recovery capture, and that was taken from a state the person had edited. A recovery-only capture is
+        // never acknowledged at all, and a state that was only ever loaded is the contract's attestation rather than a
+        // persistence step needing an export behind it, so neither is the place a receiver figure can be made to prove
+        // anything.
+        Dictionary<string, object>? qualified = null;
+        Dictionary<string, object>? attested = null;
+        foreach (var readback in exportReadbacks)
+        {
+            if (!Equals(readback["matches"], true) || !Equals(readback["terminalOk"], true)
+                || Equals(readback["recoveryOnly"], true))
+            {
+                continue;
+            }
+            if (Equals(readback["editedSinceLoad"], true))
+            {
+                qualified = readback;
+            }
+            else
+            {
+                attested = readback;
+            }
+        }
+        var target = qualified;
+
+        if (target is not null)
+        {
+            var receiverBytes = Convert.ToInt32(target["bytes"]);
+            var receiverDigest = Convert.ToString(target["digest"]);
+            persistenceAckTransferId = Convert.ToString(target["transferId"]);
+
+            persistenceAckSent = true;
+            var corrupt = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportAcknowledge",
+                transportCase, persistenceAckTransferId, receiverBytes, receiverDigest, true);
+            persistenceAckCorruptRefused = corrupt is not null && !ReadFlag(corrupt, "ok");
+            persistenceAckCorruptKeptDirty = corrupt is not null && ReadFlag(corrupt, "dirty");
+            persistenceAckDirtyBefore = corrupt is not null && ReadFlag(corrupt, "dirtyBefore");
+            persistenceAckEditor = corrupt is null ? string.Empty : ReadText(corrupt, "editor");
+
+            var acknowledged = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportAcknowledge",
+                transportCase, persistenceAckTransferId, receiverBytes, receiverDigest, false);
+            persistenceAckOk = acknowledged is not null && ReadFlag(acknowledged, "ok");
+            persistenceAckDirty = acknowledged is not null && ReadFlag(acknowledged, "dirty");
+        }
+
+        // The other branch of the same contract: a state this boundary established by loading and which nobody has
+        // changed since is the initial-loaded-document attestation, which the host may make on its own knowledge and
+        // which needs no ordinary export behind it. It is still only put through for an export this host reassembled
+        // and matched, and it is reported apart from the qualified leg so the two are never read as one claim.
+        var attestationAckSent = false;
+        var attestationAckOk = false;
+        var attestationAckTransferId = string.Empty;
+        if (attested is not null)
+        {
+            attestationAckTransferId = Convert.ToString(attested["transferId"]);
+            var attestationBytes = Convert.ToInt32(attested["bytes"]);
+            var attestationDigest = Convert.ToString(attested["digest"]);
+
+            attestationAckSent = true;
+            var attestation = await _harness.InvokeAsync<Dictionary<string, JsonElement>>("weTransportAcknowledge",
+                transportCase, attestationAckTransferId, attestationBytes, attestationDigest, false);
+            attestationAckOk = attestation is not null && ReadFlag(attestation, "ok");
+        }
+
         // Read back through the page's own engine module reference: the roots the adapter instances claimed are
         // visible here only when the page, the harness and the browser artifact share one engine module instance.
         _rootCount = await _module.InvokeAsync<int>("registeredRootCount");
@@ -380,6 +503,9 @@
                 hostOverAllowance,
                 hostOverMaxBytes,
                 allowanceBytes,
+                // WE-M1.6-A-R1 (C04): the same host measurement split by the allowance in force when each message
+                // crossed, so the two allowances a case can pass through are reported apart from one another.
+                hostBuckets,
                 rootCount = _rootCount,
                 // WE-M1.6-A-R1 (F-A07): what this host reassembled from the export chunk messages it received, and
                 // what it then put back through an import of its own. `exportReadbacks` is one entry per export this
@@ -394,6 +520,21 @@
                 hostImportAccepted,
                 hostImportCommitOk,
                 hostImportCommitCode,
+                // WE-M1.6-A-R1 (C02): the receiver-qualified persistence acknowledgment above. `persistenceAckSent`
+                // is false on a case with no validated ordinary export of an edited state, which is the rule working
+                // rather than an acknowledgment that was never attempted by accident. `persistenceAckTransferId` and
+                // `persistenceAckEditor` name the export and the instance the acknowledgment was aimed at.
+                persistenceAckSent,
+                persistenceAckOk,
+                persistenceAckDirty,
+                persistenceAckCorruptRefused,
+                persistenceAckCorruptKeptDirty,
+                persistenceAckDirtyBefore,
+                persistenceAckTransferId,
+                persistenceAckEditor,
+                attestationAckSent,
+                attestationAckOk,
+                attestationAckTransferId,
             },
         });
         StateHasChanged();

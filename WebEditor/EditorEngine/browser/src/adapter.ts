@@ -185,6 +185,15 @@ export class ProductionEditor {
     private activeImportOperation = '';
     private activeExportOperation = '';
     private transferSequence = 0;
+    /**
+     * WE-M1.6-A-R1 targeted closure (C03): the transfers this instance has ended on a definite refusal, as one small
+     * record each, kept inside the reviewed receipt window. This is what lets a late request against an identity this
+     * instance has finished with be answered honestly, without keeping the transfer - or its buffers - alive, and without
+     * retaining one entry per transfer forever.
+     */
+    private terminalTransfers = new Map<string, string>();
+    private terminalTransfersRetainedFrom = 0;
+    private terminalTransfersRetired = 0;
 
     // --- Notification policy state (HostIntegrationContract §7) ---
     private listener: (payload: EditorStatePayload) => void = () => {};
@@ -355,6 +364,11 @@ export class ProductionEditor {
         const retainedChunks = (this.activeImport?.retainedChunks() ?? 0) + (this.activeExport === null ? 0 : 0);
         this.activeImport = null;
         this.activeExport = null;
+        // WE-M1.6-A-R1 targeted closure (C03): the terminal transfer records are released with the rest of the temporary
+        // resources. A later request against one of those identities is then honestly an unknown one: this instance said
+        // what it could say at the time, and can no longer describe it.
+        this.terminalTransfers.clear();
+        this.terminalTransfersRetainedFrom = this.transferSequence + 1;
         this.cancelTimer();
         return { retainedChunks, retainedReceipts: this.ledger.retained().length };
     }
@@ -384,6 +398,11 @@ export class ProductionEditor {
         const begun = this.ledger.begin('load', expectedChangeToken ?? '');
         const budget = this.chunkBudget(transferId, declaredDigest);
         if (!budget.ok) {
+            // WE-M1.6-A-R1 targeted closure (C03): an unavailable chunk budget is a definite terminal refusal - no chunk
+            // of this payload can be sent under this configuration - so the operation receipt is closed here rather than
+            // left unknown for a terminal step the host will never take.
+            this.ledger.record(begun.operationId, 'refused', '');
+            this.recordTerminalTransfer(transferId, 'budgetUnavailable');
             return { ok: false, transferId, operationId: begun.operationId, code: 'budgetUnavailable', detail: budget.detail, declaredBytes };
         }
 
@@ -392,6 +411,7 @@ export class ProductionEditor {
         const started = candidate.begin(declaredBytes, declaredDigest);
         if (!started.ok) {
             this.ledger.record(begun.operationId, 'refused', '');
+            this.recordTerminalTransfer(transferId, started.code);
             return { ok: false, transferId, operationId: begun.operationId, code: started.code === '' ? 'transferUnknown' : started.code, detail: started.detail, declaredBytes };
         }
         this.activeImport = candidate;
@@ -415,10 +435,15 @@ export class ProductionEditor {
         const accepted = active.accept(index, text);
         if (accepted.phase === 'retired') {
             // WE-M1.6-A-R1 (F-A04): a chunk refusal that retires the transfer is already a known terminal outcome, so the
-            // receipt is finalized rather than left unknown. The import object itself released its retained buffers when
-            // it retired, and the adapter keeps the (now empty) transfer so it can keep answering honestly about an
-            // identity it was really given; `loadCancel` is what lets the host start the next one.
+            // receipt is finalized rather than left unknown.
             this.ledger.record(this.activeImportOperation, 'refused', '');
+            // WE-M1.6-A-R1 targeted closure (C03): the import released its buffers as it retired, and its ownership of
+            // this instance ends at the same moment. An earlier revision kept the emptied import in the active slot, so
+            // the host had to send a redundant cancel or commit before it could start the next transfer. The terminal
+            // record is what keeps the retired identity answerable after that.
+            this.recordTerminalTransfer(transferId, accepted.code);
+            this.activeImport = null;
+            this.activeImportOperation = '';
         }
         return accepted;
     }
@@ -434,6 +459,9 @@ export class ProductionEditor {
         this.activeImport = null;
         this.activeImportOperation = '';
         this.ledger.record(operationId, committed.ok ? 'committed' : 'refused', committed.changeToken);
+        if (!committed.ok && committed.phase === 'retired') {
+            this.recordTerminalTransfer(transferId, committed.code);
+        }
         if (committed.ok) {
             // WP1: a replacement is a presentation change as well as a document change. The session projected the
             // document on its open path, and this is the call that puts that projection where the person can see and
@@ -560,6 +588,11 @@ export class ProductionEditor {
     exportEnd(transferId: string): ExportEnd {
         const active = this.activeExport;
         if (active === null || active.transferIdOf() !== transferId) {
+            const terminal = this.terminalTransfers.get(transferId);
+            if (terminal !== undefined) {
+                return { ok: false, code: 'transferRetired', detail: 'the export under that transfer identity ended terminally: ' + terminal,
+                    changeToken: '', bytes: 0, digest: '' };
+            }
             return { ok: false, code: 'transferUnknown', detail: 'no export is in flight under that transfer identity',
                 changeToken: '', bytes: 0, digest: '' };
         }
@@ -572,7 +605,9 @@ export class ProductionEditor {
         const operationId = this.activeExportOperation;
         this.activeExport = null;
         this.activeExportOperation = '';
-        this.session.noteExported(capture.changeToken, capture.recoveryOnly);
+        // WE-M1.6-A-R1 targeted closure (C02): the byte count and digest this browser measured for the bytes it handed
+        // out cross this seam, so a later host acknowledgment can be checked against them rather than taken on trust.
+        this.session.noteExported(capture.changeToken, capture.recoveryOnly, capture.bytes, capture.digest);
         this.ledger.record(operationId, 'committed', capture.changeToken);
         this.requestState();
         return { ok: true, code: '', detail: '', changeToken: capture.changeToken, bytes: capture.bytes,
@@ -627,9 +662,14 @@ export class ProductionEditor {
      *
      * This is the only thing that can move the persisted token, and therefore the only thing that can clear a dirty
      * state. An export cannot do it, and nothing here does it on its own.
+     *
+     * WE-M1.6-A-R1 targeted closure (C02): where the receiver can say what it received, it says so here. For a state the
+     * person has edited, an acknowledgment is credited only against a completed ordinary export of that same state, and
+     * a receiver report that disagrees with the bytes this browser handed out refuses the acknowledgment rather than
+     * clearing the dirty state on the strength of a document the host may not have written.
      */
-    notePersisted(changeToken: string): boolean {
-        const accepted = this.session.notePersisted(changeToken);
+    notePersisted(changeToken: string, receiverBytes = -1, receiverDigest = ''): boolean {
+        const accepted = this.session.notePersisted(changeToken, receiverBytes, receiverDigest);
         if (accepted) {
             this.requestState();
         }
@@ -871,6 +911,63 @@ export class ProductionEditor {
         return this.session.instanceTokenOf() + '-' + kind + this.transferSequence;
     }
 
+    /** The trailing sequence of a transfer identity this instance minted, or -1 for anything else. */
+    private transferSequenceOf(transferId: string): number {
+        if (typeof transferId !== 'string' || !transferId.startsWith(this.session.instanceTokenOf() + '-')) {
+            return -1;
+        }
+        const match = /\d+$/.exec(transferId);
+        if (match === null) {
+            return -1;
+        }
+        const sequence = Number(match[0]);
+        return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : -1;
+    }
+
+    /**
+     * WE-M1.6-A-R1 targeted closure (C03): record that a transfer this instance minted ended on a definite refusal.
+     *
+     * One small record per transfer, inside a window the size of the reviewed receipt allowance, plus two scalars. A
+     * late request against a recorded identity is answered with the code that ended it; a request against an identity
+     * that has aged out of the window is answered as an unknown one, which is the same honesty the operation ledger
+     * applies to a retired receipt. Nothing here keeps a payload alive, and nothing here grows with the number of
+     * transfers the session runs.
+     */
+    private recordTerminalTransfer(transferId: string, code: string): void {
+        if (transferId === '' || code === '' || this.terminalTransfers.has(transferId)) {
+            return;
+        }
+        this.terminalTransfers.set(transferId, code);
+        while (this.terminalTransfers.size > this.transfer.maxOperationReceipts) {
+            const oldest = this.terminalTransfers.keys().next().value as string | undefined;
+            if (oldest === undefined) {
+                break;
+            }
+            this.terminalTransfers.delete(oldest);
+            this.terminalTransfersRetired += 1;
+            const sequence = this.transferSequenceOf(oldest);
+            if (sequence >= this.terminalTransfersRetainedFrom) {
+                this.terminalTransfersRetainedFrom = sequence + 1;
+            }
+        }
+    }
+
+    /**
+     * The total retained transfer-receipt state, as scalars a regression can assert against.
+     *
+     * `retained` can never exceed the reviewed allowance however many transfers the session runs; `retired` is a count
+     * rather than a collection.
+     */
+    transferReceiptAccounting(): { retained: number; window: number; retired: number; mintedUpTo: number; retainedFrom: number } {
+        return {
+            retained: this.terminalTransfers.size,
+            window: this.transfer.maxOperationReceipts,
+            retired: this.terminalTransfersRetired,
+            mintedUpTo: this.transferSequence,
+            retainedFrom: this.terminalTransfersRetainedFrom,
+        };
+    }
+
     private beginExport(recovery: boolean): ExportStart {
         if (this.closed) {
             return this.exportRefusal('sessionDisposed', 'this adapter is closed');
@@ -905,6 +1002,7 @@ export class ProductionEditor {
         const budget = this.chunkBudget(transferId, capture.digest);
         if (!budget.ok) {
             this.ledger.record(begun.operationId, 'refused', '');
+            this.recordTerminalTransfer(transferId, 'budgetUnavailable');
             return this.exportRefusal('budgetUnavailable', budget.detail, transferId, begun.operationId, capture,
                 reimport);
         }
@@ -913,6 +1011,7 @@ export class ProductionEditor {
         const fault = candidate.fault();
         if (fault.code !== '') {
             this.ledger.record(begun.operationId, 'refused', '');
+            this.recordTerminalTransfer(transferId, fault.code);
             return this.exportRefusal(fault.code, fault.detail, transferId, begun.operationId, capture, reimport);
         }
 
@@ -985,6 +1084,26 @@ export class ProductionEditor {
 
     /** The shape of "there is no such import in flight", built once rather than written three times. */
     private noImport(transferId: string): TransferOutcome {
+        const terminal = this.terminalTransfers.get(transferId);
+        if (terminal !== undefined) {
+            // WE-M1.6-A-R1 targeted closure (C03): this instance finished with that transfer on a definite refusal and
+            // still owns the answer. The code that ended it is reported rather than a fresh guess, and a further step
+            // against the same identity cannot turn it into a publication.
+            return {
+                ok: false,
+                code: 'transferRetired',
+                detail: 'the import under that transfer identity ended terminally: ' + terminal,
+                phase: 'retired',
+                transferId,
+                receivedBytes: 0,
+                chunks: 0,
+                declaredBytes: -1,
+                nodeCount: 0,
+                snapshotGeneration: 0,
+                projectionGeneration: 0,
+                changeToken: '',
+            };
+        }
         return {
             ok: false,
             code: 'transferUnknown',

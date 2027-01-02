@@ -806,6 +806,10 @@ export class EditorSession {
      * Held so an identical-replacement check can be answered without re-serializing the document, and taken over the
      * payload rather than over a re-serialization of it, so a byte-for-byte identical payload and a text payload that
      * decodes to the same document both compare equal to the state they established.
+     *
+     * WE-M1.6-A-R1 targeted closure (C01): this is the digest of the payload that *arrived*, not of the document that
+     * resulted, so it answers the duplicate-request question only while nothing has been committed against the document
+     * since it arrived. The other half of the identity question is answered at the boundary itself.
      */
     private documentDigest = '';
     /**
@@ -1015,7 +1019,7 @@ export class EditorSession {
      * well, and an acknowledgment of a state older than the one already confirmed stored is declined rather than
      * allowed to move the record backwards. Both refusals are reported to the caller rather than absorbed.
      */
-    notePersisted(changeToken: string): boolean {
+    notePersisted(changeToken: string, receiverBytes = -1, receiverDigest = ''): boolean {
         const parsed = this.changeTokens.parse(changeToken);
         const current = this.safety.snapshot();
         if (parsed === null || current.currentToken === '' || parsed.value !== current.currentToken) {
@@ -1025,7 +1029,7 @@ export class EditorSession {
                 this.snapshotGeneration, this.renderer.projectionId());
             return false;
         }
-        if (!this.safety.notePersist(parsed)) {
+        if (!this.safety.notePersist(parsed, receiverBytes, receiverDigest)) {
             this.diagnostics.record('identity', 'staleExpectedToken',
                 'the state named by ' + changeToken + ' is not one this session can credit as stored',
                 this.snapshotGeneration, this.renderer.projectionId());
@@ -1045,12 +1049,12 @@ export class EditorSession {
      * bytes it handed out were recovery bytes. A recovery export is not ordinary persistence, and this is what stops a
      * later host acknowledgment from treating it as such.
      */
-    noteExported(changeToken: string, recoveryOnly = false): boolean {
+    noteExported(changeToken: string, recoveryOnly = false, exportBytes = -1, exportDigest = ''): boolean {
         const parsed = this.changeTokens.parse(changeToken);
         if (parsed === null) {
             return false;
         }
-        this.safety.noteExport(parsed, recoveryOnly);
+        this.safety.noteExport(parsed, recoveryOnly, exportBytes, exportDigest);
         return true;
     }
 
@@ -1062,7 +1066,9 @@ export class EditorSession {
      */
     private noteCommit(kind: CommitKind, token: ChangeToken | null): void {
         if (token !== null) {
-            this.safety.noteCommit(token);
+            // WE-M1.6-A-R1 targeted closure (C02): the kind crosses this seam because the safety record has to know
+            // whether this commit established a document or disturbed the one already established.
+            this.safety.noteCommit(token, kind);
         }
         if (this.commitObserver === null) {
             return;
@@ -1166,21 +1172,43 @@ export class EditorSession {
                 }
             }
 
-            if (authorization.requireDistinctDocument && this.documentDigest !== ''
-                && digestOf(input) === this.documentDigest) {
-                // Replacing the document with itself would discard the edits the person has made to it since it was
-                // loaded, which is exactly the loss the identical-replacement protection exists for. The refusal leaves
-                // the current document, selection and history untouched.
-                //
-                // WE-M1.6-A-R1 (F-A01): this gate runs ahead of the discard gate on purpose. A payload that is the
-                // document already in force is a no-op the caller did not need to authorize, and reporting it as a
-                // discard the caller failed to declare would describe a loss that cannot happen. The two facts stay
-                // distinguishable in the code (ImplementationPlan A-4).
-                this.diagnostics.record('open', 'identicalReplacement',
-                    'the supplied payload is identical to the document in force',
-                    this.snapshotGeneration, this.renderer.projectionId());
-                return this.refuse('identicalReplacement',
-                    'the document supplied is the document already in force', null, null);
+            // WE-M1.6-A-R1 targeted closure (C01): "is this the document already in force?" is a question about the
+            // document, not about the bytes that first arrived for it. The earlier revision compared the incoming payload
+            // with the digest taken at open time, so a document the person had since edited still looked unchanged: an
+            // intentional reload of the original payload was refused as a no-op, and a payload that merely differed from
+            // the canonical form of the document in force was let through as though it were a change.
+            //
+            // Two facts are sufficient to call a replacement a no-op, and neither is cached across commits: the payload
+            // is byte-for-byte the payload that established this document while nothing has been committed against it
+            // since, or the payload is the canonical serialization of the document now in force. Where neither can be
+            // established - a document this layer cannot serialize - the boundary declines to claim identity and the
+            // discard gate decides. The serialization is taken here, at the replacement boundary, and never per keystroke.
+            if (authorization.requireDistinctDocument) {
+                const incoming = digestOf(input);
+                // The payload is byte-for-byte the one that established this document, and nothing has been committed
+                // against that document since it arrived. This is the accidental duplicate request.
+                const sameAsEstablishingPayload = this.documentDigest !== ''
+                    && !safety.editedSinceLoad && incoming === this.documentDigest;
+                // The payload is the canonical serialization of the document now in force. This is the actual no-op
+                // replacement, including one whose bytes came back from an export of the document already on screen.
+                const canonical = this.canonicalOfDocumentInForce();
+                const sameAsDocumentInForce = canonical !== null && incoming === digestOf(canonical);
+
+                if (sameAsEstablishingPayload || sameAsDocumentInForce) {
+                    // Replacing the document with itself would discard the edits the person has made to it since it was
+                    // loaded, which is exactly the loss the identical-replacement protection exists for. The refusal leaves
+                    // the current document, selection and history untouched.
+                    //
+                    // WE-M1.6-A-R1 (F-A01): this gate runs ahead of the discard gate on purpose. A payload that is the
+                    // document already in force is a no-op the caller did not need to authorize, and reporting it as a
+                    // discard the caller failed to declare would describe a loss that cannot happen. The two facts stay
+                    // distinguishable in the code (ImplementationPlan A-4).
+                    this.diagnostics.record('open', 'identicalReplacement',
+                        'the supplied payload is identical to the document in force',
+                        this.snapshotGeneration, this.renderer.projectionId());
+                    return this.refuse('identicalReplacement',
+                        'the document supplied is the document already in force', null, null);
+                }
             }
 
             // WE-M1.6-A-R1 (F-A01): the discard gate. The accepted contract refuses ordinary replacement whenever the
@@ -1349,6 +1377,10 @@ export class EditorSession {
         // WE-M1.6-A WP4: the payload that established this document, digested for the identical-replacement check, and
         // the change token this commit mints. Both happen at the commit itself, so a refused open - at any rung above -
         // leaves the previous document's digest and the previous token exactly as they were.
+        //
+        // WE-M1.6-A-R1 targeted closure (C01): this digest describes the payload, not the resulting document, so the
+        // boundary treats it as evidence about a duplicate request only while nothing has been committed against the
+        // document since it arrived. The document-in-force comparison is made separately, at the boundary.
         this.documentDigest = digestOf(input);
         this.noteCommit('replaced', this.changeTokens.next());
 
@@ -1462,6 +1494,20 @@ export class EditorSession {
             findings: this.bound(serialized.diagnostics),
             truncated: serialized.truncated,
         };
+    }
+
+    /**
+     * WE-M1.6-A-R1 targeted closure (C01): the canonical text of the document in force, for the identical-replacement
+     * comparison at the replacement boundary. Null when this layer cannot produce one, which the gate reads as "identity
+     * cannot be claimed" rather than as "the documents differ". Deliberately separate from `exportCanonical`: this is an
+     * internal comparison, not an export, so it records no findings and credits no export.
+     */
+    private canonicalOfDocumentInForce(): string | null {
+        if (this.snapshot === null) {
+            return null;
+        }
+        const serialized = this.snapshot.canonicalText();
+        return serialized.ok && !serialized.truncated ? serialized.text : null;
     }
 
     /** The element this session's projection created for an address, or null when it is not part of it. */

@@ -515,7 +515,36 @@ function wireRecord(record) {
         transport.observed.wireOverAllowance = (transport.observed.wireOverAllowance ?? 0) + 1;
     }
     transport.observed.wireAllowance = allowance;
+    // WE-M1.6-A-R1 (C04): the same figure split by the allowance in force when the record crossed. A case can pass
+    // through two allowances, and a maximum from one must not be read as a maximum of the other.
+    const buckets = transport.observed.wireBuckets ?? (transport.observed.wireBuckets = {});
+    const key = String(allowance);
+    const entry = buckets[key] ?? (buckets[key] = { messages: 0, maxBytes: 0, overAllowance: 0 });
+    entry.messages += 1;
+    if (bytes > entry.maxBytes) {
+        entry.maxBytes = bytes;
+    }
+    if (allowance > 0 && bytes > allowance) {
+        entry.overAllowance += 1;
+    }
     return record;
+}
+
+// WE-M1.6-A-R1 (C04): the third measurement level. `wireRecord` and the host's `MeasureHostMessage` count the
+// serialized arguments and records each side encodes for itself; the page's own recorder counts the complete
+// interop protocol frames that carry them, as the transport actually wrote them. The harness only reads that log -
+// it never produces an entry - and stamps the response allowance in force so one case can report its maxima
+// separately per direction and per allowance instead of averaging across both.
+function frameLog() {
+    return window.__weWireRecorder ?? null;
+}
+
+function stampAllowance(allowance) {
+    transport.wireAllowance = allowance;
+    const log = frameLog();
+    if (log !== null) {
+        log.setAllowance(allowance);
+    }
 }
 
 function importSpec(editorKey, source, options) {
@@ -560,7 +589,7 @@ function startTransfer(spec) {
     const host = hostFor(spec.editor);
     const editor = host.editor;
     const allowance = editor.presentationAllowances().maxInteropResponseBytes;
-    transport.wireAllowance = allowance;
+    stampAllowance(allowance);
 
     if (spec.direction === 'import') {
         const source = value(spec, 'source');
@@ -685,6 +714,11 @@ function startTransfer(spec) {
         position: 0,
         allowance,
         collected: '',
+        // Whether this instance had been edited since the document in force was established. A state that was only
+        // ever loaded is the contract's initial-loaded-document attestation, which needs no export behind it; a state
+        // the person changed is the one whose acknowledgment has to be qualified by a completed ordinary export, and
+        // that distinction is what the receiving side needs in order to acknowledge the right instance.
+        editedSinceLoad: editor.safety().editedSinceLoad === true,
     };
     transport.observed.operationIds = (transport.observed.operationIds ?? []).concat([begun.operationId]);
     recordDescriptor({
@@ -699,6 +733,7 @@ function startTransfer(spec) {
         reimportSupported: begun.reimportSupported,
         recoveryOnly: begun.recoveryOnly,
         maxMessageBytes: begun.maxMessageBytes,
+        editedSinceLoad: editor.safety().editedSinceLoad === true,
     });
 
     return {
@@ -730,6 +765,9 @@ export async function weTransportBegin(caseName, browserUrl, engineUrl) {
     transport.results = [];
     transport.observed = {};
     transport.wireAllowance = 0;
+    // Where this case's frames begin in the page's log. The log is page-scoped and this lane runs many cases over one
+    // connection, so a case reports only the frames that crossed while it was running.
+    transport.frameStart = (frameLog()?.frames.length) ?? 0;
     // The cases whose exported bytes the host puts back through an import of its own. The re-import leg carries the
     // payload the host reassembled from the chunk messages it received, so it belongs on the cases whose whole point
     // is that the bytes survive the boundary byte for byte.
@@ -876,13 +914,22 @@ export function weTransportTerminal(transferId) {
         const ended = editor.exportEnd(transferId);
         step.code = ended.ok ? 'exported' : ended.code;
         step.ok = ended.ok;
+        step.recovery = active.spec.recovery === true;
+        step.editedSinceLoad = active.editedSinceLoad === true;
         transport.memory.exportedText = active.collected;
         transport.memory.exportedBytes = ended.bytes;
         transport.memory.exportedDigest = ended.digest;
         transport.memory.exportedToken = ended.changeToken;
+        // Which instance produced it and whether it was a recovery capture: the host is only allowed to acknowledge
+        // persistence for an ordinary export it has itself reassembled and validated, and it needs both facts to say
+        // which instance to acknowledge.
+        transport.memory.exportedEditor = active.spec.editor;
+        transport.memory.exportedRecoveryOnly = active.spec.recovery === true;
         transport.observed.exports = (transport.observed.exports ?? []).concat([{
             editor: active.spec.editor,
+            transferId: active.transferId,
             recovery: active.spec.recovery === true,
+            editedSinceLoad: active.editedSinceLoad === true,
             ok: ended.ok,
             digest: ended.digest,
             bytes: ended.bytes,
@@ -904,6 +951,13 @@ export function weTransportTerminal(transferId) {
         digest: answer.digest ?? '',
         retainedChunks: step.retainedChunks ?? -1,
         retainedReceipts: step.retainedReceipts ?? -1,
+        // A recovery capture is not ordinary persistence, and the receiving side has to be able to tell the two
+        // apart before it decides whether an acknowledgment is admissible at all.
+        recovery: step.recovery === true,
+        // And whether the captured state had been edited since it was established, which is what separates the
+        // contract's initial-loaded-document attestation from an edited state that needs an ordinary export behind
+        // its acknowledgment.
+        editedSinceLoad: step.editedSinceLoad === true,
     });
 }
 
@@ -929,7 +983,7 @@ export function weTransportHostImportBegin(caseName, declaredBytes, declaredDige
     const editorKey = transport.hostImportInstance;
     const editor = hostFor(editorKey).editor;
     const allowance = editor.presentationAllowances().maxInteropResponseBytes;
-    transport.wireAllowance = allowance;
+    stampAllowance(allowance);
 
     // The instance this leg replaces already holds a document, so the replacement names the state in force and
     // declares the discard, exactly as every other replacement in this lane does.
@@ -995,6 +1049,60 @@ export function weTransportHostImportBegin(caseName, declaredBytes, declaredDige
 
 function recordDescriptor(descriptor) {
     transport.observed.transferDescriptors = (transport.observed.transferDescriptors ?? []).concat([descriptor]);
+}
+
+// WE-M1.6-A-R1 (C02): a persistence acknowledgment is only worth sending once the receiving side has checked the bytes
+// it was handed. The host below reassembles the export chunk messages, recomputes the byte count and the digest from
+// them, and only then puts those figures through this call - so what the browser is being asked to accept is the
+// receiver's own measurement of what actually crossed the transport, not a restatement of the browser's capture. The
+// transfer identity names which export the host validated, and therefore which instance is being told its work was
+// stored. `corrupt` is the negative control: the same acknowledgment with the receiver's figures deliberately wrong,
+// which the browser must refuse and after which the document must still be dirty.
+export function weTransportAcknowledge(caseName, transferId, receiverBytes, receiverDigest, corrupt) {
+    if (caseName !== transport.caseName) {
+        return { ok: false, code: 'caseChanged', dirty: false };
+    }
+
+    const exports = transport.observed.exports ?? [];
+    let produced = null;
+    for (const record of exports) {
+        if (record.transferId === transferId) {
+            produced = record;
+        }
+    }
+    if (produced === null) {
+        return { ok: false, code: 'exportUnknown', dirty: false };
+    }
+
+    const host = hostFor(produced.editor);
+    const editor = host.editor;
+    const token = produced.changeToken;
+    const bytes = corrupt === true ? receiverBytes + 1 : receiverBytes;
+    const digest = corrupt === true
+        ? receiverDigest.slice(0, Math.max(0, receiverDigest.length - 1)) + '0'
+        : receiverDigest;
+
+    const dirtyBefore = editor.safety().dirty;
+    const accepted = editor.notePersisted(token, bytes, digest);
+    editor.syncState();
+    const notifications = host.notifications;
+    const payload = notifications.length === 0 ? null : notifications[notifications.length - 1];
+
+    return {
+        ok: accepted,
+        dirtyBefore: dirtyBefore,
+        dirty: editor.safety().dirty,
+        // The notification the host would have been told about, so the report says what the page saw as well as what
+        // this call returned.
+        dirtyInPayload: payload?.dirty ?? false,
+        persistedToken: editor.safety().persistedToken,
+        currentToken: editor.safety().currentToken,
+        // Which instance and which state this acknowledgment was aimed at, so the record can be read against the
+        // export it belongs to instead of being assumed of one.
+        editor: produced.editor,
+        recoveryOnly: produced.recovery === true,
+        editedSinceLoad: produced.editedSinceLoad === true,
+    };
 }
 
 // The four representative workloads the ImplementationPlan names for A-4, in the shape that matters for transport:
@@ -1208,8 +1316,39 @@ export function weTransportFinish(caseName) {
     out.wireMaxBytes = transport.observed.wireMaxBytes ?? 0;
     out.wireOverAllowance = transport.observed.wireOverAllowance ?? 0;
     out.wireAllowance = transport.observed.wireAllowance ?? 0;
+    out.wireBuckets = transport.observed.wireBuckets ?? {};
     out.chunkHostEncodedMaxBytes = transport.observed.chunkHostEncodedMaxBytes ?? 0;
     out.chunkHostEncodedOverAllowance = transport.observed.chunkHostEncodedOverAllowance ?? 0;
+
+    // WE-M1.6-A-R1 (C04): the complete interop protocol message envelope, counted by the transport itself. `host`
+    // is the direction the browser received (the host's chunk arguments), `browser` the direction it sent (its own
+    // response records). Each is reported per allowance in force, because a maximum measured at the 64 KiB default
+    // says nothing about a transfer that ran at the 4 KiB minimum.
+    const log = frameLog();
+    out.frameTransport = log === null ? 'absent' : (log.transports.join('+') || 'none');
+    out.frameHost = {};
+    out.frameBrowser = {};
+    if (log !== null) {
+        const from = transport.frameStart ?? 0;
+        for (const side of ['host', 'browser']) {
+            const bucket = side === 'host' ? out.frameHost : out.frameBrowser;
+            for (const frame of log.frames.slice(from)) {
+                if (frame.side !== (side === 'host' ? 'received' : 'sent')) {
+                    continue;
+                }
+                const allowance = frame.allowance;
+                const key = String(allowance);
+                const entry = bucket[key] ?? (bucket[key] = { messages: 0, maxBytes: 0, overAllowance: 0 });
+                entry.messages += 1;
+                if (frame.bytes > entry.maxBytes) {
+                    entry.maxBytes = frame.bytes;
+                }
+                if (allowance > 0 && frame.bytes > allowance) {
+                    entry.overAllowance += 1;
+                }
+            }
+        }
+    }
 
     const lastNotification = (host) => {
         const notifications = host.notifications;
